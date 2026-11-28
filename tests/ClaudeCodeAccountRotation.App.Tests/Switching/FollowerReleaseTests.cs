@@ -37,10 +37,8 @@ public sealed class FollowerReleaseTests : IDisposable
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.ExportedFingerprint.ShouldBe(fa);
         answer.Value.Outgoing?.Value.ShouldBe(HeldEmail);
-        // F4 has run and F5 has not, which is the whole of what the gate rests on.
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(fa);
-        // Nothing arrives, so nothing is staged: the step is its journal write alone.
         File.Exists(_roots.StagingPath).ShouldBeFalse();
         (await _roots.Journal().ReadOpenAsync(Token))!.StepReached.ShouldBe(ImportStep.Exported);
         (await _roots.Journal().ReadOpenAsync(Token))!.IsRelease.ShouldBeTrue();
@@ -80,7 +78,6 @@ public sealed class FollowerReleaseTests : IDisposable
         ImportStatus status = await follower.StatusAsync(Token);
         status.LiveAccount?.Email.ShouldBeNull();
         status.LiveFingerprint.ShouldBeNull();
-        // The owner record goes with it: it names a pair this side no longer has.
         File.Exists(Path.Combine(_roots.AppData, "state", "live-owner.json")).ShouldBeFalse();
     }
 
@@ -124,7 +121,6 @@ public sealed class FollowerReleaseTests : IDisposable
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(HeldEmail, HeldToken, Token);
         using FollowerImport follower = _roots.Follower();
 
-        // Every request the follower serves, twice, with no commit among them.
         for (int pass = 0; pass < 2; pass++)
         {
             await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
@@ -183,8 +179,6 @@ public sealed class FollowerReleaseTests : IDisposable
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.ExportedFingerprint.ShouldBe(rotated);
         answer.Value.Outgoing?.Value.ShouldBe(HeldEmail);
-        // F4 has run and F5 has not: the live file still holds the rotated pair
-        // until the existing commit path removes it.
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(rotated);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(rotated);
         File.Exists(_roots.StagingPath).ShouldBeFalse();
@@ -194,8 +188,6 @@ public sealed class FollowerReleaseTests : IDisposable
         exported.OutgoingFingerprint.ShouldBe(rotated);
         exported.RequestedFingerprint.ShouldBe(planned);
 
-        // The existing commit path is what removes the live file. The export stays
-        // until the leader parks it, so this fingerprint has one non-staging copy.
         Result<ImportResult, string> committed = await follower.CommitAsync(new AccountEmail(HeldEmail), Token);
 
         committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
@@ -205,9 +197,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.NonStagingFilesHoldingAsync(rotated, Token)).Count.ShouldBe(1);
         (await _roots.NonStagingFilesHoldingAsync(planned, Token)).Count.ShouldBe(0);
 
-        // The same plan, asked again after the live file is gone. The record is
-        // keyed on the fingerprint the request named, and it hands back the pair
-        // that actually left. A different fingerprint is a different transaction.
         Result<ImportAnswer, string> again = await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, planned), Token);
         again.IsSuccess.ShouldBeTrue(again.IsFailure ? again.Error : null);
         again.Value.AlreadyImported.ShouldBeTrue();
@@ -224,9 +213,6 @@ public sealed class FollowerReleaseTests : IDisposable
     [Fact]
     public async Task AReleaseRecordThatPredatesTheRequestFingerprintStillAnswersTheSamePlan()
     {
-        // Records written before the split omit RequestedFingerprint. The pair
-        // that left was the one the request named, and that is what a re-issue
-        // still has to match.
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(HeldEmail, HeldToken, Token);
         using FollowerImport follower = _roots.Follower();
         await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
@@ -270,14 +256,12 @@ public sealed class FollowerReleaseTests : IDisposable
         using FollowerImport follower = _roots.Follower();
         await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
         await follower.CommitAsync(new AccountEmail(HeldEmail), Token);
-        // The leader parks the export and later claims the same pair back.
         File.Move(_roots.ExportPath(HeldEmail), _roots.ClaimedPath(HeldEmail));
 
         Result<ImportAnswer, string> answer = await follower.ImportAsync(_roots.Request(HeldEmail, fa, HeldEmail), Token);
 
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.AlreadyImported.ShouldBeFalse();
-        // It really imported: this side is live on A again, from the claim.
         await follower.CommitAsync(new AccountEmail(HeldEmail), Token);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
     }
@@ -328,7 +312,6 @@ public sealed class FollowerReleaseTests : IDisposable
             await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
         }
 
-        // F5 behind the follower's back, with the journal left at Exported.
         File.Delete(_roots.LivePath);
 
         ImportReconciliation reconciled = await _roots.Reconciler().ReconcileAsync(Token);
@@ -379,20 +362,15 @@ public sealed class FollowerReleaseTests : IDisposable
             await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
         }
 
-        // The session's rotation: the live file is still there and holds some
-        // other lineage. Nothing was handed back.
         await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-rotated", Token);
 
         ImportReconciliation reconciled = await _roots.Reconciler().ReconcileAsync(Token);
 
         reconciled.Imported.ShouldBeFalse(reconciled.Outcome);
-        // The rotated pair is still live here and the redundant export is gone,
-        // so this account has exactly one family and that side still holds it.
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token))
             .ShouldBe(RefreshTokenFingerprint.FromRefreshToken("refresh-rotated"));
         File.Exists(_roots.ExportPath(HeldEmail)).ShouldBeFalse();
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
-        // And the state file still names the account whose pair is live here.
         (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(HeldEmail);
     }
 
@@ -412,22 +390,17 @@ public sealed class FollowerReleaseTests : IDisposable
         await released.CommitAsync(new AccountEmail(HeldEmail), Token);
         released.Dispose();
 
-        // The leader parks the export and claims the same pair back.
         File.Move(_roots.ExportPath(HeldEmail), _roots.ClaimedPath(HeldEmail));
         using (FollowerImport switching = _roots.Follower())
         {
             await switching.ImportAsync(_roots.Request(HeldEmail, fa, HeldEmail), Token);
         }
 
-        // The follower restarts and its crash table unwinds the switch, which
-        // never reached its swap.
         using FollowerImport restarted = _roots.Follower();
         Result<ImportResult, string> committed = await restarted.CommitAsync(new AccountEmail(HeldEmail), Token);
 
         committed.IsFailure.ShouldBeTrue(
             "the leader must be told this account is not imported, so it unclaims rather than clearing its journal over a claim in the mailbox");
-        // The claim is still there for the leader to put back, and nothing here
-        // pretends the switch happened.
         (await FollowerRoots.FingerprintOfAsync(_roots.ClaimedPath(HeldEmail), Token)).ShouldBe(fa);
         (await restarted.StatusAsync(Token, new AccountEmail(HeldEmail))).Imported.ShouldBeFalse();
     }

@@ -76,9 +76,6 @@ public sealed class SharedStoreSlotsTests : IDisposable
     [Fact]
     public async Task ASupersededRecordWithNothingToShowForItIsStaleAndDropped()
     {
-        // The login it was written for never put a family in the slot, so the
-        // family the other side holds is still the store's and the record is a
-        // refusal waiting to happen.
         string folder = Folder("a@example.com");
         await SupersededFamilyFile.WriteAsync(
             folder,
@@ -288,8 +285,6 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
         await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
         SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
-        // What a switch that finished between the read and the drop leaves: the
-        // pair taken to live, and this side's own record in its place.
         File.Delete(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
         await Slots().TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, TestContext.Current.CancellationToken);
 
@@ -304,7 +299,6 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
         await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
         SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
-        // The pair leaves the slot, so the same wsl record now says something true.
         File.Delete(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
 
         await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, TestContext.Current.CancellationToken);

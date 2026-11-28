@@ -76,7 +76,6 @@ public sealed class DeadWslLoginTests : IDisposable
 
         Result<ImportAnswer, string> answer = await follower.ImportAsync(_roots.Request(Target, incoming, Dead), Token);
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
-        // Nothing left this side, which is what the leader's plan named.
         answer.Value.ExportedFingerprint.ShouldBeNull();
         answer.Value.Outgoing.ShouldBeNull();
         Result<ImportResult, string> committed = await follower.CommitAsync(new AccountEmail(Target), Token);
@@ -137,13 +136,11 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task AFollowerLogOutSucceedsFromEitherHalfAlreadyDone()
     {
-        // The file already gone, the state file still naming the account.
         await _roots.WriteStateFileAsync(Dead, Token);
         using FollowerImport follower = _roots.Follower();
         (await follower.LogOutAsync(new AccountEmail(Dead), Token)).Value.LoggedOut.ShouldBeTrue();
         (await _roots.StateFile().ReadAccountBlockAsync(Token))?.Email.ShouldBeNull();
 
-        // The state file already cleared, the dead file still there.
         await File.WriteAllTextAsync(_roots.LivePath, DeadFiles().First().Data, Token);
         (await follower.LogOutAsync(new AccountEmail(Dead), Token)).Value.LoggedOut.ShouldBeTrue();
         File.Exists(_roots.LivePath).ShouldBeFalse();

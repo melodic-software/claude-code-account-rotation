@@ -162,9 +162,6 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task ExportedOverALiveFileThatAlreadyHoldsTheIncomingPairContinuesTheTornSwap()
     {
-        // F5 landed and the process died before the journal write. Unwinding here
-        // would delete the export of a lineage that is no longer live anywhere,
-        // which is the one way this design could lose a pair.
         var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
         var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
         await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-b", Token);
@@ -247,9 +244,6 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task AnOutgoingPairRotatedWhileTheFollowerWasDownStillUnwindsWithoutLosingIt()
     {
-        // The stale lock was stolen and the CLI rotated A while the follower was
-        // down, so the live fingerprint is neither fa nor fb. The staging file is
-        // still there, which is the evidence that F5 never ran.
         var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
         var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
         await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-a-rotated", Token);

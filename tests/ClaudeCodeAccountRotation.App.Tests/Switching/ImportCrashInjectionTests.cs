@@ -50,9 +50,6 @@ public sealed class ImportCrashInjectionTests
         bool killed = await RunUntilTheCrashAsync(roots, configPath, port, injection, fb);
         killed.ShouldBeTrue("the injected step never killed the process");
 
-        // A fresh follower over the same roots: its reconciliation runs under the
-        // gate before any request is answered, so the status read reports what it
-        // found and did.
         await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
         using HttpClient client = restarted.Client();
         using HttpResponseMessage status = await client.GetAsync(new Uri("/api/import-status", UriKind.Relative), Token);
