@@ -92,9 +92,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task TheCardAddHandsBackNamesBothLoginInstantsAndKnowsNeither()
     {
-        // Add reads no credential file and no profile, so the card it returns has
-        // nothing to date the login by. The fields are still on the wire, null, so
-        // the page renders the new card with the same shape a polled one has.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -159,10 +156,6 @@ public sealed class RosterEndpointTests
     }
 
     [Theory]
-    // The directory becomes "--profile-directory=<value>", which the browser
-    // resolves under its User Data directory: a separator or a dot-segment
-    // would point the login at a profile the roster never named. One segment,
-    // exactly as the browser wrote it, is the only shape that goes through.
     [InlineData("../../Other")]
     [InlineData("Profile 3/..")]
     [InlineData("Profile\\3")]
@@ -170,8 +163,6 @@ public sealed class RosterEndpointTests
     [InlineData(".")]
     [InlineData(" Profile 3")]
     [InlineData("Profile 3 ")]
-    // Windows resolves each of these to something other than the literal name:
-    // a stripped trailing dot, an NTFS stream, a device, a control character.
     [InlineData("Profile 3.")]
     [InlineData("Default::$INDEX_ALLOCATION")]
     [InlineData("CON")]
@@ -253,9 +244,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task PatchStoresNotesAndClearsAPresentAliasWithoutChangingTheOther()
     {
-        // The heading's rename sends alias and nothing else, and the Edit panel
-        // sends notes even when the operator blanks the warning. A present key
-        // clears; a missing key leaves the field alone.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await client.PostAsJsonAsync(
@@ -378,7 +366,6 @@ public sealed class RosterEndpointTests
         var secret = new { name = "CLAUDE_CODE_OAUTH_TOKEN", repository = "octo/lane-one" };
         await client.PatchAsJsonAsync(Account(NewEmail), new { ciTokenGeneratedOn = "2026-01-15", ciTokenSecret = secret }, TestContext.Current.CancellationToken);
 
-        // The repair a failed roster write asks for: the same secret, named on the account it now comes from.
         using HttpResponseMessage response = await client.PatchAsJsonAsync(
             Account(ParkedEmail),
             new { ciTokenGeneratedOn = "2026-10-06", ciTokenSecret = secret },
@@ -491,12 +478,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task ARemovalPutsAStrandedPairBackBeforeLoggingOut()
     {
-        // A stranded folder holds the pair a rotation replaced; the working
-        // lineage is in the recovery directory. Logging out what the folder holds
-        // would run against the dead pair and leave the live one in a recovery
-        // file belonging to an account the roster no longer names and no card ever
-        // shows again. The logout here fails on purpose, because a successful one
-        // deletes the folder and takes the evidence with it.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         factory.Cli.LogoutError = "the CLI could not reach the token endpoint";
@@ -506,8 +487,6 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.DeleteAsync(Account(ParkedEmail), TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        // The restore ran first, so what the logout was pointed at is the lineage
-        // the account actually has.
         factory.Cli.LogoutCalls.ShouldBe([folder]);
         (await CredentialFiles.FingerprintAsync(folder, TestContext.Current.CancellationToken))
             .ShouldBe(RefreshTokenFingerprint.FromRefreshToken("refresh-rotated"));
@@ -517,11 +496,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task ARemovalIsRefusedWhileARecoveryFileCannotBeApplied()
     {
-        // The restore cannot run: the folder has no pair left for the
-        // compare-and-swap to replace. Deleting the folder now would leave the
-        // recovery file holding a live refresh token for an account nothing on
-        // this machine names any more, so the removal is refused and says what to
-        // resolve first.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
@@ -589,10 +563,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task RemovingAnAccountIsRefusedWhileAnotherCredentialChangeHoldsTheGate()
     {
-        // The removal logs out and deletes a folder, so it belongs behind the
-        // one gate every other credential-touching operation takes. Landing between a
-        // switch's journal write and its unpark takes away the folder that switch is
-        // about to rename out of, past the point where it can back out.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
@@ -614,9 +584,6 @@ public sealed class RosterEndpointTests
     [Fact]
     public async Task RemovingAnAccountALoginIsRunningAgainstIsRefused()
     {
-        // The login child is still alive on an authenticated pipe. Log out and
-        // delete now and the operator's next paste recreates the folder with a
-        // fresh login for the account the response said had been removed.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
@@ -691,19 +658,12 @@ public sealed class RosterEndpointTests
         script.ShouldContain("adopt-live");
         script.ShouldContain("\"PATCH\"");
         script.ShouldContain("\"DELETE\"");
-        // The Login button, the panel that shows the sign-in URL, and the code field
-        // the operator pastes into. The URL-paste field belongs to the mechanism the
-        // spike did not select and is deliberately absent.
         script.ShouldContain("\"/login\"");
         script.ShouldContain("startLogin");
         script.ShouldContain("signInUrl");
         script.ShouldContain("/api/login-sessions/");
         script.ShouldContain("paste the code here");
-        // The code goes in the body, never in a path.
         script.ShouldContain("{ code: code }");
-        // The ten-second poll must leave a half-typed code alone, the way it already
-        // leaves an open Edit panel alone, and the same hold covers a display name
-        // that is only half typed.
         script.ShouldContain("details.edit[open], details.login[open], input.rename");
     }
 
@@ -715,30 +675,21 @@ public sealed class RosterEndpointTests
 
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        // The heading is a display name. With no alias the local part stands in,
-        // and the address is on its own line either way so the account stays identifiable.
         script.ShouldContain("function localPart");
         script.ShouldContain("function displayName");
         script.ShouldContain("alias || localPart(account.email)");
         script.ShouldContain("element(\"p\", \"address\")).appendChild(wrappableEmail(account.email))");
         script.ShouldNotContain("if (alias) { card.appendChild(element(\"p\", \"address\"");
-        // Rename is the heading itself, labeled, not only the disclosure under Remove.
         script.ShouldContain("Rename this account");
         script.ShouldContain("\"rename-label\", \"Rename\"");
         script.ShouldContain("input.rename");
         script.ShouldContain("{ alias: alias }");
-        // Notes stay on the Edit panel. The shared builder is still the display
-        // name, browser, and profile, and a blank note is sent so it can clear.
         script.ShouldContain("labeled(right, \"Notes\", notes)");
         script.ShouldContain("body.notes = notes.value.trim() || null");
         script.ShouldContain("labeled(container, \"Display name\", alias)");
-        // The CI token marker: an edit-panel date field, sent on save only when
-        // changed, and a badge that shows on whichever one card carries it.
         script.ShouldContain("ciToken.type = \"date\"");
         script.ShouldContain("changedCiTokenDate(account.roster, ciToken.value)");
         script.ShouldContain("badge ci-token");
-        // Leaving the field by pressing another control must not disable that
-        // control before its click runs, and opening Edit must not refresh the card.
         script.ShouldContain("pointerdown");
         script.ShouldContain("details.edit");
         script.ShouldContain("setTimeout(function () { finish(true); }, 0)");

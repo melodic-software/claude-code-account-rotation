@@ -94,7 +94,6 @@ public sealed class AdminKeyEndpointTests
         store.Items[(SecretKind.AdminKey, Parked)].ShouldBe(PlantedAdminKey);
         store.Items.ShouldNotContainKey((SecretKind.ConsoleApiKey, Parked));
         body.ShouldNotContain(PlantedAdminKey);
-        // The host's clock reads 2026-09-07 12:00 UTC.
         JsonNode.Parse(body)!["roster"]!["adminKeySetOn"]!.GetValue<string>().ShouldBe("2026-09-07");
         JsonObject roster = (await RosterOfAsync(client))!;
         roster["adminKeySetOn"]!.GetValue<string>().ShouldBe("2026-09-07");
@@ -168,7 +167,6 @@ public sealed class AdminKeyEndpointTests
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
-        // Ten days after the host's clock.
         Script(factory, HttpStatusCode.OK, Listing(("active", MatchingHint, "2026-09-17T12:00:00Z")));
 
         using HttpResponseMessage response = await client.PostAsync(CheckRoute, null, TestContext.Current.CancellationToken);
@@ -286,7 +284,6 @@ public sealed class AdminKeyEndpointTests
         byte[][] needles = [Encoding.UTF8.GetBytes(PlantedAdminKey), Encoding.Unicode.GetBytes(PlantedAdminKey)];
         foreach (string file in Directory.EnumerateFiles(factory.Root, "*", SearchOption.AllDirectories))
         {
-            // The running host holds its single-instance lock exclusively; no route writes to it.
             if (Path.GetFileName(file) == "instance.lock")
             {
                 continue;

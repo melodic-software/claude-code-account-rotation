@@ -118,12 +118,6 @@ public sealed class ImportEndpointTests : IAsyncDisposable
     [Fact]
     public async Task TheDashboardReconcilesBeforeItReadsEitherFile()
     {
-        // The roots as a crash between F5 and F7 leaves them, written before this
-        // host has served anything: the live file holds the incoming pair, the
-        // state file still names the outgoing account, the journal still reads
-        // Exported, and no staging file remains. This route is the leader's L1
-        // view, so it must not answer with one account's name beside the other's
-        // fingerprint.
         var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
         var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
         await CredentialFiles.WriteAsync(_factory.Roots.LiveDirectory, "refresh-b", Token);

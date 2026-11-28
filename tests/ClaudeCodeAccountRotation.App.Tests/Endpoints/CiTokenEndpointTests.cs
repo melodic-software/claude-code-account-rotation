@@ -108,7 +108,6 @@ public sealed class CiTokenEndpointTests
         factory.SetupToken.Children.ShouldBeEmpty();
     }
 
-    // No name and no field the body carries lets a secret into one repository.
     [Theory]
     [InlineData("{\"secretName\":\"LANE_TOKEN\",\"repository\":\"octo/lane-one\"}")]
     [InlineData("{\"secretName\":\"CLAUDE_TOKEN\",\"repository\":\"octo/repo\"}")]

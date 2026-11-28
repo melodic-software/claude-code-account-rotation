@@ -25,7 +25,6 @@ public sealed partial class CiTokenRoleEndpointTests
     private const string Previous = "previous@example.com";
     private const string Code = "one-time-code#state";
 
-    // Built from pieces, so the source holds nothing a secret scanner would take for a real key.
     private const string PlantedKey = "sk-ant-" + "api03-planted-role-key-9d1f";
 
     private static readonly CiRole _prUnblock = new("PR_UNBLOCK", CiSecretScope.Organization, "octo");
@@ -114,9 +113,6 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private const string CatalogPath = "repos/octo/lanes/contents/lane-funding.json";
 
-    // AUTOMATIONS says keyed:false and no lane reads its key; REVIEWS says
-    // keyed:true. The fixed list says the opposite of both, so a test that
-    // passes here follows the catalog.
     private const string CatalogJson = """
         { "version": 1, "org": "octo", "roles": [
           { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
@@ -179,8 +175,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["REVIEWS_CLAUDE_API_KEY"]);
     }
 
-    // A configured catalog that cannot be read refuses before any token or key
-    // moves, rather than guessing which roles are keyed.
     [Fact]
     public async Task AnUnreadableCatalogRefusesGenerateAndPush()
     {
@@ -203,8 +197,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // A catalog held from an earlier read does not outlive a refresh that
-    // failed: writes refuse until a read succeeds.
     [Fact]
     public async Task AFailedRefreshRefusesWritesUntilAReadSucceeds()
     {
@@ -234,7 +226,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // Every card view an endpoint answers with keys roles as the dashboard does.
     [Fact]
     public async Task AnEditAnswersWithTheCatalogsKeyedRoles()
     {
@@ -278,7 +269,6 @@ public sealed partial class CiTokenRoleEndpointTests
         refreshed.StatusCode.ShouldBe(HttpStatusCode.OK);
         after["organization"]!.GetValue<string>().ShouldBe("octo");
         after["roles"]!.AsArray().Select(static role => (role!["prefix"]!.GetValue<string>(), role["keyed"]!.GetValue<bool>(), role["keySecret"]?.GetValue<string>()))
-            // Then the default extra token secrets, token only: the bare shared one and the fallback.
             .ShouldBe([("REVIEWS", true, "REVIEWS_CLAUDE_API_KEY"), ("AUTOMATIONS", false, null), ("", false, null), ("FALLBACK", false, null)]);
         reader.Paths.Count(static path => path == CatalogPath).ShouldBe(1);
         dashboard["tokenOnlyRolePrefixes"]!.AsArray().Select(static prefix => prefix!.GetValue<string>()).ShouldBe(["AUTOMATIONS"]);
@@ -456,7 +446,6 @@ public sealed partial class CiTokenRoleEndpointTests
         value.ShouldBe(SetupTokenScript.Token);
     }
 
-    // No role, prefix, case or extra field lets a Claude role secret into one repository.
     [Theory]
     [InlineData("""{"roles":[{"prefix":"INTAKE","repository":"octo/repo"}]}""")]
     [InlineData("""{"roles":[{"prefix":"","repository":"octo/repo"}]}""")]
@@ -901,9 +890,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // Only a keyed role takes a key: the catalog's keyed:false AUTOMATIONS, a
-    // role the catalog does not list, and, with no catalog, the fixed list's
-    // token-only REVIEWS are each refused.
     [Theory]
     [InlineData(true, "AUTOMATIONS", "takes no API key")]
     [InlineData(true, "PR_VERIFY", "is not in the lane catalog")]
@@ -938,8 +924,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["REVIEWS_CLAUDE_API_KEY"]);
     }
 
-    // Generate CI token puts the key live too when a role is keyed, so it
-    // passes the same gate before any secret is read or token made.
     [Theory]
     [InlineData(null)]
     [InlineData("on")]
@@ -961,7 +945,6 @@ public sealed partial class CiTokenRoleEndpointTests
         reader.Paths.ShouldBeEmpty();
     }
 
-    // A token-only role sends no key, so it asks no cost question.
     [Fact]
     public async Task TokenOnlyGenerateNeedsNoCostAnswer()
     {

@@ -241,7 +241,6 @@ public sealed class LoopbackTokenTests
         font.Content.Headers.ContentType!.MediaType.ShouldBe("font/woff2");
         icon.StatusCode.ShouldBe(HttpStatusCode.OK);
         icon.Content.Headers.ContentType!.MediaType.ShouldBe("image/svg+xml");
-        // A segment match: a path that only starts with the same letters stays closed.
         api.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         health.StatusCode.ShouldBe(HttpStatusCode.OK);
         scriptBody.ShouldNotContain(token);

@@ -160,8 +160,6 @@ public sealed class KillSwitchEndpointTests
         writer.Calls.ShouldBeEmpty();
     }
 
-    // The state table of the plan's kill-switch design, value by value. A null
-    // value is a variable GitHub answers 404 for.
     [Theory]
     [InlineData("CLAUDE_LANES_DISABLED", "false", true)]
     [InlineData("CLAUDE_LANES_DISABLED", "False", false)]
@@ -214,7 +212,6 @@ public sealed class KillSwitchEndpointTests
         reader.Paths.ShouldBeEmpty();
     }
 
-    // Each the JSON text of the value sent.
     [Theory]
     [InlineData("\"True\"")]
     [InlineData("\" true\"")]
@@ -296,7 +293,6 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         reader.Answers.Enqueue(Variable("CLAUDE_REVIEW_DISABLED", "false", "selected"));
-        // "List selected repositories for an organization variable", documented shape.
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(new JsonObject
         {
             ["total_count"] = 2,

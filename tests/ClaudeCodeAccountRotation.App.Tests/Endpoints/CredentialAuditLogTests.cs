@@ -159,10 +159,6 @@ public sealed class CredentialAuditLogTests
     [Fact]
     public async Task ALoginThatExpiresAndThenAdmitsRecordsBothOutcomes()
     {
-        // The child writes a new pair and stays alive. The status read notices
-        // the expiry and kills it; the pump then admits the pair. The page ends
-        // on the admission, and the log has to say both that the login expired
-        // and that it completed.
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
@@ -266,7 +262,6 @@ public sealed class CredentialAuditLogTests
             outbound.IsEnabled(LogLevel.Warning).ShouldBeTrue();
         }
 
-        // Without this, a host that raised the global minimum would pass the lines above.
         loggers.CreateLogger(typeof(AppComposition).FullName!).IsEnabled(LogLevel.Information).ShouldBeTrue();
     }
 

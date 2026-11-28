@@ -44,8 +44,6 @@ public sealed class ShutdownEndpointTests
     public async Task AnOpenSwitchJournalRefusesShutdownAndLeavesTheJournal()
     {
         await using AppFactory factory = new();
-        // Startup reconciliation has already run. The journal written now is the
-        // open one shutdown must refuse, and must not finish, unwind, or rewrite.
         IHostApplicationLifetime lifetime = Lifetime(factory.Services);
         string path = Path.Combine(factory.AppData, "state", "switch-journal.json");
         await new SwitchJournal(factory.AppData).WriteAsync(

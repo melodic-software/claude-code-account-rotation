@@ -17,7 +17,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 /// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
-    // Built from pieces, so the source holds nothing a secret scanner would take for a real token.
     private static readonly string _pastedToken = SetupTokenScript.FakeToken('P', 60);
 
     private static KeyStore StoreOf(AppFactory factory) => (KeyStore)factory.Services.GetRequiredService<ISecretStore>();
@@ -46,7 +45,6 @@ public sealed partial class CiTokenRoleEndpointTests
         body.ShouldNotContain(_pastedToken);
         JsonNode.Parse(body)!["roster"]!["ciTokenStoredOn"]!.GetValue<string>().ShouldBe("2026-09-07");
         factory.Logs.Lines.ShouldNotContain(line => line.Contains(_pastedToken, StringComparison.Ordinal));
-        // Pasting a token is not giving one to a role: no consoleApiKeySetOn, no role.
         JsonNode.Parse(body)!["roster"]!["consoleApiKeySetOn"].ShouldBeNull();
         factory.Secrets.Sets.ShouldBeEmpty();
     }
@@ -108,7 +106,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.SetError = "gh secret set failed (stand-in)";
         using HttpClient client = factory.CreateMutatingClient();
 
-        // REVIEWS is token-only with no catalog, so no Console key is needed.
         List<string> bodies = await AssignAsync(client, new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } }, TestContext.Current.CancellationToken);
         JsonNode last = JsonNode.Parse(bodies[^1])!;
 
@@ -130,8 +127,6 @@ public sealed partial class CiTokenRoleEndpointTests
             pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
         }
 
-        // Ten days on: the token half keeps the day the token was stored, so
-        // its expiry is reckoned from when the token was made, not sent.
         factory.Clock.Advance(TimeSpan.FromDays(10));
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "both");
         string body = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -250,9 +245,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // The two secrets outside the catalog that a stored token may go to by
-    // default: the shared review token other repositories read, and the
-    // central fallback. Both in the catalog's organization, token only.
     [Theory]
     [InlineData("CLAUDE_CODE_OAUTH_TOKEN")]
     [InlineData("FALLBACK_CLAUDE_CODE_OAUTH_TOKEN")]
@@ -299,9 +291,6 @@ public sealed partial class CiTokenRoleEndpointTests
                 ("FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", false, null),
             ]);
     }
-    // A Delete CI token clicked in another tab while Generate CI token's
-    // writes run takes the token out of the store; the session ending after
-    // it must not record a token the store no longer holds.
     [Fact]
     public async Task ATokenDeletedWhileGenerateRunsIsNotRecordedAsStored()
     {
@@ -324,10 +313,6 @@ public sealed partial class CiTokenRoleEndpointTests
 
     public static bool OnUnix => !OperatingSystem.IsWindows();
 
-    // A roster that cannot be written still records the pasted token's day, so
-    // the store must still hold the pasted token, not lose both to the new one.
-    // A read-only app-data directory blocks the roster's temp-file write but
-    // not its read; Windows has no such directory mode.
     [Theory(SkipUnless = nameof(OnUnix), Skip = "A read-only directory mode is the Unix way to refuse the roster's write")]
     [InlineData(true)]
     [InlineData(false)]
@@ -362,9 +347,6 @@ public sealed partial class CiTokenRoleEndpointTests
         (await RosterAsync(factory)).Find(Parse(Email))!.CiTokenStoredOn.ShouldBe(new DateOnly(2026, 9, 7));
     }
 
-    // The account removed while Assign to role's write runs: the secret now
-    // holds its token, so the account that held the half before must not
-    // still be recorded as its holder, and the removed account stays removed.
     [Fact]
     public async Task AnAccountRemovedWhileAssignRunsStillTakesTheHalfOffItsHolder()
     {

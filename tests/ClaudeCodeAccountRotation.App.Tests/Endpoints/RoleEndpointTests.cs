@@ -140,8 +140,6 @@ public sealed class RoleEndpointTests
         reader.Paths.ShouldBe(["orgs/octo/actions/secrets?per_page=100&page=1", "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", "orgs/octo/actions/variables/CLAUDE_REVIEW_DISABLED", "orgs/octo/actions/variables/CLAUDE_SECURITY_REVIEW_DISABLED"]);
     }
 
-    // A token-only role's lanes read no key: Check roles names no key secret
-    // for it and judges no key half, claimed or not.
     [Fact]
     public async Task ATokenOnlyRoleHasNoKeyHalfToJudge()
     {
@@ -170,8 +168,6 @@ public sealed class RoleEndpointTests
             ]);
     }
 
-    // Issue #386: tokens set by hand show as unclaimed; one Edit save records
-    // them all on the card the operator picks, and a second check names it.
     [Fact]
     public async Task TheUnclaimedRolesCheckRolesFindsAreRecordedOnACardInOneSave()
     {
@@ -194,7 +190,6 @@ public sealed class RoleEndpointTests
             ("REVIEWS", "unclaimed"),
         ]);
 
-        // What the page sends for every offered role ticked: each by its token secret and organization.
         JsonObject repair = new()
         {
             ["ciTokenGeneratedOn"] = "2026-10-01",
@@ -241,7 +236,6 @@ public sealed class RoleEndpointTests
             factory,
             new CiRoleAssignment(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1), null, new DateOnly(2026, 10, 1), setAt),
             new CiRoleAssignment(new CiRole("ISSUE_LANE", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1), setAt));
-        // The clock's zone is the machine's, so the date-only half is listed at noon UTC on its day: the same local day anywhere from UTC-11 to UTC+11.
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(
             3,
             ("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T12:00:00Z"),

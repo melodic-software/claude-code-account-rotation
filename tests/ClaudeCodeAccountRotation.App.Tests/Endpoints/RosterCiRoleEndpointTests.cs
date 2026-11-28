@@ -50,7 +50,6 @@ public sealed class RosterCiRoleEndpointTests
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        // Laid out by hand, so any rewrite of the file would show in its bytes.
         string rosterPath = Path.Combine(factory.AppData, RosterFile.FileName);
         string handWritten = "{\n    \"accounts\": [ { \"email\": \"" + NewEmail + "\", \"kept\": \"by hand\" } ]\n}\n";
         await File.WriteAllTextAsync(rosterPath, handWritten, TestContext.Current.CancellationToken);
@@ -85,7 +84,6 @@ public sealed class RosterCiRoleEndpointTests
     [Fact]
     public async Task AStaleRepairDoesNotTakeATokenHalfAnotherAccountWasAssignedSince()
     {
-        // A's form names the AUTOMATIONS secret by hand; B is then assigned AUTOMATIONS; A saves.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         AccountEmail a = AccountEmail.Parse(NewEmail).Value;
@@ -111,7 +109,6 @@ public sealed class RosterCiRoleEndpointTests
     [Fact]
     public async Task TheRepairAfterAFailedRosterWriteTakesATokenHalfTheToolSetOnAnEarlierDay()
     {
-        // B was assigned AUTOMATIONS through the tool in January; A's session set the secret today but its roster write failed.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         AccountEmail a = AccountEmail.Parse(NewEmail).Value;
@@ -189,7 +186,6 @@ public sealed class RosterCiRoleEndpointTests
     [Fact]
     public async Task ARepairWithOneRefusedRoleRecordsNoneOfThem()
     {
-        // B was assigned REVIEWS through the tool today; A's save names AUTOMATIONS and REVIEWS.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         AccountEmail a = AccountEmail.Parse(NewEmail).Value;
@@ -385,8 +381,6 @@ public sealed class RosterCiRoleEndpointTests
         roles[1]!["keySecret"].ShouldBeNull();
     }
 
-    // A token-only role's lanes read no key, so a key half an earlier release
-    // recorded for it is kept on disk but not shown: no split, no key fallback.
     [Fact]
     public async Task TheDashboardShowsNoKeyHalfForATokenOnlyRole()
     {

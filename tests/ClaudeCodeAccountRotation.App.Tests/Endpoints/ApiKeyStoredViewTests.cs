@@ -19,7 +19,6 @@ public sealed class ApiKeyStoredViewTests
 {
     private const string Email = "lane@example.com";
 
-    // Built from pieces, so the source holds nothing a secret scanner would take for a real key.
     private const string PlantedKey = "sk-ant-" + "api03-planted-stored-view-2b8e";
 
     private static Uri Account(string email, string path) => new("/api/accounts/" + Uri.EscapeDataString(email) + path, UriKind.Relative);
@@ -64,7 +63,6 @@ public sealed class ApiKeyStoredViewTests
         JsonObject body = await PutAsync(factory, "/api-key");
 
         body["storedIn"]!.GetValue<string>().ShouldBe("the test vault");
-        // The legacy role has no key half and REVIEWS reads a token only, so Push never sends either a key.
         body["pushesTo"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY in org octo"]);
         body["roster"]!["consoleApiKeySetOn"].ShouldNotBeNull();
         body.ToJsonString().ShouldNotContain(PlantedKey);

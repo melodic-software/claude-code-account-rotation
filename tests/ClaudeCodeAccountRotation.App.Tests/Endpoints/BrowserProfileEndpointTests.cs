@@ -28,7 +28,6 @@ public sealed class BrowserProfileEndpointTests
         profiles[0]!["name"]!.GetValue<string>().ShouldBe("Kyle");
         profiles[0]!["email"]!.GetValue<string>().ShouldBe("two@example.com");
         profiles[1]!["browser"]!.GetValue<string>().ShouldBe("edge");
-        // The directory and the name disagree here, which is why the page shows both.
         profiles[1]!["directory"]!.GetValue<string>().ShouldBe("Default");
         profiles[1]!["name"]!.GetValue<string>().ShouldBe("Profile 1");
         profiles[1]!["email"].ShouldBeNull();

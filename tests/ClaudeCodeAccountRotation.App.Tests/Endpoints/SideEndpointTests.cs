@@ -100,8 +100,6 @@ public sealed class SideEndpointTests
         await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
         await leader.WriteStateFileAsync("w@example.com", Token);
         await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
-        // Running, so the assertion below is that a WSL hand-off leaves it alone:
-        // the Windows account, which Remote Control runs under, did not change.
         leader.RemoteControl.Running = true;
         using HttpClient client = leader.CreateMutatingClient();
 
@@ -113,23 +111,16 @@ public sealed class SideEndpointTests
         body["parkedAs"]!.GetValue<string>().ShouldBe(Outgoing);
         leader.RemoteControl.Restarts.ShouldBe(0);
 
-        // The WSL side: the claimed pair is its live pair, its state file names
-        // the account that came with it, and the staging copy the swap went
-        // through is gone.
         (await FollowerRoots.FingerprintOfAsync(follower.Roots.LivePath, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         JsonNode state = JsonNode.Parse(await File.ReadAllTextAsync(follower.Roots.StateFilePath, Token))!;
         state["oauthAccount"]!["emailAddress"]!.GetValue<string>().ShouldBe(Incoming);
         File.Exists(follower.Roots.StagingPath).ShouldBeFalse();
-        // The store: the incoming slot names the side that holds its pair and
-        // holds none itself, the outgoing slot has its pair back, and the
-        // mailbox both sides used is empty again.
         string store = follower.Roots.Store;
         (await HolderRecordFile.ReadAsync(Path.Combine(store, Incoming), Token))!.Side.ShouldBe(SideName.Wsl);
         File.Exists(Path.Combine(store, Incoming, CredentialFiles.FileName)).ShouldBeFalse();
         (await CredentialFiles.FingerprintAsync(Path.Combine(store, Outgoing), Token)).ShouldBe(outgoing);
         Directory.GetFiles(follower.Roots.Mailbox).ShouldBeEmpty();
-        // And the leader's own live pair never took part in the hand-off.
         (await CredentialFiles.FingerprintAsync(leader.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-w").Fingerprint);
     }
 
@@ -147,8 +138,6 @@ public sealed class SideEndpointTests
         RefreshTokenFingerprint held = await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
         await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
         await leader.WriteStateFileAsync("w@example.com", Token);
-        // The slot the account left: an identity, no pair, and the record that
-        // says which side has it.
         string slot = Path.Combine(follower.Roots.Store, Outgoing);
         Directory.CreateDirectory(slot);
         await File.WriteAllTextAsync(
@@ -165,19 +154,14 @@ public sealed class SideEndpointTests
         body["now"].ShouldBeNull();
         body["parkedAs"]!.GetValue<string>().ShouldBe(Outgoing);
 
-        // The WSL side holds nothing, and says so: no pair, and a state file
-        // naming no account, which is what its dashboard answers the leader's
-        // next L1 with.
         File.Exists(follower.Roots.LivePath).ShouldBeFalse();
         File.Exists(follower.Roots.StagingPath).ShouldBeFalse();
         JsonNode state = JsonNode.Parse(await File.ReadAllTextAsync(follower.Roots.StateFilePath, Token))!;
         state["oauthAccount"]!["emailAddress"].ShouldBeNull();
-        // The store holds the pair again, with no record left over it.
         (await CredentialFiles.FingerprintAsync(slot, Token)).ShouldBe(held);
         File.Exists(HolderRecordFile.PathIn(slot)).ShouldBeFalse();
         Directory.GetFiles(follower.Roots.Mailbox).ShouldBeEmpty();
         (await CredentialFiles.FingerprintAsync(leader.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-w").Fingerprint);
-        // And the page can offer it to either side again on the next poll.
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
         Card(dashboard, Outgoing)["slot"]!.GetValue<string>().ShouldBe("parked");
         Card(dashboard, Outgoing)["chip"]!.GetValue<string>().ShouldBe("parked");
@@ -215,9 +199,6 @@ public sealed class SideEndpointTests
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        // The criterion is "within one poll interval of completion", and the
-        // interval is the page's own: the next read is what the page would have
-        // made, so nothing here waits for one.
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
 
         Card(dashboard, Incoming)["slot"]!.GetValue<string>().ShouldBe("held-elsewhere");
@@ -243,7 +224,6 @@ public sealed class SideEndpointTests
         await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
-        // What a session inside the distribution wrote after it took the pair.
         string tee = Path.Combine(follower.Roots.LiveDirectory, "rate-limits", "rate-limits.json");
         Directory.CreateDirectory(Path.GetDirectoryName(tee)!);
         await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Incoming), Token);
@@ -256,8 +236,6 @@ public sealed class SideEndpointTests
         card["usage"]!["limits"]![0]!["percent"]!.GetValue<double>().ShouldBe(69);
         card["usageNote"]!.GetValue<string>().ShouldBe("in use by wsl; figures come from wsl sessions and from Refresh");
         card["chip"]!.GetValue<string>().ShouldBe("in use by wsl");
-        // The pair moved with its login: the slot it left holds no file to read
-        // an expiry from, so this instant can only have come off the follower.
         card["loginExpiresAt"]!.GetValue<DateTimeOffset>()
             .ShouldBe((await FollowerRoots.LoginExpiryOfAsync(follower.Roots.LivePath, Token))!.Value);
     }
@@ -343,7 +321,6 @@ public sealed class SideEndpointTests
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).IsSuccessStatusCode.ShouldBeFalse();
 
-        // The link comes back; the next polls finish the hand-off from the journal.
         link.Offline = false;
         link.OfflineFrom = null;
         await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Incoming), Token);
@@ -359,9 +336,6 @@ public sealed class SideEndpointTests
     [Fact]
     public async Task AMutationCarryingTheCustomHeaderAndNoOriginIsNeitherRefusedNorRejected()
     {
-        // What the adapter sends the follower's mutation group: the header a
-        // cross-site form post cannot add, and the absent Origin a
-        // process-to-process request honestly has. The filter must take it.
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
@@ -397,9 +371,6 @@ public sealed class SideEndpointTests
         running["online"]!.GetValue<bool>().ShouldBeTrue();
         running["liveAccount"]!.GetValue<string>().ShouldBe(Outgoing);
 
-        // Stopped is the socket refusing, which is exactly what the
-        // leader sees when the distribution is not running: disposing the host
-        // would take the shared store's directory with it.
         link.Offline = true;
         JsonObject stopped = (await client.GetFromJsonAsync<JsonObject>(_wslSide, Token))!;
 
@@ -430,7 +401,6 @@ public sealed class SideEndpointTests
         wsl["liveAccount"]!.GetValue<string>().ShouldBe(Outgoing);
         wsl["canStart"]!.GetValue<bool>().ShouldBeFalse();
         none.ShouldBeEmpty();
-        // The page draws its side line and its one switch control from these routes.
         script.ShouldContain("/api/sides");
         script.ShouldContain("/switch");
         script.ShouldContain("/start");
@@ -439,9 +409,6 @@ public sealed class SideEndpointTests
     [Fact]
     public async Task AHandOffLeftInTransitByAnOfflineSideIsOnThePageUntilItResolves()
     {
-        // The recovery state with the least other evidence: the slot is claimed,
-        // neither side holds the pair, and until that side answers nothing moves.
-        // The page has to say so rather than show a claimed slot and no reason.
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
@@ -450,9 +417,6 @@ public sealed class SideEndpointTests
         await leader.WriteStateFileAsync("w@example.com", Token);
         await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
         using HttpClient client = leader.CreateMutatingClient();
-        // The side stops answering after the claim: the leader's journal is open
-        // at Claimed with the pair in the mailbox, and nothing may be unclaimed
-        // until that side says whether it swapped.
         link.OfflineFrom = "/api/import";
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
@@ -462,13 +426,9 @@ public sealed class SideEndpointTests
         warnings.ShouldContain(warning => warning.Contains(Incoming, StringComparison.Ordinal) && warning.Contains("in transit", StringComparison.Ordinal));
         Card(stranded, Incoming)["slot"]!.GetValue<string>().ShouldBe("in-transit");
 
-        // And the line goes when the side comes back and the hand-off resolves.
         link.OfflineFrom = null;
         link.Offline = false;
 
-        // A poll that finds the credential gate held, as the state-file watcher's
-        // repair holds it for a moment, leaves the line up for the next poll
-        // rather than failing the page's read.
         using (await leader.Services.GetRequiredService<CredentialMutationGate>().AcquireAsync(TimeSpan.FromSeconds(5), Token))
         {
             JsonObject deferred = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
@@ -478,8 +438,6 @@ public sealed class SideEndpointTests
         (await PollUntilNoLineIsInTransitAsync(client)).ShouldBeTrue();
     }
 
-    // The watcher can take the gate again at any poll, so one poll proves nothing;
-    // the page polls every ten seconds and this polls for as long.
     private static async Task<bool> PollUntilNoLineIsInTransitAsync(HttpClient client)
     {
         for (int attempt = 0; attempt < 100; attempt++)
@@ -513,8 +471,6 @@ public sealed class SideEndpointTests
     [Fact]
     public async Task NoLineTheOtherSideLoggedNamesTheCliLoginCommand()
     {
-        // R1's rule, asserted where it can actually be broken: the follower runs
-        // a whole hand-off and never spawns, names, or logs a login.
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
