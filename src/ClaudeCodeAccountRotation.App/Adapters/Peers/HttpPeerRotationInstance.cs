@@ -154,8 +154,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
                 view.RetryAfterSeconds is double seconds ? TimeSpan.FromSeconds(seconds) : null,
                 view.Detail),
             bounded.Token);
-        // The caller's own cancellation is the host stopping, and it goes on
-        // being one; only the bound running out is a side that did not answer.
         cancellationToken.ThrowIfCancellationRequested();
         return answer;
     }
@@ -260,8 +258,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
             }
             catch (JsonException)
             {
-                // A body that is not the follower's own error shape; the status
-                // line is then all there is to report.
             }
 
             return Result<TOut, string>.Failure(reason ?? (route + " answered " + (int)response.StatusCode));

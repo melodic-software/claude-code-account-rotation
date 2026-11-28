@@ -75,8 +75,6 @@ internal sealed class LoopbackOrigins
 
     private static string[] ForPort(int port)
     {
-        // Kestrel binds loopback only, and a browser writes the name the operator
-        // typed, so all three spellings of that one address are this instance's own.
         string suffix = ":" + port.ToString(CultureInfo.InvariantCulture);
         return ["http://localhost" + suffix, "http://127.0.0.1" + suffix, "http://[::1]" + suffix];
     }

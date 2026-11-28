@@ -328,11 +328,9 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         }
         catch (OperationCanceledException)
         {
-            // The read was abandoned with the process.
         }
         catch (IOException)
         {
-            // The pipe closed when the process was killed.
         }
 
         try
@@ -341,11 +339,9 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         }
         catch (OperationCanceledException)
         {
-            // The read was abandoned with the process.
         }
         catch (IOException)
         {
-            // The pipe closed when the process was killed.
         }
     }
 
@@ -360,7 +356,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or NotSupportedException)
         {
-            // The child is already gone.
         }
     }
 

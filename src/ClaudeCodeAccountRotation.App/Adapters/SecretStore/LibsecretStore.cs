@@ -46,7 +46,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     public async Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken)
     {
         string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        // Each probe its own item, so two probes at once never read or clear each other's.
         string probe = ProbeKind + "-" + Guid.NewGuid().ToString("N");
         return await RunAsync(
             (api, cancellable) =>
@@ -79,8 +78,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
 
     public async Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
     {
-        // Any failure, including a store this process cannot reach, is
-        // reported: the key may still be there.
         return await RunAsync(
             (api, cancellable) => ClearConfirmed(api, SecretNames.Kind(kind), email.Value, cancellable),
             cancellationToken);
@@ -89,10 +86,8 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     public const string StillStored =
         "the key is still in the store: the Secret Service did not delete it, as it does not for an item in a locked collection; unlock the keyring and try again";
 
-    // clearv deletes only unlocked matches and answers FALSE with no error
-    // when every match is locked (libsecret secret-password.c, secret-methods.c),
-    // so the result alone cannot tell "deleted" from "still there": a lookup
-    // on the same attributes settles it.
+    // clearv deletes only unlocked matches and answers whether any was removed, so a lookup settles
+    // "deleted" against "still there": https://gnome.pages.gitlab.gnome.org/libsecret/func.password_clearv_sync.html
     private static Result<Unit, string> ClearConfirmed(Api api, string kind, string email, nint cancellable) =>
         AfterClear(api.Clear(kind, email, cancellable), () => api.Exists(kind, email, cancellable));
 
@@ -151,8 +146,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         }
         catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
         {
-            // Cancelled before the release is queued, so the cancellable is
-            // never touched after the call that holds it has freed it.
             api.Cancel(cancellable);
             _ = work.ContinueWith(_ => api.Unref(cancellable), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             return Result<T, string>.Failure(
@@ -164,8 +157,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         return result;
     }
 
-    // libsecret's own backend choice: a flatpak or snap with the secret portal,
-    // or SECRET_BACKEND naming anything but "service", selects its file backend.
     private string? FileBackend()
     {
         if (pathExists("/.flatpak-info") || !string.IsNullOrEmpty(environment("SNAP_NAME")))
@@ -179,8 +170,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
             : "SECRET_BACKEND=" + backend + " points libsecret away from the Secret Service";
     }
 
-    // GLib's own lookup for the session bus, less X11 autolaunch: the
-    // address variable, then the per-user socket.
     private bool HasSessionBus() =>
         !string.IsNullOrEmpty(environment("DBUS_SESSION_BUS_ADDRESS"))
         || (environment("XDG_RUNTIME_DIR") is string runtime && runtime.Length > 0 && pathExists(Path.Combine(runtime, "bus")));
@@ -192,12 +181,14 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     /// </summary>
     internal static string Describe(string domain, int code, string message) => domain switch
     {
-        // gio/gioenums.h GDBusError: SERVICE_UNKNOWN = 2, NAME_HAS_NO_OWNER = 3, NO_SERVER = 11.
+        // GDBusError: SERVICE_UNKNOWN = 2, NAME_HAS_NO_OWNER = 3, NO_SERVER = 11.
+        // https://docs.gtk.org/gio/error.DBusError.html
         "g-dbus-error-quark" when code is 2 or 3 or 11 => NoProvider + " (" + message + ")",
-        // gio/gioenums.h GIOErrorEnum: NOT_FOUND = 1 (no bus socket), CONNECTION_REFUSED = 39.
+        // GIOErrorEnum: NOT_FOUND = 1 (no bus socket), CONNECTION_REFUSED = 39.
+        // https://docs.gtk.org/gio/error.IOErrorEnum.html
         "g-io-error-quark" when code is 1 or 39 => NoProvider + " (" + message + ")",
-        // libsecret/secret-util.c registers its domain as "secret-error";
-        // secret-types.h SECRET_ERROR_IS_LOCKED = 2.
+        // libsecret registers its domain as "secret-error"; SECRET_ERROR_IS_LOCKED = 2.
+        // https://gnome.pages.gitlab.gnome.org/libsecret/enum.Error.html
         "secret-error" when code == 2 => Locked,
         _ => "the Secret Service refused (" + message + ")",
     };
@@ -285,7 +276,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                     using Utf8 labelText = new(label);
                     return _store(schema, attributes, null, labelText.Pointer, (byte*)secretAddress, cancellable, error) != 0;
                 });
-                // FALSE with no GError is still a store that did not happen.
                 return stored.IsFailure ? Result<Unit, string>.Failure(stored.Error)
                     : stored.Value ? Result<Unit, string>.Success(Unit.Value)
                     : Result<Unit, string>.Failure("the Secret Service did not store the key and gave no reason");
@@ -354,6 +344,7 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
             try
             {
                 // SECRET_SCHEMA_ATTRIBUTE_STRING is 0, so each type is a null pointer.
+                // https://gnome.pages.gitlab.gnome.org/libsecret/enum.SchemaAttributeType.html
                 _hashTableInsert(types, (nint)kindName.Pointer, 0);
                 _hashTableInsert(types, (nint)emailName.Pointer, 0);
                 schema = _schemaNew(schemaName.Pointer, 0, types);
@@ -366,7 +357,7 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                     return Result<T, string>.Success(value);
                 }
 
-                // GError: GQuark domain, gint code, gchar *message.
+                // GError: GQuark domain, gint code, gchar *message. https://docs.gtk.org/glib/struct.Error.html
                 string described = Describe(
                     Marshal.PtrToStringUTF8((nint)_quarkToString(*(uint*)error)) ?? string.Empty,
                     *(int*)(error + 4),

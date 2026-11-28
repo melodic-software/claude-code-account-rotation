@@ -32,8 +32,6 @@ internal static class ConfigurationFile
                 return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure(template.Error);
             }
 
-            // The template holds the keys and no paths. Nulls take the defaults
-            // computed for this user, and that resolved object is what is written.
             ClaudeCodeAccountRotationConfiguration resolved = Merge(defaults, template.Value);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
             await AtomicJsonFile.WriteAsync(fullPath, ToJson(resolved), cancellationToken);
@@ -56,8 +54,6 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " could not be parsed: " + exception.Message);
         }
 
-        // Each entry becomes part of a GitHub API path, so a value of the wrong
-        // shape is refused rather than read as no repositories.
         if (raw["laneRepositories"] is JsonNode lanes
             && (lanes is not JsonArray entries || entries.Any(static entry => entry?.GetValueKind() != JsonValueKind.String)))
         {
@@ -70,7 +66,6 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has extraTokenSecrets that is not an array of secret names");
         }
 
-        // The same for the catalog's source: a wrong shape is refused, not read as none.
         if (raw["laneCatalog"] is JsonNode catalog && LaneCatalog(catalog) is null)
         {
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has laneCatalog that is not an object with repository and path strings (and an optional ref string)");
@@ -161,10 +156,6 @@ internal static class ConfigurationFile
 
     private static ClaudeCodeAccountRotationConfiguration Merge(ClaudeCodeAccountRotationConfiguration defaults, JsonObject raw)
     {
-        // A live directory named in this file moves the state file with it, the
-        // same way CLAUDE_CONFIG_DIR does in the defaults: <dir>/.claude.json.
-        // An explicit stateFilePath still wins. A file that leaves the directory
-        // unset keeps the default path, which already follows the environment.
         string? configuredLive = Text(raw, "liveConfigDirectory");
         string liveConfigDirectory = configuredLive ?? defaults.LiveConfigDirectory;
         string stateFilePath = Text(raw, "stateFilePath")
@@ -176,9 +167,6 @@ internal static class ConfigurationFile
             stateFilePath,
             Text(raw, "profilesRoot") ?? defaults.ProfilesRoot,
             Text(raw, "appDataDirectory") ?? defaults.AppDataDirectory,
-            // Always derived: the tee lives inside the live directory, so a file that
-            // moves the live directory moves the tee with it. No knob until a layout
-            // exists that needs one.
             ConfigurationDefaults.TeePathFor(liveConfigDirectory),
             Number(raw, "listenPort") is double port ? (int)port : defaults.ListenPort,
             Number(raw, "refreshLockWaitSeconds") is double seconds ? TimeSpan.FromSeconds(seconds) : defaults.RefreshLockWaitBound,
@@ -189,8 +177,6 @@ internal static class ConfigurationFile
             Role(raw) ?? defaults.Role,
             Text(raw, "mailbox") ?? defaults.Mailbox,
             Peers(raw) ?? defaults.Peers,
-            // Absent keeps the default, so a file written before this key restarts
-            // the default task; a null or empty value written there turns it off.
             raw.ContainsKey("remoteControlTask") ? Text(raw, "remoteControlTask") : defaults.RemoteControlTask,
             LaneRepositories(raw) ?? defaults.LaneRepositories,
             raw["laneCatalog"] is JsonNode catalog ? LaneCatalog(catalog) : defaults.LaneCatalog,

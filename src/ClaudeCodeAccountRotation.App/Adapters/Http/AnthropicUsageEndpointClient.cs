@@ -34,8 +34,6 @@ internal sealed class AnthropicUsageEndpointClient : IUsageEndpointClient
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Add("anthropic-beta", AnthropicEndpoints.OAuthBeta);
-        // The comment form "(+url)" is a valid User-Agent product comment, but the
-        // typed header parser is stricter than the grammar, so it goes on as written.
         request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
 
         HttpResponseMessage response;

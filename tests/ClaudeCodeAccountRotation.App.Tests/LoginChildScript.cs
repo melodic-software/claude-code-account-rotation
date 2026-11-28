@@ -83,8 +83,6 @@ internal sealed class ScriptedLoginChild : ILoginChild
             + "&login_hint=" + Uri.EscapeDataString(Email);
         if (script.PrintsUrl)
         {
-            // The hyperlink's target, then the same URL again as its visible label.
-            // A parser that took the line verbatim would capture every escape byte.
             Emit(Escape + "]8;;" + SignInUrl + Bell + SignInUrl + Escape + "]8;;" + Bell
                 + "\r\nPaste code here if prompted > ");
         }

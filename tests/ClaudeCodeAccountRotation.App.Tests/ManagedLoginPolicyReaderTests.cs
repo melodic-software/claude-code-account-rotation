@@ -88,8 +88,6 @@ public sealed class ManagedLoginPolicyReaderTests : IDisposable
     [Fact]
     public async Task AnUnreadableMachineValueBlocksInsteadOfFallingThroughToTheUserValue()
     {
-        // A REG_DWORD or an access denial at the HKLM value is not an absent policy: the
-        // user-writable HKCU value must never stand in for the enterprise pin.
         ManagedLoginPolicyReader reader = new(
             _managedSettingsPath,
             static () => Result<string?, string>.Failure("the value is a DWord, not the REG_SZ the policy is read from"),

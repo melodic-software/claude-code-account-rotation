@@ -148,7 +148,6 @@ public sealed class ConfigurationTests : IDisposable
     public async Task MissingConfigurationIsCreatedFromTheTemplateWithRuntimeDefaults()
     {
         string template = EmbeddedConfigTemplate.Json;
-        // One key, and no path for it: the home directory is filled in when the file is written.
         template.Split("\"profilesRoot\"").Length.ShouldBe(2);
         template.ShouldNotContain(@":\");
         template.ShouldNotContain("/home/");
@@ -486,8 +485,6 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public void TheVolumeResolverPutsADirectoryAndItsChildOnOneVolume()
     {
-        // The real resolver, on this machine: a temp directory and a path beneath it share a
-        // volume on every platform (a Unix DriveInfo built from the path would say otherwise).
         string parent = Path.GetTempPath();
         string child = Path.Combine(parent, "claude-code-account-rotation-volume-probe", "live");
 
@@ -537,7 +534,6 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public void AnAppDataDirectoryOnAnotherVolumeIsRefused()
     {
-        // Quarantined pairs move into app data by rename, which cannot cross a volume.
         ClaudeCodeAccountRotationConfiguration configuration = Defaults();
         string VolumeOf(string path) => path.StartsWith(configuration.AppDataDirectory, StringComparison.Ordinal) ? "E:" : "C:";
 
@@ -745,7 +741,6 @@ public sealed class ConfigurationTests : IDisposable
         StartupArguments.Parse(["--open"]).Value.Open.ShouldBeTrue();
         StartupArguments.Parse(["--read-ci-usage"]).Value.ReadCiUsage.ShouldBeTrue();
         parsed.ReadCiUsage.ShouldBeFalse();
-        // The e-mail column is opt-in, and only the table has one.
         StartupArguments.Parse(["--read-ci-usage"]).Value.Emails.ShouldBeFalse();
         StartupArguments.Parse(["--read-ci-usage", "--emails"]).Value.Emails.ShouldBeTrue();
         StartupArguments.Parse(["--emails"]).Error.ShouldBe("--emails is valid only with --read-ci-usage");
@@ -759,7 +754,6 @@ public sealed class ConfigurationTests : IDisposable
         StartupArguments.Parse(["--port", "0"]).Value.Port.ShouldBe(0);
         StartupArguments.Parse(["--port", "abc"]).IsFailure.ShouldBeTrue();
         StartupArguments.Parse(["--port", "-1"]).IsFailure.ShouldBeTrue();
-        // Unknown arguments belong to the host (and a test runner passes its own), so they pass through.
         StartupArguments.Parse(["--results-directory", "x", "--port", "5002"]).Value.Port.ShouldBe(5002);
     }
 
@@ -841,7 +835,6 @@ public sealed class ConfigurationTests : IDisposable
         process.StartInfo.ArgumentList.Add(configPath);
         process.StartInfo.ArgumentList.Add("--port");
         process.StartInfo.ArgumentList.Add("0");
-        // The file names every path. This keeps a missing key from falling through to this machine.
         process.StartInfo.Environment["CLAUDE_CONFIG_DIR"] = live;
         process.Start().ShouldBeTrue();
 
@@ -863,13 +856,9 @@ public sealed class ConfigurationTests : IDisposable
             using HttpResponseMessage response = await client.GetAsync(new Uri(url + "/api/dashboard"), cancellationToken);
             ((int)response.StatusCode).ShouldBe(200, Text(output));
 
-            // What a detached --open waits on: this instance's own token is accepted, another is not.
             (await DetachedLeader.ProbeAsync(url, token, cancellationToken)).ShouldBeTrue(Text(output));
             (await DetachedLeader.ProbeAsync(url, "not-this-instance", cancellationToken)).ShouldBeFalse();
 
-            // The printed port is the origin mutations accept. The file's listenPort
-            // is a different number on this launch, and a page opened there is not
-            // this instance.
             using HttpRequestMessage boundOrigin = new(HttpMethod.Post, new Uri(url + "/api/accounts/not-an-email/switch"));
             boundOrigin.Headers.TryAddWithoutValidation(SameOriginMutationFilter.HeaderName, "1");
             boundOrigin.Headers.TryAddWithoutValidation("Origin", url);
@@ -914,12 +903,9 @@ public sealed class ConfigurationTests : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // The test is already leaving; the process is stopped in the caller.
         }
     }
 
-    // The readers append from their own threads while an assertion reads, so
-    // every read takes the same lock as the append.
     private static string Text(StringBuilder output)
     {
         lock (output)

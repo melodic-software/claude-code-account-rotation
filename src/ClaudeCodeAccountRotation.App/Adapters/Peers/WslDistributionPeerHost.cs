@@ -97,7 +97,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
 
                 if (!ReferenceEquals(_child, seen))
                 {
-                    // Another start got here first; look at its child instead.
                     continue;
                 }
 
@@ -240,14 +239,11 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         System.Diagnostics.Process? child;
         lock (_mutex)
         {
-            // Before the kill, so the exit it causes is not reported as one to act on.
             _disposed = true;
             child = _child;
             _child = null;
         }
 
-        // Outside _mutex: the child's exit handler takes _mutex under the
-        // child's own lock, which Kill and Dispose also take.
         if (child is null)
         {
             return;
@@ -262,7 +258,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
         {
-            // The child is already gone, which is the outcome wanted.
         }
 
         child.Dispose();
