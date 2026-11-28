@@ -14,8 +14,6 @@ public sealed class UsageLimitTests
     [InlineData("session", LimitKind.Session, null, "5-hour")]
     [InlineData("weekly_all", LimitKind.WeeklyAll, null, "7-day")]
     [InlineData("weekly_scoped", LimitKind.WeeklyScoped, "Fable", "Fable")]
-    // A scoped window whose display name the endpoint omitted, and a kind this
-    // build has never heard of: both still render, under the endpoint's own word.
     [InlineData("weekly_scoped", LimitKind.WeeklyScoped, null, "scoped")]
     [InlineData("monthly_something", LimitKind.Unknown, null, "monthly_something")]
     public void ALimitIsLabeledByItsKind(string rawKind, LimitKind kind, string? scopeDisplayName, string expected)

@@ -43,8 +43,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void ASourceThatCarriesFewerBucketsDoesNotBlankTheOthers()
     {
-        // The tee carries two buckets and an on-demand read carries three or
-        // more, so the newest writer is routinely the one that knows less.
         UsageSnapshot read = new(
             _account,
             _noon.AddMinutes(-30),
@@ -62,8 +60,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void TheMergedSnapshotNamesTheNewestContributingSource()
     {
-        // A tee observation that carried no percentages at all contributes no
-        // row, so it cannot be what the card's "as of" line names.
         UsageSnapshot read = Snapshot(_noon.AddMinutes(-30), QuotaSource.OnDemandRefresh, Session(10));
 
         MergedUsage merged = UsageMerge.Merge([read, Snapshot(_noon, QuotaSource.StatuslineSnapshot)]).ShouldNotBeNull();
@@ -82,9 +78,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void ASourceWithTheSameCaptureInstantDoesNotStealTheRow()
     {
-        // An equal capture instant says nothing about which writer is later, so
-        // the same two sources must merge the same way whichever order they were
-        // gathered in; letting the second one win would make that untrue.
         UsageSnapshot first = Snapshot(_noon, QuotaSource.OnDemandRefresh, Session(10));
 
         MergedUsage merged = UsageMerge.Merge([first, Snapshot(_noon, QuotaSource.StatuslineSnapshot, Session(80))]).ShouldNotBeNull();
@@ -97,10 +90,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void AFullReadWithNoFiveHourWindowDropsAnOlderSessionRow()
     {
-        // An account whose plan has no 5-hour window (Ultra): the endpoint lists
-        // only the weekly rows. A session figure some other source took before
-        // that read must not bring the window back, or the account would be
-        // judged on a window it does not have.
         UsageSnapshot read = Snapshot(_noon, QuotaSource.OnDemandRefresh, Weekly(0));
 
         MergedUsage merged = UsageMerge.Merge([Snapshot(_noon.AddMinutes(-10), QuotaSource.StatuslineSnapshot, Session(100)), read]).ShouldNotBeNull();
@@ -113,10 +102,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void ACachedReadWithNoFiveHourWindowSaysNothingAboutThePlan()
     {
-        // The cache file may hold a CLI read from an earlier release that left
-        // out a 5-hour window it could not read, so a cached read without one is
-        // not evidence the plan has none: the window stays unknown, and an older
-        // spent figure stays, until a live read says otherwise.
         UsageSnapshot statusline = Snapshot(_noon.AddMinutes(-10), QuotaSource.StatuslineSnapshot, Session(100));
 
         MergedUsage merged = UsageMerge.Merge([statusline, Snapshot(_noon, QuotaSource.Cached, Weekly(0))]).ShouldNotBeNull();
@@ -129,8 +114,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void ASessionRowTakenAfterTheSessionlessReadStands()
     {
-        // A newer source that does carry the 5-hour window is newer evidence
-        // that the window exists, the way every bucket goes to its newest source.
         UsageSnapshot read = Snapshot(_noon.AddMinutes(-10), QuotaSource.OnDemandRefresh, Weekly(0));
 
         MergedUsage merged = UsageMerge.Merge([Snapshot(_noon, QuotaSource.StatuslineSnapshot, Session(80)), read]).ShouldNotBeNull();
@@ -142,8 +125,6 @@ public sealed class UsageMergeTests
     [Fact]
     public void AStatuslineSnapshotWithNoFiveHourWindowSaysNothingAboutThePlan()
     {
-        // The tee omits a window it has no figure for, so its silence is not
-        // the endpoint saying the window does not exist.
         MergedUsage merged = UsageMerge.Merge([Snapshot(_noon, QuotaSource.StatuslineSnapshot, Weekly(10))]).ShouldNotBeNull();
 
         merged.SessionlessRead.ShouldBeNull();

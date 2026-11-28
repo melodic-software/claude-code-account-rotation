@@ -65,8 +65,6 @@ public sealed class UsageSnapshotTests
 
         var snapshot = UsageSnapshot.FromStatusline(tee, _account);
 
-        // The card renders a window no source carried as "unknown"; a zero here
-        // would be a lie it could not tell apart from a genuinely idle window.
         snapshot.Limits.Count.ShouldBe(1);
         snapshot.Limits[0].Kind.ShouldBe(LimitKind.WeeklyAll);
         snapshot.Limits[0].ResetsAt.ShouldBeNull();

@@ -45,8 +45,6 @@ public readonly record struct AccountEmail(string Value)
                 continue;
             }
 
-            // The three shapes an operator actually mistypes get their own reason;
-            // everything else the allowlist refuses gets the rule itself.
             if (char.IsWhiteSpace(character))
             {
                 return Failure("an account e-mail contains no whitespace");

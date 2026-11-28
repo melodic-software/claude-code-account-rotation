@@ -27,9 +27,6 @@ public sealed class CiRoleTests
         role.KeySecretName.ShouldBe(keySecret);
     }
 
-    // Issue #259's roles table: the review lanes and the issue lane run on
-    // claude-code-action and read a token only; the legacy role has no key secret.
-    // AUTOMATIONS stays keyed while lanes still read AUTOMATIONS_CLAUDE_API_KEY.
     [Theory]
     [InlineData("REVIEWS", false)]
     [InlineData("reviews_security", false)]
@@ -65,8 +62,6 @@ public sealed class CiRoleTests
     [Fact]
     public void ClaimingAHalfTakesThatHalfOffItsHolderWhateverTheDatesAndLeavesItsOtherRoles()
     {
-        // The claimant's key is older than the holder's and it carries no token
-        // date at all: the key half moves anyway, and only the key half.
         RosterEntry holder = new RosterEntry(Email("a@example.com"))
             .ClaimingToken(Org("AUTOMATIONS"), _january, null)
             .ClaimingKey(Org("AUTOMATIONS"), _june, null)
@@ -80,7 +75,6 @@ public sealed class CiRoleTests
         a.CiTokenGeneratedOn.ShouldBe(_june);
         keyMoved.Find(Email("b@example.com"))!.CiRoles.Single().ShouldBe(new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january));
 
-        // A claim of both halves takes both, and the holder keeps its other role.
         var bothClaimant = new RosterEntry(Email("c@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), _january, KeySetOn: _january)] };
 
         Roster bothMoved = Roster.Empty.With(holder).With(bothClaimant);
@@ -139,8 +133,6 @@ public sealed class CiRoleTests
     [Fact]
     public void ARoleAnEntryAlreadyHeldUnchangedTakesNothingFromTheHolderOfItsOtherHalf()
     {
-        // A split: b set the token, a still holds the key. Editing either
-        // account's other fields leaves both halves where they are.
         RosterEntry tokenHolder = new RosterEntry(Email("b@example.com")).ClaimingToken(Org("AUTOMATIONS"), _june, null);
         var keyHolder = new RosterEntry(Email("a@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january)] };
         Roster split = new([tokenHolder, keyHolder]);
@@ -150,7 +142,6 @@ public sealed class CiRoleTests
         edited.Find(Email("a@example.com"))!.CiRoles.Single().HasKey.ShouldBeTrue();
         edited.Find(Email("b@example.com"))!.CiRoles.Single().HasToken.ShouldBeTrue();
 
-        // Setting the key from b changes b's claim, which takes the role whole.
         Roster repaired = edited.With(edited.Find(Email("b@example.com"))!.ClaimingKey(Org("AUTOMATIONS"), _june, null));
 
         repaired.Find(Email("a@example.com"))!.CiRoles.ShouldBeEmpty();
@@ -159,7 +150,6 @@ public sealed class CiRoleTests
     [Fact]
     public void ReSendingOneHalfOfASplitRoleTakesOnlyThatHalf()
     {
-        // b set the token, a still holds the key.
         RosterEntry tokenHolder = new RosterEntry(Email("b@example.com")).ClaimingToken(Org("AUTOMATIONS"), _june, null);
         var keyHolder = new RosterEntry(Email("a@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january)] };
         Roster split = new([tokenHolder, keyHolder]);

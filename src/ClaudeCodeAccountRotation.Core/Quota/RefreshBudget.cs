@@ -21,8 +21,6 @@ public sealed class RefreshBudget(
     private readonly TimeSpan _window = window ?? TimeSpan.FromMinutes(5);
     private readonly TimeSpan _minimumGap = minimumGapSinceLastRead ?? TimeSpan.FromSeconds(60);
 
-    // ponytail: one dictionary under a lock. Refresh all iterates ten accounts a
-    // few times an hour; per-account locks would buy nothing measurable.
     private readonly Dictionary<AccountEmail, AccountBudget> _accounts = [];
     private readonly Lock _mutex = new();
 

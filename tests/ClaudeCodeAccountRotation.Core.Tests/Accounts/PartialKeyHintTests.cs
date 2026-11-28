@@ -81,7 +81,6 @@ public sealed class PartialKeyHintTests
     [Fact]
     public void AKeyNoLongerThanTheHintsTwoEndsDoesNotFit()
     {
-        // The two ends overlap rather than leave the redacted middle.
         KeyHintMatch match = PartialKeyHint.Match(Prefix + "R2DigAA", [Listed("apikey_mine", DocumentedHint)]);
 
         match.Key.ShouldBeNull();

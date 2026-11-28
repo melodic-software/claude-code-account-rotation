@@ -32,9 +32,6 @@ public sealed class LaneCatalogTests
         catalog.Roles.Single(static role => role.Prefix == "PR_UNBLOCK").Lanes.Count.ShouldBe(9);
     }
 
-    // The keyed rule: the catalog says keyed, or a lane still reads the role's
-    // key secret. AUTOMATIONS says keyed:false, but the intake, pr-unblock and
-    // pr-verify lanes list AUTOMATIONS_CLAUDE_API_KEY.
     [Theory]
     [InlineData("INTAKE", true)]
     [InlineData("PR_UNBLOCK", true)]
@@ -104,8 +101,6 @@ public sealed class LaneCatalogTests
     public void AKeyedFlagThatIsNotABooleanIsRefused() =>
         LaneCatalog.Parse(Minimal(Role("INTAKE", keyed: "\"yes\""))).IsFailure.ShouldBeTrue();
 
-    // A list given as anything but an array is refused, never read as empty:
-    // an empty currentSecrets would quietly turn a keyed role token-only.
     [Theory]
     [InlineData("\"lanes\": [ { \"id\": \"l\", \"currentSecrets\": \"INTAKE_CLAUDE_API_KEY\" } ]")]
     [InlineData("\"lanes\": { \"id\": \"l\" }")]

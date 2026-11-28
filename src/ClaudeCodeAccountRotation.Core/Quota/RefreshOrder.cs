@@ -37,8 +37,6 @@ public static class RefreshOrder
     public static IReadOnlyList<RefreshCandidate> Order(IReadOnlyList<RefreshCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(candidates);
-        // Comparer<DateTimeOffset?>.Default already sorts null ahead of every
-        // value, which is exactly "never read first".
         return [.. candidates
             .OrderBy(candidate => candidate.LastReadAt)
             .ThenBy(candidate => candidate.Email.Value, StringComparer.Ordinal)];

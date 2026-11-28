@@ -18,8 +18,8 @@ public static class BrowserProfileDirectory
 
     private static readonly System.Buffers.SearchValues<char> _refused = System.Buffers.SearchValues.Create("/\\<>:\"|?*");
 
-    // Win32's list, including the three superscript digits it accepts as
-    // digits in a device name (COM¹ is COM1 to the kernel, in every directory).
+    // Win32 reads superscript digits as COM#/LPT# digits (COM¹ is COM1, in every directory):
+    // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
     private static readonly HashSet<string> _reservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
@@ -55,7 +55,8 @@ public static class BrowserProfileDirectory
             return Failure("is a dot-segment or ends in a dot");
         }
 
-        // "CON.txt" is still CON to Win32; the check is on the stem.
+        // "CON.txt" is still CON to Win32; the check is on the stem:
+        // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
         int dot = value.IndexOf('.', StringComparison.Ordinal);
         string stem = dot < 0 ? value : value[..dot];
         return _reservedDeviceNames.Contains(stem)
