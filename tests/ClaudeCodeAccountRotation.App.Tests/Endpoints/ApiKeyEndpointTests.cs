@@ -72,7 +72,6 @@ public sealed class ApiKeyEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         store.Items[(SecretKind.ConsoleApiKey, Parked)].ShouldBe(PlantedKey);
         body.ShouldNotContain(PlantedKey);
-        // The host's clock reads 2026-09-07 12:00 UTC, which is that day locally anywhere within 11 hours of UTC.
         JsonNode.Parse(body)!["roster"]!["consoleApiKeySetOn"]!.GetValue<string>().ShouldBe("2026-09-07");
         (await RosterOfAsync(client, Parked))!["consoleApiKeySetOn"]!.GetValue<string>().ShouldBe("2026-09-07");
     }
@@ -226,8 +225,6 @@ public sealed class ApiKeyEndpointTests
         byte[][] needles = [Encoding.UTF8.GetBytes(PlantedKey), Encoding.Unicode.GetBytes(PlantedKey)];
         foreach (string file in Directory.EnumerateFiles(factory.Root, "*", SearchOption.AllDirectories))
         {
-            // The running host holds its single-instance lock exclusively; no
-            // route writes to it.
             if (Path.GetFileName(file) == "instance.lock")
             {
                 continue;
@@ -275,7 +272,6 @@ public sealed class ApiKeyEndpointTests
 
     private const string Target = "claude-code-account-rotation:console-api-key:" + Parked;
 
-    // cmdkey on Windows; on Linux secret-tool, which clears only unlocked items, so the keyring is unlocked first.
     private static readonly string _manualCommand = OperatingSystem.IsWindows()
         ? "cmdkey /delete:" + Target
         : "unlock the keyring, then run secret-tool clear kind console-api-key email " + Parked;
@@ -582,7 +578,6 @@ public sealed class ApiKeyEndpointTests
 
         public async Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
         {
-            // A store that cannot be reached cannot tell whether the key is there.
             if (DeleteError is string error)
             {
                 return Result<Unit, string>.Failure(error);

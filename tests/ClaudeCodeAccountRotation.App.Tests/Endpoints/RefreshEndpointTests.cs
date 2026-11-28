@@ -75,17 +75,8 @@ public sealed class RefreshEndpointTests
     [MemberData(nameof(Routes))]
     public async Task TheOriginIsMeasuredAgainstTheConfiguredListenAddress(string route)
     {
-        // The filter reads the configured port rather than the request's own Host,
-        // or a rebound name arriving in both would match itself. This client's Host
-        // is the test server's and its Origin is this instance's real address.
-        // The hook reads only the live account, so for it the live pair is valid
-        // and that is the one read; the other routes read only the parked one.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: route != HookRoute);
         int port = factory.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().ListenPort;
-        // The pass this starts really reads one account, so its answer is
-        // scripted: an unscripted call throws inside the handler and the engine
-        // turns it into a read failure, which would leave this passing for the
-        // wrong reason and spend the harness's own no-network assertion.
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Add("Origin", "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
@@ -108,8 +99,6 @@ public sealed class RefreshEndpointTests
 
         started.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         (await started.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!["started"]!.GetValue<bool>().ShouldBeTrue();
-        // TryStart claims the run before it writes the channel, so the task this
-        // awaits is this pass's and never the previous one's finished task.
         await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
 
         JsonNode card = await CardAsync(client, ParkedEmail);
@@ -118,16 +107,12 @@ public sealed class RefreshEndpointTests
         JsonArray limits = card["usage"]!["limits"]!.AsArray();
         limits.Count.ShouldBe(3);
         limits.Select(static limit => limit!["known"]!.GetValue<bool>()).ShouldAllBe(static known => known);
-        // Every row came from the one source the card names, so none names its own.
         limits.Select(static limit => limit!["source"]).ShouldAllBe(static source => source == null);
         limits[0]!["label"]!.GetValue<string>().ShouldBe("5-hour");
-        // That window's reset time is behind the host's clock, so the figure is
-        // dropped rather than shown: the same rule a cached read is held to.
         limits[0]!["windowReset"]!.GetValue<bool>().ShouldBeTrue();
         limits[0]!["percent"].ShouldBeNull();
         limits[1]!["label"]!.GetValue<string>().ShouldBe("7-day");
         limits[1]!["percent"]!.GetValue<double>().ShouldBe(20);
-        // The label is the endpoint's own display name; no model name is compiled in.
         limits[2]!["label"]!.GetValue<string>().ShouldBe("Fable");
         limits[2]!["percent"]!.GetValue<double>().ShouldBe(34);
         card["usage"]!["credits"]!["enabled"]!.GetValue<bool>().ShouldBeFalse();
@@ -137,8 +122,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task AnExpiredParkedAccessTokenIsRefreshedOnceBeforeTheOneUsageRead()
     {
-        // The ordinary path for a parked account: its access token expired hours
-        // ago, so the pass rotates the pair and writes it back before it reads.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, parkedExpired: true);
         Script(factory, TokenResponse);
         Script(factory, UsageResponse);
@@ -149,8 +132,6 @@ public sealed class RefreshEndpointTests
         started.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
 
-        // One token POST and one usage GET, in that order and no more: the
-        // endpoint sees exactly one read per account per pass.
         factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Post, HttpMethod.Get]);
         (await CredentialFiles.FingerprintAsync(Path.Combine(factory.ProfilesRoot, ParkedEmail), TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-rotated").Fingerprint);
@@ -159,9 +140,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task ASecondRefreshWhileOneIsRunningIsRefused()
     {
-        // The claim itself is taken directly rather than by racing two requests:
-        // TryStart refuses on exactly this predicate, and a claim nothing will ever
-        // complete is the only way to hold a pass open deterministically.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         QuotaState state = factory.Services.GetRequiredService<QuotaState>();
         state.TryBeginRun().ShouldBeTrue();
@@ -226,8 +204,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task ARefreshOfTheLiveAccountIsAcceptedAndNeverRefreshesItsPair()
     {
-        // The live pair's access token is expired, which on any parked account
-        // would start a token POST. The running session owns that lineage.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -264,9 +240,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task NothingReachesEitherEndpointWithoutATrigger()
     {
-        // A parked pair with an expired access token is the one a background
-        // refresher would reach for first. Hours pass and the page polls, and
-        // neither is a trigger.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, parkedExpired: true);
         using HttpClient client = factory.CreateClient();
 
@@ -312,9 +285,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task TheRateLimitHookUnderTheLiveAccountsLockoutIsRefusedWithTheCountdown()
     {
-        // The account's own 429 lockout, not the host-wide one Start checks. A
-        // real 429 spent a reservation too, so the 60 s gap also stands, and the
-        // countdown must name the longer of the two.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
         RefreshBudget budget = factory.Services.GetRequiredService<RefreshBudget>();
         budget.TryReserve(new AccountEmail(LiveEmail)).ShouldBeTrue();
@@ -382,8 +352,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task AFullPassReadsTheParkedAccount()
     {
-        // The live pair is expired, so the session owns it and the pass sends
-        // nothing for it: the one read is the parked account's.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
@@ -452,7 +420,6 @@ public sealed class RefreshEndpointTests
         alert["account"]!.GetValue<string>().ShouldBe(ParkedEmail);
         alert["bestSpare"]!.GetValue<string>().ShouldBe(LiveEmail);
 
-        // Paused after the pass: the alert stays, and no spare is named.
         await rosterFile.UpdateAsync(
             static roster => roster.With(roster.Find(new AccountEmail(LiveEmail))! with { Paused = true }),
             TestContext.Current.CancellationToken);
@@ -464,8 +431,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task TheCiRolePassReadsOnlyTheAccountsBackingARoleAndNotifiesOnce()
     {
-        // The live pair is not expired here, so a pass over every account would
-        // send a usage read for it too; this one sends only the parked account's.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
         await BackACiRoleAsync(factory);
         Script(factory, Usage(weekly: 92));
@@ -497,8 +462,6 @@ public sealed class RefreshEndpointTests
     public async Task WaitAnswersOnceThePassEndsWithOneRowPerCiRoleAccount()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
-        // The live account on the roster too, backing nothing: it sorts first,
-        // so the parked account is the roster's second entry and the only row.
         await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
             static roster => roster.With(new RosterEntry(new AccountEmail(LiveEmail))), TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
@@ -578,7 +541,6 @@ public sealed class RefreshEndpointTests
 
         answered.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         (await answered.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!["finished"]!.GetValue<bool>().ShouldBeFalse();
-        // The wait ended, not the pass: it finishes once the read is answered.
         state.InProgress.ShouldBeTrue();
         held.SetResult();
         await state.CurrentRun;
@@ -641,8 +603,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task ASevenDayWindowThatHasResetRaisesNoAlert()
     {
-        // The answer's 7-day window resets 2026-09-08T23:59:59Z; the pass runs
-        // after it, so the card blanks the figure and no alert may count it.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
         factory.Clock.Advance(TimeSpan.FromDays(2));
@@ -676,7 +636,6 @@ public sealed class RefreshEndpointTests
         (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
         await state.CurrentRun;
 
-        // The card read 95%, which a recompute would have made critical.
         factory.Outbound.Requests.Count.ShouldBe(2);
         JsonNode dashboard = await DashboardAsync(client);
         dashboard["alerts"]!.AsArray().Single()!["level"]!.GetValue<string>().ShouldBe("warning");
@@ -686,8 +645,6 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task TheDashboardComputesNoAlertsOfItsOwn()
     {
-        // A figure past 90% is in place through a card's refresh, and the page
-        // polls for hours: no full pass has run, so there is nothing to show.
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
         Script(factory, Usage(weekly: 95));

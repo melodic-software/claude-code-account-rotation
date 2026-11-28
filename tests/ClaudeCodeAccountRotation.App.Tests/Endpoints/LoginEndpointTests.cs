@@ -41,8 +41,6 @@ public sealed class LoginEndpointTests
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
         await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
         factory.Cli.Email = LiveEmail;
-        // What the CLI answers under the parked folder once a login there has
-        // signed in as the row's own address; a test of any other sign-in resets it.
         factory.Cli.EmailByDirectory[FolderOf(factory, ParkedEmail)] = ParkedEmail;
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(
@@ -79,13 +77,9 @@ public sealed class LoginEndpointTests
         (BrowserFamily browser, string? profile, Uri url) = factory.Browser.Launched[0];
         browser.ShouldBe(BrowserFamily.Brave);
         profile.ShouldBe("Profile 3");
-        // The CLI printed that URL inside OSC 8 hyperlink escapes. Not one of those
-        // control bytes may reach the launcher, and the query must survive intact.
         url.AbsoluteUri.Any(char.IsControl).ShouldBeFalse();
         url.AbsoluteUri.ShouldBe(factory.LoginChild.Last.SignInUrl);
         url.AbsolutePath.ShouldEndWith("/oauth/authorize");
-        // --email is what puts login_hint on the URL, and login_hint is what pre-fills
-        // the address in the mapped browser profile.
         url.Query.ShouldContain("login_hint=" + Uri.EscapeDataString(ParkedEmail));
         session["signInUrl"]!.GetValue<string>().ShouldBe(factory.LoginChild.Last.SignInUrl);
         session["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Pending));
@@ -115,8 +109,6 @@ public sealed class LoginEndpointTests
 
         JsonObject rejected = await SubmitCodeAsync(client, id, "000000-wrong", TestContext.Current.CancellationToken);
 
-        // The CLI keeps the prompt open after a bad code, so the session must stay
-        // pending: not failed, and not hung waiting for a process that never exits.
         rejected["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Pending));
         rejected["message"]!.GetValue<string>().ShouldContain("rejected");
         factory.LoginChild.Last.Killed.ShouldBeFalse();
@@ -155,8 +147,6 @@ public sealed class LoginEndpointTests
     public async Task CompletionRewritesTheProfileFromTheFreshLoginAndPrunesTheResidue()
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        // The folder already names another account, the way a folder logged in once
-        // before does. That block must not survive the new login.
         string folder = FolderOf(factory, ParkedEmail);
         Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(
@@ -174,8 +164,6 @@ public sealed class LoginEndpointTests
             await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!.AsObject();
         profile["emailAddress"]!.GetValue<string>().ShouldBe(ParkedEmail);
         File.Exists(Path.Combine(folder, CredentialFiles.FileName)).ShouldBeTrue();
-        // Pruned after the rewrite, never before: the state file is where the fresh
-        // block came from, so a prune that ran first would have left the stale one.
         File.Exists(Path.Combine(folder, ".claude.json")).ShouldBeFalse();
         Directory.Exists(Path.Combine(folder, "backups")).ShouldBeFalse();
     }
@@ -199,8 +187,6 @@ public sealed class LoginEndpointTests
     public async Task ALoginThatCompletesAsATeamOrEnterpriseSeatIsLoggedOutAndLeavesNothingToSwitchTo(string subscriptionType)
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        // One address, two accounts behind it: the browser offers both, and this is
-        // the misclick. The seat must not reach the rotation on the way back.
         factory.Cli.SubscriptionType = subscriptionType;
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         string folder = FolderOf(factory, ParkedEmail);
@@ -211,16 +197,12 @@ public sealed class LoginEndpointTests
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(RefusedMessage(subscriptionType));
-        // Logged out under that folder and no other, then the pair the login wrote
-        // is gone: a switch admits any folder holding one.
         factory.Cli.LogoutCalls.ShouldBe([folder]);
         File.Exists(Path.Combine(folder, CredentialFiles.FileName)).ShouldBeFalse();
         using HttpResponseMessage switched = await client.PostAsync(Account(ParkedEmail, "/switch"), content: null, TestContext.Current.CancellationToken);
         switched.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await switched.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!
             .GetValue<string>().ShouldBe(nameof(SwitchRefusal.TargetHasNoCredentials));
-        // The roster entry stays, so the operator can log in again and pick the
-        // other account behind the same address.
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
         dashboard.ToJsonString().ShouldContain(ParkedEmail);
     }
@@ -238,8 +220,6 @@ public sealed class LoginEndpointTests
 
         JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
 
-        // A switchable Enterprise seat is worse than a skipped logout, so the pair
-        // goes either way and the message says `claude auth logout` failed.
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         string message = refused["message"]!.GetValue<string>();
         message.ShouldContain("\"enterprise\" subscription");
@@ -327,9 +307,7 @@ public sealed class LoginEndpointTests
             + " The credentials it wrote were deleted, so nothing joined the rotation."
             + OtherAccountUnrevoked
             + PickTheRowsAccount);
-        // The pair is another account's, often the live one: no logout runs against it.
         factory.Cli.LogoutCalls.ShouldBeEmpty();
-        // Nothing is left under the row's folder to be listed as the other account.
         File.Exists(Path.Combine(folder, CredentialFiles.FileName)).ShouldBeFalse();
         File.Exists(Path.Combine(folder, "profile.json")).ShouldBeFalse();
         File.Exists(Path.Combine(folder, ".claude.json")).ShouldBeFalse();
@@ -357,7 +335,6 @@ public sealed class LoginEndpointTests
             + " The credentials it wrote were removed, and the login that folder held before was put back."
             + OtherAccountUnrevoked
             + PickTheRowsAccount);
-        // The row's working login is the operator's, and the wrong sign-in does not cost it.
         factory.Cli.LogoutCalls.ShouldBeEmpty();
         (await File.ReadAllBytesAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken)).ShouldBe(pairBefore);
         (await File.ReadAllBytesAsync(profilePath, TestContext.Current.CancellationToken)).ShouldBe(profileBefore);
@@ -370,7 +347,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = FolderOf(factory, ParkedEmail);
         byte[] pairBefore = await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
-        // A login whose tidy-up never ran: the pair, and a state file as the only identity.
         await File.WriteAllTextAsync(
             Path.Combine(folder, ".claude.json"),
             new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(ParkedEmail) }.ToJsonString(),
@@ -383,7 +359,6 @@ public sealed class LoginEndpointTests
 
         refused["message"]!.GetValue<string>().ShouldContain("put back");
         (await File.ReadAllBytesAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken)).ShouldBe(pairBefore);
-        // The login rewrote the state file to name the other account. The folder must still be the row's.
         JsonObject profile = JsonNode.Parse(
             await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!.AsObject();
         profile["emailAddress"]!.GetValue<string>().ShouldBe(ParkedEmail);
@@ -416,7 +391,6 @@ public sealed class LoginEndpointTests
 
         JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
 
-        // A Max tier with no address is no evidence that the row's account signed in.
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldContain("did not report which address signed in");
         factory.Cli.LogoutCalls.ShouldBe([folder]);
@@ -452,8 +426,6 @@ public sealed class LoginEndpointTests
         factory.Cli.SubscriptionType = "enterprise";
         factory.LoginChild.OnCode = async (child, code) =>
         {
-            // The pair lands, but the state file names no account, so adoption has
-            // nothing to rewrite the profile from and the stale one stays standing.
             await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-" + child.Email, CancellationToken.None);
             await File.WriteAllTextAsync(
                 Path.Combine(child.ConfigDirectory, ".claude.json"),
@@ -478,8 +450,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = FolderOf(factory, ParkedEmail);
         Directory.CreateDirectory(folder);
-        // What a residue-kept login leaves behind: a state file naming the earlier
-        // account, with its Max tier. Adoption reads it as if it were fresh.
         await File.WriteAllTextAsync(
             Path.Combine(folder, ".claude.json"),
             new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = StaleMaxIdentity() }.ToJsonString(),
@@ -507,8 +477,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = FolderOf(factory, ParkedEmail);
         byte[] before = await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
-        // The CLI ends without writing, and then cannot even say what the folder
-        // holds. The pair it never touched is the operator's working login.
         factory.Cli.ReadError = "claude auth status printed no JSON object";
         factory.LoginChild.OnCode = static (child, code) =>
         {
@@ -539,8 +507,6 @@ public sealed class LoginEndpointTests
 
         factory.Clock.Advance(TimeSpan.FromMinutes(10));
         JsonObject expired = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
-        // Expiry settles the session in the request; the folder is finished on the
-        // pump afterwards, and that finish is what must leave the pair alone.
         var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
         await runner.FinishedAsync(new LoginSessionId(id)).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         JsonObject after = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
@@ -563,7 +529,6 @@ public sealed class LoginEndpointTests
 
         factory.Clock.Advance(TimeSpan.FromMinutes(10));
         factory.LoginChild.Last.Exit();
-        // Nothing polled the session, so the pump's own finish is what records the expiry here.
         var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
         await runner.FinishedAsync(new LoginSessionId(id)).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         JsonObject after = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
@@ -580,8 +545,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
 
-        // A finish that completed for an id the runner never had would let a test
-        // assert on a folder nothing had finished writing.
         await Should.ThrowAsync<ArgumentException>(() => runner.FinishedAsync(LoginSessionId.New()));
     }
 
@@ -591,9 +554,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = FolderOf(factory, ParkedEmail);
         await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
-        // The file changed under the login, and the CLI cannot say what signed in.
-        // The folder held an admitted login before this one, so nothing proves the
-        // pair is the new login's to delete: keep it and say what to do.
         factory.Cli.ReadError = "claude auth status printed no JSON object";
         factory.LoginChild.OnCode = async (child, code) =>
         {
@@ -637,8 +597,6 @@ public sealed class LoginEndpointTests
 
         JsonObject kept = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
 
-        // A folder kept because nothing could judge it is kept whole: the profile the
-        // earlier login wrote still stands, and the state file beside it is still there.
         kept["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         (await File.ReadAllBytesAsync(profilePath, TestContext.Current.CancellationToken)).ShouldBe(profileBefore);
         File.Exists(Path.Combine(folder, ".claude.json")).ShouldBeTrue();
@@ -650,9 +608,6 @@ public sealed class LoginEndpointTests
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = FolderOf(factory, ParkedEmail);
         await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
-        // The judgment faults rather than answering either way. A fault escaping the
-        // pump would leave a finished login reading "still waiting" until its expiry,
-        // and the fault's own text, which can name a path, may not reach the page.
         factory.Cli.ReadFault = new InvalidOperationException("the adapter threw");
         factory.LoginChild.OnCode = async (child, code) =>
         {
@@ -697,11 +652,6 @@ public sealed class LoginEndpointTests
         List<FileStream> held = [];
         factory.LoginChild.OnCode = async (child, code) =>
         {
-            // The state file first, then the exclusive handle on it, and only then the
-            // pair and the exit that lets the runner finish: something else is holding
-            // that file open, the way a scanner holds one written a second ago. The
-            // pair is on disk, so the login worked, but the tidy-up cannot run, and
-            // that must never strand the operator.
             JsonObject state = new() { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) };
             string statePath = Path.Combine(child.ConfigDirectory, ".claude.json");
             Directory.CreateDirectory(child.ConfigDirectory);
@@ -737,8 +687,6 @@ public sealed class LoginEndpointTests
         JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
         string id = started["id"]!.GetValue<string>();
 
-        // The scripted CLI echoes the code back in its rejection, which is the worst
-        // a real one could do. None of that may reach the page, a log, or a file.
         JsonObject rejected = await SubmitCodeAsync(client, id, Code, TestContext.Current.CancellationToken);
         JsonObject status = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
 
@@ -747,7 +695,6 @@ public sealed class LoginEndpointTests
         rejected.ToJsonString().ShouldNotContain(Code);
         status.ToJsonString().ShouldNotContain(Code);
         factory.Logs.Lines.ShouldNotContain(line => line.Contains(Code, StringComparison.Ordinal));
-        // Nothing under the profiles root, where a login writes, may hold it either.
         Directory.EnumerateFiles(factory.ProfilesRoot, "*", SearchOption.AllDirectories)
             .ShouldNotContain(path => File.ReadAllText(path).Contains(Code, StringComparison.Ordinal));
     }
@@ -816,7 +763,6 @@ public sealed class LoginEndpointTests
         factory.LoginChild.PrintsUrl = false;
         using HttpClient client = factory.CreateMutatingClient();
 
-        // The child ends without a URL, which is what the runner waits on.
         Task<HttpResponseMessage> pending = client.PostAsync(Account(ParkedEmail, "/login"), content: null, TestContext.Current.CancellationToken);
         while (factory.LoginChild.Children.Count == 0)
         {

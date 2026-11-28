@@ -81,7 +81,6 @@ public sealed class SwitchEndpointTests
             await factory.RemoteControl.RestartEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
             factory.Cli.Email = "a@example.com";
 
-            // The first switch's gate is released, but its restart is still running.
             using HttpResponseMessage second = await client.PostAsync(SwitchUri("a@example.com"), content: null, TestContext.Current.CancellationToken);
 
             second.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -117,7 +116,6 @@ public sealed class SwitchEndpointTests
     public async Task AStoppedTaskWhoseEarlierStateWasUnknownIsNotStartedByTheSwitch()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        // The read before the switch fails; the one in the restart finds the task stopped (3, Ready).
         ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
             .Answer("/Query", Result<(int, string), string>.Failure("powershell.exe did not finish within 20 s"))
             .Answer("/Query", 0, "3")
@@ -247,7 +245,6 @@ public sealed class SwitchEndpointTests
     public async Task AStoppedTaskWhoseServerOutlivedItsShellIsRestartedAndTheOrphanEnded()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        // Ready before the switch and in the restart; conhost 10 and pwsh 20 are gone, server 30 is not.
         ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
             .Answer("/Query", 0, "3")
             .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
@@ -446,10 +443,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task TheOriginIsMeasuredAgainstTheConfiguredListenAddressAndNotAgainstTheRequestsOwnHost()
     {
-        // Deriving the expected origin from the request compares two values the same
-        // request supplies, so a rebound name arriving in both would match itself.
-        // This client's Host is the test server's, and its Origin is this instance's
-        // real address: only a filter that reads the configuration lets it through.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         int port = factory.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().ListenPort;
         using HttpClient client = factory.CreateMutatingClient();
@@ -463,7 +456,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ALoopbackOriginOnAnotherPortIsForbidden()
     {
-        // Another local page is another origin; only this instance's own port is it.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         int port = factory.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().ListenPort;
         using HttpClient client = factory.CreateMutatingClient();
@@ -562,9 +554,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task AnExpiredParkedAccessTokenStillSwitchesAndThisToolSendsNothing()
     {
-        // The session that picks the pair up refreshes it on its first request,
-        // so the switch itself is the last moment before that refresh and this
-        // tool spends no token request of its own on it.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName),
@@ -582,11 +571,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ASwitchToAStrandedFolderIsRefused()
     {
-        // The folder's own pair is the dead half of a rotation the write-back could
-        // not land; the working half is in the recovery directory, keyed to the
-        // fingerprint that folder still holds. Making that pair live would move it
-        // out from under the restore's compare-and-swap and no restore could ever
-        // apply again, so the refusal is server-side and not a disabled button.
         using AppFactory factory = new();
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
@@ -608,9 +592,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ASwitchEndsARefreshPassInFlightAndGoesThrough()
     {
-        // A switch landing between two turns of a pass would put one account's
-        // figures on the other's card, so the switch ends the pass first rather
-        // than being refused: the operator's click wins over a usage read.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         TaskCompletionSource never = new();
         factory.Outbound.Hold = never.Task;
@@ -631,9 +612,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ASwitchDuringATokenRequestLetsTheRotatedPairLandFirst()
     {
-        // The token POST and its write-back run under no cancellation at all: the
-        // old refresh token is dead once the host answers. A switch that ends the
-        // pass mid-POST waits for the write-back and then moves the rotated pair.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName),
@@ -654,8 +632,6 @@ public sealed class SwitchEndpointTests
         }
 
         Task<HttpResponseMessage> switching = client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
-        // Time for the switch to reach its yield; were it late, the pass would go
-        // on to an unscripted usage read and the request count below would say so.
         await Task.Delay(200, TestContext.Current.CancellationToken);
         answer.SetResult();
         using HttpResponseMessage response = await switching;
@@ -668,12 +644,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ASwitchIsRefusedWhileAnotherCredentialChangeHoldsTheGate()
     {
-        // The endpoint's wait for the mutation gate is zero, so a switch arriving
-        // while another credential change holds it is a 409 rather than a queued
-        // request. Holding the permit states that outright. The overlap inside a
-        // switch, with the second request issued only after the first has the gate,
-        // is TwoConcurrentSwitchesYieldOneSuccessAndOneConflict. The moves themselves
-        // stay covered by LiveDirectorySwitchTests.ConcurrentSwitchesSerializeAndLeaveOneHolderPerLineage.
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -697,9 +667,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task TwoConcurrentSwitchesYieldOneSuccessAndOneConflict()
     {
-        // The block is after the park rename, which is after the switch has taken
-        // the mutation gate and before it disposes the permit. The second POST
-        // is issued only once that block is reached, then the block is released.
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using AppFactory factory = await LiveOnAWithParkedBAsync(cancellationToken);
         TaskCompletionSource<bool> holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -736,10 +703,6 @@ public sealed class SwitchEndpointTests
     [Fact]
     public async Task ADashboardPollWhileASwitchHoldsTheGateLeavesDistinctFingerprintsAndNoJournal()
     {
-        // Same window as the concurrent switches: after the park, before the
-        // unpark, with the gate still held. The poll has to come back while
-        // that is true, and releasing the block has to let the switch finish
-        // without an open journal and with one pair per account.
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using AppFactory factory = await LiveOnAWithParkedBAsync(cancellationToken);
         TaskCompletionSource<bool> holding = new(TaskCreationOptions.RunContinuationsAsynchronously);

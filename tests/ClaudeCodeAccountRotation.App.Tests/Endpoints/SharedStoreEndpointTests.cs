@@ -55,7 +55,6 @@ public sealed class SharedStoreEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.HeldByOtherSide));
-        // The live pair did not move: a refusal costs the operator nothing.
         (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }
@@ -82,8 +81,6 @@ public sealed class SharedStoreEndpointTests
         CancellationToken cancellationToken,
         Action<IServiceCollection>? overrides = null)
     {
-        // The override goes in before the first client, which is when the host
-        // is built and the roster POST below would otherwise build it.
         AppFactory factory = new(sharedStore) { Overrides = overrides };
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
         await factory.WriteStateFileAsync("a@example.com", cancellationToken);
@@ -109,8 +106,6 @@ public sealed class SharedStoreEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["refusal"]!.GetValue<string>().ShouldBe("HeldByOtherSide");
-        // Nothing was started, so no CLI child ever ran against that folder and
-        // the slot did not gain a second family beside the one the distro holds.
         factory.LoginChild.Children.ShouldBeEmpty();
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName)).ShouldBeFalse();
     }
@@ -118,10 +113,6 @@ public sealed class SharedStoreEndpointTests
     [Fact]
     public async Task TheEscapeHatchLogsInAgainAndRecordsTheFamilyThatSideStillHolds()
     {
-        // The one sanctioned second family: the other side is unreachable, the
-        // operator needs the account here now, and the click says so. The
-        // record it leaves is what makes the family over there visible instead
-        // of silent, and what the quarantine later reads.
         using AppFactory factory = await LiveOnAWithBHeldByWslAsync(sharedStore: true, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -137,7 +128,6 @@ public sealed class SharedStoreEndpointTests
             TestContext.Current.CancellationToken);
         superseded!.Side.ShouldBe(SideName.Wsl);
         superseded.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
-        // Every poll says so, for as long as the record stands.
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, TestContext.Current.CancellationToken))!;
         dashboard["warnings"]!.AsArray().ShouldContain(
             warning => warning!.GetValue<string>().Contains("second token family on the wsl side", StringComparison.Ordinal));
@@ -146,8 +136,6 @@ public sealed class SharedStoreEndpointTests
     [Fact]
     public async Task TheEscapeHatchIsRefusedWhileThatSideIsAnswering()
     {
-        // A side that answers can hand the pair over for nothing, so the one
-        // control that makes a second family refuses to make one for no reason.
         using AppFactory factory = await LiveOnAWithBHeldByWslAsync(
             sharedStore: true,
             TestContext.Current.CancellationToken,
@@ -170,10 +158,6 @@ public sealed class SharedStoreEndpointTests
     [Fact]
     public async Task ThePageOffersTheEscapeHatchOnlyBehindAConfirmationThatSaysWhatItCosts()
     {
-        // The one click on this page that makes an account a second token
-        // family. It hangs off the refusal the server raises only while the
-        // other side is unreachable, and it is never sent without the
-        // confirmation in between.
         using AppFactory factory = new(sharedStore: true);
         using HttpClient client = factory.CreateClient();
 
@@ -182,18 +166,12 @@ public sealed class SharedStoreEndpointTests
         script.ShouldContain("?supersede=true");
         script.ShouldContain("window.confirm");
         script.ShouldContain("HeldByOtherSide");
-        // Nothing sends the flag except the branch the confirmation guards.
         script.Split("?supersede=true").Length.ShouldBe(2);
     }
 
     [Fact]
     public async Task RemovingAnAccountIsRefusedWhileAnotherSideStillHoldsASupersededFamilyOfIt()
     {
-        // The slot reads `parked` after the escape hatch, because the re-login
-        // put a fresh family in it, so the held-by-other-side guard cannot see
-        // this. A removal here would log out the fresh family, delete the record
-        // with the folder, and report success while a live refresh token stayed
-        // on the side that is not answering.
         using AppFactory factory = await LiveOnAWithBHeldByWslAsync(sharedStore: true, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage superseded = await client.PostAsync(
@@ -276,7 +254,6 @@ public sealed class SharedStoreEndpointTests
         JsonObject card = Card(dashboard, "b@example.com");
         card["loggedOutOn"]!.GetValue<string>().ShouldBe("wsl");
         card["cliLoggedOut"]!.GetValue<string>().ShouldContain("The CLI on wsl logged out");
-        // Only that card: the live card here is not logged out.
         Card(dashboard, "a@example.com")["cliLoggedOut"].ShouldBeNull();
     }
 
@@ -344,8 +321,6 @@ public sealed class SharedStoreEndpointTests
         body["refusal"]!.GetValue<string>().ShouldBe("HeldByOtherSide");
         body["message"]!.GetValue<string>().ShouldContain("log out");
         body["message"]!.GetValue<string>().ShouldNotContain("revok", Case.Insensitive);
-        // The one thing on this side that says the distro holds a pair is still there,
-        // no logout was attempted against a folder with nothing in it, and the card stays.
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", HolderRecordFile.FileName)).ShouldBeTrue();
         factory.Cli.LogoutCalls.ShouldBeEmpty();
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, TestContext.Current.CancellationToken))!;

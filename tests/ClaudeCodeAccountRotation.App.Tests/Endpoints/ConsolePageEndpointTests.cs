@@ -33,8 +33,6 @@ public sealed class ConsolePageEndpointTests
         return factory;
     }
 
-    // The expected URLs are the pages Anthropic serves, not the constants the
-    // route reads.
     [Theory]
     [InlineData("claude-ai", "https://claude.ai/")]
     [InlineData("keys", "https://platform.claude.com/settings/keys")]

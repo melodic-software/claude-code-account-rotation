@@ -51,7 +51,6 @@ public sealed partial class CiTokenRoleEndpointTests
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.Secrets.Sets.Count.ShouldBe(2);
-        // The factory clock reads 2026-09-07 12:00 UTC.
         factory.Variables.Calls.ShouldBe([("octo", KeyCreditReset.Name, "2026-09-07T12:00:00Z", "private")]);
         reader.Paths.Count(static path => path == ResetPath).ShouldBe(1);
     }
@@ -157,8 +156,6 @@ public sealed partial class CiTokenRoleEndpointTests
         reader.Paths.ShouldNotContain(ResetPath);
     }
 
-    // The gate (ci-workflows check-key-credit gate.cjs RESET_AT) accepts
-    // exactly this shape; any other text is no reset there.
     [Fact]
     public void TheStampIsUtcToTheSecondInTheShapeTheGateAccepts()
     {
