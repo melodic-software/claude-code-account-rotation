@@ -189,7 +189,7 @@ internal sealed partial class OAuthRefreshLock
             return error switch
             {
                 WindowsErrorAlreadyExists => false,
-                // A delete-pending name (the holder just released) answers ACCESS_DENIED, so poll:
+                // A name marked delete-on-close answers ACCESS_DENIED until its last handle closes (shown for files; RemoveDirectory marks a directory the same way), so poll:
                 // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
                 WindowsErrorAccessDenied => false,
                 _ => throw new IOException("CreateDirectoryW failed for " + lockDirectory + " (Win32 error " + error.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")"),
