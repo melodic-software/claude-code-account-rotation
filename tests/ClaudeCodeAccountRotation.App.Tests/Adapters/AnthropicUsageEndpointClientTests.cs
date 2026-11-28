@@ -73,8 +73,6 @@ public sealed class AnthropicUsageEndpointClientTests
     }
 
     [Theory]
-    // A header the tool does not control must not park an account for a year,
-    // nor a clock skew produce a negative wait.
     [InlineData("999999", 3600)]
     [InlineData("3601", 3600)]
     [InlineData("300", 300)]

@@ -28,14 +28,11 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 /// </remarks>
 internal static partial class SameVolume
 {
-    // ENOENT. Any other errno from stat is a probe that cannot be trusted.
     private const int UnixErrorNoEntry = 2;
 
     /// <summary><c>EXDEV</c> from <c>rename(2)</c>: the paths are not one mounted filesystem.</summary>
     public const int CrossDeviceError = 18;
 
-    // renameat2(AT_FDCWD, ..., AT_FDCWD, ..., RENAME_NOREPLACE). AT_FDCWD is -100.
-    // RENAME_NOREPLACE is 1 and fails with EEXIST instead of overwriting.
     private const int AtCurrentDirectory = -100;
     private const uint RenameNoReplace = 1;
 
@@ -47,9 +44,6 @@ internal static partial class SameVolume
     public static bool OnOneVolume(string first, string second, Func<string, long?> deviceId)
     {
         ArgumentNullException.ThrowIfNull(deviceId);
-        // A missing link target is not one volume: the move is refused. The
-        // resolved spelling is what the drive root and the device id both see,
-        // so a junction onto another volume cannot match the link's own root.
         if (!TryCanonical(first, out string left) || !TryCanonical(second, out string right))
         {
             return false;
@@ -78,11 +72,6 @@ internal static partial class SameVolume
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.OSArchitecture != Architecture.X64)
         {
-            // struct stat is architecture-specific. This layout was measured for
-            // glibc's stat on linux-x64 (Ubuntu 24.04, the CI image): 144 bytes,
-            // st_dev at offset 0. A wrong offset would report one device for two
-            // mounts, which is the bug. Other Unix, including other Linux
-            // architectures, get no id and the move is refused.
             return null;
         }
 
@@ -108,8 +97,6 @@ internal static partial class SameVolume
 
         if (!OperatingSystem.IsLinux())
         {
-            // No measured rename for this Unix. Refusing is the same answer as
-            // a missing device id: never fall through to a copying move.
             return CrossDeviceError;
         }
 
@@ -149,9 +136,6 @@ internal static partial class SameVolume
                     return unchecked((long)stat.DeviceId);
                 }
 
-                // A destination that does not exist yet will be created on its
-                // ancestor's device. Any other failure (permissions, a bad path)
-                // fails closed rather than guessing.
                 if (Marshal.GetLastPInvokeError() != UnixErrorNoEntry)
                 {
                     return null;

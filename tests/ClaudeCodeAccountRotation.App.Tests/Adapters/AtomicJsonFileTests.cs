@@ -73,7 +73,6 @@ public sealed class AtomicJsonFileTests : IDisposable
             calls++;
             if (calls == 1)
             {
-                // COR_E_UNAUTHORIZEDACCESS, the HResult Win32 code 5 is wrapped in.
                 throw new UnauthorizedAccessException("access denied") { HResult = unchecked((int)0x80070005) };
             }
 
@@ -128,7 +127,6 @@ public sealed class AtomicJsonFileTests : IDisposable
 
         await AtomicJsonFile.WriteAsync(path, new JsonObject { ["a"] = 1 }, TestContext.Current.CancellationToken);
 
-        // The guard is for the platform analyzer; the attribute keeps the leg off Windows.
         if (!OperatingSystem.IsWindows())
         {
             UnixMode(path).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -146,7 +144,6 @@ public sealed class AtomicJsonFileTests : IDisposable
 
         if (OperatingSystem.IsWindows())
         {
-            // Inherited rules included: the assertion fails if inheritance is left on.
             GrantedIdentities(path).ShouldBe([CurrentUserSid()]);
         }
 

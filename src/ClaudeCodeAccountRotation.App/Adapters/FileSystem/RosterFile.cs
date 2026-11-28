@@ -22,9 +22,6 @@ internal sealed partial class RosterFile : IDisposable
 
     private const string CiTokenDateFormat = "yyyy-MM-dd";
 
-    // Read-modify-write, so two edits arriving together must not lose one. One
-    // process-wide gate is the whole story: the instance lock already makes this
-    // the only process editing the file.
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _path;
     private readonly TimeProvider _clock;
@@ -79,14 +76,10 @@ internal sealed partial class RosterFile : IDisposable
             await AtomicJsonFile.WriteAsync(_path, ToJson(updated), cancellationToken);
             try
             {
-                // The roster write has committed, so the append must outlive a
-                // cancelled request.
                 await History.AppendAsync(LaneHistoryFile.Diff(before, updated, _clock.GetUtcNow(), via), CancellationToken.None);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // The edit is already stored; a history line that cannot be
-                // appended must not report it as failed, but it is not silent.
                 LogHistoryAppendFailed(LaneHistoryFile.FileName, exception.GetType().Name);
             }
 
@@ -118,9 +111,6 @@ internal sealed partial class RosterFile : IDisposable
                 ["notes"] = entry.Notes,
                 ["ciTokenGeneratedOn"] = DateText(entry.CiTokenGeneratedOn),
 
-                // Read back only by 2.2.0 and earlier, which keep one account per
-                // secret by it; a release that reads ciRoles ignores it, and
-                // after a downgrade it gives back that one role (see LegacyRole).
                 ["ciTokenSecret"] = SecretToJson(entry.CiTokenSecret),
                 ["consoleApiKeySetOn"] = DateText(entry.ConsoleApiKeySetOn),
                 ["adminKeySetOn"] = DateText(entry.AdminKeySetOn),
@@ -274,8 +264,6 @@ internal sealed partial class RosterFile : IDisposable
         }
         catch (JsonException)
         {
-            // A roster the operator hand-edited into invalid JSON must not take the
-            // page down; it reads as empty and the next write replaces it.
             return Roster.Empty;
         }
 

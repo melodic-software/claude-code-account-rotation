@@ -107,9 +107,6 @@ public sealed class ProfileFolderStoreTests : IDisposable
     [Fact]
     public async Task DeleteFolderStillDeletesWhenTheProfileEmailIsNotText()
     {
-        // A number where the address should be makes the account block throw
-        // while the audit line is choosing a name. The folder was already
-        // discovered, and that throw must not keep it.
         ParkedProfile profile = await _store.EnsureFolderAsync(AccountEmail.Parse("a@example.com").Value, TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(profile.FolderPath, "profile.json"),
@@ -141,9 +138,6 @@ public sealed class ProfileFolderStoreTests : IDisposable
     [Fact]
     public async Task PruneLoginResidueKeepsTheSupersededRecordTheEscapeHatchWroteJustBeforeIt()
     {
-        // The escape hatch writes the record and then logs in into this very
-        // folder, so the prune that follows the login is what would delete the
-        // one statement that the other side still holds a family of it.
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         Directory.CreateDirectory(folder);
         await SupersededFamilyFile.WriteAsync(
@@ -163,8 +157,6 @@ public sealed class ProfileFolderStoreTests : IDisposable
     [Fact]
     public async Task AdoptingAFreshLoginRewritesTheProfileBeforeItPrunes()
     {
-        // A folder logged in once as one account and just logged in again as
-        // another: the stale profile is exactly what must not survive.
         string folder = await FolderWithProfileAsync("c@example.com", "stale@example.com");
         JsonObject stateFile = new() { ["numStartups"] = 1, ["oauthAccount"] = AccountJson("c@example.com") };
         await File.WriteAllTextAsync(Path.Combine(folder, ".claude.json"), stateFile.ToJsonString(), TestContext.Current.CancellationToken);
@@ -175,7 +167,6 @@ public sealed class ProfileFolderStoreTests : IDisposable
         adopted.ShouldBeTrue();
         JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!
             .GetValue<string>().ShouldBe("c@example.com");
-        // The state file is gone, so the rewrite can only have read it first.
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
             .ShouldBe([".credentials.json", "profile.json"]);
     }
@@ -183,8 +174,6 @@ public sealed class ProfileFolderStoreTests : IDisposable
     [Fact]
     public async Task AdoptingALoginThatNamesNoAccountWritesNothingAndPrunesNothing()
     {
-        // Better a folder still holding its residue than one whose only copy of the
-        // identity was deleted on the way to writing nothing.
         string folder = await FolderWithProfileAsync("d@example.com", "stale@example.com");
         await File.WriteAllTextAsync(Path.Combine(folder, ".claude.json"), "{\"numStartups\":1}", TestContext.Current.CancellationToken);
 

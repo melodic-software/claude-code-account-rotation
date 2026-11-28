@@ -167,8 +167,6 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task AnInvalidGrantIsARejectedLoginNamingOnlyTheOAuthError()
     {
-        // The 400 a revoked or expired login gets. The free-text description is
-        // the endpoint's, not the tool's, so only the error code is kept.
         using RecordingHandler handler = new(RecordingHandler.Json(
             HttpStatusCode.BadRequest,
             """{"error":"invalid_grant","error_description":"Refresh token refresh-old not found"}"""));
@@ -185,8 +183,6 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task AnInvalidGrantInsideAnthropicsErrorEnvelopeIsARejectedLogin()
     {
-        // The API's own envelope carries the code in error.type; the message
-        // beside it is free text and is dropped.
         using RecordingHandler handler = new(RecordingHandler.Json(
             HttpStatusCode.BadRequest,
             """{"type":"error","error":{"type":"invalid_grant","message":"Refresh token refresh-old not found"}}"""));
@@ -208,9 +204,6 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [InlineData("""{"type":"error","error":{"type":"invalid_request_error","message":"refresh-old"}}""", "the token endpoint answered 400 invalid_request_error")]
     public async Task ABadRequestThatIsNotInvalidGrantIsItsOwnKindNamingOnlyTheCode(string body, string detail)
     {
-        // invalid_client, invalid_request, or a proxy's page: nothing certain
-        // about the login. The caller retries it and counts a run of them, and
-        // only the sanitized error code is kept.
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.BadRequest, body));
         using HttpClient http = new(handler);
         ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));

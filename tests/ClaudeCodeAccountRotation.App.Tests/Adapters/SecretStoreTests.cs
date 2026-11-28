@@ -123,7 +123,6 @@ public sealed class SecretStoreTests
         var nothing = Result<bool, string>.Success(false);
         var found = Result<bool, string>.Success(true);
 
-        // clearv FALSE with no error, as libsecret answers when every match is locked.
         LibsecretStore.AfterClear(Result<bool, string>.Success(false), () => found).Error.ShouldBe(LibsecretStore.StillStored);
         LibsecretStore.AfterClear(Result<bool, string>.Success(true), () => found).Error.ShouldBe(LibsecretStore.StillStored);
         LibsecretStore.AfterClear(Result<bool, string>.Success(false), () => nothing).IsSuccess.ShouldBeTrue();

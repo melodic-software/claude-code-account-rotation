@@ -32,8 +32,6 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
     public async Task<IReadOnlyList<BrowserProfile>> ReadAsync(CancellationToken cancellationToken)
     {
         List<BrowserProfile> profiles = [];
-        // In declaration order, so two browsers signed into one address always
-        // resolve the same way for the page's auto-match.
         foreach (BrowserFamily browser in Enum.GetValues<BrowserFamily>())
         {
             profiles.AddRange(await ReadAsync(browser, cancellationToken));
@@ -93,10 +91,6 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         byte[] bytes;
         try
         {
-            // No exists-then-open check: the browser rewrites this file through a
-            // temp and a rename, so the open is the only honest test. A browser
-            // that is not installed, a path this user cannot read, and a read
-            // landing in that rename window are one thing here.
             bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -134,17 +128,9 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
                 continue;
             }
 
-            // A profile the browser never named still has a directory, and the
-            // directory is what the launcher needs; showing it twice beats
-            // dropping the row.
             profiles.Add(new BrowserProfile(browser, entry.Name, Text(entry.Value, "name") ?? entry.Name, SignedInAs(entry.Value)));
         }
 
-        // The file's order is the browser's own bookkeeping, not a list for a
-        // person: directories come from a counter the browser never decrements,
-        // so deletions leave gaps, and nothing promises the keys are written in
-        // any order at all. Sort here so the picker reads the way the operator
-        // does: Default, then the numbered profiles as numbers, then the rest.
         profiles.Sort(static (left, right) => CompareDirectories(left.Directory, right.Directory));
         return profiles;
     }

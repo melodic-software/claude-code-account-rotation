@@ -135,8 +135,6 @@ internal sealed class LaneHistoryFile
         FileStream stream = new(_path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1, useAsync: true);
         await using (stream)
         {
-            // A last line cut short has no newline; without one the next entry
-            // would join it and be lost with it.
             byte[] bytes = Encoding.UTF8.GetBytes(text.ToString());
             if (stream.Length > 0)
             {
