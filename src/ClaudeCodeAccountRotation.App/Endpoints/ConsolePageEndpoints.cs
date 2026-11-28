@@ -25,7 +25,6 @@ internal static class ConsolePageEndpoints
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        // Behind the mutation filter because it starts a process.
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/accounts/{email}/console-page", static async (

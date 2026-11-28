@@ -30,16 +30,11 @@ internal static class SideEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        // `quarantineForeignFamily` is the operator's second click after a
-        // ForeignFamily refusal, and it is a query flag rather than a second
-        // route because it is the same switch: the only thing it changes is
-        // that the pair coming back is quarantined instead of refusing to move.
         mutations.MapPost("/sides/{side}/accounts/{email}/switch", static async (
             string side,
             string email,
-            // Nullable for the reason the login's own flag is: a minimal-API
-            // `bool` bound from the query string is required, and the ordinary
-            // switch sends no query at all.
+            // Nullable: a minimal-API `bool` is required, and the ordinary switch sends no query.
+            // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
             bool? quarantineForeignFamily,
             WslSwitch coordinator,
             QuotaRefreshWorker worker,
@@ -55,23 +50,16 @@ internal static class SideEndpoints
 
             await worker.YieldAsync(cancellationToken);
 
-            // The Windows switch's rule: a paused login is retried once first.
             Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
             if (retried.IsFailure)
             {
                 return View(Result<WslSwitchOutcome, SwitchRefusal>.Failure(retried.Error));
             }
 
-            // That side's windows before the swap, for the same reason the
-            // Windows switch keeps its own: a session there mid-turn writes the
-            // outgoing account's windows back under the incoming account's name.
             SideName named = new(side);
             StatuslineSnapshot? before = (await coordinator.ReadSideAsync(named, cancellationToken)).Usage;
             Result<WslSwitchOutcome, SwitchRefusal> outcome =
                 await coordinator.SwitchToAsync(named, target.Value, quarantineForeignFamily == true, cancellationToken);
-            // Also when the hand-off was left in flight: the crash table can
-            // finish it on a later poll, and the swap may already have happened
-            // over there, so the guard has to be standing by then.
             if (outcome.IsSuccess || await coordinator.HandOffInFlightAsync(cancellationToken))
             {
                 PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
@@ -81,28 +69,13 @@ internal static class SideEndpoints
             return View(outcome);
         });
 
-        // The park-back. It names no account because it has no target: the side
-        // ends holding nothing and the pair it held is in the store, where
-        // either side may take it. A switch to a sentinel account would put a
-        // non-account in the segment `AccountEmail.Parse` owns and would have to
-        // suppress every refusal keyed on a target — `AlreadyOnTarget`,
-        // `TargetHasNoCredentials`, `TargetLoginExpired`,
-        // `TargetStrandedInRecovery`, `HeldByOtherSide` — none of which a
-        // release can raise. The vocabulary already has side verbs with no
-        // account in the path (`/start`, `/transit/cancel`); this is one more.
         mutations.MapPost("/sides/{side}/release", static async (
             string side,
-            // The same second click as the switch's, and the same one refusal it
-            // overrides: a family the store no longer owns comes back to the
-            // quarantine rather than over the fresh one.
             bool? quarantineForeignFamily,
             WslSwitch coordinator,
             CancellationToken cancellationToken) =>
                 View(await coordinator.ReleaseAsync(new SideName(side), quarantineForeignFamily == true, cancellationToken)));
 
-        // The operator's Cancel on a hand-off that is standing. A refusal is a
-        // 409 with the reason, because every reason it has is a state on the
-        // other side rather than a bad request.
         mutations.MapPost("/sides/transit/cancel", static async (WslSwitch coordinator, CancellationToken cancellationToken) =>
         {
             Result<string, string> cancelled = await coordinator.CancelAsync(cancellationToken);
@@ -111,9 +84,6 @@ internal static class SideEndpoints
                 static reason => Results.Json(new SwitchRefusalView("CancelUnavailable", reason), statusCode: StatusCodes.Status409Conflict));
         });
 
-        // Starts a side that is not running, and stops and starts one running
-        // another version, so the button also finishes a release installed on
-        // the leader first.
         mutations.MapPost("/sides/{side}/start", static async (string side, SideSupervisor supervisor, CancellationToken cancellationToken) =>
         {
             Result<string, string> started = await supervisor.BringUpAsync(new SideName(side), cancellationToken);
@@ -122,8 +92,6 @@ internal static class SideEndpoints
                 static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
         });
 
-        // What the page draws its one line per side from. Empty when peers[] is,
-        // which is the lane's rollback: no side, no line, no control.
         routes.MapGet("/api/sides", static async (WslSwitch coordinator, CancellationToken cancellationToken) =>
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);

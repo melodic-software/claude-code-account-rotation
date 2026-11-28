@@ -89,7 +89,6 @@ internal sealed partial class CliLogoutMonitor(
         string? email = await AccountAsync(cancellationToken);
         lock (_gate)
         {
-            // A pair parsed while the address was being read, and cleared the record.
             if (_loggedOutAt is null || _logged)
             {
                 return;

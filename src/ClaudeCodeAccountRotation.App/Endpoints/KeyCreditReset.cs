@@ -40,8 +40,6 @@ internal static partial class KeyCreditReset
         ArgumentNullException.ThrowIfNull(clock);
         foreach (string organization in organizations.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            // Not the request's token: the key is already set, so a page that
-            // goes away must not leave the reset half done.
             Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(organization, Name, CancellationToken.None);
             if (visibility.IsFailure)
             {

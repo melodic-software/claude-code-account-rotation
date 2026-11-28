@@ -105,10 +105,8 @@ internal static partial class CiTokenEndpoints
 
             if (unnamed is not null)
             {
-                // An organization secret named with no visibility keeps the one
-                // it has: gh would otherwise make it private.
-                // A new secret named in the role pattern is a role's, visible to
-                // all repositories; any other new one is private, as gh made it.
+                // An organization secret named with no visibility keeps its own: gh would make it private.
+                // https://cli.github.com/manual/gh_secret_set
                 Result<SecretTarget, GhApiFailure> read = await github.ReadAccessAsync(
                     unnamed,
                     cancellationToken,
@@ -123,20 +121,14 @@ internal static partial class CiTokenEndpoints
 
             if (roles.Value is IReadOnlyList<CiRole> named)
             {
-                // Which roles are keyed, from the catalog when one is
-                // configured; one that cannot be read refuses before any token.
                 Result<Func<CiRole, bool>, string> keying = await laneCatalog.KeyedForWriteAsync(cancellationToken);
                 if (keying.IsFailure)
                 {
                     return Refused("CatalogUnreadable", keying.Error);
                 }
 
-                // Before any token exists: a keyed role written whole needs the
-                // key beside the token, or it would be left half from this account.
                 if (named.FirstOrDefault(keying.Value) is CiRole keyed)
                 {
-                    // The store, not only the roster's record of it: a key the
-                    // store has lost would leave every key half unset.
                     Result<string?, string> stored = entry.ConsoleApiKeySetOn is null
                         ? Result<string?, string>.Success(null)
                         : await store.ReadAsync(SecretKind.ConsoleApiKey, parsed.Value, cancellationToken);
@@ -150,8 +142,6 @@ internal static partial class CiTokenEndpoints
                         return Refused("NoConsoleKey", "paste this account's Console key first (Set API key): " + keyed + " has a key half.");
                     }
 
-                    // The key goes live with the token, so the cost gate runs
-                    // here, before any secret is read or token made.
                     if (await ApiKeyEndpoints.CostGateAsync(parsed.Value, ApiKeyEndpoints.CostAnswer(body), rosterFile, quota, clock, cancellationToken) is IResult gated)
                     {
                         return gated;
@@ -200,8 +190,6 @@ internal static partial class CiTokenEndpoints
                 : Results.Ok(View(submitted.Value, browserError: null));
         });
 
-        // A read, outside the mutation filter, for the same reasons as the login
-        // session read beside it.
         routes.MapGet("/api/ci-token-sessions/{id}", static (string id, ICiTokenSessionRunner runner) =>
             runner.Status(new LoginSessionId(id)) is LoginSession session
                 ? Results.Ok(View(session, browserError: null))
@@ -315,7 +303,6 @@ internal static partial class CiTokenEndpoints
             ? [.. array.Select(static node => node is JsonValue value && value.TryGetValue(out string? text) ? text.Trim() : string.Empty)]
             : [];
 
-        // None named: the caller reads it back from GitHub (see ReadAccessAsync).
         if (visibility is null)
         {
             return repositories.Count == 0

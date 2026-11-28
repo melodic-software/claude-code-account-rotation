@@ -105,8 +105,6 @@ internal static partial class AssignEndpoints
             return Refused("CatalogUnreadable", keying.Error);
         }
 
-        // With a catalog, only a role it lists or an extra token secret in its
-        // organization, so a typo never creates a secret.
         if (laneCatalog.Source is not null && laneCatalog.Snapshot.Catalog is LaneCatalog catalog)
         {
             bool inOrganization = string.Equals(target.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
@@ -162,7 +160,6 @@ internal static partial class AssignEndpoints
 
             keyValue = read.Value;
 
-            // The key goes live here, so the cost gate runs before any secret is read or set.
             if (await ApiKeyEndpoints.CostGateAsync(account, ApiKeyEndpoints.CostAnswer(body), rosterFile, quota, clock, cancellationToken) is IResult gated)
             {
                 return gated;
@@ -186,8 +183,6 @@ internal static partial class AssignEndpoints
             writes.Add((isKey, access.Value, half));
         }
 
-        // From the first write on, the request's token is not consulted: a set
-        // that reached GitHub must reach the roster.
         ILogger logger = loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
         List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
         List<string> failed = [];
@@ -228,17 +223,12 @@ internal static partial class AssignEndpoints
                         return roster;
                     }
 
-                    // An account removed while the writes ran is not put back,
-                    // but each half it set is still taken off the account that
-                    // held it: that secret no longer holds their value.
                     RosterEntry? found = roster.Find(account);
                     removed = found is null;
                     RosterEntry entry = found ?? new RosterEntry(account);
                     DateOnly tokenDay = entry.CiTokenStoredOn ?? storedOn ?? today;
                     foreach ((bool isKey, DateTimeOffset setAt) in sent)
                     {
-                        // The token half keeps the day its token was stored, so
-                        // its expiry runs from when the token was made.
                         entry = isKey ? entry.ClaimingKey(target, today, setAt) : entry.ClaimingToken(target, tokenDay, setAt);
                     }
 
@@ -276,7 +266,6 @@ internal static partial class AssignEndpoints
         return Results.Ok(new AssignView(DashboardAssembler.View(updated, laneCatalog.IsKeyedNow), message, failed.Count));
     }
 
-    // Names only: never a value.
     [LoggerMessage(Level = LogLevel.Information, Message = "stored {Half} of {Account} assigned to secret {Secret}")]
     private static partial void LogAssigned(ILogger logger, string half, string account, string secret);
 

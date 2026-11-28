@@ -33,8 +33,6 @@ public sealed class DashboardAssemblerTests
     private const string LiveEmail = "dev.a@example.com";
     private const string OtherEmail = "dev.b@example.com";
 
-    // Five roster accounts whose ordinal order is deliberately not the order they
-    // free up in, so an assertion on the sequence cannot pass by accident.
     private const string FirstEmail = "a@example.com";
     private const string SecondEmail = "b@example.com";
     private const string ThirdEmail = "c@example.com";
@@ -61,7 +59,6 @@ public sealed class DashboardAssemblerTests
         Limit(card, 0).GetProperty("percent").GetDouble().ShouldBe(69);
         Limit(card, 1).GetProperty("label").GetString().ShouldBe("7-day");
         Limit(card, 1).GetProperty("percent").GetDouble().ShouldBe(43);
-        // The tee carries two of the three buckets, and the card still shows all three.
         Limit(card, 2).GetProperty("label").GetString().ShouldBe("scoped");
         Limit(card, 2).GetProperty("known").GetBoolean().ShouldBeFalse();
         Usage(card).GetProperty("source").GetString().ShouldBe("snapshot");
@@ -186,9 +183,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ANeverReadParkedCardShowsThreeUnknownRowsAndAnIdleRefreshState()
     {
-        // An account nothing has read renders as unknown rather than as zero or as
-        // an empty card: the operator must be able to tell "no quota used" from
-        // "nobody has looked" (issue #52).
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -204,15 +198,11 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task TheLiveCardKeepsAScopedRowANewerTeeWriteDoesNotCarry()
     {
-        // The tee is rewritten by every live session and never carries the scoped
-        // window, so a whole-snapshot precedence rule would blank that row the
-        // moment a session wrote its statusline. The merge is per bucket instead.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "live-token", TestContext.Current.CancellationToken);
         var read = DateTimeOffset.Parse("2026-09-07T15:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
         Record(factory, LiveEmail, read, Scoped("Fable", 34, factory.Clock.GetUtcNow().AddDays(2)));
-        // Written after that read, and carrying only the two windows the tee knows.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(LiveEmail));
 
         JsonElement card = await LiveCardAsync(factory);
@@ -223,7 +213,6 @@ public sealed class DashboardAssemblerTests
         Limit(card, 2).GetProperty("label").GetString().ShouldBe("Fable");
         Limit(card, 2).GetProperty("known").GetBoolean().ShouldBeTrue();
         Limit(card, 2).GetProperty("percent").GetDouble().ShouldBe(34);
-        // The older source is named on the row, because the card's own line is not it.
         Limit(card, 2).GetProperty("source").GetString().ShouldBe("refresh");
         Limit(card, 2).GetProperty("capturedAt").GetDateTimeOffset().ShouldBe(read);
     }
@@ -231,24 +220,16 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task TheLiveCardsStandingFollowsTheMergedFiguresNotTheCachedReadAlone()
     {
-        // The standing an order is keyed on and the row that explains it have to
-        // come off the same merge: a regression that built the standing from the
-        // cached read alone, bypassing the tee, would still show a mild session
-        // figure on the card and would still pass every ordering fact above,
-        // because every one of them seeds through the cache alone.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "live-token", TestContext.Current.CancellationToken);
-        // The cached on-demand read: both windows mild, both resetting ahead.
         Record(
             factory,
             LiveEmail,
             now.AddHours(-2),
             new UsageLimit("session", LimitKind.Session, "session", 10, "ok", now.AddHours(3), null, IsActive: true),
             Weekly(20, now.AddDays(3)));
-        // The tee, rewritten after that read, carries only the two windows it
-        // always does, and its session figure alone spends that window.
         DateTimeOffset sessionResetsAt = now.AddHours(4);
         await WriteTeeAsync(
             factory,
@@ -256,21 +237,14 @@ public sealed class DashboardAssemblerTests
 
         JsonElement card = await LiveCardAsync(factory);
 
-        // 100 spends the session window; 43 stays under the 100 weekly one, so the
-        // account is limited, not exhausted, and keyed on the session reset alone.
         card.GetProperty("standing").GetString().ShouldBe("limited");
         card.GetProperty("nextResetAt").GetDateTimeOffset().ShouldBe(sessionResetsAt);
-        // The row ties to the same figure the standing used, not to the cached 10.
         Limit(card, 0).GetProperty("percent").GetDouble().ShouldBe(100);
     }
 
     [Fact]
     public async Task AFullReadWithNoFiveHourWindowMarksThatRowNotApplicable()
     {
-        // An Ultra plan has no 5-hour window, and the usage endpoint lists only
-        // the weekly rows for it. The tee, written before that read, still
-        // carries a spent 5-hour figure; it must not bring the window back on
-        // the card or in the standing the order is keyed on.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -294,9 +268,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ACachedReadWithNoFiveHourWindowLeavesThatRowUnknown()
     {
-        // The cache may hold a CLI read from an earlier release that left out a
-        // 5-hour window it could not read, so only a live read can say the plan
-        // has none: until one does, the row stays unknown (#188).
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -319,9 +290,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ATeeWithNoFiveHourFigureLeavesThatRowUnknown()
     {
-        // The tee omits a window it has no figure for, so its silence says
-        // nothing about the plan: the row stays unknown and keeps the card from
-        // being recommended (#188).
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -348,8 +316,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ARowWhoseWindowResetSinceItWasCapturedLosesItsPercentage()
     {
-        // A figure from the window before this one measures nothing the operator
-        // can act on, so the row says the window reset rather than showing it.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -365,7 +331,6 @@ public sealed class DashboardAssemblerTests
         Limit(card, 0).GetProperty("known").GetBoolean().ShouldBeTrue();
         Limit(card, 0).GetProperty("windowReset").GetBoolean().ShouldBeTrue();
         Limit(card, 0).GetProperty("percent").ValueKind.ShouldBe(JsonValueKind.Null);
-        // The window that has not reset is untouched.
         Limit(card, 1).GetProperty("windowReset").GetBoolean().ShouldBeFalse();
         Limit(card, 1).GetProperty("percent").GetDouble().ShouldBe(22);
     }
@@ -386,8 +351,6 @@ public sealed class DashboardAssemblerTests
         string payload = dashboard.Raw.ToJsonString();
         payload.ShouldNotContain("refresh-");
         payload.ShouldNotContain("access-");
-        // The card's folder is a path by design; a message never is, because a
-        // store's own error string carries one and must not reach the page.
         foreach (string message in dashboard.Messages)
         {
             message.ShouldNotContain("refresh-");
@@ -400,8 +363,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task APassInFlightRendersAsInProgress()
     {
-        // The page's existing poll is how a pass is watched, so the dashboard has
-        // to say a pass is running before any card has changed.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         QuotaState state = factory.Services.GetRequiredService<QuotaState>();
@@ -421,9 +382,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ARecoveryWarningThatCouldNotBeClearedReachesThePage()
     {
-        // A recovery file whose folder has no pair to compare against cannot be
-        // applied and must not be deleted: the warning is the only way the operator
-        // learns that account needs a login.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -446,7 +404,6 @@ public sealed class DashboardAssemblerTests
         await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(LiveEmail, "incoming-token", TestContext.Current.CancellationToken);
         factory.Cli.Email = LiveEmail;
-        // The tee as it stood before the switch: the outgoing account's windows.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(OtherEmail));
 
         using HttpClient client = factory.CreateMutatingClient();
@@ -456,8 +413,6 @@ public sealed class DashboardAssemblerTests
             TestContext.Current.CancellationToken);
         switched.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
-        // A session that was mid-turn at switch time writes the outgoing
-        // account's windows back under the incoming account's name.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(LiveEmail));
         JsonElement card = await LiveCardAsync(factory, client);
 
@@ -465,15 +420,12 @@ public sealed class DashboardAssemblerTests
         ShouldBeAllUnknown(card);
         card.GetProperty("usageNote").GetString()!.ShouldContain("Pre-switch windows");
 
-        // The first snapshot whose reset times differ is the incoming account's own.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(LiveEmail, fiveHourResetsAt: 1788900400, sevenDayResetsAt: 1789415200));
         JsonElement fresh = await LiveCardAsync(factory, client);
 
         Limit(fresh, 0).GetProperty("percent").GetDouble().ShouldBe(69);
         fresh.GetProperty("usageNote").ValueKind.ShouldBe(JsonValueKind.Null);
 
-        // And the stash is spent, not merely stepped over: the same reset times
-        // again are now this account's own, because the windows have moved on once.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(LiveEmail));
         JsonElement later = await LiveCardAsync(factory, client);
 
@@ -484,9 +436,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ASwitchWithNoReadableTeeClearsAnEarlierStash()
     {
-        // Two switches. The first stashes the outgoing windows; the second cannot
-        // read the tee, and must not leave the first switch's values behind to
-        // disown a later account's own snapshot whose reset times happen to match.
         await using AppFactory factory = new();
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
         await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
@@ -497,12 +446,10 @@ public sealed class DashboardAssemblerTests
         using HttpClient client = factory.CreateMutatingClient();
         await SwitchAsync(client, LiveEmail);
 
-        // Back the other way, with the tee gone at switch time.
         File.Delete(Path.Combine(factory.LiveDirectory, "rate-limits", "rate-limits.json"));
         factory.Cli.Email = OtherEmail;
         (await SwitchAsync(client, OtherEmail)).StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
-        // The stash is gone, so these windows belong to whoever the tee names.
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(OtherEmail));
         JsonElement card = await LiveCardAsync(factory, client);
 
@@ -520,9 +467,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AnAbsurdResetTimeInTheTeeBreaksNeitherEndpoint()
     {
-        // The tee is written by other processes. A number outside DateTimeOffset's
-        // range used to throw out of the read, and both endpoints read the tee, so
-        // one line of that file could 500 the page and the switch alike.
         await using AppFactory factory = new();
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
         await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
@@ -538,17 +482,12 @@ public sealed class DashboardAssemblerTests
             TestContext.Current.CancellationToken);
 
         dashboard.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
-        // The switch reached the planner and ran rather than failing on the tee read.
         switched.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
     }
 
     [Fact]
     public async Task ACachedSnapshotRendersAsCachedWithItsOriginalCaptureTime()
     {
-        // A figure the cache file put back after a restart is the same figure it
-        // always was, and the card says so: "via cached, as of" the moment it was
-        // read, never the moment it was loaded. A reader who cannot tell the two
-        // apart cannot tell a fresh card from a day-old one.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -557,8 +496,6 @@ public sealed class DashboardAssemblerTests
             AccountEmail.Parse(OtherEmail).Value,
             captured,
             QuotaSource.Cached,
-            // A window still open, so the row keeps its percentage: a reset one
-            // blanks through the same rule that keeps a cached figure honest.
             [new UsageLimit("session", LimitKind.Session, "session", 43, "ok", factory.Clock.GetUtcNow().AddHours(1), null, IsActive: true)],
             ExtraUsage: null));
 
@@ -573,11 +510,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task TheCardsAreOrderedByWhenEachAccountFreesUpNext()
     {
-        // The operator reads the list top down, so the account that frees up
-        // soonest has to be the one at the top: the usable accounts by the weekly
-        // window closest to turning over, then the exhausted ones by when they
-        // actually come back, then the ones nothing has read, then the ones taken
-        // out of the rotation.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(FirstEmail, TestContext.Current.CancellationToken);
@@ -591,14 +523,11 @@ public sealed class DashboardAssemblerTests
         Record(factory, FirstEmail, now.AddHours(-1), Weekly(42, now.AddDays(3)));
         Record(factory, SecondEmail, now.AddHours(-1), Weekly(100, now.AddDays(1)));
         Record(factory, ThirdEmail, now.AddHours(-1), Weekly(58, now.AddHours(1)));
-        // The earliest window of all, and last anyway: the roster decides whether
-        // an account is a candidate, and its numbers do not argue with that.
         Record(factory, FifthEmail, now.AddHours(-1), Weekly(4, now.AddMinutes(30)));
 
         using HttpClient client = factory.CreateClient();
         JsonElement dashboard = await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        // The live account is second, and is not pinned to the top.
         dashboard.GetProperty("accounts").EnumerateArray()
             .Select(static card => card.GetProperty("email").GetString())
             .ShouldBe([ThirdEmail, FirstEmail, SecondEmail, FourthEmail, FifthEmail]);
@@ -613,10 +542,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AnAccountAtItsFableWeeklyLimitIsModelLimitedAndListedAfterOneWithFableHeadroom()
     {
-        // The account nearest its weekly boundary would lead the list, but its
-        // Fable window is spent: the page must name it as such, carry the label
-        // and when that window turns over, and list the account with Fable
-        // headroom ahead of it.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(FirstEmail, TestContext.Current.CancellationToken);
@@ -640,9 +565,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task TwoProfileFoldersNamingTheSameAccountBothShowACard()
     {
-        // ProfileFolderStore.ListAsync does not de-duplicate by e-mail, so a
-        // hand-copied folder can name the same account a second time. The page
-        // must render both cards, not fault matching the arrangement back to them.
         await using AppFactory factory = new();
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
         string duplicate = Path.Combine(factory.ProfilesRoot, "dev-b-duplicate");
@@ -663,10 +585,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ACachedFigureFromAWindowThatHasResetSortsUsable()
     {
-        // A hundred percent from a window that has since turned over measures
-        // nothing: the account is free now. It must not sort as exhausted, and it
-        // must state no wait at all, because the only instant it has is in the
-        // past and would render as a countdown that already expired.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -687,10 +605,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ASpentAccountWhoseResetCannotBeDatedCarriesNoInstant()
     {
-        // Spent, with no reset instant to spend it against: the card still says
-        // the account is out, and says nothing about when it returns, because the
-        // page renders the line from this field and would otherwise have to
-        // invent the hour.
         await using AppFactory factory = new();
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -706,9 +620,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AParkedCardTakesItsLoginExpiryFromItsPairAndSaysNothingAboutAgeWithoutAStamp()
     {
-        // The expiry is the pair's refreshTokenExpiresAt and nothing else; a
-        // profile that was written before the CLI stamped profileFetchedAt leaves
-        // the age half of the line off rather than guessing it.
         await using AppFactory factory = new();
         DateTimeOffset expiry = factory.Clock.GetUtcNow().AddDays(16);
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
@@ -736,9 +647,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ARosterOnlyCardCarriesNeitherInstant()
     {
-        // An account the operator has added but never logged in owns no pair and
-        // no profile, so there is nothing to date: both fields are null and the
-        // page shows no login line at all.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await RosterAsync(factory, Entry(LiveEmail), Entry(FirstEmail));
@@ -753,9 +661,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task TheLiveCardTakesItsInstantsFromTheLivePairAndTheStateFilesOwnBlock()
     {
-        // The live account's credentials are not in a profile folder and its
-        // identity is not in a profile.json, so both instants come from the two
-        // files the live directory and the state file actually hold.
         await using AppFactory factory = new();
         DateTimeOffset expiry = factory.Clock.GetUtcNow().AddDays(16);
         DateTimeOffset loggedInAt = factory.Clock.GetUtcNow().AddDays(-12);
@@ -774,15 +679,10 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ATornParkedCredentialFileLeavesTheExpiryBlankAndStillListsTheAccount()
     {
-        // One unreadable file is one blank line, never a failed page: the card is
-        // still built, still says it has credentials (which is file existence),
-        // and the folder alone reaches the log.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateClient();
-        // Torn after the host has started, the way a stranded pair is: startup's
-        // own sweep reads every parked pair, and this fact is about the poll.
         await File.WriteAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), "{", TestContext.Current.CancellationToken);
 
         JsonElement dashboard = await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken);
@@ -836,10 +736,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AParkedCredentialFileWithAnEpochOutOfRangeLeavesTheExpiryBlankAndStillListsTheAccount()
     {
-        // Well-formed JSON the parser still cannot turn into a pair: every field
-        // is the shape the CLI writes and refreshTokenExpiresAt is a whole number
-        // of milliseconds, just one no instant can hold. The card costs the same
-        // as a torn file does, because unreadable is unreadable.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -1026,8 +922,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task APausedLoginOnARosterPausedAccountIsNotOfferedSwitchAndSaysWhy()
     {
-        // The retry sends nothing for a roster-paused account, so the card does
-        // not promise one.
         await using AppFactory factory = await SharedStoreAsync(Side());
         _ = await factory.ParkedProfileAsync(ExpiredEmail, "refresh-paused", TestContext.Current.CancellationToken);
         await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
@@ -1085,8 +979,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("refresh").GetProperty("message").GetString().ShouldBe(RefreshMessages.Stranded);
         card.GetProperty("canSwitchHere").GetBoolean().ShouldBeFalse();
         OfferedTo(card).ShouldBeEmpty();
-        // The flags the page reads for its chip and its login offer stay clear,
-        // so it says "error" and offers recovery's own path, not a login.
         card.GetProperty("loginPaused").GetBoolean().ShouldBeFalse();
         card.GetProperty("loginDead").GetBoolean().ShouldBeFalse();
     }
@@ -1125,8 +1017,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("chip").GetString().ShouldBe("in use by wsl");
         card.GetProperty("canSwitchHere").GetBoolean().ShouldBeFalse();
         OfferedTo(card).ShouldBeEmpty();
-        // The slot is empty by design, not by a missing login, and this is the
-        // flag the page reads before it says anything about the credential.
         card.GetProperty("heldAway").GetBoolean().ShouldBeTrue();
         card.GetProperty("hasCredentials").GetBoolean().ShouldBeFalse();
     }
@@ -1170,9 +1060,6 @@ public sealed class DashboardAssemblerTests
     public async Task AnAccountBeingHandedBackSaysItIsComingFromThatSide()
     {
         FakePeerRotationInstance side = Side();
-        // The side stopped answering mid-hand-off, which is what leaves an
-        // export standing long enough for a poll to draw a card over it: a
-        // reachable side finishes the park-back on the same poll.
         side.DashboardError = "the distribution is not running";
         await using AppFactory factory = await SharedStoreAsync(side);
         await ReturningAsync(factory, HeldEmail);
@@ -1382,8 +1269,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AnEmptyRosterNamesAdoptWhenTheLiveAccountCanJoin()
     {
-        // The live card is not on the roster, so the next step is Adopt, even
-        // when another card is waiting on Login. The sentence is its own field.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await RosterAsync(factory, Entry(FirstEmail));
@@ -1431,8 +1316,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ALiveSeatAdoptWouldRefuseNamesAddRatherThanAdopt()
     {
-        // The same evidence adopt-live refuses with 409 NotAMaxAccount. The
-        // sentence must not send the operator at that button.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         factory.Cli.SubscriptionType = "enterprise";
@@ -1446,10 +1329,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AnUnreadableLiveSeatIsAskedAgainOnceTheCliAnswers()
     {
-        // The first read failed, so the seat is unknown and Adopt is still the
-        // step the route would allow. A later read that reports enterprise has
-        // to replace that sentence; remembering the failure as "not refused"
-        // would leave Adopt on the page for the rest of the process.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         factory.Cli.ReadError = "the CLI printed nothing";
@@ -1476,8 +1355,6 @@ public sealed class DashboardAssemblerTests
         Payload first = await DashboardAsync(factory);
         SetupOf(first).ShouldBe(AddSetup);
 
-        // Inside the minute the memory stands, so a quiet upgrade does not
-        // spawn the CLI on the very next poll.
         factory.Cli.SubscriptionType = "max";
         Payload held = await DashboardAsync(factory);
         SetupOf(held).ShouldBe(AddSetup);
@@ -1508,9 +1385,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AChangedRateLimitTierAsksAgainBeforeTheJudgmentExpires()
     {
-        // The tier string is part of the memory. A new one is a different
-        // login, so the sentence follows the CLI now instead of waiting out
-        // the minute.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         factory.Cli.SubscriptionType = "enterprise";
@@ -1546,9 +1420,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ALiveMaxTierStillNamesAdoptWhenTheCliReportsAnotherSubscription()
     {
-        // The account block admits a Max tier before the CLI's subscription is
-        // read, which is the adopt route's own order. A tier that already
-        // admits is not a 409, so the sentence still says Adopt.
         await using AppFactory factory = new();
         JsonObject account = AppFactory.AccountJson(LiveEmail);
         account["organizationRateLimitTier"] = "default_claude_max_20x";
@@ -1566,9 +1437,6 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AUsableRosterAccountClearsTheSetupSentence()
     {
-        // One non-paused account that is live, or one that already has
-        // credentials, is enough. The sentence is null, and Switch stays on
-        // canSwitchHere.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
@@ -1670,8 +1538,6 @@ public sealed class DashboardAssemblerTests
             Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email) + FileSystemCredentialPairStore.IncomingSuffix),
             CredentialFiles.Shape("refresh-held").ToJsonString(),
             token);
-        // With a journal over it the orphan pass leaves it alone and the crash
-        // table owns it, which is what a release interrupted mid-flight is.
         await new WslSwitchJournal(factory.AppData).WriteAsync(
             new WslSwitchJournalEntry(
                 SideName.Wsl,

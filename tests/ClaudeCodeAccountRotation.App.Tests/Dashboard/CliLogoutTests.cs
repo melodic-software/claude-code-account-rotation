@@ -52,13 +52,11 @@ public sealed class CliLogoutTests
         body["message"]!.GetValue<string>().ShouldContain("The CLI logged out");
         AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
 
-        // Three hours later the clock reads 15:00. Re-recording would move the sentence.
         factory.Clock.Advance(TimeSpan.FromHours(3));
         JsonElement held = await DashboardAsync(client, cancellationToken);
         Card(held, LiveEmail).GetProperty("cliLoggedOut").GetString().ShouldBe(SameDaySentence);
         AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
 
-        // The next UTC day needs the date; a time of day alone would read as today.
         factory.Clock.Advance(TimeSpan.FromDays(1));
         JsonElement dated = await DashboardAsync(client, cancellationToken);
         Card(dated, LiveEmail).GetProperty("cliLoggedOut").GetString().ShouldBe(DatedSentence);
@@ -236,9 +234,6 @@ public sealed class CliLogoutTests
     [Fact]
     public async Task ASideSwitchIsRefusedWhileALogoutStands()
     {
-        // No peer is configured. The refusal is decided from the local logout
-        // record, before any side is contacted, and a peer at a closed port
-        // would hold the Windows lane on a connection that does not refuse.
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         bound.CancelAfter(TimeSpan.FromSeconds(20));
         CancellationToken cancellationToken = bound.Token;

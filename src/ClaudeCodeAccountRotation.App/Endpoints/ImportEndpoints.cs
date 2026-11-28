@@ -104,11 +104,6 @@ internal static class ImportEndpoints
                 static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
         });
 
-        // A Refresh on the leader for the account this side holds. The leader
-        // has no pair to read with, so this side reads with its own live access
-        // token and answers with the endpoint's figures. A POST in the mutation
-        // group because it spends a request from the usage host's budget, the
-        // same thing the leader's own refresh routes guard.
         mutations.MapPost("/usage/read", static async (
             UsageReadBody body,
             FollowerImport import,
@@ -140,26 +135,12 @@ internal static class ImportEndpoints
                 status.LoginExpiresAt));
         });
 
-        // The follower's dashboard is what the leader's L1 reads to learn that
-        // this side is online and which account it holds. It is not the Windows
-        // page's dashboard and carries none of its roster, quota or profile
-        // facts, because a follower has no roster to report.
         routes.MapGet("/api/dashboard", static async (
             FollowerImport import,
             RateLimitsTeeFileReader tee,
             CancellationToken cancellationToken) =>
         {
-            // One snapshot from the status read, which runs reconciliation first
-            // and then reads the live pair and the state file under the commit's
-            // own lock. Reading either file here, outside it, could answer the
-            // leader's L1 with the account a crash between F5 and F7 left behind,
-            // or a commit in flight had not yet patched, beside the fingerprint of
-            // the pair that replaced it.
             ImportStatus status = await import.StatusAsync(cancellationToken);
-            // The tee beside it: between Refresh clicks these are the only new
-            // figures the leader's card for this side's account gets. A session
-            // that has written nothing, or nothing it could attribute, is an
-            // absent block rather than an empty one.
             StatuslineSnapshot? observed = await tee.ReadAsync(cancellationToken);
             return Results.Ok(new FollowerDashboardView(
                 "follower",
@@ -176,9 +157,6 @@ internal static class ImportEndpoints
                     observed.FiveHourResetsAt,
                     observed.SevenDayPercent,
                     observed.SevenDayResetsAt),
-                // Read in the status snapshot above, under the commit's own
-                // lock: one family per account, so the card for an account this
-                // side holds has no local file to read its expiry from.
                 status.LoginExpiresAt,
                 status.LiveLoginDead));
         });
@@ -216,9 +194,6 @@ internal static class ImportEndpoints
                 "a hand-off request needs a fingerprint: the incoming pair's for an import, and for a release the pair this side is expected to be live on");
         }
 
-        // An absent claimedPath is a release, and it is the only thing that
-        // says so. An account block with it would be the caller asking for two
-        // different things at once, since a release installs no identity.
         bool release = string.IsNullOrWhiteSpace(body.ClaimedPath);
         if (release && body.Account is not null)
         {

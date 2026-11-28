@@ -440,9 +440,6 @@ internal sealed record SwitchRefusalView(string Refusal, string Message)
         SwitchRefusal.CliLoggedOut => "The CLI logged out of the live account. Log in again before switching.",
         SwitchRefusal.SideLoggedInAgain => "That side did not log out: its CLI holds a login again, or a credential file this tool could not read. The account stays with that side.",
         SwitchRefusal.HeldByOtherSide => "The other side of this machine has that account's pair in its own live directory. Switch that side off it first: one account holds one pair per machine, and it is moved rather than copied.",
-        // Raised for a mailbox file naming the target and for one naming the
-        // account this side would park, which is the planner's
-        // OutgoingSlotInTransit flag rather than a refusal of its own.
         SwitchRefusal.SlotInTransit => "A hand-off is in flight for that account or for the one this side would park, so neither pair may move until it finishes or is cancelled.",
         SwitchRefusal.OutgoingSlotHoldsPair => "The live account's own profile folder holds a credential file that could not be set aside, so the live pair has nowhere to be parked and nothing was moved. The file is not a readable pair, or it is the live pair's own lineage, or the quarantine could not take it; the log says which folder.",
         SwitchRefusal.SideOffline => "That side is not answering, or is not a build this one will hand a pair to; the side's own line says which. Start it and try again.",
@@ -541,12 +538,6 @@ internal sealed record DashboardSnapshot(
 /// </summary>
 internal sealed class DashboardState
 {
-    // One reference. The snapshot's fields are written on the publishing thread
-    // before this swap, and Volatile.Read sees those writes, so a reader cannot
-    // take a report from one publication and windows or a hand-off line from
-    // another. CompareExchange is the conditional form of Interlocked.Exchange:
-    // the next snapshot is built from the one it replaces, and the swap lands
-    // only while that one is still current.
     private DashboardSnapshot _published = DashboardSnapshot.Empty;
 
     /// <summary>The latest publication.</summary>
@@ -564,9 +555,6 @@ internal sealed class DashboardState
         while (true)
         {
             DashboardSnapshot next = update(observed);
-            // Reference, not record equality: two publications of the same
-            // numbers are still different snapshots, and only the reference
-            // CompareExchange compared is the one this swap replaced.
             DashboardSnapshot prior = Interlocked.CompareExchange(ref _published, next, observed);
             if (ReferenceEquals(prior, observed))
             {

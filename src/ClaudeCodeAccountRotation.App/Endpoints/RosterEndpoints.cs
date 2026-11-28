@@ -70,8 +70,6 @@ internal static partial class RosterEndpoints
 
             AccountEmail email = parsed.Value;
 
-            // Read early so a duplicate spawns no CLI and touches no folder; the
-            // write below checks again on the roster it is handed.
             if ((await rosterFile.ReadAsync(cancellationToken)).Find(email) is not null)
             {
                 return Refused("AlreadyOnRoster", email.Value + " is already on the roster.");
@@ -121,9 +119,6 @@ internal static partial class RosterEndpoints
                 IsLive: false,
                 folder.HasCredentials,
                 folder.FolderPath,
-                // Nothing has read this account yet, and the card still carries the
-                // rows the page always shows: the three-row shape is the server's
-                // to keep, whichever route hands a card back.
                 UsageView.Unread,
                 UsageNote: null,
                 RefreshStateView.Idle,
@@ -177,8 +172,6 @@ internal static partial class RosterEndpoints
                 return Results.BadRequest(new { error = directory.Error });
             }
 
-            // The operator's own record of when they ran `claude setup-token`;
-            // nothing here reads GitHub or the token itself.
             Result<DateOnly?, string> ciTokenGeneratedOn = ParseDate(body, "ciTokenGeneratedOn");
             if (ciTokenGeneratedOn.IsFailure)
             {
@@ -203,8 +196,6 @@ internal static partial class RosterEndpoints
                 return Results.BadRequest(new { error = removeCiRoles.Error });
             }
 
-            // Built from the roster as the write finds it, so an assignment that
-            // landed after the page was drawn is what this edit is judged against.
             IResult? refusal = null;
             RosterEntry? updated = null;
             await rosterFile.UpdateAsync(
@@ -243,8 +234,6 @@ internal static partial class RosterEndpoints
         {
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(loggers);
-            // A static class cannot be a logger type argument. The category is
-            // still this type's name, which is what ILogger<T> would have used.
             ILogger logger = loggers.CreateLogger(typeof(RosterEndpoints).FullName!);
             Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
             if (parsed.IsFailure)
@@ -256,11 +245,6 @@ internal static partial class RosterEndpoints
             IDisposable? permit = null;
             try
             {
-                // A removal logs out and deletes a folder, so it is a credential
-                // mutation and takes the one gate like every other. Without it the
-                // delete could land between a switch's journal write and its unpark,
-                // taking away the folder the switch is about to rename out of, past the
-                // point where that switch can back out.
                 try
                 {
                     permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
@@ -270,9 +254,6 @@ internal static partial class RosterEndpoints
                     return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
                 }
 
-                // Read under the gate, not before it: a switch waiting on the gate can
-                // make this account the live one, and the answer from before that
-                // switch would be the answer to a question nobody asked.
                 if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
                 {
                     return Refused("AccountIsLive", "That account is live; switch to another account first.");
@@ -280,13 +261,6 @@ internal static partial class RosterEndpoints
 
                 string folder = profiles.FolderPathFor(target);
 
-                // A slot the other side holds is empty here and full there. Removing
-                // it would skip the logout for want of a local pair, delete the
-                // holder record that is the only thing on this side saying the pair
-                // exists, take the account off the roster, and report it logged out
-                // while its refresh token is live in the distro. Re-adding it would
-                // then start a second, untracked login. Read under the gate with the
-                // guards above, for the same reason they are.
                 bool slotHoldsPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
                 if (await slots.ReadAsync(target, folder, slotHoldsPair, new WindowsHold(null, null), cancellationToken)
                     is { State: SlotState.HeldElsewhere or SlotState.InTransit })
@@ -296,16 +270,6 @@ internal static partial class RosterEndpoints
                         "The other side of this machine holds that account, or a hand-off for it is in flight; switch it away there first, so the removal can log out the login it really has.");
                 }
 
-                // The escape hatch's own case, which the verdict above cannot
-                // see: the slot reads Parked because the re-login put a fresh
-                // family in it, and the family the other side still holds is
-                // recorded beside it. Removing here would log out the fresh
-                // family, delete the record with the folder, and report success
-                // while a live refresh token stayed in the distro with nothing
-                // left on this machine naming it. The empty hold costs nothing
-                // here: its only use is the "this side is live on the account"
-                // half of the staleness rule, and the guard above has already
-                // refused that case.
                 if (await slots.ReadSupersededAsync(target, folder, slotHoldsPair, new WindowsHold(null, null), cancellationToken)
                     is { Stale: false } superseded)
                 {
@@ -316,28 +280,13 @@ internal static partial class RosterEndpoints
 
                 if (logins.IsRunningAgainst(folder))
                 {
-                    // The gate alone does not cover this: a login holds it only at the
-                    // end, so the child is still alive on an authenticated pipe. Delete
-                    // now and the operator's next paste recreates the folder with a
-                    // fresh login for the account they were told was gone.
                     return Refused(
                         "LoginInProgress",
                         "A login is running against that account's folder; finish it or let it expire before removing the account.");
                 }
 
-                // From here on the request's own token is not consulted, the way a
-                // switch stops consulting it past its journal write: a browser that
-                // navigates away must not leave a logged-out folder kept on disk.
                 CancellationToken committed = CancellationToken.None;
 
-                // A stranded folder holds the pair a rotation replaced while the
-                // working lineage waits in the recovery directory. Logging out what
-                // the folder holds would run against the dead pair and leave the live
-                // one in a recovery file belonging to an account the roster no longer
-                // names. So the restore runs first, under the gate this handler
-                // already holds, and the logout runs against what the account really
-                // has. A restore that cannot apply refuses the removal outright
-                // rather than choosing which lineage to leave behind.
                 if (recovery.HasRecoveryFor(folder) && !await recovery.RestoreAsync(folder, committed))
                 {
                     return Refused(
@@ -345,9 +294,6 @@ internal static partial class RosterEndpoints
                         "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
                 }
 
-                // Read again rather than reusing the value the slot guard took: the
-                // restore above can have put a pair back into the folder, and a
-                // logout skipped on the older answer would skip logging out that pair.
                 bool hasPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
                 bool runLogout = logout ?? true;
                 bool loggedOut = false;
@@ -356,9 +302,6 @@ internal static partial class RosterEndpoints
                     Result<Unit, string> logoutResult = await cli.LogoutAsync(folder, committed);
                     if (logoutResult.IsFailure)
                     {
-                        // logoutResult.Error reaches the page as a classified sentence.
-                        // It does not reach the log: the port's diagnostic can repeat
-                        // what the child printed.
                         LogLogoutFailed(logger, target.Value);
                         return Refused(
                             "LogoutFailed",
@@ -372,17 +315,10 @@ internal static partial class RosterEndpoints
 
                 if (Directory.Exists(folder))
                 {
-                    // Registers the folder with the store's own discovery guard, which
-                    // refuses to delete a path it has never listed. A folder that has
-                    // never been logged in carries no identity and so is never listed.
                     await profiles.EnsureFolderAsync(target, committed);
                     await profiles.DeleteFolderAsync(folder, committed);
                 }
 
-                // Every stored credential goes with the account. A recorded one the store
-                // cannot delete keeps the entry and its record, so a retry (which
-                // finds no folder left to log out or delete) comes back here, unless
-                // the operator says to leave the key: then the response names it.
                 RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
                 StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
                     secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
@@ -440,8 +376,6 @@ internal static partial class RosterEndpoints
                 return Refused("NotAMaxAccount", reason!);
             }
 
-            // Found in the roster the write is handed, so an edit that landed
-            // since the checks above is kept rather than written over.
             RosterEntry entry = new(live);
             await rosterFile.UpdateAsync(
                 roster =>
@@ -455,8 +389,6 @@ internal static partial class RosterEndpoints
                 IsLive: true,
                 HasCredentials: true,
                 profiles.FolderPathFor(live),
-                // Adopting a folder reads nothing from the usage endpoint; the next
-                // poll or the next pass fills these rows in.
                 UsageView.Unread,
                 UsageNote: null,
                 RefreshStateView.Idle,
@@ -553,8 +485,6 @@ internal static partial class RosterEndpoints
 
         IEnumerable<CiRoleAssignment> roles = (ciRoles ?? existing.CiRoles).Where(assignment => !removeCiRoles.Contains(assignment.Role));
 
-        // A cleared date leaves no token behind any role, so every token half
-        // goes with it, and a role left with no half goes too.
         if (body.ContainsKey("ciTokenGeneratedOn") && date is null)
         {
             roles = roles
@@ -562,8 +492,6 @@ internal static partial class RosterEndpoints
                 .Where(static assignment => assignment.HasKey);
         }
 
-        // The date settles once, on the final list: the newest token half's,
-        // or none once the last one goes (see RosterEntry.WithCiRoles).
         RosterEntry updated = edited.WithCiRoles(roles);
         if (ciTokenSecrets.Count == 0)
         {
@@ -575,8 +503,6 @@ internal static partial class RosterEndpoints
             return (null, Results.BadRequest(new { error = "a CI secret needs the date its token was generated (ciTokenGeneratedOn)" }));
         }
 
-        // A refusal returns before the roster is handed anything, so one
-        // refused claim records none of them.
         foreach (CiRole role in ciTokenSecrets.Select(CiRole.FromTokenSecret))
         {
             if (roster.Entries.FirstOrDefault(other => other.Email != existing.Email && other.CiRoles.Any(held =>
@@ -885,7 +811,6 @@ internal static partial class RosterEndpoints
     private static bool? Flag(JsonObject body, string key) =>
         body[key] is JsonValue value && value.TryGetValue(out bool flag) ? flag : null;
 
-    // The account and the outcome only. The logout diagnostic is not an outcome.
     [LoggerMessage(Level = LogLevel.Information, Message = "logout for {Account} completed")]
     private static partial void LogLogoutCompleted(ILogger logger, string account);
 
