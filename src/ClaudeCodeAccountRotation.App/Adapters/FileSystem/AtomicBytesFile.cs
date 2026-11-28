@@ -140,8 +140,6 @@ internal static class AtomicBytesFile
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static FileStream CreateOwnerOnlyOnWindows(string path)
     {
-        // Inheritance off and one allow rule for this user: no Users, no
-        // Authenticated Users, whatever the parent directory grants.
         SecurityIdentifier user = WindowsIdentity.GetCurrent().User
             ?? throw new InvalidOperationException("The current Windows identity has no user SID, so an owner-only file cannot be created.");
         FileSecurity security = new();
@@ -235,15 +233,6 @@ internal static class AtomicBytesFile
         move(temporaryPath, path, true);
     }
 
-    // Win32 ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33) are the
-    // codes a held file usually surfaces as IOException. MoveFileEx with
-    // MOVEFILE_REPLACE_EXISTING instead returns ERROR_ACCESS_DENIED (5) when the
-    // destination is open with no sharing, and that becomes
-    // UnauthorizedAccessException. 1175 and 1176 are the ReplaceFile codes this
-    // writer no longer produces; they stay in the set so a failure that still
-    // surfaces them retries while the destination is intact. A genuine ACL
-    // denial is the same code 5, and it spends the same two-second budget
-    // before it fails.
     private static bool IsTransientSharingFailure(Exception exception) =>
         exception is IOException or UnauthorizedAccessException
         && (exception.HResult & 0xFFFF) is 5 or 32 or 33 or 1175 or 1176;

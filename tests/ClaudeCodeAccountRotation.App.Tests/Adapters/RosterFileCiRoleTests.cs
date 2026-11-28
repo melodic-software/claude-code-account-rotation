@@ -25,7 +25,6 @@ public sealed class RosterFileCiRoleTests : IDisposable
         }
     }
 
-    // The shape the v2.1.0 RosterFile.ToJson wrote, field for field.
     private async Task<RosterEntry> ReadOneWrittenBy210Async(string secret)
     {
         Directory.CreateDirectory(_appData);
@@ -109,7 +108,6 @@ public sealed class RosterFileCiRoleTests : IDisposable
         stored.CiRoles.ShouldBe(entry.CiRoles);
         (await File.ReadAllTextAsync(RosterPath, TestContext.Current.CancellationToken)).ShouldBe(written);
         JsonObject account = JsonNode.Parse(written)!["accounts"]![0]!.AsObject();
-        // The newest token half's secret, for a 2.2.0 downgrade: AUTOMATIONS, set 2026-10-06.
         account["ciTokenSecret"]!["name"]!.GetValue<string>().ShouldBe("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN");
         account["ciTokenSecret"]!["organization"]!.GetValue<string>().ShouldBe("octo");
         account["ciTokenGeneratedOn"]!.GetValue<string>().ShouldBe("2026-10-06");
@@ -145,7 +143,6 @@ public sealed class RosterFileCiRoleTests : IDisposable
         using RosterFile file = new(_appData);
         await file.UpdateAsync(roster => roster.With(entry), TestContext.Current.CancellationToken);
 
-        // 2.2.0 knows no ciRoles key and drops it on its next write; everything it keeps it writes back as read.
         JsonObject root = JsonNode.Parse(await File.ReadAllTextAsync(RosterPath, TestContext.Current.CancellationToken))!.AsObject();
         root["accounts"]![0]!.AsObject().Remove("ciRoles");
         await File.WriteAllTextAsync(RosterPath, root.ToJsonString(), TestContext.Current.CancellationToken);

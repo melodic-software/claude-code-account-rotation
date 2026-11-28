@@ -80,10 +80,6 @@ internal sealed partial class OAuthRefreshLock
                 return Result<IAsyncDisposable, string>.Success(new Held(_lockDirectory, _timeProvider, _heartbeatInterval));
             }
 
-            // A stale directory is removed and the create retried at once, but only a
-            // bounded number of times, and a removal that fails (an open handle, a
-            // read-only bit, a stray file inside) falls through to the deadline and the
-            // poll delay rather than spinning on the calling thread.
             if (staleRemovals < MaxStaleRemovals && TryRemoveIfStale())
             {
                 staleRemovals++;
@@ -118,9 +114,6 @@ internal sealed partial class OAuthRefreshLock
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Best effort, as the heartbeat's own re-stamp is: a lock whose
-            // mtime could not be set is still held, and the create is what
-            // made it exclusive.
         }
     }
 
@@ -136,9 +129,6 @@ internal sealed partial class OAuthRefreshLock
             return false;
         }
 
-        // Between the two staleness reads, and not after the second: a test
-        // replaces the directory here, and the read below decides from what is
-        // on disk now. A fresh directory must be left in place.
         _betweenStaleChecks?.Invoke();
 
         try
@@ -153,8 +143,6 @@ internal sealed partial class OAuthRefreshLock
         }
         catch (IOException)
         {
-            // Another process removed or re-created it first, or the directory cannot be
-            // deleted (a stray file, an open handle); the caller waits and re-evaluates.
             return false;
         }
         catch (UnauthorizedAccessException)
@@ -182,11 +170,9 @@ internal sealed partial class OAuthRefreshLock
         }
         catch (IOException)
         {
-            // Another process removed it first, or it holds a stray entry; nothing to do.
         }
         catch (UnauthorizedAccessException)
         {
-            // Same: a held lock that cannot be released here is reclaimed as stale later.
         }
     }
 
@@ -203,13 +189,8 @@ internal sealed partial class OAuthRefreshLock
             return error switch
             {
                 WindowsErrorAlreadyExists => false,
-                // A name whose delete has been issued but whose last reference is
-                // not gone yet is delete-pending, and a create against it answers
-                // ACCESS_DENIED rather than ALREADY_EXISTS. That is what the holder
-                // releasing the lock a moment ago looks like to the next acquirer,
-                // so it is "not mine yet" and the caller polls inside its wait
-                // bound. A permission fault that really is one produces the same
-                // answer every time and ends as the bound's own refusal.
+                // A name marked delete-on-close answers ACCESS_DENIED until its last handle closes (shown for files; RemoveDirectory marks a directory the same way), so poll:
+                // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew
                 WindowsErrorAccessDenied => false,
                 _ => throw new IOException("CreateDirectoryW failed for " + lockDirectory + " (Win32 error " + error.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")"),
             };
@@ -247,8 +228,6 @@ internal sealed partial class OAuthRefreshLock
         {
             _lockDirectory = lockDirectory;
             _timeProvider = timeProvider;
-            // The acquire already stamped. The first beat waits one interval, then
-            // repeats, so a hold that outlives the steal window still looks fresh.
             _heartbeat = timeProvider.CreateTimer(Beat, state: null, heartbeatInterval, heartbeatInterval);
         }
 
@@ -271,8 +250,6 @@ internal sealed partial class OAuthRefreshLock
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // Best effort, as the stamp at acquire is: a lock whose mtime
-                // could not be refreshed is still held. The next beat tries again.
             }
         }
 

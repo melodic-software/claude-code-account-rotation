@@ -80,8 +80,6 @@ public sealed class ScheduledTaskRemoteControlTests
     [Fact]
     public async Task StateIsReadAsANumberWhateverLanguageSchtasksSpeaks()
     {
-        // A German Windows: schtasks' own text would say "Wird ausgeführt"; the
-        // state read never looks at it, only at the enum's number.
         Script running = new Script()
             .Answer("/Query", 0, "4\r\n")
             .Answer("/XML", 1, "FEHLER: Zugriff verweigert");
@@ -181,7 +179,6 @@ public sealed class ScheduledTaskRemoteControlTests
     {
         (string command, string arguments) = ScheduledTaskRemoteControl.Action(TaskXml)!.Value;
 
-        // The XML says %ProgramFiles%; the process table says \Program Files.
         arguments.ShouldContain("%ProgramFiles%");
         ScheduledTaskRemoteControl.TaskTree(Machine, command, arguments, static text => text).ShouldBeEmpty();
         ScheduledTaskRemoteControl.TaskTree(Machine, command, arguments, Expand).Select(static process => process.Id).ShouldBe([10, 20, 30]);
@@ -544,7 +541,6 @@ public sealed class ScheduledTaskRemoteControlTests
 
         public Task<Result<(int ExitCode, string Output), string>> Run(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         {
-            // The PowerShell state read answers to "/Query" and is recorded as "State".
             bool state = arguments.Contains("-Command");
             if (state)
             {

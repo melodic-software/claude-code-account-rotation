@@ -94,7 +94,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     {
         byte[] whole = Encoding.UTF8.GetBytes(AccountFirstStateFile("a@example.com"));
         byte[] prefix = whole[..(whole.Length / 2)];
-        // The account block has to be whole in these bytes, or the truncation proves nothing.
         Encoding.UTF8.GetString(prefix).ShouldContain("\"organizationRateLimitTier\":\"default_claude_max_20x\"}");
         return prefix;
     }
@@ -102,9 +101,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task ReadRefusesAnEmptyFileRatherThanReportingNoAccount()
     {
-        // Claude Code truncates this file before rewriting it, so a read can land on
-        // zero bytes. Reporting that as "no account block" would tell a caller
-        // planning a switch that nobody is logged in.
         await File.WriteAllBytesAsync(_path, [], TestContext.Current.CancellationToken);
 
         InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
@@ -134,8 +130,6 @@ public sealed class ClaudeStateFileTests : IDisposable
         InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
             async () => await new ClaudeStateFile(_path).PatchAccountBlockAsync(Account("b@example.com"), TestContext.Current.CancellationToken));
 
-        // Named, so this discriminates the torn-read refusal from AppendProperty's
-        // older "not a JSON object" guard, which these bytes would also trip.
         failure.Message.ShouldContain(_path);
         (await File.ReadAllBytesAsync(_path, TestContext.Current.CancellationToken)).ShouldBe(whole[..40]);
         Directory.GetFiles(_directory).ShouldBe([_path]);
@@ -155,8 +149,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task ReadRefusesBytesLeftAfterAWholeDocument()
     {
-        // The other half of the same guard: the root object closes, so the span is
-        // sound, and everything after it says these bytes are not one document.
         await File.WriteAllTextAsync(_path, AccountFirstStateFile("a@example.com") + "{\"numStartups\": 1}", TestContext.Current.CancellationToken);
 
         InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
@@ -168,8 +160,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task PatchRefusesAFileCutOffAfterTheAccountBlockRatherThanSplicingIntoIt()
     {
-        // The span is sound, so the splice would succeed and write the half of the
-        // document that was read back over the whole file.
         byte[] prefix = TruncatedPastTheAccountBlock();
         await File.WriteAllBytesAsync(_path, prefix, TestContext.Current.CancellationToken);
 
@@ -209,7 +199,6 @@ public sealed class ClaudeStateFileTests : IDisposable
         ClaudeStateFile stateFile = new(_path);
         _ = await stateFile.ReadAccountBlockAsync(TestContext.Current.CancellationToken);
 
-        // A session rewrites an unrelated key after the tool's read.
         JsonNode external = JsonNode.Parse(await File.ReadAllTextAsync(_path, TestContext.Current.CancellationToken))!;
         external["numStartups"] = 413;
         await File.WriteAllTextAsync(_path, external.ToJsonString(), TestContext.Current.CancellationToken);
@@ -236,10 +225,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task PatchRetriesWhenTheFileChangesBetweenTheReadAndTheReplace()
     {
-        // The CLI's own rewrites often keep the file's length (a counter ticking up) and
-        // can land inside one timestamp tick, so the change detector must compare bytes,
-        // not a length and a last-write time. The seam fires after the tool's read and
-        // before its replace; the rewrite it performs is invisible to a stamp check.
         await File.WriteAllTextAsync(_path, LargeStateFile("a@example.com"), TestContext.Current.CancellationToken);
         DateTime originalWrite = File.GetLastWriteTimeUtc(_path);
         int hookCalls = 0;
@@ -265,9 +250,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task PatchGivesUpWhenTheFileChangesOnEveryAttempt()
     {
-        // Five is MaxPatchAttempts. A rewrite on every attempt exhausts the
-        // compare-and-swap. The file must stay the last whole document the hook
-        // wrote, not a splice of the staged patch into a document that moved.
         await File.WriteAllTextAsync(_path, LargeStateFile("a@example.com"), TestContext.Current.CancellationToken);
         int rewrites = 0;
         byte[] lastRewrite = [];
@@ -350,8 +332,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [Fact]
     public async Task PatchRecordingOnboardingRetriesBeforeDecidingTheFlag()
     {
-        // The first read has no flag, so a decision taken only then would append a
-        // second hasCompletedOnboarding onto the file the session writes in between.
         await File.WriteAllTextAsync(_path, "{\n  \"numStartups\": 1\n}\n", TestContext.Current.CancellationToken);
         int hookCalls = 0;
         ClaudeStateFile stateFile = new(_path, beforeReplace: async cancellationToken =>
@@ -387,8 +367,6 @@ public sealed class ClaudeStateFileTests : IDisposable
     [InlineData("{\n  \"oauthAccount\": {\"emailAddress\": \"a@example.com\"},\n}\n")]
     public async Task PatchRecordingOnboardingReusesARootTrailingComma(string original)
     {
-        // The reader allows a comma between the last value and the root brace.
-        // Inserting another one there writes ", ," and the file no longer parses.
         await File.WriteAllTextAsync(_path, original, TestContext.Current.CancellationToken);
 
         await new ClaudeStateFile(_path).PatchAccountBlockAndOnboardingAsync(Account("b@example.com"), TestContext.Current.CancellationToken);

@@ -68,8 +68,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
             CredentialPair? pair = await ReadPairAsync(_livePath, cancellationToken);
             if (pair is not null)
             {
-                // A parsed pair ends a recorded logout. A missing file returns
-                // null and leaves that record where it is.
                 _cliLogout?.ObservePair();
             }
 
@@ -102,8 +100,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         Rename(Path.Combine(ProfileFolder(folderPath), FileName), _livePath);
-        // The CLI reloads credentials when the file's mtime differs from the one it
-        // cached; a rename keeps the parked file's old mtime, so stamp it now.
         File.SetLastWriteTimeUtc(_livePath, _timeProvider.GetUtcNow().UtcDateTime);
         return Task.CompletedTask;
     }
@@ -179,8 +175,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException)
         {
-            // An export the other side truncated is a refusal, not a fault: the
-            // whole point of the gate is that a bad crossing costs a switch.
             return Result<RefreshTokenFingerprint, string>.Failure("the exported pair for " + Path.GetFileName(folder) + " could not be read");
         }
 
@@ -221,11 +215,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)
         {
-            // Every other way this method declines is a failure it returns, and
-            // so is this one: a slot that already holds a pair, or an export
-            // that went away between the read and the move, is a disagreement
-            // for the caller to report and leave alone. Throwing would carry it
-            // out of a dashboard poll as a 500 and strand the export anyway.
             return Result<Unit, string>.Failure("the exported pair for " + Path.GetFileName(folder) + " could not be moved into its slot: " + exception.Message);
         }
 
@@ -256,9 +245,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)
         {
-            // A quarantine that cannot happen leaves the export in the mailbox,
-            // which is recoverable, and says why. Throwing would carry it out of
-            // a dashboard poll as a 500 and strand it just the same.
             return Task.FromResult(Result<string, string>.Failure(
                 "the exported pair for " + Path.GetFileName(folder) + " could not be quarantined: " + exception.Message));
         }
@@ -409,8 +395,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
     private string ProfileFolder(string folderPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
-        // The same rule as ProfileFolderStore.UnderRoot: one level below the root, never
-        // outside it and never deeper, and never through a junction or symbolic link.
         Result<string, string> child = DirectoryLinks.DirectChild(_profilesRoot, folderPath);
         if (child.IsFailure)
         {

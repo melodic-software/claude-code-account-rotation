@@ -154,7 +154,6 @@ internal sealed class ClaudeStateFile
             edits.Add((onboardingSpan.Start, onboardingSpan.Length, _jsonTrue));
         }
 
-        // Last edit first: splicing an earlier span first would move every later offset.
         edits.Sort(static (left, right) => right.Start.CompareTo(left.Start));
         byte[] patched = basis;
         foreach ((int start, int length, byte[] bytes) in edits)
@@ -218,14 +217,6 @@ internal sealed class ClaudeStateFile
             {
                 if (reader.TokenType == JsonTokenType.EndObject && reader.CurrentDepth == 0)
                 {
-                    // Read on past the root object rather than returning here: that
-                    // last read is what proves these bytes are a whole document and
-                    // not a prefix of one. A rewrite cut off after the account block
-                    // leaves a span that is sound on its own, and splicing into those
-                    // bytes would replace the file with JSON nothing can read.
-                    // Trailing bytes throw from the read; the answer is asserted
-                    // rather than discarded so the proof does not rest on which
-                    // reader options are set here.
                     if (reader.Read())
                     {
                         throw CaughtHalfWritten(cause: null);

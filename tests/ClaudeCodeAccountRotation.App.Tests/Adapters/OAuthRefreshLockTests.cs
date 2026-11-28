@@ -33,11 +33,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
     [Fact]
     public async Task AFreshlyTakenLockIsStampedOnTheClockItsStalenessIsJudgedBy()
     {
-        // Staleness is the directory's mtime against the provider's now, but a
-        // create leaves that mtime on the file system's clock. Where the two
-        // are not the same clock the lock was born stale or born in the future
-        // — and it showed up as a heartbeat test that passed only before
-        // 09:00 UTC, because that is when the fixed test clock happened to sit.
         TestClock clock = new(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
         OAuthRefreshLock refreshLock = new(_liveDirectory, clock);
 
@@ -65,11 +60,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
     [Fact]
     public async Task ALongHoldRestampsTheDirectorySoItIsNotStolen()
     {
-        // The steal window is 60 s of the lock's own clock. A holder that does
-        // not refresh the directory mtime is stolen once that clock moves past
-        // it. The beat is what keeps the directory fresh, so the test moves the
-        // clock and waits for the mtime to follow, instead of sleeping out the
-        // window.
         TestClock clock = new(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
         OAuthRefreshLock refreshLock = new(_liveDirectory, clock, TimeSpan.FromMilliseconds(30));
         Result<IAsyncDisposable, string> held = await refreshLock.AcquireAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
@@ -117,10 +107,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
     [Fact]
     public async Task ADirectoryReplacedBetweenTheTwoStaleChecksIsLeftInPlace()
     {
-        // Removal stats, stats again, then deletes. The hook sits between those
-        // two reads and replaces the stale directory with a fresh one. That
-        // fresh directory is not the one the first stat saw, so it stays, and
-        // the acquirer does not treat it as stolen.
         Directory.CreateDirectory(_lockDirectory);
         Directory.SetLastWriteTimeUtc(_lockDirectory, DateTime.UtcNow.AddSeconds(-61));
         DateTime stamped = DateTime.MinValue;
@@ -172,8 +158,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
     [Fact]
     public async Task RefusesAfterTheBoundWhenAStaleLockCannotBeRemoved()
     {
-        // A stray file inside the directory makes the non-recursive delete fail, the
-        // way an open handle or a read-only bit does on a real machine.
         Directory.CreateDirectory(_lockDirectory);
         await File.WriteAllTextAsync(Path.Combine(_lockDirectory, "stray"), "x", TestContext.Current.CancellationToken);
         Directory.SetLastWriteTimeUtc(_lockDirectory, DateTime.UtcNow.AddSeconds(-61));

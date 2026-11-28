@@ -116,8 +116,6 @@ internal sealed class StagedImportCredentialPairStore
         }
 
         File.Move(StagingPath, LivePath, overwrite: true);
-        // The CLI reloads credentials when the file's mtime differs from the one it
-        // cached, and a rename carries the staging file's mtime over.
         File.SetLastWriteTimeUtc(LivePath, _timeProvider.GetUtcNow().UtcDateTime);
         return Result<Unit, string>.Success(Unit.Value);
     }
@@ -181,7 +179,6 @@ internal sealed class StagedImportCredentialPairStore
         }
         catch (InvalidOperationException)
         {
-            // A token that is not a string: no credential pair, like a torn file.
             return null;
         }
     }
@@ -202,10 +199,6 @@ internal sealed class StagedImportCredentialPairStore
             bytes = buffer.ToArray();
         }
 
-        // A short or torn file is "no credential pair", not an exception: reading
-        // one back is precisely what this class does to find out whether a copy
-        // landed, and a truncated export is the failure the export gate exists
-        // to catch rather than a fault to propagate.
         JsonNode? node;
         try
         {
@@ -243,21 +236,10 @@ internal sealed class StagedImportCredentialPairStore
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
-        // Owner-only, through the same creator every other credential file in this
-        // product goes through. It matters most for the staging file: F5 renames it
-        // over the live pair and a rename carries the source's mode with it, so a
-        // staging file left at the umask default would hand the CLI's own 0600 file
-        // a world-readable mode. On the mailbox the mode is a no-op (design
-        // section 3 measured chmod over DrvFs as one), and the NTFS ACL stands.
-        // The destination is deleted first because the creator is CreateNew: both
-        // destinations are this import's own files, and the outgoing pair is still
-        // live when the export is written.
         DeleteIfPresent(destinationPath);
         await using (FileStream destination = AtomicBytesFile.CreateOwnerOnly(destinationPath))
         {
             await destination.WriteAsync(bytes, cancellationToken);
-            // flushToDisk is the fsync: over DrvFs it returns 0 without proving the
-            // bytes are durable, which is the measured fact the export gate exists for.
             destination.Flush(flushToDisk: true);
         }
 

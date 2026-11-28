@@ -19,8 +19,8 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 /// </remarks>
 internal static class DirectoryLinks
 {
-    // Unix refuses the walk at 40 links. Windows allows 63. The stricter limit
-    // bounds every platform, including a cycle ResolveLinkTarget did not throw for.
+    // Linux stops at 40 links (Windows at 63), so 40 bounds every platform:
+    // https://man7.org/linux/man-pages/man7/path_resolution.7.html
     private const int MaxHops = 40;
 
     /// <summary>A path with every junction and symbolic link along it followed.</summary>
@@ -100,12 +100,6 @@ internal static class DirectoryLinks
                     return Result<CanonicalPath, string>.Failure(target.Error);
                 }
 
-                // returnFinalTarget still leaves a link in an ancestor of the
-                // target (a link whose target path itself goes through a link).
-                // Restarting the walk follows that one too. A target with no
-                // remaining link is judged here: a file is not a directory we
-                // can store in, and a missing target must not fall back to the
-                // link's own path.
                 if (!ContainsLink(target.Value))
                 {
                     if (File.Exists(target.Value) && !Directory.Exists(target.Value))
@@ -252,7 +246,6 @@ internal static class DirectoryLinks
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            // The exception text can quote the path. The reason must not.
             return Result<string, string>.Failure("has a junction or symbolic link that could not be resolved");
         }
     }
@@ -271,7 +264,6 @@ internal static class DirectoryLinks
         }
         catch (Exception exception) when (exception is IOException or ArgumentException or NotSupportedException)
         {
-            // Not on disk yet, which includes a not-yet-created profiles root.
             return ComponentKind.Plain;
         }
     }

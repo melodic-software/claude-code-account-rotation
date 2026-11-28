@@ -22,11 +22,6 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
         byte[] bytes;
         try
         {
-            // No exists-then-open check: between the two the writer may rename its
-            // temp over this path, so the open is the only honest test. A missing
-            // file, a read landing in that rename window, and a path the user
-            // cannot read are all one thing here, a missing snapshot, never a
-            // failed dashboard.
             bytes = await SharedFileReader.ReadAllBytesAsync(_teeFilePath, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

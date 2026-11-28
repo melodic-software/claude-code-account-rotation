@@ -78,8 +78,6 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     }
 
     [Theory]
-    // The reader contract calls every value here untrusted: an object where a
-    // string belongs, and an unparsable address, both leave it unattributed.
     [InlineData("""{"uuid":"u-1"}""")]
     [InlineData("\"not-an-email\"")]
     public async Task AnUntrustworthyAccountValueLeavesTheSnapshotUnattributed(string accountValue)
@@ -107,8 +105,6 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     }
 
     [Theory]
-    // DateTimeOffset.FromUnixTimeSeconds throws outside its own range, and this
-    // number comes from a file another process writes. Fail open per window.
     [InlineData(1000000000000000000L)]
     [InlineData(-1000000000000000000L)]
     public async Task AnOutOfRangeResetTimeLeavesThatWindowsInstantUnknown(long absurd)
@@ -136,15 +132,11 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     [Fact]
     public async Task APathThatCannotBeOpenedIsAnAbsentSnapshot()
     {
-        // A real file that exists and cannot be opened. A directory would not do:
-        // File.Exists is false for one, so the old exists-then-open check would
-        // have short-circuited and this test would pass without the fix.
         await WriteAsync(Tee("dev.a@example.com"));
         DenyReading(_teePath);
         try
         {
             File.Exists(_teePath).ShouldBeTrue();
-            // Pinned: this is the exception type the widened catch names.
             Should.Throw<UnauthorizedAccessException>(() => new FileStream(_teePath, FileMode.Open, FileAccess.Read));
             RateLimitsTeeFileReader reader = new(_teePath);
 
@@ -152,7 +144,6 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         }
         finally
         {
-            // Before Dispose deletes the directory, or the cleanup fails too.
             AllowReading(_teePath);
         }
     }

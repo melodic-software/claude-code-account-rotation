@@ -55,10 +55,7 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
         await WriteAsync(BrowserFamily.Chrome, LocalState(
             ("Profile 1", "Your Chrome", "one@example.com"),
             ("Profile 2", "Kyle", "two@example.com")));
-        // The Edge shape: the directory is "Default" and the name it shows is
-        // "Profile 1", which is also another browser's directory name.
         await WriteAsync(BrowserFamily.Edge, LocalState(("Default", "Profile 1", "three@example.com")));
-        // Brave, signed into nothing: a profile with no address at all.
         await WriteAsync(BrowserFamily.Brave, LocalState(("Default", "Personal", null)));
 
         IReadOnlyList<BrowserProfile> profiles = await Reader().ReadAsync(TestContext.Current.CancellationToken);
@@ -75,9 +72,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
     [Fact]
     public async Task AProfileWhoseUserNameIsNotAnAddressIsSurfacedAsNoAddress()
     {
-        // AccountEmail.Parse is an allowlist, and this file is written by another
-        // program. An unparsable value leaves the profile unattributed rather
-        // than failing the enumeration the whole page depends on.
         await WriteAsync(BrowserFamily.Chrome, LocalState(("Profile 1", "Work", "Someone (Work) <one@example.com>")));
 
         IReadOnlyList<BrowserProfile> profiles = await Reader().ReadAsync(TestContext.Current.CancellationToken);
@@ -88,8 +82,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
     }
 
     [Theory]
-    // A blank name is no name: it would render an option nobody can read, and
-    // the directory is the one thing every profile certainly has.
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
@@ -101,10 +93,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
     }
 
     [Fact]
-    // The browser numbers directories from a counter it never decrements and
-    // writes info_cache in whatever order it likes, so the file's order is a
-    // deletion history, not a list. The operator reads Default first, then the
-    // numbers as numbers, then anything the browser named some other way.
     public async Task ProfilesComeBackDefaultFirstThenByNumberThenTheRestByName()
     {
         await WriteAsync(BrowserFamily.Edge, LocalState(
@@ -120,9 +108,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
     }
 
     [Theory]
-    // Every way the file can fail to answer is the same answer: this browser
-    // has no profiles. A browser the operator never installed must not take
-    // down the page for the ones they did.
     [InlineData(null)]
     [InlineData("""{"profile":{"info_cache":{"Profile 1":""")]
     [InlineData("""{"profile":{}}""")]
@@ -156,7 +141,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
         }
         finally
         {
-            // Before Dispose deletes the directory, or the cleanup fails too.
             RateLimitsTeeFileReaderTests.AllowReading(denied);
         }
     }

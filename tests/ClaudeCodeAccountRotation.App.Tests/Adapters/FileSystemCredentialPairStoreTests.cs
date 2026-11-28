@@ -156,8 +156,6 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     [Fact]
     public async Task ANestedPathUnderTheProfilesRootIsRefusedLikeThePathsOutsideIt()
     {
-        // The profile store already refuses a path deeper than one level; the pair store
-        // must apply the same rule, or a request-built path reaches past the profile folders.
         string nested = Path.Combine(_profilesRoot, "a", "b");
 
         await Should.ThrowAsync<ArgumentException>(() => _store.ReadParkedAsync(nested, TestContext.Current.CancellationToken));
@@ -271,9 +269,6 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     [Fact]
     public void WindowsDriveRootsMatchIgnoringCase()
     {
-        // The Windows branch of the shared helper, called directly: a Linux
-        // runner has no drive-letter parser, and the rule is the comparison.
-        // The roots are built from pieces so the source does not contain a drive path.
         SameVolume.WindowsPathRootsMatch(DriveRoot('C'), DriveRoot('c')).ShouldBeTrue();
         SameVolume.WindowsPathRootsMatch(DriveRoot('C'), DriveRoot('C')).ShouldBeTrue();
         SameVolume.WindowsPathRootsMatch(DriveRoot('C'), DriveRoot('D')).ShouldBeFalse();
@@ -327,8 +322,6 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "rename(2) EXDEV is the Unix refusal; Windows compares drive roots")]
     public async Task ARenameThatReportsCrossDeviceIsRefusedAndCreatesNoSecondFile()
     {
-        // The device ids match, which is what a bind mount looks like, and the
-        // rename reports EXDEV. File.Move would copy; this must not.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         var store = new FileSystemCredentialPairStore(
             _liveDirectory,
