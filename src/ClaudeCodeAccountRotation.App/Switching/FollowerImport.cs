@@ -185,13 +185,8 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         await _sync.WaitAsync(cancellationToken);
         try
         {
-            // F1. A re-issued L3a while the hold is still open is answered from the
-            // hold: the leader restarted, not the request changed.
             if (_hold is Hold open)
             {
-                // The direction is part of the match, not decoration: a release
-                // of X and a switch of X back name the same account, and a hold
-                // opened for one must never answer the other from its own state.
                 return open.Request.Email == request.Email
                     && open.Request.Fingerprint == request.Fingerprint
                     && open.Request.IsRelease == request.IsRelease
@@ -211,8 +206,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 return Result<ImportAnswer, string>.Failure(reachable.Error);
             }
 
-            // A release carries no incoming block, because nothing arrives: F7
-            // clears the state file rather than patching a name into it.
             return !request.IsRelease && AccountBlockRefusal(request) is string refusal
                 ? Result<ImportAnswer, string>.Failure(refusal)
                 : await StageAndExportAsync(request, cancellationToken);
@@ -232,9 +225,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         {
             if (_hold is not Hold hold)
             {
-                // No hold: either the import finished (answer from the record) or it
-                // never reached the export, or the idle window unwound it. All three
-                // are "not imported" to a leader that has not been told otherwise.
                 LastImportEntry? last = await _journal.ReadLastImportAsync(cancellationToken);
                 return last is not null && last.Subject == email
                     ? Result<ImportResult, string>.Success(new ImportResult(last.Outgoing, last.OutgoingFingerprint, last.OutgoingAccount, AlreadyImported: true))
@@ -248,10 +238,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
             ImportJournalEntry? journal = await _journal.ReadOpenAsync(cancellationToken);
 
-            // A first commit that swapped and then threw part way through F6 to F8
-            // left the hold open and the journal past Exported. The import has
-            // happened, and this retry finishes it and says so rather than
-            // answering "not imported" until the idle timer gets there.
             if (journal?.StepReached > ImportStep.Exported && await UnwindAsync(hold) is ImportResult finished)
             {
                 return Result<ImportResult, string>.Success(finished);
@@ -301,9 +287,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 return Result<Unit, string>.Failure("the open import is for " + hold.Request.Email.Value + ", not " + email.Value);
             }
 
-            // An abort that arrives after the swap is refused rather than obeyed,
-            // and says so: the import happened, the outgoing pair is in the export,
-            // and the leader must park it instead of unclaiming.
             return await UnwindAsync(hold) is null
                 ? Result<Unit, string>.Success(Unit.Value)
                 : Result<Unit, string>.Failure("not aborted: the swap had already run, so the import was finished instead; the outgoing pair is in the export and GET /api/import-status says so");
@@ -353,8 +336,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
             if (File.Exists(_pairs.LivePath) && !await _pairs.LiveIsLoggedOutAsync(cancellationToken))
             {
-                // A definite "no" as well: asking again would find the same file,
-                // and a failure would hold the leader's journal open for good.
                 return Result<LogOutAnswer, string>.Success(new LogOutAnswer(false, "the live file is neither a pair nor a logout; nothing was removed"));
             }
 
@@ -408,13 +389,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side holds no live pair");
             }
 
-            // Whose pair this is decides whose figures these are. This side's own
-            // owner record, written at import and re-bound across the CLI's
-            // rotations, is the authority whenever it exists: a fingerprint the
-            // caller sends is no proof of the account it names, since this
-            // side's dashboard publishes the live fingerprint. Only a side with
-            // no record (one that predates it) falls back to the fingerprint
-            // the leader handed over together with a state file naming the account.
             OAuthAccountBlock? named = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             var owner = LiveOwnerRecord.At(_liveOwnerPath, _timeProvider, _logger);
             bool owned = File.Exists(owner.Path)
@@ -470,9 +444,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     {
         await ReconcileOnceAsync(cancellationToken);
 
-        // Under the same lock as a commit, so F5 to F7 cannot land between the
-        // reads: the live pair and the account named beside it are one snapshot,
-        // never the incoming fingerprint beside the outgoing name.
         await _sync.WaitAsync(cancellationToken);
         try
         {
@@ -480,8 +451,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             CredentialPair? live = await _pairs.ReadLiveAsync(cancellationToken);
             OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             ImportStatus status = await StatusOfAsync(journal, live, liveAccount, about, cancellationToken);
-            // A logout is not a pair this side cannot name. Said apart, so the
-            // leader plans it as nothing to hand back rather than refusing it.
             return live is null && await _pairs.LiveIsLoggedOutAsync(cancellationToken)
                 ? status with { LiveLoginDead = true }
                 : status;
@@ -501,19 +470,11 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     {
         if (journal is not null)
         {
-            // An open journal for another account says nothing about this one, and
-            // this route is the leader's reconciliation signal for one named
-            // transaction: reporting B's completed swap to a leader asking after A
-            // would close A on B's evidence.
             if (about is AccountEmail named && journal.Subject != named)
             {
                 return new ImportStatus(false, journal.StepReached, live?.Fingerprint, liveAccount, "not imported: the " + (journal.IsRelease ? "release" : "import") + " in flight here is of " + journal.Subject.Value, live?.LoginExpiresAt);
             }
 
-            // A journal past the swap, read while F6 to F8 are still running or
-            // after a crash between them, is an import that HAS happened. Answering
-            // "not imported" would have the leader unclaim a slot whose pair is
-            // already live on this side and strand the outgoing account's export.
             bool swapped = await ImportReconciler.SwapHasHappenedAsync(journal, _pairs, cancellationToken);
             return new ImportStatus(
                 swapped,
@@ -583,11 +544,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return Result<Unit, string>.Failure("this process has no mailbox configured and cannot import");
         }
 
-        // One file cannot be both. F4 would write the export over the claimed
-        // file it had just staged from, and F6 would then delete what is by that
-        // point the outgoing pair's only copy — a request that passed every
-        // fingerprint check and still lost a credential. A release names no
-        // claimed file, so it cannot reach that shape at all.
         if (request.ClaimedPath is string claimed && string.Equals(
             Path.GetFullPath(claimed),
             Path.GetFullPath(request.ExportPath),
@@ -676,13 +632,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return null;
         }
 
-        // For an import the fingerprint identifies the pair that arrived. For a
-        // release it identifies the pair the request named, which is not always
-        // the pair that left: a rotation before export parks the live pair and
-        // still has to answer a re-issue of the same plan. Matching the pair
-        // that left would miss this record, and the next attempt would refuse
-        // with nothing to hand back because the live file is already gone.
-        // A record from before that split stored only the pair that left.
         RefreshTokenFingerprint? recorded = last.IsRelease
             ? last.RequestedFingerprint ?? last.OutgoingFingerprint
             : last.IncomingFingerprint;
@@ -702,9 +651,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
         catch
         {
-            // A client that hangs up while the lock is being waited for: the permit
-            // is not yet part of a hold, and would otherwise be kept for the life
-            // of the process, refusing every later import.
             permit.Dispose();
             throw;
         }
@@ -718,30 +664,15 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         Hold hold = new(request, permit, locked.Value, _timeProvider.GetUtcNow());
         try
         {
-            // F2: what is leaving, if anything. Both may be absent, which is the
-            // first real hand-off's own starting state and not an error. A name a
-            // session wrote back over the import's is put right first, under the
-            // gate this hold already took, so the export is named for the account
-            // whose pair it is rather than for the one the stale block names.
             await _repair.RepairUnderGateAsync(cancellationToken);
             CredentialPair? live = await _pairs.ReadLiveAsync(cancellationToken);
             OAuthAccountBlock? outgoingAccount = live is null ? null : await _stateFile.ReadAccountBlockAsync(cancellationToken);
             if (live is not null && outgoingAccount?.Email is null)
             {
-                // A pair this side cannot name is a pair the leader cannot park, so
-                // exporting it would strand it in the mailbox under no account's
-                // name. A refused switch is the cheaper answer.
                 return Result<ImportAnswer, string>.Failure(
                     "not imported: the live pair is here but the state file names no account for it, so nothing can say what would be leaving");
             }
 
-            // A release refuses before any export when this side holds nothing,
-            // cannot name the live pair, or is live on a different account. A
-            // pair that rotated since the plan is exported as this side holds
-            // it, and the leader parks the fingerprint the gate verified. A
-            // rotation after that export, while the release is stopped at
-            // Exported, is still unwound: F5 re-reads the live file and
-            // requires it to still be the exported pair before RemoveLive.
             if (request.IsRelease && Releasable(request, live, outgoingAccount) is string unreleasable)
             {
                 return Result<ImportAnswer, string>.Failure(unreleasable);
@@ -763,15 +694,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 ImportStep.Planned,
                 hold.StartedAt,
                 request.Fingerprint);
-            // The completed-transaction record goes before the new one is
-            // written. F1 has already decided this is not a replay — the
-            // account, the direction and the fingerprint all had to match for
-            // that — so from here the old row describes work that is no longer
-            // what a commit or a status read naming this account means. Left
-            // standing, it answers the next commit "already imported" out of
-            // the previous transaction, and the leader clears its journal over
-            // a claim still sitting in the mailbox: the account is then in
-            // transit for good.
             if (await _journal.ReadLastImportAsync(cancellationToken) is LastImportEntry stale && stale.Subject == request.Email)
             {
                 await _journal.ClearLastImportAsync(cancellationToken);
@@ -781,10 +703,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             await _journal.WriteAsync(entry, cancellationToken);
             CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Planned, beforeJournal: false);
 
-            // F3: stage the incoming pair on the live volume and prove it
-            // landed. A release has no incoming pair, so the step is the
-            // journal write alone — kept rather than skipped so one crash
-            // table, and one crash-injection case list, covers both directions.
             if (request.ClaimedPath is string claimedPath)
             {
                 Result<Unit, string> staged = await _pairs.StageAsync(claimedPath, request.Fingerprint, cancellationToken);
@@ -798,7 +716,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             await _journal.WriteAsync(entry with { StepReached = ImportStep.Staged }, cancellationToken);
             CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Staged, beforeJournal: false);
 
-            // F4: export the outgoing pair, or nothing when this side held nothing.
             if (hold.OutgoingFingerprint is RefreshTokenFingerprint outgoing)
             {
                 Result<Unit, string> exported = await _pairs.ExportAsync(request.ExportPath, outgoing, cancellationToken);
@@ -828,11 +745,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
         finally
         {
-            // Every exit that did not hand the hold over, including the client
-            // hanging up mid-export: a cancellation is not an IOException and
-            // would otherwise leave this process holding the mutation gate and
-            // the refresh lock until it restarts, refusing every later import.
-            // The cleanup runs on no token, because the token is what failed.
             if (!hold.Released && !ReferenceEquals(_hold, hold))
             {
                 await UnwindAsync(hold);
@@ -842,15 +754,9 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
     private async Task<Result<ImportResult, string>> SwapAndFinishAsync(Hold hold, ImportJournalEntry entry, CancellationToken cancellationToken)
     {
-        // F5's first half, and the rule that makes the 20 s budget a latency bound
-        // rather than a safety claim: the pair on disk must still be the pair that
-        // was exported. A rotation found here costs a refused switch, never a pair.
         CredentialPair? live = await _pairs.ReadLiveAsync(cancellationToken);
         if (live?.Fingerprint != hold.OutgoingFingerprint)
         {
-            // Not always a rotation: a first commit whose journal write failed
-            // after the swap leaves the live pair as the incoming one, and this
-            // retry is what finishes it. The unwind tells the two apart.
             if (await UnwindAsync(hold) is ImportResult alreadySwapped)
             {
                 return Result<ImportResult, string>.Success(alreadySwapped);
@@ -862,9 +768,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 + "); a session rotated it, so nothing was swapped");
         }
 
-        // No pair left this side, but a file may still sit at the live name and
-        // the swap replaces it. Only a logout may be replaced: a file this read
-        // could not parse may still hold a refresh token.
         if (live is null && File.Exists(_pairs.LivePath) && !await _pairs.LiveIsLoggedOutAsync(cancellationToken))
         {
             await UnwindAsync(hold);
@@ -872,9 +775,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 "not imported: the live file is neither a pair nor a logout, so nothing replaced it");
         }
 
-        // F5. A release has nothing to put in the live pair's place, so it is
-        // removed rather than replaced: the same act, the same gate in front of
-        // it, and the leader's natively-read export is the copy that survives.
         Result<Unit, string> swapped = entry.IsRelease ? _pairs.RemoveLive() : _pairs.Swap();
         if (swapped.IsFailure)
         {
@@ -882,12 +782,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return Result<ImportResult, string>.Failure(swapped.Error);
         }
 
-        // Past this line the outgoing pair's last local copy is gone and F6 to F8
-        // are bookkeeping that must happen. A caller that hung up does not get to
-        // cancel them: an abandoned journal reading Exported over a live file that
-        // already holds the incoming pair is the torn case, and reaching it on
-        // purpose, every time a browser navigates away, would be a defect rather
-        // than a crash. The remaining steps run on no token at all.
         CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Swapped, beforeJournal: true);
         await _journal.WriteAsync(entry with { StepReached = ImportStep.Swapped }, CancellationToken.None);
         CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Swapped, beforeJournal: false);
@@ -923,9 +817,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
         if (from <= ImportStep.Swapped)
         {
-            // F6: the claimed file goes only now, after the same lineage is
-            // live here. A release claimed nothing, so the step is its journal
-            // write alone.
             if (entry.ClaimedPath is string claimedPath)
             {
                 StagedImportCredentialPairStore.Release(claimedPath);
@@ -938,16 +829,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
         if (from <= ImportStep.Released)
         {
-            // F7: the state file and the owner record now name the incoming
-            // account — or name no one at all after a release, which is what
-            // this side's own dashboard reads to answer "holding nothing". A
-            // state file still naming the account whose pair has left would
-            // have the leader's next L1 refuse with LiveIdentityUnverified, an
-            // account named beside no fingerprint. Applying an account also
-            // records that onboarding is done when the file does not already
-            // say so. A fresh distro otherwise opens the first-run wizard over
-            // credentials that are already valid. A release clears the account
-            // and does not add that key.
             var account = OAuthAccountBlock.FromJson(entry.IncomingAccount ?? []);
             if (entry.IsRelease)
             {
@@ -957,10 +838,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             {
                 await stateFile.PatchAccountBlockAndOnboardingAsync(account, cancellationToken);
             }
-            // The block goes into the owner record with the name: this side has
-            // no profile folder of its own, so the record is where the state
-            // file watcher restores it from when a session writes an older
-            // identity back over it.
             if (entry.Incoming is AccountEmail incoming && entry.IncomingFingerprint is RefreshTokenFingerprint arriving)
             {
                 await LiveOwnerRecord.At(liveOwnerPath, timeProvider, NullLogger.Instance)
@@ -976,7 +853,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             CrashInjection.KillIfConfigured(failAfterStep, ImportStep.Patched, beforeJournal: false);
         }
 
-        // F8: the record that answers a re-issued request, then the journal goes.
         await journal.WriteLastImportAsync(
             new LastImportEntry(
                 entry.Incoming,
@@ -1007,14 +883,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     /// </summary>
     private async Task<ImportResult?> UnwindAsync(Hold hold)
     {
-        // The one thing an unwind must never do. Once F5 has run, the outgoing
-        // pair exists only as the export, so deleting it loses the lineage
-        // rather than stranding it. Every caller of this method reaches it
-        // believing the swap has not happened — a refused commit, an abort, the
-        // idle self-abort, a failure part way through F3 or F4 — and the belief
-        // is checked here, against the files, instead of being trusted. A swap
-        // that did happen is finished rather than reversed, which is the crash
-        // table's own answer to the same evidence.
         ImportJournalEntry? entry = await _journal.ReadOpenAsync(CancellationToken.None);
         if (entry is not null && await ImportReconciler.SwapHasHappenedAsync(entry, _pairs, CancellationToken.None))
         {
@@ -1024,18 +892,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return finished;
         }
 
-        // The order is the point, and it is the opposite of the obvious one. An
-        // unwind that deleted the staging file first would leave, until the
-        // journal is cleared, a journal reading Exported over a live directory
-        // with no staging file — which is what a torn F5 looks like. A crash or
-        // a status read inside that window would finish an import that never
-        // swapped, delete the incoming pair's only copy in the mailbox, and
-        // record it as imported. So: the export goes while the staging file
-        // still proves nothing was swapped, then the journal goes, and only
-        // then the staging file, whose orphan the next F3 overwrites and which
-        // no fingerprint scan counts. No token either: the caller's request is
-        // what failed, and half an unwind is the state this ordering exists to
-        // prevent.
         StagedImportCredentialPairStore.DeleteIfPresent(hold.Request.ExportPath);
         await _journal.ClearAsync(CancellationToken.None);
         _pairs.DeleteStaging();
@@ -1066,12 +922,9 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
         catch (IOException)
         {
-            // The lock was stolen or removed under us; the pre-swap re-read is what
-            // catches that, and re-stamping is only ever best effort.
         }
         catch (UnauthorizedAccessException)
         {
-            // Same.
         }
 
         try
@@ -1083,9 +936,8 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
         catch (ObjectDisposedException)
         {
-            // Shutdown disposed the gate between this tick being scheduled and it
-            // running. Disposing a timer does not wait for a callback already in
-            // flight, so this arrives after the hold has been given back.
+            // A timer callback can still run after Dispose, when the gate is already disposed:
+            // https://learn.microsoft.com/en-us/dotnet/api/system.threading.timer.dispose
             return;
         }
 
@@ -1098,13 +950,8 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            // This runs on a timer thread, where an escaping exception is not a
-            // failed request but a faulted process: nothing is awaiting this
-            // call, so the unhandled exception would take the follower down and
-            // with it the import it was trying to tidy up. A self-abort that
-            // cannot finish leaves the hold open for the next request or the
-            // next tick, which is strictly better than no process at all.
-            // Phase 3 flagged this and left it; this is the fix.
+            // This runs on a timer thread, where an unhandled exception terminates the process:
+            // https://learn.microsoft.com/en-us/dotnet/standard/threading/exceptions-in-managed-threads
             LogSelfAbortFailed(exception.Message);
         }
         finally
@@ -1115,7 +962,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             }
             catch (ObjectDisposedException)
             {
-                // Same race, one step later.
             }
         }
     }

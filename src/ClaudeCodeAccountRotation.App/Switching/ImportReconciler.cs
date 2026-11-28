@@ -81,38 +81,11 @@ internal sealed partial class ImportReconciler
             return true;
         }
 
-        // A release leaves the live directory holding nothing, and **only an
-        // absent live file** says its F5 ran. A different fingerprint says the
-        // opposite of what it says in the import direction: the follower that
-        // died at Exported stopped re-stamping the refresh lock, and past the
-        // 60 s stale threshold a session in the distro can take that lock and
-        // rotate the pair that is still there. Reading that rotation as a
-        // removal would finish the release over a live credential — the state
-        // file cleared, the owner record deleted, and the leader parking the
-        // pre-rotation export while the rotated pair stays live and untracked,
-        // which is two families of one account. An absent file cannot be
-        // manufactured that way: nothing writes a credential into a follower's
-        // live directory but F5's own rename, and this side never logs in. A
-        // file this read cannot parse as a pair is not absent either: it may
-        // still hold a refresh token. A logout holds none, so it finishes like
-        // an absent file. Whether a logout revokes the pair is not known, and
-        // the export may be the only valid copy of the login: parking it costs
-        // at most one login if it was revoked, where unwinding would delete it
-        // and cost that login every time.
         if (entry.IsRelease)
         {
             return !File.Exists(pairs.LivePath) || await pairs.LiveIsLoggedOutAsync(cancellationToken);
         }
 
-        // The torn F5, and the only row this file has to infer rather than read.
-        // Two facts together, because neither alone is enough. The staging file is
-        // gone, since F5 is a rename and nothing else moves it — but an unwind
-        // deletes it too, so its absence by itself cannot tell a swap from a
-        // cleanup. And the live pair is no longer the one this entry recorded as
-        // outgoing, which a cleanup never changes and a swap always does. A
-        // rotation after the swap moves the live fingerprint again and still
-        // satisfies the second fact, which is the case the fingerprint of the
-        // incoming pair alone would miss.
         if (File.Exists(pairs.StagingPath))
         {
             return false;
@@ -142,9 +115,6 @@ internal sealed partial class ImportReconciler
             _stateFile,
             _pairs,
             _liveOwnerPath,
-            // A reconciliation never injects a crash: the hook belongs to the pass
-            // that is being crashed, and a second kill here would make the table
-            // untestable.
             failAfterStep: null,
             _timeProvider,
             from,
@@ -160,14 +130,6 @@ internal sealed partial class ImportReconciler
     /// </summary>
     private async Task<ImportReconciliation> UnwindAsync(ImportJournalEntry entry)
     {
-        // The same order, and for the same reason, as FollowerImport's own unwind:
-        // the export goes while the staging file still proves nothing was swapped,
-        // then the journal, then the staging file. Deleting the staging file first
-        // would leave a journal reading Exported over a live directory with no
-        // staging file, and if this pass died there and a session later rotated
-        // the live pair, the next pass would read that as a torn F5 and finish an
-        // import whose F5 never ran. On no token, because a half-finished cleanup
-        // is the state the order exists to prevent.
         StagedImportCredentialPairStore.DeleteIfPresent(entry.ExportPath);
         await _journal.ClearAsync(CancellationToken.None);
         _pairs.DeleteStaging();

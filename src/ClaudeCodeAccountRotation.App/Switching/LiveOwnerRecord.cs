@@ -141,7 +141,6 @@ internal sealed partial class LiveOwnerRecord
         }
         catch (JsonException)
         {
-            // A corrupt record is no recorded owner; the next switch writes a fresh one.
             return null;
         }
 
