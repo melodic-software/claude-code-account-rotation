@@ -1,9 +1,6 @@
 <Project>
-  <!-- Strict analysis posture, vendored from melodic-software/standards
-       (components/dotnet-analysis) until the standards sync owns the pair. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/dotnet-analysis/Directory.Build.props" />
 
-  <!-- Project scope shared by every project in this repository. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>15.0</LangVersion>

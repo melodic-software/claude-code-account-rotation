@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Domain, ports, and pure operations. BCL only: this project takes no
-       package reference and no project reference (org dependency-direction rule). -->
   <PropertyGroup>
     <RootNamespace>ClaudeCodeAccountRotation.Core</RootNamespace>
     <IsPackable>false</IsPackable>

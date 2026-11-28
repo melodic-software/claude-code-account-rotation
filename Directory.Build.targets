@@ -1,8 +1,6 @@
 <Project>
-  <!-- Test-project boilerplate, late-bound on IsTestProject (set in each
-       *.Tests.csproj, which is evaluated after Directory.Build.props):
-       OutputType=Exe is the xUnit v3 Microsoft.Testing.Platform entry point;
-       Microsoft.NET.Test.Sdk is intentionally absent under that runner. -->
+  <!-- Here, not in Directory.Build.props: props is imported before a *.Tests.csproj sets IsTestProject.
+       https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory -->
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
