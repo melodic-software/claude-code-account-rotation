@@ -31,10 +31,6 @@ internal sealed class UsageSnapshotCache : IDisposable
 {
     public const string FileName = "usage-cache.json";
 
-    // A semaphore rather than a Lock: the merge reads and writes a file, so the
-    // section it protects awaits. Two accounts finishing their reads in one pass
-    // must not interleave a read-modify-write, or the second would save the file
-    // it read before the first one landed and drop that account's entry.
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private readonly string _path;
 
@@ -66,9 +62,6 @@ internal sealed class UsageSnapshotCache : IDisposable
         await _mutex.WaitAsync(CancellationToken.None);
         try
         {
-            // A missing or unreadable file starts from empty rather than refusing
-            // to save: the alternative is an account whose numbers can never be
-            // cached again because something once wrote a torn byte.
             JsonObject entries = await ReadForMergeAsync(CancellationToken.None) ?? [];
             entries[account.Value] = Entry(snapshot);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -154,9 +147,6 @@ internal sealed class UsageSnapshotCache : IDisposable
         return new JsonObject
         {
             ["capturedAt"] = Instant(snapshot.CapturedAt),
-            // The source that captured the numbers, kept for the operator reading
-            // the file by hand; every entry loads as Cached regardless, because
-            // that is what it is once it comes back off disk.
             ["source"] = snapshot.Source.ToString(),
             ["limits"] = limits,
             ["extraUsage"] = snapshot.ExtraUsage is ExtraUsageState credits
@@ -208,8 +198,6 @@ internal sealed class UsageSnapshotCache : IDisposable
             || !row.TryGetProperty("percent", out JsonElement percent)
             || percent.ValueKind != JsonValueKind.Number
             || !percent.TryGetDouble(out double used)
-            // Range-checked like every other number read off a file: a percentage
-            // outside the scale would draw a bar past the end of the card.
             || used is < 0 or > 100
             || !row.TryGetProperty("isActive", out JsonElement active)
             || active.ValueKind is not (JsonValueKind.True or JsonValueKind.False))

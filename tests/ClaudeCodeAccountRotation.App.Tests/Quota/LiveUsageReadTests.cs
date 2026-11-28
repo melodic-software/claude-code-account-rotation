@@ -73,9 +73,6 @@ public sealed class LiveUsageReadTests
     [Fact]
     public async Task AnAnswerFromAnotherLiveAccountIsDiscarded()
     {
-        // The CLI reads whatever is live when it runs. A switch that lands
-        // while it runs makes its figures another account's, so the endpoint
-        // is read with the token of the pair the pass chose.
         using RefreshHarness harness = await LiveAsync();
         harness.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(harness.Clock.GetUtcNow(), percent: 99));
         harness.LiveUsage.BeforeAnswer = () => harness.WriteLiveIdentityAsync("other@example.com", Token).GetAwaiter().GetResult();
@@ -104,8 +101,6 @@ public sealed class LiveUsageReadTests
     [Fact]
     public async Task AnExpiredLiveTokenStartsNoCli()
     {
-        // The CLI would refresh it; the live lineage is the running session's
-        // to renew, so the expired-token short-circuit still comes first.
         using RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
         await harness.WriteLivePairAsync("refresh-live", harness.Expired, Token);

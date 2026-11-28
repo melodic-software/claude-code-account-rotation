@@ -22,9 +22,6 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 /// </summary>
 internal sealed class QuotaState
 {
-    // ponytail: one lock over seven small dictionaries. Ten accounts read a few
-    // times an hour; finer-grained locking would buy nothing measurable and the
-    // page's read must see one consistent picture anyway.
     private readonly Lock _mutex = new();
     private readonly Dictionary<AccountEmail, UsageSnapshot> _latest = [];
     private readonly Dictionary<AccountEmail, UsageSnapshot> _observed = [];
@@ -163,8 +160,6 @@ internal sealed class QuotaState
             }
 
             _inProgress = true;
-            // Asynchronous continuations, or the waiting route's own work would run
-            // on the worker's thread inside EndRun and delay the next pass.
             _run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             return true;
         }

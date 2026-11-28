@@ -61,9 +61,6 @@ internal sealed partial class RecoveryFiles
         _profiles = profiles;
         _state = state;
         _logger = logger;
-        // Only the stale-file stamp reads it, so a caller with no clock of its own
-        // may leave it out; the container hands in the one clock everything else
-        // here is measured against.
         _timeProvider = timeProvider ?? TimeProvider.System;
         _directory = Path.Combine(Path.GetFullPath(options.AppDataDirectory), DirectoryName);
         _staleDirectory = Path.Combine(_directory, StaleDirectoryName);
@@ -98,8 +95,6 @@ internal sealed partial class RecoveryFiles
             {
                 ["folder"] = folderPath,
                 ["expectedFingerprint"] = expected.Sha256Hex,
-                // DeepClone because the pair's own object already has a parent, and
-                // a node may belong to one document at a time.
                 ["pair"] = pair.Raw.DeepClone(),
             };
             await AtomicJsonFile.WriteAsync(PathFor(folderPath), envelope, cancellationToken);
@@ -108,9 +103,6 @@ internal sealed partial class RecoveryFiles
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // The type, not the message: a file-system message quotes the path it
-            // failed on, and this line is read at Error on a page the operator has
-            // open. The exception itself is there at Debug for whoever is debugging.
             string folder = FolderName(folderPath);
             LogRecoveryWriteFailed(folder, exception.GetType().Name);
             LogRecoveryWriteFailedDetail(folder, exception);
@@ -172,11 +164,6 @@ internal sealed partial class RecoveryFiles
 
     private async Task<bool> RestoreFileAsync(string path, CancellationToken cancellationToken)
     {
-        // Every warning this file raises is filed under the folder it belongs to,
-        // which is exactly what its own name carries. A warning filed under the
-        // file's path instead could never be cleared, because a restore that
-        // succeeds knows only the folder, and the page would keep showing a
-        // sentence about a file that is long gone.
         string folder = FolderKeyFor(path);
         try
         {
@@ -189,11 +176,6 @@ internal sealed partial class RecoveryFiles
 
             if (!string.Equals(FolderName(envelope.Folder), folder, _folderComparison))
             {
-                // The file name is what says which folder an envelope belongs to,
-                // and the sweep trusts that name when it picks the files to apply.
-                // An envelope naming a different folder was renamed by hand or was
-                // never written here at all; applying it would rewrite a folder
-                // nobody filed it under.
                 MoveAside(path);
                 _state.WarnRecovery(folder, RefreshMessages.RestoreMisfiled());
                 return false;
@@ -203,19 +185,12 @@ internal sealed partial class RecoveryFiles
             CredentialPair? current = await _pairs.ReadParkedAsync(envelope.Folder, cancellationToken);
             if (current is null)
             {
-                // The folder has no pair to compare against, so the compare-and-swap
-                // cannot run and the rotated pair stays here. Deleting it would throw
-                // away the one working lineage; a fresh login is the way out.
                 _state.WarnRecovery(folder, Warning(account, RefreshMessages.RestoreNeedsLogin, RefreshMessages.RestoreKept));
                 return false;
             }
 
             if (current.Fingerprint != envelope.Expected)
             {
-                // The folder was legitimately rewritten since (a login, or a restore
-                // that already applied). The pair here is an orphan lineage: moved
-                // aside owner-only rather than deleted, and named so the operator can
-                // decide whether to revoke it.
                 MoveAside(path);
                 _state.WarnRecovery(folder, Warning(account, RefreshMessages.RestoreStale, RefreshMessages.RestoreUnreadable));
                 return false;
@@ -231,12 +206,10 @@ internal sealed partial class RecoveryFiles
 
             File.Delete(path);
             _state.ClearRecoveryWarning(folder);
-            // Guarded because the two fingerprints are sliced to build the line:
-            // the audit trail is worth the slice only when something reads it.
             if (_logger.IsEnabled(LogLevel.Information))
             {
-                // CA1873 does not see through the guard to a source-generated log
-                // method; the arguments are two hash slices and one path segment.
+                // CA1873 does not see through the guard to a source-generated instance log method:
+                // https://github.com/dotnet/roslyn-analyzers/issues/7690
 #pragma warning disable CA1873 // Evaluation of this argument may be expensive
                 LogRestored(FolderName(envelope.Folder), envelope.Expected.Sha256Hex[..12], envelope.Pair.Fingerprint.Sha256Hex[..12]);
 #pragma warning restore CA1873
@@ -254,21 +227,14 @@ internal sealed partial class RecoveryFiles
         }
         catch (ArgumentException exception)
         {
-            // The envelope named a folder that is not one of ours. The store and the
-            // profile reader both refuse such a path rather than following it.
             return KeptForLater(folder, exception);
         }
         catch (InvalidDataException exception)
         {
-            // The folder's own credential file no longer parses as a pair, so there
-            // is nothing to compare the envelope against yet.
             return KeptForLater(folder, exception);
         }
         catch (JsonException exception)
         {
-            // The folder's own credential file is torn rather than merely wrong, so
-            // the read of it throws before the pair is built. One folder caught
-            // mid-write must not end the sweep for the other nine.
             return KeptForLater(folder, exception);
         }
     }
@@ -312,7 +278,6 @@ internal sealed partial class RecoveryFiles
             + "."
             + _timeProvider.GetUtcNow().UtcDateTime.ToString("yyyyMMdd'T'HHmmssfff'Z'", CultureInfo.InvariantCulture)
             + FileSuffix;
-        // A rename, never a copy: a credential-bearing file moves or it stays.
         File.Move(path, Path.Combine(_staleDirectory, stamped), overwrite: false);
     }
 
@@ -328,9 +293,6 @@ internal sealed partial class RecoveryFiles
             return null;
         }
 
-        // Every field read through TryGetValue, the reader convention for a file
-        // this process wrote but cannot assume: a number where a string belongs
-        // must read as absent, not throw out of a startup sweep.
         if (parsed is not JsonObject envelope
             || Text(envelope, "folder") is not string folder
             || Text(envelope, "expectedFingerprint") is not string fingerprint

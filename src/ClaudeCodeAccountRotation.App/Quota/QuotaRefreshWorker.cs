@@ -54,10 +54,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
     /// </summary>
     public bool TryStart(RefreshRequest request)
     {
-        // The claim and the reset are one step under the yield lock, and only the
-        // caller that won the claim resets: a yield left over from the previous
-        // pass cannot end this one, a yield that lands after the claim is kept,
-        // and a caller that loses the claim touches nothing.
         lock (_yieldMutex)
         {
             if (!_state.TryBeginRun())
@@ -73,9 +69,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             return true;
         }
 
-        // The channel refused although nothing was in flight, which means the
-        // service is stopping. Give the claim back rather than leave the state
-        // saying a pass is running that nothing will ever run.
         _state.EndRun();
         return false;
     }
@@ -108,7 +101,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             }
             catch (ObjectDisposedException)
             {
-                // The pass ended between the read above and the cancel.
             }
         }
 
@@ -143,10 +135,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             }
             catch (ChannelClosedException)
             {
-                // Shutdown completed the writer and drained the channel. An
-                // ordinary ending, and a different exception from the cancelled
-                // one above: the reader throws this one when there is nothing
-                // left to read and nothing left to come.
                 return;
             }
 
@@ -171,10 +159,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             catch (Exception exception)
 #pragma warning restore CA1031
             {
-                // The pass turns its own failures into outcomes, so reaching here is
-                // a defect rather than a foreseen path. It must still not end the
-                // service: the alternative is a tool whose Refresh all button
-                // silently does nothing until the next restart.
                 LogPassFailed(exception.GetType().Name);
                 LogPassFailedDetail(exception);
             }

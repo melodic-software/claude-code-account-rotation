@@ -55,8 +55,6 @@ internal static partial class LiveUsageRead
                 catch (Exception exception) when (exception is not OperationCanceledException)
 #pragma warning restore CA1031
                 {
-                    // A CLI read that throws costs the CLI its turn, not the read:
-                    // the endpoint still answers for the account.
                     answer = Result<LiveUsageAnswer, string>.Failure("the CLI read failed unexpectedly (" + exception.GetType().Name + ")");
                 }
 

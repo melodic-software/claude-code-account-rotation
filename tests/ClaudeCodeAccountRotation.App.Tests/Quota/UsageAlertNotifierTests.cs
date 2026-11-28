@@ -69,7 +69,6 @@ public sealed class UsageAlertNotifierTests : IDisposable
     [Fact]
     public async Task AFiveHourLatchWrittenByTwoNineStillLoadsAndHoldsItsWindow()
     {
-        // 2.9.x latched a 5-hour warning at 70%; the file names the level, not the percentage.
         DateTimeOffset resets = _now.AddHours(2);
         Directory.CreateDirectory(_appData);
         await File.WriteAllTextAsync(
@@ -106,7 +105,6 @@ public sealed class UsageAlertNotifierTests : IDisposable
     [Fact]
     public async Task ALatchThatCannotBeWrittenStillShowsTheNotification()
     {
-        // A read-only directory refuses the write with UnauthorizedAccessException, not IOException.
         if (OperatingSystem.IsWindows())
         {
             Assert.Skip("Unix file modes make the directory read-only.");

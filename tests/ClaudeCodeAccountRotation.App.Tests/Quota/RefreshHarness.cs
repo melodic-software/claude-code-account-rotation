@@ -37,12 +37,7 @@ internal sealed class RefreshHarness : IDisposable
         Directory.CreateDirectory(ProfilesRoot);
         Directory.CreateDirectory(AppData);
 
-        // The gate timeout production runs with: a second mutation is refused at
-        // once rather than queued. The refresh unit's own two-second wait is the
-        // engine's, not this.
         SwitchOptions options = new(LiveDirectory, StateFilePath, ProfilesRoot, AppData, TimeSpan.FromSeconds(2), MutationGateTimeout: TimeSpan.Zero);
-        // The store keeps the system clock even here: its refresh lock polls
-        // against GetUtcNow and would never terminate under a frozen one.
         Store = new FaultyPairStore(new FileSystemCredentialPairStore(LiveDirectory, ProfilesRoot, TimeProvider.System));
         Profiles = new ProfileFolderStore(ProfilesRoot, NullLogger<ProfileFolderStore>.Instance);
         _roster = new RosterFile(AppData);
@@ -84,9 +79,6 @@ internal sealed class RefreshHarness : IDisposable
             Clock,
             Waits.Record,
             RefreshLog,
-            // The gate wait production spends two seconds on. A test that holds
-            // the gate against a pass asserts the refusal, not the patience, and
-            // the two seconds would be two seconds of a test suite's life.
             GateWait,
             _peers = side is null ? null : new PeerRegistry([new Peer(side, null, ProfilesRoot)]),
             liveUsage: LiveUsage);
@@ -219,9 +211,6 @@ internal sealed class RefreshHarness : IDisposable
             Directory.Delete(Root, recursive: true);
         }
 
-        // Last, after the temp directory is gone: a test whose script had a gap
-        // fails here rather than reading the engine's own catch-all as the
-        // engine's answer.
         Usage.Unscripted.ShouldBeFalse("the pass made a usage read this test did not script");
         Tokens.Unscripted.ShouldBeFalse("the pass made a token refresh this test did not script");
     }

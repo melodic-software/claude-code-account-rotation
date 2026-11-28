@@ -20,10 +20,6 @@ public sealed class RecoveryFilesTests
     [Fact]
     public async Task ATornParkedFileCostsItsOwnFolderAndNotTheSweep()
     {
-        // The store parses the folder's own file to compare fingerprints, so a
-        // file caught mid-write throws out of the read. Before this was caught,
-        // one folder in that state ended the startup sweep and left every other
-        // stranded account waiting for a restart that would hit the same file.
         using RefreshHarness harness = new();
         string torn = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2", Token);
         string sound = await StrandAsync(harness, "b@example.com", "refresh-b", "refresh-b2", Token);
@@ -40,10 +36,6 @@ public sealed class RecoveryFilesTests
     [Fact]
     public async Task AnEnvelopeNamingAnotherFolderIsMovedAside()
     {
-        // The file's name is what the sweep trusts when it decides which folder to
-        // rewrite. An envelope that names a different one was renamed by hand or
-        // was never written here; applying it would put one account's credentials
-        // into another account's folder.
         using RefreshHarness harness = new();
         string owner = await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         string other = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
@@ -53,8 +45,6 @@ public sealed class RecoveryFilesTests
 
         harness.Recovery.HasRecoveryFor(owner).ShouldBeFalse();
         Directory.GetFiles(StaleDirectory(harness)).Length.ShouldBe(1);
-        // Neither folder was touched: not the one the file was filed under, and
-        // not the one its envelope pointed at.
         (await RefreshHarness.ParkedOAuthAsync(other, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-b");
         (await RefreshHarness.ParkedOAuthAsync(owner, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
         harness.State.RecoveryWarnings.ShouldBe([RefreshMessages.RestoreMisfiled()]);
@@ -63,14 +53,8 @@ public sealed class RecoveryFilesTests
     [Fact]
     public async Task AStaleFileDoesNotOverwriteAnEarlierOne()
     {
-        // Two orphans for one folder are two lineages, each a refresh token valid
-        // for the rest of its login. Moving the second over the first would
-        // destroy the record of one of them, which is the single thing this
-        // directory exists to prevent.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
-        // Neither envelope can apply: the folder holds a pair, but not the one
-        // either rotation replaced.
         await WriteEnvelopeAsync(harness, "a@example.com", folder, expected: "refresh-older", pair: "refresh-orphan1", cancellationToken: Token);
         await harness.Recovery.RestoreAllAsync(Token);
 
@@ -81,7 +65,6 @@ public sealed class RecoveryFilesTests
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
         string[] stale = Directory.GetFiles(StaleDirectory(harness));
         stale.Length.ShouldBe(2);
-        // Still the shape the acceptance script's recovery sweep looks for.
         stale.ShouldAllBe(path => path.EndsWith(FileSuffix, StringComparison.Ordinal));
         List<string> fingerprints = [];
         foreach (string path in stale)
@@ -101,10 +84,6 @@ public sealed class RecoveryFilesTests
     [Fact]
     public async Task ATransientFailureThenASuccessfulRestoreLeavesNoWarning()
     {
-        // The warning and the resolution have to agree on what they are about.
-        // Filed under the file's path and cleared by the folder, a warning raised
-        // by a failed attempt outlived the restore that fixed it and sat on the
-        // page until the tool was restarted.
         using RefreshHarness harness = new();
         string folder = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2", Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;

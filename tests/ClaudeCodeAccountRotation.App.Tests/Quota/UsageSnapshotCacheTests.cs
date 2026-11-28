@@ -37,11 +37,7 @@ public sealed class UsageSnapshotCacheTests
 
         loaded.Count.ShouldBe(2);
         UsageSnapshot a = loaded.Single(snapshot => snapshot.Account.Value == "a@example.com");
-        // Cached, not the source that captured it: the card says "via cached" so
-        // the operator knows the figure predates this run of the tool.
         a.Source.ShouldBe(QuotaSource.Cached);
-        // The capture time is the original, never the load time, or "as of" would
-        // claim the numbers were read at startup.
         a.CapturedAt.ShouldBe(capturedA);
         UsageLimit limit = a.Limits.Single();
         limit.RawKind.ShouldBe("session");
@@ -64,9 +60,6 @@ public sealed class UsageSnapshotCacheTests
     [Fact]
     public async Task ATornFileLoadsNothing()
     {
-        // The file is written atomically, so a torn one means something else went
-        // wrong: a crash mid-rename on an older build, a disk error, a hand edit.
-        // Whatever it was, startup reads this and must survive it.
         using CacheFixture fixture = new();
         await fixture.WriteRawAsync("""{"a@example.com": {"capturedAt": "2026-09-07T09:0""");
 
@@ -78,9 +71,6 @@ public sealed class UsageSnapshotCacheTests
     [Fact]
     public async Task ASecondSaveForOneAccountReplacesItsEntryAndKeepsTheOther()
     {
-        // One pass saves each account as its read lands, so the merge is the whole
-        // point of the file: a save that wrote only its own account would leave
-        // the other nine cards unknown after a restart.
         using CacheFixture fixture = new();
         await fixture.Cache.SaveAsync(Email("a@example.com"), Snapshot("a@example.com", _now.AddHours(-3), Session(43)));
         await fixture.Cache.SaveAsync(Email("b@example.com"), Snapshot("b@example.com", _now.AddHours(-2), Session(12)));
@@ -98,11 +88,6 @@ public sealed class UsageSnapshotCacheTests
     [Fact]
     public async Task AnEntryWhosePercentIsOutsideTheScaleIsNotLoaded()
     {
-        // The whole entry goes, not just the row: unlike the statusline tee, whose
-        // windows are independent observations, an entry here is one read of one
-        // account, and a file this tool wrote that no longer adds up is not a file
-        // to take the readable half of. The other account is untouched, because a
-        // tolerant read costs its own entry and never the rest.
         using CacheFixture fixture = new();
         await fixture.WriteRawAsync("""
             {
@@ -133,11 +118,6 @@ public sealed class UsageSnapshotCacheTests
     [Fact]
     public async Task APassThatRotatedAPairLeavesNoTokenInTheCacheFile()
     {
-        // The file sits in the same app data as the recovery files, which do hold
-        // credentials. This one never may: it is written on the same code path as
-        // a token rotation, moments after the engine held both halves of a
-        // credential pair in memory, and the scripted rotation mints tokens with
-        // the prefixes every secrets assertion in this repository looks for.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
@@ -149,8 +129,6 @@ public sealed class UsageSnapshotCacheTests
         string cached = await File.ReadAllTextAsync(
             Path.Combine(harness.AppData, "state", UsageSnapshotCache.FileName),
             Token);
-        // The read really did land in the file, so the assertions below are about
-        // a populated cache and not about an empty one.
         cached.ShouldContain("a@example.com");
         cached.ShouldContain("43");
         cached.ShouldNotContain("refresh-");
