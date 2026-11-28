@@ -30,7 +30,6 @@ public sealed class UsageResetScheduleTests
         UsageResetPlan plan = UsageResetSchedule.Plan([reset, waiting], new Dictionary<AccountEmail, DateTimeOffset>(), _now);
 
         plan.Due.ShouldBe(new Dictionary<AccountEmail, DateTimeOffset> { [Email(Unassigned)] = _now.AddMinutes(-10) });
-        // Three minutes to the reset, then the one-minute grace.
         plan.Wait.ShouldBe(TimeSpan.FromMinutes(4));
     }
 
@@ -47,8 +46,6 @@ public sealed class UsageResetScheduleTests
     [Fact]
     public void ALimitWithNoResetTimeOrOneThatResetBeforeTheReadIsNeverDue()
     {
-        // The second reset passed before the figure was captured, so the figure
-        // already counts the new window.
         UsageSnapshot noReset = Snapshot(Unassigned, _now.AddDays(-2), Weekly(resetsAt: null));
         UsageSnapshot readAfter = Snapshot(Other, _now.AddMinutes(-5), Weekly(_now.AddHours(-1)));
 
@@ -91,7 +88,6 @@ public sealed class UsageResetScheduleTests
     {
         using RefreshHarness harness = new();
         await OnRosterAsync(harness, Unassigned);
-        // Cached at 100% two days ago, in a window that reset ten minutes ago.
         harness.State.RecordSnapshot(Snapshot(Unassigned, harness.Clock.GetUtcNow().AddDays(-2), Weekly(harness.Clock.GetUtcNow().AddMinutes(-10), 100)));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         await using Running running = await Running.StartAsync(harness);
@@ -179,7 +175,6 @@ public sealed class UsageResetScheduleTests
         using RefreshHarness harness = new();
         await OnRosterAsync(harness, Unassigned);
         harness.State.RecordSnapshot(Snapshot(Unassigned, harness.Clock.GetUtcNow().AddDays(-2), Weekly(harness.Clock.GetUtcNow().AddMinutes(-10))));
-        // A read a moment ago, so the one-minute gap stands.
         harness.Budget.TryReserve(Email(Unassigned)).ShouldBeTrue();
         await using Running running = await Running.StartAsync(harness);
 

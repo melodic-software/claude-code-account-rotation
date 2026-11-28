@@ -49,8 +49,6 @@ internal sealed class ScriptedUsage : IUsageEndpointClient
     {
         cancellationToken.ThrowIfCancellationRequested();
         AccessTokens.Add(accessToken);
-        // After the token check, not before: a test that cancels from here is
-        // asserting what the pass does between accounts, so this read still answers.
         BeforeAnswer?.Invoke();
         if (Answers.Count > 0)
         {

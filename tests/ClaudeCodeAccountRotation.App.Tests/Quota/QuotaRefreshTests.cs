@@ -40,10 +40,8 @@ public sealed class QuotaRefreshTests
         oauth["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
         oauth["expiresAt"]!.GetValue<long>().ShouldBe(Epoch(harness.Valid));
         oauth["refreshTokenExpiresAt"]!.GetValue<long>().ShouldBe(Epoch(harness.Clock.GetUtcNow().AddDays(28)));
-        // The keys the tool knows nothing about survive the rewrite.
         oauth["subscriptionType"]!.GetValue<string>().ShouldBe("max");
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
-        // The rotation and the retry rode the first read's reservation.
         harness.Budget.GapRemaining(RefreshHarness.Email("a@example.com")).ShouldBe(TimeSpan.FromSeconds(60));
     }
 
@@ -139,11 +137,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task AnUnauthorizedLiveReadDoesNotStartTheGapClock()
     {
-        // The endpoint rejected the token rather than serving the read, so the
-        // reservation it took is refunded exactly as it is on the parked path.
-        // Without that refund the live account waits out the sixty-second gap for
-        // a read that never happened, which on the live card is the one account
-        // the operator is most likely to refresh twice in a row.
         using RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
         await harness.WriteLivePairAsync("refresh-live", harness.Valid, Token);
@@ -164,7 +157,6 @@ public sealed class QuotaRefreshTests
     {
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        // The question is asked under the gate, immediately before the re-read.
         harness.Logins.OnAsk = _ => File.Delete(Path.Combine(folder, CredentialFiles.FileName));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
@@ -221,7 +213,6 @@ public sealed class QuotaRefreshTests
         harness.Waits.Requested.Count.ShouldBe(3);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Stranded);
         harness.Recovery.HasRecoveryFor(folder).ShouldBeTrue();
-        // The rotated pair is what was parked, not the dead one still in the folder.
         JsonObject envelope = await RecoveryEnvelopeAsync(harness, "a@example.com");
         CredentialPair rescued = CredentialPair.FromJson(envelope["pair"]!.AsObject()).Value;
         rescued.Fingerprint.ShouldBe(RefreshTokenFingerprint.FromRefreshToken("refresh-a2"));
@@ -233,12 +224,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ATornCredentialFileDuringTheWriteBackRetriesThenStrands()
     {
-        // The store re-reads the folder's file to compare fingerprints, so a file
-        // caught mid-write throws a parse failure out of the write-back rather
-        // than any of the file-system failures the retry loop was written for.
-        // Before this was a retry, that exception reached the turn's catch-all and
-        // the rotated pair — the only living lineage, the old one already dead —
-        // was dropped on the floor with no recovery file to show for it.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = new JsonException("'{' is an invalid start of a value");
@@ -257,12 +242,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task AnUnexpectedWriteBackFailureStrandsAtOnce()
     {
-        // The retry loop names the failures it expects. This is one nobody
-        // thought of, and past the endpoint's answer the old refresh token is
-        // already dead, so the only alternative to parking the rotated pair is
-        // the turn's catch-all dropping the account's one living lineage. No
-        // retry: nothing about an unforeseen failure says a second attempt is
-        // any more likely to land than the first.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = new InvalidOperationException("the store faulted in a way the retry loop does not name");
@@ -312,7 +291,6 @@ public sealed class QuotaRefreshTests
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
         (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
-        // No second rotation: the restored pair's own access token is still good.
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.AccessTokens.Single().ShouldBe("access-a2");
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
@@ -327,8 +305,6 @@ public sealed class QuotaRefreshTests
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
-        // The folder was legitimately rewritten since, so the recovery file's
-        // compare-and-swap can never apply: it is an orphan lineage.
         harness.Store.ThrowOnWriteWith = null;
         await harness.ParkAsync("a@example.com", "refresh-a3", harness.Valid, Token);
         harness.Clock.Advance(TimeSpan.FromMinutes(2));
@@ -340,7 +316,6 @@ public sealed class QuotaRefreshTests
         Directory.GetFiles(Path.Combine(harness.AppData, "recovery", "stale")).Length.ShouldBe(1);
         (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a3");
         harness.State.RecoveryWarnings.ShouldContain(warning => warning.Contains("a@example.com", StringComparison.Ordinal));
-        // Moved aside is resolved, so the account is read rather than reported stranded.
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
     }
 
@@ -349,8 +324,6 @@ public sealed class QuotaRefreshTests
     {
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        // A file where the recovery directory must go: the one portable way to
-        // make the last-resort write fail on every operating system this runs on.
         await File.WriteAllTextAsync(Path.Combine(harness.AppData, "recovery"), "not a directory", Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
@@ -438,12 +411,9 @@ public sealed class QuotaRefreshTests
         {
             readsThisPass = 0;
             await harness.Engine.RunAsync(RefreshRequest.All, Token);
-            // Past the 300-second lockout and the budget's own 60-second gap.
             harness.Clock.Advance(TimeSpan.FromSeconds(301));
         }
 
-        // Eight reads land and the ninth is refused, every pass: the coverage
-        // claim is only worth anything if the rate limit really bit each time.
         harness.Usage.Calls.ShouldBe(27);
         foreach (string account in accounts)
         {
@@ -456,7 +426,6 @@ public sealed class QuotaRefreshTests
     {
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
-        // Its gated unit is refused, so it must not spend a reservation.
         string blocked = await harness.ParkAsync("b@example.com", "refresh-b", harness.Expired, Token);
         harness.Logins.Busy.Add(Path.GetFullPath(blocked));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
@@ -475,8 +444,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ADeadLoginCostsTheTokenHostOneRequestAMinute()
     {
-        // A login whose refresh keeps failing never reaches a read, so without a
-        // reservation taken ahead of the token request every page load would post.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.AnswerAt = _ => ScriptedTokens.Failed(UsageReadFailureKind.Transport);
@@ -551,9 +518,6 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
         await harness.WriteLivePairAsync("refresh-live", harness.Valid, Token);
-        // A switch or a login holds the gate past the pass's wait, so the
-        // stale-identity repair cannot run and nothing here can say whose pair the
-        // live directory holds.
         using IDisposable held = await harness.Gate.AcquireAsync(TimeSpan.Zero, Token);
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
@@ -568,16 +532,12 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ThePassWaitsForAGateHeldBrieflyAndReadsTheLiveAccount()
     {
-        // The dashboard's own GET runs a zero-wait repair milliseconds after the
-        // Refresh button's POST starts a pass. The pass must wait it out.
         using RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
         await harness.WriteLivePairAsync("refresh-live", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         IDisposable held = await harness.Gate.AcquireAsync(TimeSpan.Zero, Token);
 
-        // The repair's gate wait is the pass's first await, so the pass is
-        // parked on the gate by the time RunAsync returns its task.
         Task pass = harness.Engine.RunAsync(RefreshRequest.All, Token);
         held.Dispose();
         await pass;
@@ -589,9 +549,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task APausedPairNearLoginExpiryCostsNoTokenRequest()
     {
-        // A parked token is refreshed for a read or by the session a switch hands
-        // it to, never to keep it warm: a refresh does not extend the fixed
-        // twenty-eight-day login anyway.
         using RefreshHarness harness = new();
         await harness.ParkAsync(
             "a@example.com",
@@ -636,12 +593,6 @@ public sealed class QuotaRefreshTests
     [InlineData(false)]
     public async Task ARestoreWaitsForTheGateAndALoginInFlight(bool loginInFlight)
     {
-        // A restore rewrites a credential file by compare-and-swap, so it is a
-        // credential mutation exactly like the write-back that stranded the pair
-        // in the first place. Outside the gate it could land between a switch's
-        // journal write and its unpark; against a login in flight it would rewrite
-        // the folder that login is about to be judged on by digest. Either way the
-        // file stays where it is and the turn reports why.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
@@ -670,14 +621,11 @@ public sealed class QuotaRefreshTests
             heldGate?.Dispose();
         }
 
-        // Nothing was written: the folder still holds the pair the rotation
-        // replaced, and the rotated one is still waiting in recovery.
         harness.Recovery.HasRecoveryFor(folder).ShouldBeTrue();
         (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
         RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
         outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
         outcome.Message.ShouldBe(loginInFlight ? RefreshMessages.LoginInProgress : RefreshMessages.MutationInProgress);
-        // The turn ended at the restore: no read, and no second rotation.
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.Calls.ShouldBe(0);
     }
@@ -685,10 +633,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ASecondUnauthorizedAfterARotationStopsWithoutAnotherRefresh()
     {
-        // A freshly rotated access token the endpoint still rejects is not
-        // something another rotation can fix, and each one kills a working refresh
-        // token to find that out. The retry happens once and then the card says
-        // what the operator has to do.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Failed(UsageReadFailureKind.Unauthorized));
@@ -708,9 +652,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ATokenHostFailureReportsTokenRefreshFailed()
     {
-        // The token host answered something other than new credentials, so the old
-        // pair is untouched and still the account's only lineage. Reading with its
-        // expired access token would spend a reservation on a certain 401.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.Transport));
@@ -729,9 +670,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ARejectedRefreshTokenMarksTheLoginDeadAndIsNotSentAgain()
     {
-        // The token endpoint answering 400 invalid_grant means the login is gone.
-        // Retrying it every pass only repeats the refusal; the card says to log
-        // in again, and nothing is sent until a new login changes the pair.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.LoginRejected));
@@ -748,7 +686,6 @@ public sealed class QuotaRefreshTests
         harness.RefreshLog.Lines.ShouldContain(line => line.Contains("a@example.com", StringComparison.Ordinal) && line.Contains("is dead", StringComparison.Ordinal));
         harness.RefreshLog.Lines.ShouldAllBe(line => !line.Contains("refresh-a", StringComparison.Ordinal));
 
-        // Past the budget's gap: only the dead mark can stop the second POST.
         harness.Clock.Advance(TimeSpan.FromMinutes(5));
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -759,8 +696,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ThreeUnexplainedBadRequestsInARowMarkTheLoginDead()
     {
-        // A 400 without invalid_grant is retried, but a pair that gets it on
-        // three passes running is treated as dead rather than retried for ever.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         CredentialPair parked = (await harness.Store.ReadParkedAsync(folder, Token))!;
@@ -785,9 +720,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task AMarkFromUnexplainedBadRequestsLapsesAfterSixHours()
     {
-        // The run may have been the endpoint's fault, so its mark is not for
-        // good: once it lapses the pair is tried again, and a fourth 400 marks
-        // it for another six hours.
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         CredentialPair parked = (await harness.Store.ReadParkedAsync(folder, Token))!;
@@ -815,9 +747,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task APassInWhichEveryRefreshGetsAnUnexplainedBadRequestEndsInLapsingMarksOnly()
     {
-        // Issue 377's shape: every account refused at once. That may be the
-        // endpoint, so each pair ends in the six-hour mark, never the permanent
-        // one that lets a switch quarantine it, and the POSTs stop until it lapses.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Expired, Token);
@@ -875,7 +804,6 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(3);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
-        // The run ended with the success: the same pair would start again at one.
         RefreshTokenFingerprint original = CredentialFiles.Pair("refresh-a").Fingerprint;
         harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), original, harness.Clock.GetUtcNow()).ShouldBeFalse();
         harness.State.RecordRefreshBadRequest(RefreshHarness.Email("a@example.com"), original).ShouldBe(1);
@@ -917,8 +845,6 @@ public sealed class QuotaRefreshTests
     [InlineData(UsageReadFailureKind.RefreshBadRequest, false)]
     public async Task ASwitchRetryTheEndpointRefusesAgainRefusesTheSwitch(UsageReadFailureKind kind, bool permanent)
     {
-        // invalid_grant or a 401 makes the mark permanent; another unexplained
-        // 400 renews the lapsing one for a further six hours.
         (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
         using RefreshHarness owned = harness;
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(kind));
@@ -941,7 +867,6 @@ public sealed class QuotaRefreshTests
 
         Result<Unit, SwitchRefusal> retried = await harness.Engine.RetryPausedLoginAsync(RefreshHarness.Email("a@example.com"), Token);
 
-        // Nothing to retry: the planner refuses it with TargetLoginExpired.
         retried.IsSuccess.ShouldBeTrue();
         harness.Tokens.Calls.ShouldBe(0);
     }
@@ -952,9 +877,6 @@ public sealed class QuotaRefreshTests
     [InlineData("live")]
     public async Task ASwitchRetrySendsNothingForAFolderAPassWouldNotRefresh(string why)
     {
-        // A stranded folder's file holds a spent refresh token, a roster pause
-        // stops every request, and the live pair is the session's; the planner
-        // decides each with its own reason.
         (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
         using RefreshHarness owned = harness;
         switch (why)
@@ -996,8 +918,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ANewLoginEndsTheDeadMark()
     {
-        // The mark is keyed by the refused pair, so the pair a new login writes
-        // is refreshed like any other.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.LoginRejected));
@@ -1016,8 +936,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task AnUnparsableBodyReportsReadFailed()
     {
-        // A 200 whose body this build cannot read is the one failure the card must
-        // not round down to "unknown": the numbers on it would be the last pass's.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok("""{"quota":{"five_hour":43}}"""));
@@ -1034,9 +952,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ATransportFailureReportsReadFailed()
     {
-        // Unreachable, timed out, or any status but 401 and 429: one sentence for
-        // all of them, because the adapter's own detail interpolates a message
-        // that can name the host and this one is rendered on the page.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Failed(UsageReadFailureKind.Transport));
@@ -1053,10 +968,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ASingleAccountRefreshLeavesTheLastPassSummaryAlone()
     {
-        // The summary is the header's one line about the roster as a whole, so
-        // only a pass over the roster may write it. A single card's Refresh
-        // counts one account, and "last pass: 1 read" under nine cards it never
-        // looked at says the other nine were tried and came to nothing.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
@@ -1068,8 +979,6 @@ public sealed class QuotaRefreshTests
         harness.Clock.Advance(TimeSpan.FromMinutes(2));
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
-        // The single read really happened, so this is about what it recorded and
-        // not about a request that did nothing.
         harness.Usage.Calls.ShouldBe(3);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
         harness.State.LastPassSummary.ShouldBeSameAs(afterThePass);
@@ -1078,11 +987,6 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ABudgetRefusalAfterACachedReadSaysHowLongAgoItWasRead()
     {
-        // A figure loaded from the cache file was read from the endpoint too, by
-        // the run before this one, so the refusal owes the operator the same
-        // sentence it owes after a read this run made. Without it the card said
-        // the read budget was spent and left them guessing how stale the numbers
-        // on it were.
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         AccountEmail account = RefreshHarness.Email("a@example.com");
@@ -1092,8 +996,6 @@ public sealed class QuotaRefreshTests
             QuotaSource.Cached,
             [],
             ExtraUsage: null));
-        // The reservation the previous run's read would have taken, so the gap is
-        // what refuses this one.
         harness.Budget.TryReserve(account).ShouldBeTrue();
         harness.Clock.Advance(TimeSpan.FromSeconds(2));
 
@@ -1111,8 +1013,6 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Expired, Token);
-        // One account rotates and lands; the other rotates and strands, so the
-        // rotation log, the strand log, and the recovery envelope are all written.
         harness.Logins.OnAsk = folder =>
             harness.Store.ThrowOnWriteWith = folder.Contains("b@example.com", StringComparison.Ordinal) ? FaultyPairStore.Locked : null;
         harness.Tokens.AnswerAt = call => ScriptedTokens.Rotated("rotated" + call, harness.Valid, harness.Clock.GetUtcNow().AddDays(28));

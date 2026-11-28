@@ -13,12 +13,6 @@ public sealed class QuotaRefreshWorkerTests
     [Fact]
     public async Task ARefreshRequestedAfterShutdownIsRefused()
     {
-        // The channel is the only thing that would notice: the run claim succeeds
-        // whatever the host is doing. Without the writer being completed at
-        // shutdown, a Refresh all arriving during it took the claim, wrote into a
-        // channel nothing would read again, and was answered 202 for a pass that
-        // never ran — leaving the state saying a pass was in progress for as long
-        // as the process lived.
         using RefreshHarness harness = new();
         using QuotaRefreshWorker worker = new(harness.Engine, harness.State, NullLogger<QuotaRefreshWorker>.Instance);
 

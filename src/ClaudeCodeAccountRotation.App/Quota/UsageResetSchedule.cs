@@ -44,8 +44,6 @@ internal sealed partial class UsageResetSchedule(
     /// </summary>
     public static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(5);
 
-    // The reset each account was last read for. Memory only: after a restart a
-    // reset the cached figure predates is read once more, which is the point.
     private readonly Dictionary<AccountEmail, DateTimeOffset> _attempted = [];
 
     /// <summary>
@@ -87,7 +85,6 @@ internal sealed partial class UsageResetSchedule(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // The first look waits too, so it follows the startup load of the cache.
         TimeSpan wait = Grace;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -104,8 +101,6 @@ internal sealed partial class UsageResetSchedule(
             catch (Exception exception)
 #pragma warning restore CA1031
             {
-                // The roster is a file other processes write. Anything unforeseen
-                // costs this look, not the schedule.
                 LogLookFailed(exception.GetType().Name);
                 wait = Grace;
             }

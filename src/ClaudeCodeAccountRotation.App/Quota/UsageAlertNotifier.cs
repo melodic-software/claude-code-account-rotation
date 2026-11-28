@@ -58,7 +58,6 @@ internal sealed partial class UsageAlertNotifier
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A latch that could not be kept costs one repeat after a restart, not the notification.
             LogLatchNotWritten(exception.GetType().Name);
         }
 
@@ -132,7 +131,6 @@ internal sealed partial class UsageAlertNotifier
         }
         catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or FormatException)
         {
-            // Missing or unreadable: start with nothing latched, which at worst notifies once more.
             return [];
         }
     }

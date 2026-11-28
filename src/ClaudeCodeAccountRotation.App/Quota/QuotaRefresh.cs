@@ -150,9 +150,6 @@ internal sealed partial class QuotaRefresh
         _timeProvider = timeProvider;
         _pace = pace;
         _logger = logger;
-        // Defaulted rather than registered, so the composition root says nothing
-        // about it and a test can hold the gate against a pass without paying the
-        // production wait twice over.
         _gateWait = gateWait ?? _defaultGateWait;
     }
 
@@ -185,12 +182,6 @@ internal sealed partial class QuotaRefresh
                 sentRead |= turn.SentRead;
             }
 
-            // Only a full pass (page open, Refresh all), a CI-role pass (the
-            // fifteen-minute read, or one asked for at once) or a reset read
-            // computes the alerts, the last so an alert on a window that has
-            // reset goes as soon as the account is read again: a card's own
-            // refresh or the stop hook reads one account, and the dashboard poll
-            // only renders what is stored.
             if (request.Account is null && !stopping.IsCancellationRequested)
             {
                 await RecordAlertsAsync(roster, stopping);
@@ -198,25 +189,16 @@ internal sealed partial class QuotaRefresh
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
-            // The host is shutting down mid-pace or mid-read. Ordinary, and not
-            // something to log at Error: the accounts already settled keep their
-            // outcomes and the rest wait for the next pass.
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            // Building the candidate set reads four files written by other
-            // processes. Anything unforeseen there ends the pass with what it has
-            // rather than taking the hosted worker down.
             LogPassFailed(exception.GetType().Name);
             LogPassFailedDetail(exception);
         }
         finally
         {
-            // Only a full pass leaves a summary. A single card's refresh counts
-            // one account, and a header reading "last pass: 1 read" after it would
-            // say the other nine were never tried.
             if (request.IsAll)
             {
                 _state.RecordPassSummary(summary);
@@ -256,7 +238,6 @@ internal sealed partial class QuotaRefresh
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
         {
-            // Unreadable is the planner's to refuse, with its own reason.
             return Result<Unit, SwitchRefusal>.Success(Unit.Value);
         }
 
@@ -266,8 +247,6 @@ internal sealed partial class QuotaRefresh
             return Result<Unit, SwitchRefusal>.Success(Unit.Value);
         }
 
-        // The guards a pass applies before it refreshes a parked folder, so a
-        // click never sends what a pass would not.
         AccountEmail? liveEmail = (await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
         if (liveEmail == account
             || _recovery.HasRecoveryFor(profile.FolderPath)
@@ -336,9 +315,6 @@ internal sealed partial class QuotaRefresh
         Dictionary<RefreshOutcomeKind, int> summary,
         CancellationToken stopping)
     {
-        // A logged-out live file costs the live account its turn and nothing
-        // more: the repair and the live read both throw on it, and letting that
-        // end the pass would leave every parked account unread too.
         IdentityRepair? repair;
         try
         {
@@ -358,10 +334,6 @@ internal sealed partial class QuotaRefresh
             : request.CiRoles
             ? roster.Find(email) is { BacksCiRole: true }
             : request.Account is null || request.Account == email;
-        // The reading of what this side holds the page makes too: the account the
-        // state file names, and the live pair's fingerprint for when the CLI has
-        // rotated past a record. Judging slots on the name alone could call a
-        // slot held elsewhere here and parked on the page.
         WindowsHold hold = new(liveEmail, liveFingerprint);
 
         List<Candidate> candidates = [];
@@ -393,18 +365,9 @@ internal sealed partial class QuotaRefresh
                 continue;
             }
 
-            // Before the paused branch and before the credential branch, because
-            // both of them would speak for a slot this side does not hold: an
-            // empty slot would otherwise report "log in again" for an account
-            // that is merely in use on the other side. Nothing is sent for it
-            // either way.
             if (await _slots.ReadAsync(profile.Email, profile.FolderPath, profile.HasCredentials, hold, stopping)
                 is { State: SlotState.HeldElsewhere or SlotState.InTransit } away)
             {
-                // A pair the other side holds is read there, with that side's
-                // own live access token, when that side is configured here. A
-                // pair in transit belongs to neither side until the hand-off
-                // lands, so there is no one to ask.
                 if (away is { State: SlotState.HeldElsewhere, Record: HolderRecord record }
                     && _peers?.For(record.Side) is Peer peer
                     && roster.Find(profile.Email) is not { Paused: true })
@@ -436,8 +399,6 @@ internal sealed partial class QuotaRefresh
             }
         }
 
-        // A roster entry that has never been logged in owns no folder, so the
-        // listing above cannot see it; its card says so rather than staying blank.
         foreach (RosterEntry entry in roster.Entries)
         {
             if (Wanted(entry.Email)
@@ -523,9 +484,6 @@ internal sealed partial class QuotaRefresh
                 return new Turn(Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin));
             }
 
-            // A login the token endpoint already refused gets nothing sent for
-            // it until a new login replaces the pair, which changes the
-            // fingerprint this is keyed on.
             if (!candidate.IsLive && _state.IsLoginDead(candidate.Email, pair.Fingerprint, now))
             {
                 return new Turn(Outcome(
@@ -540,10 +498,6 @@ internal sealed partial class QuotaRefresh
                     return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefresh));
                 }
 
-                // The reservation is taken before the token request, so a login
-                // whose refresh keeps failing costs the token host one request a
-                // minute at most, the same as a read. Only a refusal that sent
-                // nothing gives it back.
                 if (!_budget.TryReserve(candidate.Email))
                 {
                     return new Turn(BudgetRefused(candidate.Email));
@@ -569,8 +523,6 @@ internal sealed partial class QuotaRefresh
         catch (Exception exception) when (exception is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            // One account's unforeseen failure costs that account its turn and
-            // nothing more; the next nine still get read.
             LogTurnFailed(candidate.Email.Value, exception.GetType().Name);
             LogTurnFailedDetail(candidate.Email.Value, exception);
             return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport));
@@ -586,7 +538,6 @@ internal sealed partial class QuotaRefresh
     /// </summary>
     private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping, bool reserved = false)
     {
-        // A pass ended by a switch while its token unit ran sends no read after it.
         stopping.ThrowIfCancellationRequested();
         if (!reserved && !_budget.TryReserve(candidate.Email))
         {
@@ -601,16 +552,11 @@ internal sealed partial class QuotaRefresh
             }
             catch (OperationCanceledException) when (!reserved)
             {
-                // Ended during the wait, before anything was sent: the reservation
-                // goes back, so the next Refresh is not refused for a read that
-                // never happened. One carried in from a token request stays spent.
                 _budget.Release(candidate.Email);
                 throw;
             }
         }
 
-        // The live pair's usage goes through the CLI first; a parked pair is never
-        // handed to it, since that would put a second process on its lineage.
         LiveRead? live = candidate.IsLive
             ? await LiveUsageRead.ReadAsync(_liveUsage, _usage(), pair.AccessToken, candidate.Email, LiveAccountAsync, _logger, stopping)
             : null;
@@ -673,7 +619,6 @@ internal sealed partial class QuotaRefresh
         Result<PeerUsageRead, string> asked = await peer.Instance.ReadUsageAsync(candidate.Email, candidate.Expected, stopping);
         if (asked.IsFailure)
         {
-            // Nothing reached the usage host, so nothing is spent.
             _budget.Release(candidate.Email);
             LogRemoteUnreachable(candidate.Email.Value, peer.Side.Value, asked.Error);
             return new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.SideUnreachable(peer.Side)));
@@ -704,8 +649,6 @@ internal sealed partial class QuotaRefresh
                 }
 
             case PeerUsageOutcome.SessionWillRefresh:
-                // The same refund the live pair's 401 earns: the endpoint
-                // rejected the token rather than serving the read.
                 _budget.RecordUnauthorized(candidate.Email);
                 return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefreshOn(peer.Side)), SentRead: true);
 
@@ -716,7 +659,6 @@ internal sealed partial class QuotaRefresh
 
             case PeerUsageOutcome.RateLimited:
                 {
-                    // One usage host whichever side asked it, so one lockout.
                     TimeSpan retryAfter = Lockout(read.RetryAfter);
                     DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
                     _budget.RecordLockout(candidate.Email, retryAfter);
@@ -739,19 +681,11 @@ internal sealed partial class QuotaRefresh
         switch (failure.Kind)
         {
             case UsageReadFailureKind.Unauthorized when candidate.IsLive:
-                // The running session owns the live lineage and renews it itself;
-                // this tool refreshing it would rotate the token underneath the CLI.
-                // The reservation is still refunded, exactly as it is on the parked
-                // path: the endpoint rejected the token rather than serving the
-                // read, so nothing should make the next pass wait out the gap for a
-                // read that never happened.
                 _budget.RecordUnauthorized(candidate.Email);
                 return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefresh), SentRead: true);
 
             case UsageReadFailureKind.Unauthorized when !retried:
                 {
-                    // The retry rides this read's reservation, so the token request
-                    // and the second read cost the account one turn of its budget.
                     CredentialPair? current = await _pairs.ReadParkedAsync(candidate.FolderPath!, stopping);
                     if (current is null)
                     {
@@ -765,8 +699,6 @@ internal sealed partial class QuotaRefresh
                 }
 
             case UsageReadFailureKind.Unauthorized:
-                // A freshly rotated access token the endpoint still rejects is not
-                // something another refresh can fix.
                 return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedUnauthorized), SentRead: true);
 
             case UsageReadFailureKind.RateLimited:
@@ -825,9 +757,6 @@ internal sealed partial class QuotaRefresh
                 return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
             }
 
-            // Under CancellationToken.None, the gated write-back's rule: a restore
-            // abandoned halfway is the same lost lineage whichever half of it the
-            // host's shutdown lands in.
             return await _recovery.RestoreAsync(folder, CancellationToken.None)
                 ? null
                 : Outcome(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
@@ -860,9 +789,6 @@ internal sealed partial class QuotaRefresh
                 return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
             }
 
-            // A login owns its folder for its whole ten-minute window and decides
-            // whose pair the folder holds by the credential file's digest; a
-            // rewrite underneath it would be judged as a login that never happened.
             if (_logins.IsRunningAgainst(folder))
             {
                 return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
@@ -871,9 +797,6 @@ internal sealed partial class QuotaRefresh
             CredentialPair? current = await _pairs.ReadParkedAsync(folder, CancellationToken.None);
             if (current is null || current.Fingerprint != before.Fingerprint)
             {
-                // A switch, a login, or a removal moved the pair between the read that
-                // chose this account and the gate. Refusing here is what keeps the
-                // POST from killing a refresh token that now belongs somewhere else.
                 return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.PairChanged);
             }
 
@@ -890,11 +813,6 @@ internal sealed partial class QuotaRefresh
                 catch (Exception exception)
 #pragma warning restore CA1031
                 {
-                    // Past this point the old refresh token is already dead, so
-                    // every way out but the recovery directory loses the account.
-                    // The retry loop names the failures it expects; this catches
-                    // the ones nobody thought of, because the alternative is the
-                    // turn's own catch-all dropping the only working lineage.
                     string name = FolderName(folder);
                     LogWriteBackFailed(name, exception.GetType().Name);
                     LogWriteBackFailedDetail(name, exception);
@@ -916,10 +834,6 @@ internal sealed partial class QuotaRefresh
 
             if (refreshed.Error.Kind == UsageReadFailureKind.RefreshBadRequest)
             {
-                // Retried, but not for ever. The run is counted per pair even when
-                // every account gets the same 400, because the mark it ends in
-                // lapses and never lets a switch quarantine the pair: an endpoint
-                // fault costs a retry every six hours, not a login.
                 int run = _state.RecordRefreshBadRequest(account, current.Fingerprint);
                 LogRefreshBadRequest(account.Value, FolderName(folder), refreshed.Error.Detail, run, BadRequestsBeforeDead);
                 if (run < BadRequestsBeforeDead)
@@ -934,8 +848,6 @@ internal sealed partial class QuotaRefresh
 
             if (refreshed.Error.Kind == UsageReadFailureKind.LoginRejected)
             {
-                // Nothing was rotated: the refusal leaves the file as it was, and
-                // the fingerprint marks it so no pass sends that token again.
                 _state.RecordLoginDead(account, current.Fingerprint);
                 LogLoginRejected(account.Value, FolderName(folder), refreshed.Error.Detail);
                 return Refused(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead);
@@ -969,14 +881,10 @@ internal sealed partial class QuotaRefresh
                 Result<Unit, string> written = await _pairs.WriteParkedAsync(folder, rotated, current.Fingerprint, CancellationToken.None);
                 if (written.IsSuccess)
                 {
-                    // Guarded because the two fingerprints are sliced to build the
-                    // line: the rotation's audit trail is worth the slice only when
-                    // something is there to read it.
                     if (_logger.IsEnabled(LogLevel.Information))
                     {
-                        // CA1873 does not see through the guard to a source-generated
-                        // log method, and the two slices and the path segment below are
-                        // nothing next to the credential file this line records.
+                        // CA1873 does not see through the guard to a source-generated instance log method:
+                        // https://github.com/dotnet/roslyn-analyzers/issues/7690
 #pragma warning disable CA1873 // Evaluation of this argument may be expensive
                         LogRotated(FolderName(folder), current.Fingerprint.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
 #pragma warning restore CA1873
@@ -990,10 +898,6 @@ internal sealed partial class QuotaRefresh
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             {
-                // JsonException among them: the store re-reads the folder's file
-                // to compare fingerprints, and a file caught mid-write parses as
-                // nothing at all. That is the same momentary state as a locked
-                // file and deserves the same retry, not a strand.
                 transient = exception;
             }
 
@@ -1037,8 +941,6 @@ internal sealed partial class QuotaRefresh
             oauth["refreshTokenExpiresAt"] = loginExpiry.ToUnixTimeMilliseconds();
         }
 
-        // Cannot fail: the object came from a pair that parsed, and every value
-        // replaced above is of the shape the parse requires.
         return CredentialPair.FromJson(raw).Value;
     }
 
@@ -1076,9 +978,6 @@ internal sealed partial class QuotaRefresh
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         TimeSpan? wait = _budget.GapRemaining(account) ?? _budget.LockedOutFor(account);
-        // The same two sources LastReadAt counts, for the same reason: a figure
-        // loaded from the cache file was read from the endpoint too, just by the
-        // run before this one, and "read N s ago" is exactly as true of it.
         string message = _state.LatestFor(account) is { Source: QuotaSource.OnDemandRefresh or QuotaSource.Cached } latest
             ? RefreshMessages.ReadRecently(now - latest.CapturedAt)
             : RefreshMessages.BudgetSpent;
@@ -1114,10 +1013,6 @@ internal sealed partial class QuotaRefresh
     /// <summary>Either a rotated pair to read with, or the outcome that stopped the unit.</summary>
     private sealed record GatedRefresh(RefreshOutcome? Outcome, CredentialPair? Pair, bool EndsPass = false);
 
-    // Every failure line comes in a pair: the type and the curated reason at a
-    // level the operator sees, and the exception itself at Debug. A stack trace
-    // or a file-system message quotes paths, and these lines are read off a
-    // console the operator leaves open beside ten real accounts.
     [LoggerMessage(Level = LogLevel.Warning, Message = "the live account {Account} was not read: a credential change held the gate past the pass's wait")]
     private partial void LogLiveRepairBusy(string account);
 
