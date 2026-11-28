@@ -49,8 +49,6 @@ internal sealed class CredentialMutationGate : IDisposable
             }
             catch (ObjectDisposedException)
             {
-                // The container disposed the gate at shutdown before this request's finally
-                // block ran; there is nothing left to release into.
             }
         }
     }

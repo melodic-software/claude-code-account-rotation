@@ -105,7 +105,8 @@ internal static class CrashInjection
 
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         self.Kill();
-        // Kill is asynchronous on Unix; block so no further step ever runs here.
+        // Kill is asynchronous; block so no further step ever runs here:
+        // https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.kill
         self.WaitForExit();
     }
 }

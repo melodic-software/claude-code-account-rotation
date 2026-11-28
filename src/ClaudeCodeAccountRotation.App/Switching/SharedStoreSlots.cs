@@ -282,9 +282,6 @@ internal sealed partial class SharedStoreSlots
         }
 
         string claimed = FileSystemCredentialPairStore.ClaimedFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath)));
-        // One level of mailboxes under the transit root, one file per account in
-        // each. Both the claim and the export answer to the claim's own name as a
-        // prefix, so a search pattern covers the two without naming the suffix.
         return Directory.EnumerateFiles(transitRoot, claimed + "*", SearchOption.AllDirectories).Any();
     }
 

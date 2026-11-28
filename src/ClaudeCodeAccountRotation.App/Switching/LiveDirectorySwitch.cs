@@ -25,11 +25,8 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 {
     private static readonly TimeSpan _secondaryLockGuardAge = TimeSpan.FromSeconds(60);
 
-    // AttributesToSkip is cleared because the default hides Hidden and System
-    // files, and every temporary this writer makes starts with a dot, which
-    // some tools mark hidden. IgnoreInaccessible on the deep walk so one
-    // unreadable nested directory costs itself rather than the whole leg; the
-    // SearchOption overloads would abort the enumeration instead.
+    // The default AttributesToSkip skips Hidden, which .NET on Unix reports for every dot-named temporary here:
+    // https://learn.microsoft.com/en-us/dotnet/api/system.io.fileattributes
     private static readonly EnumerationOptions _shallowSweep = new() { AttributesToSkip = FileAttributes.None };
     private static readonly EnumerationOptions _deepSweep = new()
     {
@@ -164,9 +161,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.MutationInProgress);
             }
 
-            // Under the gate, not before it: checked before, a switch could still
-            // slip in between the pass's TryBeginRun and the identity repair that
-            // opens it, which takes the gate with a zero wait.
             if (_quota.InProgress)
             {
                 LogRefused(target.Value, SwitchRefusal.RefreshInProgress);
@@ -223,11 +217,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
         catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
         {
-            // The read records a logout only after a pair was parsed. Parking
-            // this file would journal a pair the file no longer holds, so that
-            // recorded transition refuses the switch. A file that never parsed
-            // is not a logout; the exception still names the path, and it is
-            // not turned into that sentence.
             if (_cliLogout?.LoggedOutAt is not null)
             {
                 LogRefused(target.Value, SwitchRefusal.CliLoggedOut);
@@ -237,21 +226,12 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             throw;
         }
 
-        // A missing file does not throw and does not clear the record. The
-        // switch is still refused while that record stands: there is no pair
-        // to park, and the page is still showing the logout.
         if (_cliLogout?.LoggedOutAt is not null)
         {
             LogRefused(target.Value, SwitchRefusal.CliLoggedOut);
             return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.CliLoggedOut);
         }
 
-        // A session that wrote its older block back leaves the state file naming
-        // an account whose pair is not live. The watcher repairs that within a
-        // second, but a switch landing first, or one the watcher could not repair,
-        // must not plan from the stale name: it is repaired here, under the gate
-        // this switch already holds, and the plan reads the repaired file. With a
-        // journal open the files are the reconciliation's to decide.
         if (await _journal.ReadOpenAsync(cancellationToken) is null
             && await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken) is LiveOwner recorded
             && live.Account?.Email != recorded.Email)
@@ -278,17 +258,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             ? await _pairs.ReadParkedAsync(targetProfile.FolderPath, cancellationToken)
             : null;
         ManagedLoginPolicy policy = await _policyReader.ReadAsync(cancellationToken);
-        // A credential temporary left in place is a refresh token no quarantine and
-        // no journal knows about, so neither of those guards sees it. Checked here
-        // rather than read from the startup report, because the crash that strands
-        // one can happen while the tool is running.
         string? strandedTemporary = StrandedCredentialTemporary();
         if (strandedTemporary is not null)
         {
-            // Named in the log here, because the reconciliation banner is written
-            // once at startup and a temporary stranded since then would otherwise
-            // refuse every switch with nothing anywhere telling the operator which
-            // file to deal with.
             LogStrandedTemporary(strandedTemporary);
         }
 
@@ -298,17 +270,8 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         AccountEmail? liveOwner = (await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken))?.Email;
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
-        // Read here, under the gate, with every other planning input: a refresh
-        // that stranded this folder's rotated pair left the file in it dead, so
-        // moving that file to live would both fail the account and take away the
-        // parked pair the restore compares against.
         bool targetStranded = _recovery.HasRecoveryFor(targetProfile.FolderPath);
 
-        // Read here with every other planning input, and only read: dropping a
-        // record the files contradict is the dashboard's reconciliation, and a
-        // switch that did it too would be a second writer of the same file for
-        // no gain. A store that is not shared answers null and the planner sees
-        // the defaulted Parked, which is what it saw before this phase.
         SlotSnapshot? targetSlot = await _slots.ReadAsync(
             target,
             targetProfile.FolderPath,
@@ -316,26 +279,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             new WindowsHold(live.Account?.Email, liveCredentials?.Fingerprint),
             cancellationToken);
 
-        // The other half of design 9.5's SlotInTransit, read here with every
-        // other planning input and under the same gate. The account this switch
-        // would park is the live one, and its own slot is empty by definition
-        // while it holds the live pair — so the only thing to learn about it is
-        // whether a hand-off has already claimed it into a mailbox. Parking on
-        // top of that would put a second copy of the outgoing lineage in the
-        // store while the first is still in flight. A store that is not shared
-        // answers false, so this costs the unshared case nothing.
         string? outgoingSlot = live.Account?.Email is AccountEmail outgoingAccount ? _profiles.FolderPathFor(outgoingAccount) : null;
         bool outgoingInTransit = outgoingSlot is not null && _slots.HasTransitFile(outgoingSlot);
 
-        // "Empty by definition" fails after a login the CLI ran by itself as an
-        // account whose pair was parked: that slot still holds the older family,
-        // and the park's rename refuses to write over it. A file that reads as a
-        // different lineage from the live pair is that older family, and it is
-        // set aside below, before the journal is written. Anything else in the
-        // slot is not moved, and the planner refuses.
-        // A folder whose recorded identity differs from its name can put the
-        // target in the very slot the live pair would be parked in. Its pair is
-        // the target's, not an older family, so it is never set aside.
         bool targetIsOutgoingSlot = outgoingSlot is not null && string.Equals(
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(outgoingSlot)),
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetProfile.FolderPath)),
@@ -357,13 +303,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
 
         SwitchPlan plan = planned.Value;
-        // A login owns its folder from the moment it is admitted until its child has
-        // ended, and it writes a credential pair into that folder at a moment nothing
-        // here chooses. Renaming that folder's pair out from under it leaves the
-        // account with two pairs, one live and one the login writes afterwards, which
-        // is the second holder the whole design refuses. The login is admitted under
-        // this same gate, so a login already in flight is visible here and one
-        // starting now waits for this switch to finish.
         if (_logins.IsRunningAgainst(plan.IncomingFolderPath)
             || (plan.OutgoingFolderPath is string outgoingFolderPath && _logins.IsRunningAgainst(outgoingFolderPath)))
         {
@@ -380,9 +319,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         await using (held.Value)
         {
-            // Read again under the lock: a session may have refreshed, and so rotated, the
-            // live pair during the wait, and the journal must carry the fingerprint that is
-            // on disk. A pair that appeared or vanished meanwhile invalidates the plan.
             CredentialPair? lockedLive = await _pairs.ReadLiveAsync(cancellationToken);
             if ((liveCredentials is null) != (lockedLive is null))
             {
@@ -390,8 +326,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
             }
 
-            // Before the journal: a quarantine that cannot take the file is then a
-            // refusal with nothing written, not a switch left open.
             if (setAsideOlderFamily
                 && plan.OutgoingFolderPath is string occupiedSlot
                 && (lockedLive?.Fingerprint == olderFamily!.Fingerprint || !await SetAsideOlderFamilyAsync(occupiedSlot, olderFamily.Fingerprint, cancellationToken)))
@@ -406,9 +340,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 SwitchStep.Planned, now);
             await _journal.WriteAsync(entry, cancellationToken);
 
-            // From the first move on, the request's own token is not consulted: a browser
-            // abort must not leave the live directory without a pair. Every step below runs
-            // to completion or is journaled for startup reconciliation.
             CancellationToken committed = CancellationToken.None;
             if (plan.Outgoing is AccountEmail outgoing && plan.OutgoingFolderPath is string outgoingFolder)
             {
@@ -421,31 +352,16 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 await _pairs.MoveLiveToParkedAsync(outgoingFolder, committed);
             }
 
-            // Before the unpark, not after: the reconciliation table only ever
-            // drops a record, so a crash between the two must leave a slot
-            // holding a pair AND a record (which the table drops) rather than a
-            // slot holding neither, which would read as never logged in for the
-            // account whose pair is live. Same reason the outgoing slot's record
-            // goes last, below.
             await _slots.TakeAsync(plan.IncomingFolderPath, targetCredentials.Fingerprint, now, committed);
 
-            // The unpark follows the park at once and the journal catches up afterwards, so
-            // the window in which no live pair exists is two renames, not a flushed write.
             await _pairs.MoveParkedToLiveAsync(plan.IncomingFolderPath, committed);
             await _journal.WriteAsync(entry with { StepReached = SwitchStep.Unparked }, committed);
 
-            // The CLI never re-stamps oauthAccount on an ordinary request (probe 1.5a), so
-            // the patch is unconditional: without it every session keeps naming the
-            // outgoing account and the tool cannot plan the next switch.
             await _stateFile.PatchAccountBlockAsync(plan.IncomingAccount, committed);
             await _journal.WriteAsync(entry with { StepReached = SwitchStep.Patched }, committed);
 
             await _owner.WriteAsync(targetCredentials.Fingerprint, plan.Incoming, plan.IncomingAccount, committed);
 
-            // Last, because a record left on a slot that holds its pair again is
-            // the one disagreement the reconciliation table heals by itself,
-            // while a slot that lost its record early would have nothing saying
-            // who holds the pair if the switch then unwound.
             if (plan.OutgoingFolderPath is string parkedInto)
             {
                 await _slots.ReleaseAsync(parkedInto, committed);
@@ -454,8 +370,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             await _journal.ClearAsync(committed);
         }
 
-        // The verification belongs to the committed switch as well: an aborted request must
-        // still get the outcome, and the CLI adapter bounds the read with its own timeout.
         Result<ClaudeAuthStatus, string> verification = await _authStatus.ReadAsync(null, CancellationToken.None);
         bool mismatch = verification.IsSuccess
             && verification.Value.Email is string reported
@@ -534,8 +448,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     {
         List<string> quarantined = [];
         List<string> stranded = [];
-        // Each root is listed under its own guard inside TemporaryFiles, so one
-        // directory that refuses to be listed costs that directory and no other.
         foreach (string path in TemporaryFiles())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -549,8 +461,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // Startup runs before anything else can work, so an unreadable or
-                // held temp reports itself rather than taking the app down with it.
                 LogStrandedTemporary(path);
                 stranded.Add(path);
             }
@@ -568,8 +478,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     {
         if (!IsCredentialTemporary(path))
         {
-            // The same sharing-violation retry every other file operation here uses:
-            // a scanner holding a temp for a moment must not fail a startup.
             await AtomicBytesFile.DeleteWithRetryAsync(path, cancellationToken);
             return null;
         }
@@ -579,24 +487,18 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         string destination = Path.Combine(destinationDirectory, Path.GetFileName(path));
         if (File.Exists(destination) || !OnOneVolume(path, destination))
         {
-            // Never a copy: a second holder of a refresh token is the one thing this
-            // tool refuses to create, so the file stays where it is and the banner
-            // sends the operator to it.
             throw new IOException("Refusing to move " + path + " to " + destination + ": a credential pair moves by rename or not at all.");
         }
 
         Directory.CreateDirectory(destinationDirectory);
         if (OperatingSystem.IsWindows())
         {
-            // The drive-root check above is the volume boundary File.Move uses
-            // on Windows, and the retry covers a scanner holding the temp.
             await AtomicBytesFile.MoveIntoPlaceWithRetryAsync(path, destination, cancellationToken);
         }
         else
         {
-            // renameat2, not File.Move. A bind mount can share a device id
-            // with the live directory and still make rename return EXDEV, and
-            // File.Move would then copy the credential and delete the source.
+            // Not File.Move: across volumes, which a bind mount can be, it copies and then deletes the source:
+            // https://learn.microsoft.com/en-us/dotnet/api/system.io.file.move
             int renamed = SameVolume.MoveByRename(path, destination, _rename);
             if (renamed != 0)
             {
@@ -625,9 +527,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         if (Directory.Exists(_options.AppDataDirectory))
         {
-            // App data holds the journal, the owner record, the snapshot cache, and
-            // the recovery files, in nested directories, so this leg goes deep. The
-            // quarantine itself is skipped: its contents are already at rest.
             foreach (string path in ListTemporaries(_options.AppDataDirectory, _deepSweep)
                 .Where(path => !path.StartsWith(_quarantineDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             {
@@ -683,9 +582,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     /// </summary>
     private static bool IsCredentialTemporary(string path)
     {
-        // ".<intended name>.<32 hex>.tmp" as AtomicBytesFile forms it. The caller
-        // filters on that shape already; the length check keeps this honest for
-        // anyone who calls it without doing so.
         string name = Path.GetFileName(path);
         const int SuffixLength = 32 + 1 + 4;
         return name.Length > SuffixLength + 1
@@ -727,15 +623,12 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 continue;
             }
 
-            // The live copy is what every open session uses, so it is the one that stays.
             (string Path, bool IsLive, RefreshTokenFingerprint Fingerprint) kept = copies.FirstOrDefault(static copy => copy.IsLive, copies[0]);
             foreach ((string path, _, _) in copies.Where(copy => !string.Equals(copy.Path, kept.Path, StringComparison.Ordinal)))
             {
                 string stamp = _timeProvider.GetUtcNow().ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
                 string folder = Path.GetDirectoryName(path)!;
                 string destinationDirectory = Path.Combine(_quarantineDirectory, stamp + "-" + Path.GetFileName(folder));
-                // The extra copy is always a parked one (the live copy is the one kept), and it
-                // moves by the store's guarded rename: never a copy across volumes.
                 await _pairs.MoveParkedToQuarantineAsync(folder, destinationDirectory, cancellationToken);
                 string destination = Path.Combine(destinationDirectory, FileSystemCredentialPairStore.FileName);
                 quarantined.Add(destination);
@@ -765,8 +658,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         catch (Exception exception) when (exception is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            // A live file that lacks tokens is the logout record, already written
-            // on the read. The exception names the path, so it is not logged here.
             if (!live || !CliLogoutMonitor.IsTokenAbsence(exception))
             {
                 LogUnreadableCredential(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)), exception.Message);
@@ -793,16 +684,11 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         bool incomingStillParked = incomingParkedFingerprint == entry.IncomingFingerprint;
         bool outgoingParked = entry.OutgoingFolderPath is not null && outgoingParkedFingerprint == entry.OutgoingFingerprint;
 
-        // A live token rotates on the CLI's next refresh, so after a crash the live
-        // fingerprint may match neither side of the journal. The folder layout still
-        // says what happened: a live pair with the incoming folder emptied (and the
-        // outgoing pair parked, when there was one) is a finished unpark.
         bool unparkFinished = liveFingerprint == entry.IncomingFingerprint
             || (liveFingerprint is not null && incomingParkedFingerprint is null && (entry.OutgoingFolderPath is null || outgoingParked));
 
         if (unparkFinished && liveFingerprint is RefreshTokenFingerprint liveNow)
         {
-            // The unpark happened; only the patch, the owner record, and the clear may be missing.
             OAuthAccountBlock? current = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             if (current?.Email != entry.Incoming)
             {
@@ -824,9 +710,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         if (liveFingerprint is null && outgoingParked && incomingStillParked && entry.OutgoingFolderPath is string parkedFolder)
         {
-            // Parked but never unparked: put the outgoing pair back, which restores the pre-switch
-            // state. The move runs inside Claude Code's refresh lock like every other credential
-            // move, so a session refreshing its cached pair cannot replace the restored file.
             Result<IAsyncDisposable, string> held = await _pairs.AcquireRefreshLockAsync(_options.RefreshLockWaitBound, cancellationToken);
             if (held.IsFailure)
             {
@@ -844,9 +727,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             return ("unwound the switch; " + (entry.Outgoing?.Value ?? "the previous pair") + " is live again", false);
         }
 
-        // Nothing moved when the incoming pair is still parked and the live directory holds
-        // the outgoing pair (by fingerprint, or rotated: a live pair while the outgoing
-        // folder holds none) or, for a switch that had nothing to park, no pair at all.
         bool liveIsOutgoing = liveFingerprint == entry.OutgoingFingerprint
             || (liveFingerprint is not null && entry.OutgoingFingerprint is not null && outgoingParkedFingerprint is null);
         bool nothingMoved = (liveIsOutgoing || (liveFingerprint is null && entry.OutgoingFingerprint is null)) && incomingStillParked;

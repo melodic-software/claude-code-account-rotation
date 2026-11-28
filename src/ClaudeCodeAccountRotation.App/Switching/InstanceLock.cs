@@ -50,11 +50,8 @@ internal sealed class InstanceLock : IDisposable
         byte[] tokenBytes = RandomNumberGenerator.GetBytes(32);
         string token = Base64Url.EncodeToString(tokenBytes);
 
-        // Exclusive on every platform: Windows refuses a second open outright (a sharing
-        // violation), and .NET on Unix takes flock(LOCK_EX) for FileShare.None, which the
-        // kernel releases with the handle even after a crash. Delete-on-close is Windows-only
-        // because .NET on Unix unlinks the path at open, so a second opener would create a
-        // fresh inode and lock that one instead; there the empty lock file simply persists.
+        // FileShare.None is exclusive on Unix too: .NET takes an advisory flock(LOCK_EX) for it.
+        // https://github.com/dotnet/runtime/blob/660464d237935d0608d6a59dd21538467744a48e/src/libraries/System.Private.CoreLib/src/Microsoft/Win32/SafeHandles/SafeFileHandle.Unix.cs
         FileStreamOptions options = new()
         {
             Mode = FileMode.OpenOrCreate,
@@ -79,8 +76,6 @@ internal sealed class InstanceLock : IDisposable
                 return Result<InstanceLock, string>.Failure("another instance is running at " + ReadRunningUrl(urlFilePath) + " (lock file " + lockFilePath + ")");
             }
 
-            // The URL sits beside the lock, not inside it: the lock file is held without
-            // sharing, so a refused second instance could not read it from there.
             WriteInstanceFile(urlFilePath, listenUrl, token);
 
             InstanceLock acquired = new(stream, lockFilePath, urlFilePath, tokenBytes, token);
@@ -125,11 +120,9 @@ internal sealed class InstanceLock : IDisposable
         }
         catch (IOException)
         {
-            // A stale URL file only ever names an address that stops answering; the lock decides.
         }
         catch (UnauthorizedAccessException)
         {
-            // Same: the next instance overwrites it.
         }
 
         _stream.Dispose();
