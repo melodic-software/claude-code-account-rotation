@@ -124,7 +124,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         (string Command, string Arguments)? action = definition.Value.ExitCode == 0 ? Action(definition.Value.Output) : null;
         if (action is null)
         {
-            // Not registered, or no action to match a server by: nothing of its own can be running.
             return status;
         }
 
@@ -165,8 +164,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return Result<bool, string>.Success(false);
         }
 
-        // One task in the root folder by its exact name prints one line; more
-        // than one is not the task /End and /Run will name.
         if (state.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length > 1)
         {
             return Result<bool, string>.Failure("Get-ScheduledTask matched more than one task: " + state.ReplaceLineEndings(", "));
@@ -230,12 +227,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         IReadOnlyList<ProcessEntry> tree = Walk(table.Value, [.. roots, .. orphans]);
         if (roots.Count == 0)
         {
-            // A running task whose processes cannot be told apart is left as it
-            // is: /End alone would leave its server running, and /Run would then
-            // start a second one. A task that has stopped by itself is run only
-            // when it was known to be running before the switch: a task whose
-            // earlier state was unknown may be one the operator stopped. Either
-            // way it is run only once no server of its own is left.
             Result<bool, string> status = await StatusAsync(cancellationToken);
             if (status.IsFailure)
             {
@@ -268,9 +259,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return endedAll;
         }
 
-        // Only a status read as not Running lets the run go: a run sent while the
-        // old instance is still stopping is dropped by IgnoreNew yet exits 0, so a
-        // query that failed is retried, never taken for stopped.
         long started = timeProvider.GetTimestamp();
         while (true)
         {
@@ -571,7 +559,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             }
             catch (InvalidOperationException)
             {
-                // Exited between the lookup and the kill.
                 return Result<Unit, string>.Success(Unit.Value);
             }
             catch (System.ComponentModel.Win32Exception exception)

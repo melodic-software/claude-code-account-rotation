@@ -35,13 +35,8 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
 
         if (Shim is string shim)
         {
-            // cmd.exe does not parse its command line by the argument-list rules, and an
-            // argument-list entry is quoted only when it holds a space or a quote, so a
-            // shim path carrying "&" would be read as a command separator. With /s the
-            // interpreter strips the outer quotes and runs the rest; the inner quotes keep
-            // the path one operand. A Windows path can never contain a quote itself. Every
-            // argument is quoted the same way, so none of them can separate commands
-            // either, whoever built it and whatever it came from.
+            // /s strips only the outer quotes, so the inner pair keeps the shim one operand: https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd
+            // A Windows path never holds a quote: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
             startInfo.Arguments = "/d /s /c \"\"" + shim + "\"" + string.Concat(arguments.Select(OneInterpreterOperand)) + "\"";
         }
         else
@@ -57,16 +52,8 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
             startInfo.Environment["CLAUDE_CONFIG_DIR"] = configDirectory;
         }
 
-        // A login's OAuth flow opens its callback URL in the machine's default
-        // browser, which is not the profile the roster maps to the account: the
-        // operator sees two browsers on two URLs. "true" is the CLI's own
-        // no-browser sentinel. Every command is started through here, and no
-        // command this tool runs wants a browser of its own.
         startInfo.Environment["BROWSER"] = "true";
 
-        // Otherwise the CLI draws a shortened sign-in URL without the
-        // code_challenge and state parameters this tool checks before it adds
-        // the login hint. This variable makes it draw the whole authorize URL.
         startInfo.Environment["CLAUDE_CODE_FULL_SIGN_IN_LINK"] = "1";
 
         return startInfo;
@@ -92,8 +79,6 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
         ArgumentNullException.ThrowIfNull(argument);
         if (argument.Any(static character => character is '"' or '%' || char.IsControl(character)))
         {
-            // Deliberately without the argument itself: it is the one thing here that
-            // may be external, and this message reaches a log.
             throw new ArgumentException(
                 "An argument passed through the command interpreter holds a quote, a percent sign, or a control character, none of which can be quoted safely.",
                 nameof(argument));

@@ -116,8 +116,6 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         ProcessStartInfo startInfo = new("/bin/sh")
         {
             UseShellExecute = false,
-            // Redirected so the child never shares this process's own streams;
-            // the trampoline replaces all three with the terminal before the CLI runs.
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -198,7 +196,6 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
-            // EIO once no process holds the subsidiary side: the end of output.
         }
         finally
         {
@@ -222,7 +219,6 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
         {
-            // Killed mid-read, or disposed; either way the child is gone.
         }
         finally
         {
@@ -250,8 +246,6 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Each handle is disposed on every failure path and transfers to the caller through the result on success.")]
         public static Result<(SafeFileHandle Controller, SafeFileHandle Subsidiary, string Path), string> OpenTerminal(short columns, short rows)
         {
-            // O_NOCTTY: opening it never makes it this process's controlling
-            // terminal. O_CLOEXEC: no child this process starts inherits it.
             int controller = posix_openpt(OpenReadWrite | NoControllingTerminal | CloseOnExec);
             if (controller < 0)
             {
@@ -306,14 +300,13 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static partial int unlockpt(int descriptor);
 
-        // ptsname is not reentrant, and need not be: the CI token runner
-        // admits one session at a time, and this is the only caller.
+        // ptsname is not thread-safe (MT-Unsafe): https://man7.org/linux/man-pages/man3/ptsname.3.html
         [LibraryImport("libc", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static partial nint ptsname(int descriptor);
 
-        // Variadic in C. A fixed pointer argument is passed the same way on
-        // Linux x64 and arm64, which are the only targets this class runs on.
+        // ioctl is variadic in C, and this fixed signature holds only where variadic arguments pass like fixed ones
+        // (Linux x64 and arm64, not Apple arm64): https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms
         [LibraryImport("libc", SetLastError = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static partial int ioctl(int descriptor, nuint request, ref WindowSize size);

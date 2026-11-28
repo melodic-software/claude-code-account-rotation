@@ -131,7 +131,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
                 using SafeWaitHandle thread = new(information.hThread, ownsHandle: true);
                 if (!AssignProcessToJobObject(job, process))
                 {
-                    // Read before the cleanup calls overwrite it.
                     int error = Marshal.GetLastPInvokeError();
                     _ = TerminateProcess(process, 1);
                     process.Dispose();
@@ -146,7 +145,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
                     return Failure("ResumeThread", error);
                 }
 
-                // The child holds the pseudoconsole's ends now; this process must not.
                 inputRead.Dispose();
                 outputWrite.Dispose();
                 started = true;
@@ -163,8 +161,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
 
             if (!started)
             {
-                // The output's read end goes first: before Windows 11 24H2 the
-                // close can wait to hand over a last frame, and nothing reads here.
+                // The output's read end goes first: before Windows 11 24H2 the close waits until that pipe is closed or drained.
+                // https://learn.microsoft.com/en-us/windows/console/closepseudoconsole
                 outputRead?.Dispose();
                 if (pseudoConsole != 0)
                 {
@@ -193,7 +191,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
 
     public async Task WriteCodeAsync(string code, CancellationToken cancellationToken)
     {
-        // The pseudoconsole turns these bytes into the key presses the child reads.
         byte[] keys = PseudoTerminalChild.CodeKeys(code);
         await Task.Run(() => { _input.Write(keys); _input.Flush(); }, cancellationToken);
     }
@@ -227,7 +224,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
         catch (ObjectDisposedException)
         {
-            // The child already ended and the waiter closed the job.
         }
         finally
         {
@@ -271,8 +267,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     {
         Kill();
         _outputPipe.Dispose();
-        // The waiter closes the pseudoconsole once the child is gone; this waits
-        // for neither, so a shutdown is never held by a pre-24H2 close.
         _input.Dispose();
     }
 
@@ -371,7 +365,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
-            // The pseudoconsole closed, which breaks the pipe: the end of output.
         }
         finally
         {

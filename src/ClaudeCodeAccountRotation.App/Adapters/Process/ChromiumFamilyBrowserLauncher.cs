@@ -41,10 +41,6 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
         List<string> arguments = [];
         if (!string.IsNullOrWhiteSpace(profileDirectory))
         {
-            // The roster endpoints refuse a bad name on the way in, but the roster
-            // file can be written by an older build, a restore, or a hand edit, so
-            // the last hop before the process holds the same rule: nothing this
-            // adapter cannot vouch for becomes a switch value.
             Result<string, string> directory = BrowserProfileDirectory.Parse(profileDirectory);
             if (directory.IsFailure)
             {
@@ -133,7 +129,6 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
         }
 
         using var started = System.Diagnostics.Process.Start(startInfo);
-        // The browser outlives this call; nothing here waits on it or reads it.
     }
 
     private Result<string, string> Resolve(BrowserFamily browser)

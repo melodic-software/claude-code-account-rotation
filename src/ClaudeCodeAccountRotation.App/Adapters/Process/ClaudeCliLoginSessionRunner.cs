@@ -198,9 +198,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                     "that account is live on this machine; switch away from it before logging it in again");
             }
 
-            // What the folder holds before the child can touch it, read under the
-            // same gate, so nothing else is moving it: the finish tells this login's
-            // own pair from an earlier one only by comparison with this reading.
             byte[]? pairAtStart;
             try
             {
@@ -223,9 +220,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             }
 
             session = new Session(LoginSessionId.New(), email, folder, child.Value, pairAtStart, accountAtStart, _clock.GetUtcNow() + SessionLifetime, SessionLifetime, _clock);
-            // Started under the gate, so a session anything can find already has its
-            // pump. The pump's own finish takes the gate in turn and waits on it
-            // until the finally below releases it, which is at once.
             session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
             _sessions[session.Id.Value] = session;
             LogLoginStarted(session.Email.Value);
@@ -235,7 +229,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             permit?.Dispose();
         }
 
-        // Outside the gate: only the wait for the URL, which can outlast the child.
         await WaitAsync(session.Started.Task, cancellationToken);
         if (session.SignInUrl is null)
         {
@@ -261,8 +254,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             return Result<LoginSession, string>.Failure("that login session is no longer running; start a new one");
         }
 
-        // Everything this refuses is refused by shape alone; no branch here ever
-        // puts the code itself into the reason.
         string trimmed = (code ?? string.Empty).Trim();
         if (trimmed.Length == 0)
         {
@@ -276,18 +267,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
         if (trimmed.Any(char.IsControl))
         {
-            // A newline inside the code would be two lines at the prompt, and the
-            // second would answer whatever the CLI asks next.
             return Result<LoginSession, string>.Failure("a login code holds no line breaks or control characters");
         }
 
         TaskCompletionSource echo = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (session.Sync)
         {
-            // One code in flight per session. The pump answers through the field, so
-            // a second submit that replaced it would leave the first caller's own
-            // task uncompleted until its reply budget ran out, and the CLI's answer
-            // to the first code would be read as the answer to the second.
             if (session.Echo is not null)
             {
                 return Result<LoginSession, string>.Failure("that login is still checking the last code; wait for its answer before pasting again");
@@ -360,9 +345,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             Cancel(session);
         }
 
-        // The reader is cancelled above. Wait for it to leave the child, but
-        // not forever: a pump stuck past this bound is disposed anyway, which
-        // is the shutdown race the wait exists to make rare.
         WaitForPumps(sessions);
 
         foreach (Session session in sessions)
@@ -408,8 +390,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     {
         try
         {
-            // Every step runs. A fault from the read must not skip killing the
-            // child or finishing the folder; the first fault is the one logged.
             Exception? read = await RunStepAsync(() => ReadLoopAsync(session));
             Exception? kill = RunStep(session.Child.Kill);
             Exception? finish = await RunStepAsync(() => FinishAsync(session));
@@ -423,8 +403,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            // The steps above capture their own failures. This is a fault in the
-            // bookkeeping around them, and it still has to end the session.
             RecordPumpFault(session, exception);
         }
         finally
@@ -456,9 +434,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 session.Started.TrySetResult();
             }
 
-            // A rejection is only ever a nicety: the completion signal is the
-            // credential file, so a CLI that reworded this line leaves the
-            // session pending and the operator free to paste again.
             if (seen.Contains("invalid code", StringComparison.OrdinalIgnoreCase))
             {
                 Settle(session, LoginSessionState.Pending, RejectedMessage);
@@ -514,9 +489,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     private void RecordPumpFault(Session session, Exception exception)
     {
         LogPumpFaulted(session.Email.Value, exception.GetType().Name, exception);
-        // onlyWhilePending: FinishAsync may already have said how the folder
-        // was left, and that message is the one the page should keep. The log
-        // above is what names the fault either way.
         Settle(session, LoginSessionState.Failed, PumpFaultedMessage, onlyWhilePending: true);
     }
 
@@ -538,14 +510,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// </summary>
     private async Task FinishAsync(Session session)
     {
-        // Every way the rest can fail is caught here: a fault escaping would leave
-        // the session pending behind a killed child until its expiry, and the
-        // operator watching a completed login say "still waiting" for ten minutes.
         try
         {
-            // The whole of it under one permit. Reading the pair, judging the tier,
-            // and logging it out are separate steps, and a switch that slipped between
-            // any two of them would take the very pair being compared or refused.
             using IDisposable permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
             string? digest;
             try
@@ -554,16 +520,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                // Unreadable, so unprovable either way; the one safe disposition is
-                // to touch nothing and say so.
                 Settle(session, LoginSessionState.Failed, UnreadablePairMessage);
                 return;
             }
 
             if (digest is null)
             {
-                // The folder holds no pair: either the login never wrote one, or
-                // something that held the gate first moved it. Nothing here to judge.
                 SettleUnwritten(session, ExpiredMessage, EndedMessage);
                 return;
             }
@@ -579,21 +541,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         catch (TimeoutException)
         {
-            // Nothing may move, log out, or delete what is in a folder without the
-            // gate, so an unjudged pair is left exactly where it is and the operator
-            // is told to remove the account rather than switch to it.
             Settle(session, LoginSessionState.Failed, UnjudgedMessage);
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            // Anything else that went wrong is still not a judgment, and the folder
-            // holds whatever the login left; the session says so rather than hanging.
-            // The fault's own text stays out of the message: a message built from one
-            // could carry a path off this machine onto the page, the way nothing built
-            // from the child's output ever does. The log keeps it, which is the only
-            // place a path is useful.
             LogFinishFaulted(session.Email.Value, exception.GetType().Name, exception);
             Settle(session, LoginSessionState.Failed, FaultedMessage);
         }
@@ -750,7 +703,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A file the CLI wrote seconds ago is still held by something else.
             return false;
         }
     }
@@ -766,9 +718,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         {
             await AtomicBytesFile.WriteAsync(
                 Path.Combine(session.Folder, FileSystemCredentialPairStore.FileName), held, CancellationToken.None);
-            // A folder identified only by its state file has that file rewritten by
-            // the login, and the residue removal below deletes it: without a profile
-            // the restored pair would belong to no listed account.
             if (session.AccountAtStart is OAuthAccountBlock account
                 && !File.Exists(Path.Combine(session.Folder, ProfileFolderStore.ProfileFileName)))
             {
@@ -805,8 +754,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// </summary>
     private async Task<string> DiscardAsync(Session session, string retry, bool runLogout = true)
     {
-        // The failure text is not the outcome. The port's error can repeat what
-        // the child printed, and that printout is the wrong thing to keep.
         bool loggedOut = runLogout && (await _logout.LogoutAsync(session.Folder, CancellationToken.None)).IsSuccess;
         if (loggedOut)
         {
@@ -889,12 +836,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             }
             else if (previous != LoginSessionState.Pending && state != LoginSessionState.Pending && previous != state)
             {
-                // Expiry is recorded while the child is still being killed, and
-                // the pump may then admit the pair that child wrote. The page
-                // shows the later state, so the log names it too; otherwise the
-                // trail says the login expired after the credentials were
-                // accepted. The readable window already started on the way out
-                // of pending, and a second timer is not armed.
                 recorded = state;
             }
 
@@ -903,10 +844,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             echo = session.Echo;
         }
 
-        // The message the page shows is not the outcome: it is prose, and a
-        // future wording must not be able to pull the code or a token onto
-        // this line. A later settle that replaces one terminal state with
-        // another records that later outcome as well.
         if (recorded == LoginSessionState.Completed)
         {
             LogLoginCompleted(session.Email.Value);
@@ -922,8 +859,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
         if (scheduleEviction)
         {
-            // The page does not poll a finished login, so the readable window has
-            // to end itself. The timer is the bound; a later request is not.
             session.Eviction = _clock.CreateTimer(
                 _ => EvictWhenDue(session),
                 null,
@@ -1021,16 +956,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         cancel.Cancel();
         try
         {
-            // Observe the delay. It has either elapsed or just been cancelled,
-            // and disposing the source first would race that observation.
             delay.GetAwaiter().GetResult();
         }
         catch (OperationCanceledException)
         {
-            // The pumps finished inside the bound; the leftover wait was cancelled.
         }
 
-        // A faulted pump must be observed here too. WhenAll aggregates those faults.
         ObserveFault(all);
         foreach (Task pump in pumps)
         {
@@ -1062,9 +993,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     [LoggerMessage(Level = LogLevel.Error, Message = "login for {Account} could not be finished ({Failure})")]
     private partial void LogFinishFaulted(string account, string failure, Exception exception);
 
-    // Audit lines: the account and the outcome, and nothing the child printed.
-    // {Failure} above is the exception type name. These do not take the exception,
-    // because its message can quote process output or the one-time code.
     [LoggerMessage(Level = LogLevel.Information, Message = "login for {Account} started")]
     private partial void LogLoginStarted(string account);
 
@@ -1110,7 +1038,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // The CLI has not answered yet; the caller reports the session as it stands.
         }
     }
 

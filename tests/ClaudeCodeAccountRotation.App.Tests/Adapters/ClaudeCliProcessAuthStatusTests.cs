@@ -43,8 +43,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task AShimPathHoldingACommandSeparatorIsRunAsOneOperand()
     {
-        // "&" in a PATH entry or in the configured claudeExecutable must reach cmd.exe as
-        // part of the script's path, never as a second command.
         ClaudeExecutable cli = FakeCli("echo {\"loggedIn\":true,\"email\":\"a@example.com\"}", Path.Combine(_root, "npm&tools"));
         ClaudeCliProcessAuthStatus reader = new(cli, TimeSpan.FromSeconds(30), new RecordingLogger<ClaudeCliProcessAuthStatus>());
 
@@ -57,10 +55,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task AnArgumentHoldingACommandSeparatorRunsNothingUnderTheRealInterpreter()
     {
-        // The string-level assertion lives with the locator. This one runs the command
-        // line cmd.exe is actually given: "&" inside quotes must start no second
-        // command, and the quoted argument must still reach the script's %* whole,
-        // which is what the real npm claude.cmd forwards to node.
         ClaudeExecutable cli = FakeCli("echo ARGS=%*");
         using System.Diagnostics.Process process = new()
         {
@@ -80,7 +74,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task ParsesTheStatusJsonAndPassesTheConfigDirectory()
     {
-        // The batch file forward-slashes the directory so the echoed JSON stays valid.
         ClaudeExecutable cli = FakeCli("set \"dir=%CLAUDE_CONFIG_DIR:\\=/%\"\r\necho {\"loggedIn\":true,\"email\":\"a@example.com\",\"authMethod\":\"claude.ai\",\"orgName\":\"Personal\",\"subscriptionType\":\"max\",\"projectsDirectory\":\"%dir%/projects\"}");
         ClaudeCliProcessAuthStatus reader = new(cli, TimeSpan.FromSeconds(30), new RecordingLogger<ClaudeCliProcessAuthStatus>());
 
@@ -96,9 +89,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task ANonZeroExitReportsTheExitCodeAndLogsWhatTheChildPrintedRatherThanReturningIt()
     {
-        // The failure string is embedded verbatim in the 409 body the page renders,
-        // so whatever the child wrote must not travel in it. The operator still
-        // needs to see it, so it goes to the log.
         ClaudeExecutable cli = FakeCli("echo not logged in 1>&2\r\nexit /b 3");
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
         ClaudeCliProcessAuthStatus reader = new(cli, TimeSpan.FromSeconds(30), logger);
@@ -114,8 +104,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task AFailedLogoutKeepsTheChildOutputOutOfTheRefusalTheCallerGets()
     {
-        // The same construction serves auth logout, whose failure the removal endpoint
-        // puts straight into its refusal message.
         ClaudeExecutable cli = FakeCli("echo sk-ant-secret-looking-text 1>&2\r\nexit /b 1");
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
         ClaudeCliProcessAuthStatus reader = new(cli, TimeSpan.FromSeconds(30), logger);
@@ -142,9 +130,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact]
     public async Task ANonZeroExitKeepsAStderrSentinelOutOfABoundedFailure()
     {
-        // The head sits inside the logged excerpt; the tail sits past it. Neither
-        // may reach the failure string the page renders, and the log has to say
-        // it was cut.
         const string head = "HEAD_SENTINEL_9f2e";
         const string tail = "TAIL_SENTINEL_9f2e";
         string payloadPath = Path.Combine(_root, "payload.txt");
@@ -227,9 +212,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact]
     public async Task StatusJsonThatSaysLoggedOutIsANormalStatus()
     {
-        // loggedIn false is the CLI's ordinary answer for a logged-out folder.
-        // Callers already branch on ClaudeAuthStatus.LoggedIn, so this is not
-        // reclassified as an error.
         ClaudeExecutable cli = ShellCli(
             "printf '%s\\n' '{\"loggedIn\":false}'",
             "echo {\"loggedIn\":false}");
@@ -244,8 +226,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact]
     public async Task UnparsableStatusJsonDoesNotReturnTheBody()
     {
-        // An invalid JSON literal is quoted whole by JsonException.Message, so the
-        // failure string must not carry this sentinel even though the log may.
         const string sentinel = "sk-ant-NOJSON-9f2e";
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
         ClaudeExecutable cli = ShellCli(

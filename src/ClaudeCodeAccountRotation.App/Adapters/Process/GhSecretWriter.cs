@@ -114,7 +114,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         arguments.AddRange(["--org", secret.Owner]);
         if (visibility == OrgSecretVisibility.Selected)
         {
-            // --repos implies the selected visibility.
             arguments.AddRange(["--repos", string.Join(',', repositories)]);
         }
         else
@@ -146,7 +145,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         string value,
         CancellationToken cancellationToken)
     {
-        // The one way to gh secret set: no secret goes to one repository.
         ArgumentNullException.ThrowIfNull(secret);
         if (secret.Scope == CiSecretScope.Repository)
         {
@@ -167,7 +165,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
             return Result<Unit, string>.Success(Unit.Value);
         }
 
-        // Matched, never relayed: the rest of what gh printed stays here.
         return set.Value.StandardError.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
             ? Result<Unit, string>.Failure(RateLimitMessage)
             : Result<Unit, string>.Failure(

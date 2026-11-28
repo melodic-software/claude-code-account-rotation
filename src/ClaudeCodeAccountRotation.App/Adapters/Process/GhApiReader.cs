@@ -421,7 +421,6 @@ internal static class GhApiReads
 
             foreach (JsonNode? repository in repositories)
             {
-                // Read from its JSON text, so an id held as any integer type reads the same.
                 if (repository?["id"] is not JsonValue id
                     || id.GetValueKind() != JsonValueKind.Number
                     || !long.TryParse(id.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out long number))

@@ -57,7 +57,7 @@ public sealed class GhVariableWriterTests : IDisposable
                 "-F", "selected_repository_ids[]=1296269", "-F", "selected_repository_ids[]=1296270",
             ]);
 
-    // gh api --help: "To pass an empty array, use `key[]` without a value."
+    // gh api sends an empty array as `key[]` without a value: https://cli.github.com/manual/gh_api
     [Fact]
     public void ASelectedVariableWithNoRepositoriesSendsAnEmptyArray() =>
         GhVariableWriter.Arguments("octo", "CLAUDE_LANES_DISABLED", false, new VariableVisibility("selected", []))
@@ -94,9 +94,8 @@ public sealed class GhVariableWriterTests : IDisposable
         read.Error.Message.ShouldNotContain("gh: Not Found");
     }
 
-    // A primary limit answers 403 with a message naming the rate limit, a
-    // secondary one 403 or 429. Basis:
-    // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api.
+    // Primary and secondary rate limits both answer 403 or 429:
+    // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
     [Theory]
     [InlineData("{\"message\":\"API rate limit exceeded for user ID 1.\"}", "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n")]
     [InlineData("{\"message\":\"You have exceeded a secondary rate limit.\"}", "gh: You have exceeded a secondary rate limit. (HTTP 403)\n")]
@@ -139,8 +138,6 @@ public sealed class GhVariableWriterTests : IDisposable
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task TwoWritesRunOneAtATimeAtLeastASecondApart()
     {
-        // Each run stamps its start and end in nanoseconds on the monotonic
-        // clock; the second must start at least a second after the first ended.
         string calls = Path.Combine(_root, "calls");
         string stamps = Path.Combine(_root, "stamps");
         string gh = await StandInAsync(calls, "echo \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\nsleep 0.2\necho \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\nexit 0\n");
