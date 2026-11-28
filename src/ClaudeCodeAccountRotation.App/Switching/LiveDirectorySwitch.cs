@@ -497,6 +497,8 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
         else
         {
+            // Not File.Move: across volumes, which a bind mount can be, it copies and then deletes the source:
+            // https://learn.microsoft.com/en-us/dotnet/api/system.io.file.move
             int renamed = SameVolume.MoveByRename(path, destination, _rename);
             if (renamed != 0)
             {
