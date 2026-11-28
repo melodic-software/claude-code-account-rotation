@@ -67,9 +67,6 @@ public sealed class EscapeHatchTests
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
         result.Error.ShouldBe(SwitchRefusal.ForeignFamily);
-        // Refused at L1, so nothing was claimed, nothing was asked of that side
-        // beyond the dashboard read the plan is built on, and both families are
-        // exactly where they were.
         harness.Side.Calls.ShouldBe(["Dashboard"]);
         harness.MailboxFiles().ShouldBeEmpty();
         File.Exists(harness.JournalPath).ShouldBeFalse();
@@ -81,9 +78,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task TheForeignFamilyRefusalIsAboutTheAccountThatSideHoldsAndNotAboutTheTarget()
     {
-        // "Blocks every WSL switch for that account": the verdict is formed
-        // from the account the other side is live on, so it answers the same
-        // whichever account the switch is heading to.
         using WslSwitchHarness harness = new();
         await SupersededAsync(harness);
         _ = await harness.ParkedSlotAsync("c@example.com", "refresh-c", Token);
@@ -101,9 +95,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task ASlotOccupiedWithNothingExplainingItIsStillRefusedWhateverTheRequestAsksFor()
     {
-        // The override is not a skeleton key. Without a superseded record the
-        // occupied slot is the duplicate lineage the design refuses outright,
-        // and asking for a quarantine does not make it one.
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         _ = await harness.ParkedSlotAsync(Incoming, "refresh-b", Token);
@@ -129,20 +120,13 @@ public sealed class EscapeHatchTests
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: true, Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
-        // Nothing was parked, and the outcome says so rather than naming an
-        // account whose pair never reached its slot.
         result.Value.ParkedAs.ShouldBeNull();
         string quarantined = QuarantinedFiles(harness).ShouldHaveSingleItem();
         result.Value.QuarantinedAt.ShouldBe(quarantined);
         (await FingerprintAtAsync(quarantined)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
-        // The slot still holds the family the escape hatch's login put there:
-        // the returning one was never promoted over it.
         (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(CredentialFiles.Pair("refresh-a-fresh").Fingerprint);
-        // The record that sanctioned the quarantine has done its work and goes.
         (await SupersededFamilyFile.ReadAsync(harness.FolderFor(Outgoing), Token)).ShouldBeNull();
-        // And the hand-off itself completed: the target is on that side, its
-        // record says so, nothing is left in a mailbox and no journal is open.
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Incoming), Token))!.Fingerprint.ShouldBe(incoming);
         harness.MailboxFiles().ShouldBeEmpty();
         File.Exists(harness.JournalPath).ShouldBeFalse();
@@ -151,11 +135,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task AHandOffClaimedBeforeTheEscapeHatchRanStillQuarantinesWhenItResumes()
     {
-        // The sequence the journal cannot carry a flag for: the switch was
-        // claimed while that side was reachable, the side died, the operator
-        // used the escape hatch on the outgoing account, and the side came
-        // back. L4 decides from the files, so the export is quarantined rather
-        // than refusing to park for ever.
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint incoming = await SupersededAsync(harness);
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
@@ -187,13 +166,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task AQuarantineThatAlreadyRanIsFinishedRatherThanRepeated()
     {
-        // The crash between the quarantine's rename and the journal write. The
-        // export is in quarantine and nothing else is done, so neither branch
-        // of L4 could finish from there on its own: the quarantine would find
-        // no export to move and the park no export to promote, and the journal
-        // would stay open and refuse every switch after it. Asserted twice
-        // over, with the record still standing and with it already gone, which
-        // are the two windows that crash leaves.
         foreach (bool recordCleared in new[] { false, true })
         {
             using WslSwitchHarness harness = new();
@@ -204,8 +176,6 @@ public sealed class EscapeHatchTests
                 await SupersededFamilyFile.DeleteAsync(harness.FolderFor(Outgoing), Token);
             }
 
-            // What the rename left behind: the pair in quarantine, the mailbox
-            // empty, and the journal still at Imported.
             string quarantined = Path.Combine(QuarantineRoot(harness), Outgoing + "-" + outgoing.Sha256Hex[..12], CredentialFiles.FileName);
             Directory.CreateDirectory(Path.GetDirectoryName(quarantined)!);
             await File.WriteAllTextAsync(quarantined, CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
@@ -237,10 +207,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task ASupersededRecordWithNoFamilyBehindItIsIgnoredAndTheHandOffParksNormally()
     {
-        // A login the operator abandoned leaves the record with nothing to show
-        // for it: no fresh pair in the slot and the account not live here.
-        // Believing it would refuse a legitimate hand-off and then quarantine
-        // the account's only family.
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         _ = await harness.ParkedSlotAsync(Incoming, "refresh-b", Token);
@@ -290,9 +256,6 @@ public sealed class EscapeHatchTests
         fresh.ShouldNotContain("in transit for");
         stuck.ShouldNotBeNull();
         stuck.ShouldContain("in transit for 25 hours");
-        // Neither pass touched the state it was describing: the claim is still
-        // in the mailbox, the record still names the side, and the journal is
-        // still open. Nothing clears an in-transit state on a timer.
         harness.MailboxFiles().ShouldHaveSingleItem();
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Incoming), Token)).ShouldNotBeNull();
         File.Exists(harness.JournalPath).ShouldBeTrue();
@@ -301,11 +264,6 @@ public sealed class EscapeHatchTests
     [Fact]
     public async Task AnExportForAnAccountNothingCanNameLeavesTheJournalOpenWithABannerThatSaysSo()
     {
-        // The limitation the coordinator was left with: that side has already
-        // swapped and the pair it exported is not the account this hand-off
-        // planned to park, so nothing here can name a slot for it. The refusal
-        // unwinds nothing, and the only thing telling the operator a credential
-        // is standing in a mailbox is this line.
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint incoming = await SupersededAsync(harness);
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);

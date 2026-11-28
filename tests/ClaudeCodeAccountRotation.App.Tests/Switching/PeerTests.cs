@@ -21,10 +21,6 @@ public sealed class PeerTests
     [Fact]
     public void APathForThePeerIsSpelledTheWayThePeerWillOpenIt()
     {
-        // Forward slashes whatever this side runs on. Path.Combine would hand a
-        // Linux follower backslashes on Windows, and the follower's own mailbox
-        // check compares the parent directory literally - so the request would
-        // be refused for a path that names exactly the right file.
         Peer peer = new(new StubInstance(), null, "/mnt/c/store");
         string native = Path.Combine("C:", "store", ".transit", "wsl", "b@example.com.credentials.json");
 
@@ -46,10 +42,6 @@ public sealed class PeerTests
     [Fact]
     public void TheLaunchCommandNamesTheDistributionTheUserTheWrapperAndThePort()
     {
-        // Forward slashes whatever this side runs on. The wrapper is the sibling
-        // of the configured Linux path, and Path.GetDirectoryName would hand
-        // that sibling backslashes on Windows. Same class of bug as the store
-        // path above.
         IReadOnlyList<string> arguments = WslDistributionPeerHost.Arguments(
             new PeerLaunch("Some-Distribution", "someone", "/opt/rotation/claude-code-account-rotation", 48212));
 
@@ -67,10 +59,6 @@ public sealed class PeerTests
     [Fact]
     public void ALaunchWithAConfigPathPassesItSoTheFollowerDoesNotWriteItselfALeadersDefault()
     {
-        // A follower started with no --config creates one from the defaults,
-        // and the default role is leader. Over temp roots that is how a leader
-        // ends up squatting the follower's port. --config still follows the
-        // wrapper. --exec is the wrapper; --follower is the configured binary.
         IReadOnlyList<string> arguments = WslDistributionPeerHost.Arguments(
             new PeerLaunch("Some-Distribution", "someone", "/opt/rotation/claude-code-account-rotation", 48212, "/mnt/c/tmp/follower.json"));
 
@@ -92,8 +80,8 @@ public sealed class PeerTests
     [InlineData("USERPROFILE/p", "USERPROFILE/p:" + FollowerUpgrade.LeaderVersionVariable + "/u")]
     public void TheLaunchHandsTheFollowerTheLeadersVersionThroughWslEnv(string? inherited, string expected)
     {
-        // wsl.exe passes a Windows variable into the distribution only when
-        // WSLENV lists it, and a list the leader inherited must survive.
+        // wsl.exe passes a Windows variable into the distribution only when WSLENV lists it:
+        // https://learn.microsoft.com/en-us/windows/wsl/filesystems#share-environment-variables-between-windows-and-wsl-with-wslenv
         ProcessStartInfo start = WslDistributionPeerHost.StartInfo(
             new PeerLaunch("Some-Distribution", "someone", "/opt/rotation/claude-code-account-rotation", 48212),
             "2.1.0+abc",
@@ -707,7 +695,6 @@ public sealed class PeerTests
                 }
                 catch (InvalidOperationException)
                 {
-                    // The process already exited.
                 }
 
                 holding.Dispose();

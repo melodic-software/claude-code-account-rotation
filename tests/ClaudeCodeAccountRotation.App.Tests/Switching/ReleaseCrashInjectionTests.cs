@@ -59,22 +59,18 @@ public sealed class ReleaseCrashInjectionTests
 
         if (removalLanded)
         {
-            // The pair left this side, and the gate-verified export in the
-            // mailbox is the copy the leader parks.
             File.Exists(roots.LivePath).ShouldBeFalse(injection);
             (await FollowerRoots.FingerprintOfAsync(roots.ExportPath(HeldEmail), Token)).ShouldBe(fa, injection);
             reported["liveAccountBlock"]?["emailAddress"].ShouldBeNull(injection);
         }
         else
         {
-            // Nothing was given up, so the redundant copy goes and the live one stays.
             (await FollowerRoots.FingerprintOfAsync(roots.LivePath, Token)).ShouldBe(fa, injection);
             File.Exists(roots.ExportPath(HeldEmail)).ShouldBeFalse(injection);
         }
 
         File.Exists(roots.StagingPath).ShouldBeFalse(injection);
         (await roots.Journal().ReadOpenAsync(Token)).ShouldBeNull(injection);
-        // duplicates=0, asserted the way the sweep does it: one reachable copy.
         (await roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1, injection);
     }
 
@@ -102,8 +98,6 @@ public sealed class ReleaseCrashInjectionTests
     {
         await using FollowerProcess follower = await FollowerProcess.StartAsync(configPath, port, injection, Token);
         using HttpClient client = follower.Client();
-        // No claimedPath and no account block: that absence is the whole of what
-        // tells the follower which way the pair is moving.
         JsonObject request = new()
         {
             ["email"] = HeldEmail,

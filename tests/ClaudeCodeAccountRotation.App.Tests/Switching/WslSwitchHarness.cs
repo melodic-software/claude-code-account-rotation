@@ -256,7 +256,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
 
         if (OutgoingRefreshToken is not string token)
         {
-            // Exported {none}: this side held nothing, so F4 wrote no export.
             return Result<ImportAnswer, string>.Success(new ImportAnswer(null, null, false, null));
         }
 
@@ -276,8 +275,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             return await OnCommit();
         }
 
-        // The swap: the claimed pair becomes this side's live pair, so its only
-        // copy leaves the mailbox exactly as the follower's F6 rename does.
         StagedImportCredentialPairStore.DeleteIfPresent(Path.Combine(mailbox, email.Value + FileSystemCredentialPairStore.FileName));
         return Result<ImportResult, string>.Success(Result());
     }

@@ -51,7 +51,6 @@ public sealed class WslReleaseTests
             await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
-        // Nothing arrived on that side; the account is back in its slot here.
         result.Value.Now.ShouldBeNull();
         result.Value.ParkedAs.ShouldBe(WslSwitchHarness.Email(Held));
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(held);
@@ -85,8 +84,6 @@ public sealed class WslReleaseTests
         };
         harness.Side.OnCommit = async () =>
         {
-            // The ExportVerified write has landed and the park has not, so the
-            // mailbox still holds the one rotated export this answer named.
             WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
             open.ShouldNotBeNull();
             open.StepReached.ShouldBe(WslSwitchStep.ExportVerified);
@@ -129,7 +126,6 @@ public sealed class WslReleaseTests
 
         await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);
 
-        // The other parked account is untouched: nothing was claimed for anyone.
         (await FingerprintAtAsync(harness.PairPath(Other))).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         File.Exists(harness.RecordPath(Other)).ShouldBeFalse();
         harness.Side.Calls.ShouldBe(["Dashboard", "Import", "Commit"]);
@@ -249,7 +245,6 @@ public sealed class WslReleaseTests
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.SlotInTransit);
-        // Nothing the release path does clears an in-transit state.
         File.Exists(harness.ExportPath(Held)).ShouldBeTrue();
         File.Exists(harness.RecordPath(Held)).ShouldBeTrue();
     }
@@ -261,8 +256,6 @@ public sealed class WslReleaseTests
         await SetUpAsync(harness);
         harness.Side.OnImport = async request =>
         {
-            // The side names the pair it exported; the file on this volume holds
-            // some other lineage. That is exactly what the native read catches.
             await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-corrupt").ToJsonString(), Token);
             return Result<ImportAnswer, string>.Success(new ImportAnswer(
                 CredentialFiles.Pair("refresh-a").Fingerprint,
@@ -278,8 +271,6 @@ public sealed class WslReleaseTests
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.ExportNotVerified);
         harness.Side.Calls.ShouldNotContain("Commit");
-        // The holder record stays: that side is still live on the account, and
-        // dropping it would leave a pair over there with nothing naming it.
         File.Exists(harness.RecordPath(Held)).ShouldBeTrue();
         File.Exists(harness.PairPath(Held)).ShouldBeFalse();
         File.Exists(harness.JournalPath).ShouldBeFalse();
@@ -328,21 +319,16 @@ public sealed class WslReleaseTests
 
         if (reached is WslSwitchStep.ExportVerified)
         {
-            // The gate passed and that side is still holding the export open,
-            // so the resume sends the commit it has already earned.
             harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "an import is in flight at Exported, before the swap");
         }
 
         if (reached is WslSwitchStep.Imported or WslSwitchStep.Parked)
         {
-            // Past the commit: that side has given the pair up already.
             harness.Side.Status = new ImportStatus(true, null, null, null, "the last release of " + Held + " completed");
         }
 
         if (reached is WslSwitchStep.Parked)
         {
-            // L4 has run in full: the rename and the record's own release, with
-            // only the journal left.
             File.Move(harness.ExportPath(Held), harness.PairPath(Held));
             File.Delete(harness.RecordPath(Held));
         }
@@ -393,8 +379,6 @@ public sealed class WslReleaseTests
     {
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint held = await SetUpAsync(harness);
-        // The escape hatch's two files: a fresh family in the slot, and the
-        // record saying the other side still holds the one it replaced.
         await File.WriteAllTextAsync(harness.PairPath(Held), CredentialFiles.Shape("refresh-fresh").ToJsonString(), Token);
         await SupersededFamilyFile.WriteAsync(
             harness.FolderFor(Held),
@@ -416,7 +400,6 @@ public sealed class WslReleaseTests
         quarantined.IsSuccess.ShouldBeTrue(quarantined.IsFailure ? quarantined.Error.ToString() : string.Empty);
         quarantined.Value.ParkedAs.ShouldBeNull();
         quarantined.Value.QuarantinedAt.ShouldNotBeNull();
-        // Kept, never promoted, never deleted; and the fresh family stands.
         (await FingerprintAtAsync(quarantined.Value.QuarantinedAt!)).ShouldBe(held);
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(CredentialFiles.Pair("refresh-fresh").Fingerprint);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -445,7 +428,6 @@ public sealed class WslReleaseTests
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(held);
-        // Kept exactly as it was: the release path deletes no credential file.
         (await FingerprintAtAsync(quarantined)).ShouldBe(CredentialFiles.Pair("refresh-old").Fingerprint);
     }
 
@@ -469,7 +451,6 @@ public sealed class WslReleaseTests
         cancelled.IsSuccess.ShouldBeTrue(cancelled.IsFailure ? cancelled.Error : string.Empty);
         cancelled.Value.ShouldContain("that side still holds it");
         File.Exists(harness.JournalPath).ShouldBeFalse();
-        // The record stays: that side is still live on the account.
         File.Exists(harness.RecordPath(Held)).ShouldBeTrue();
         File.Exists(harness.PairPath(Held)).ShouldBeFalse();
     }

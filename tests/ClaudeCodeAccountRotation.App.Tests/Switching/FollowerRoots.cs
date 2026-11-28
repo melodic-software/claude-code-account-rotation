@@ -193,8 +193,6 @@ internal sealed class FollowerRoots : IDisposable
             }
             catch (IOException)
             {
-                // A file no other process will let this one open is not a reachable
-                // copy of anything: a running follower holds instance.lock exclusively.
                 continue;
             }
 

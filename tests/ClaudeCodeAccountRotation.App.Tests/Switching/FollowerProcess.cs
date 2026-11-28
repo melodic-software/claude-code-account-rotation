@@ -71,7 +71,6 @@ internal sealed class FollowerProcess : IAsyncDisposable
         start.ArgumentList.Add("--port");
         start.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
         start.Environment[CrashInjection.EnvironmentVariableName] = failAfterStep ?? string.Empty;
-        // The launcher must not inherit this developer's own live directory.
         start.Environment["CLAUDE_CONFIG_DIR"] = Path.GetDirectoryName(configPath)!;
 
         Process process = Process.Start(start) ?? throw new InvalidOperationException("the follower did not start");
@@ -190,11 +189,9 @@ internal sealed class FollowerProcess : IAsyncDisposable
             }
             catch (HttpRequestException)
             {
-                // Kestrel is not listening yet.
             }
             catch (TaskCanceledException)
             {
-                // The probe timed out; try again until the deadline.
             }
 
             await Task.Delay(50, cancellationToken);

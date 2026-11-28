@@ -95,10 +95,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchToALoginTheTokenEndpointRejectedIsRefusedAsExpired()
     {
-        // Issue 377 on this side: the parked pair's recorded expiry is weeks
-        // away, but Anthropic refused its refresh token, so moving it live would
-        // hand the CLI a login that asks for /login. A mark for another pair of
-        // the same account refuses nothing.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -140,7 +136,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
         JsonNode patchedState = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken))!;
         patchedState["trailing"]!.GetValue<string>().ShouldBe("kept");
-        // Onboarding is recorded by the follower when a hand-off lands, not by a leader switch.
         patchedState["hasCompletedOnboarding"].ShouldBeNull();
         File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
         Directory.Exists(Path.Combine(_liveDirectory, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
@@ -149,9 +144,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchIsRefusedWhileARefreshPassIsInFlight()
     {
-        // A pass fixes the live account's identity when it starts and reads the live
-        // pair between its gated units, so a switch landing between two turns would
-        // record the incoming account's figures under the outgoing account's name.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -227,9 +219,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesToUnparkAFolderALoginIsRunningAgainst()
     {
-        // The login child writes a fresh pair into that folder at a moment nothing
-        // here chooses. Unparking the old pair out from under it leaves the account
-        // holding two: the one now live, and the one the login writes afterwards.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -245,11 +234,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchSetsAsideAnOlderFamilyInTheOutgoingSlotAndParksTheLivePair()
     {
-        // The CLI was logged in as a@example.com by hand while that account's
-        // earlier pair was parked: two families of one account, one live and one
-        // in its slot. The park's rename refused the occupied slot after the
-        // journal was written, which left every later switch refused until a
-        // restart.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a-new", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a-old");
@@ -267,7 +251,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         (await CredentialFiles.FingerprintAsync(setAside, TestContext.Current.CancellationToken)).ShouldBe(older);
         File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
 
-        // The superseded quarantine does not stop the machine: the way back works.
         _cli.Email = "a@example.com";
         Result<SwitchOutcome, SwitchRefusal> back = await Switch().SwitchToAsync(Email("a@example.com"), TestContext.Current.CancellationToken);
 
@@ -278,8 +261,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesAnOutgoingSlotHoldingTheLivePairsOwnLineageAndJournalsNothing()
     {
-        // One refresh token in two files is the duplicate lineage, not an older
-        // family: neither copy can be called the spare, so neither is moved.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a");
@@ -299,9 +280,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesATargetWhoseFolderIsTheOutgoingSlotAndMovesNothing()
     {
-        // The folder name is a label: the folder named for a@example.com holds
-        // b@example.com's identity and pair. That pair is the target's, so it is
-        // never set aside as a's older family.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = Path.Combine(_profilesRoot, "a@example.com");
@@ -364,7 +342,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesToParkIntoAFolderALoginIsRunningAgainst()
     {
-        // The other direction: the outgoing account's folder is the one being written.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -436,10 +413,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASupersededFamilyInQuarantineIsKeptAndBlocksNoSwitch()
     {
-        // The escape hatch's own quarantine is not a duplicate lineage: it is a
-        // second, distinct family the operator deliberately made and has been
-        // told about on every poll since. It is kept and never deleted here,
-        // and the machine goes on switching.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -459,9 +432,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task StartupQuarantinesACredentialPairLeftInATemporaryFile()
     {
-        // What a crash between this writer's temp write and its rename leaves: a
-        // refresh token in a file neither the lineage scan nor the single-holder
-        // check would ever match, because both look only for .credentials.json.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -498,9 +468,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Device ids are the Unix volume check; Windows compares drive roots")]
     public async Task ACredentialTemporaryOnADifferentInjectedDeviceStaysPutAndIsNotCopied()
     {
-        // Both paths are under one path root on Linux. The injected ids are what
-        // used to be invisible to the path-root check, and the refusal has to
-        // happen before any copy of the refresh token is written.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -521,8 +488,8 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "rename(2) EXDEV is the Unix refusal; Windows compares drive roots")]
     public async Task ACredentialTemporaryWhoseRenameReportsCrossDeviceStaysPutAndIsNotCopied()
     {
-        // Same device id, which a bind mount or two btrfs subvolumes can
-        // report, and rename still returns EXDEV. The file must stay put.
+        // A bind mount has the same device id, and rename still returns EXDEV across mount points:
+        // https://man7.org/linux/man-pages/man2/rename.2.html
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -548,9 +515,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchRefusesWhileACredentialTemporaryIsStrandedInPlace()
     {
-        // A temporary that could not be moved to quarantine holds a refresh token
-        // that neither the journal nor the quarantine knows about, so neither of
-        // the switch's other guards sees it.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -563,7 +527,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         blocked.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
         (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
-        // Cleared by hand, as the banner tells the operator to: the switch runs.
         File.Delete(stranded);
         (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
     }
@@ -586,9 +549,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task StartupQuarantinesACredentialTemporaryThatIsTruncated()
     {
-        // Power loss between the write and the flush leaves bytes that are not
-        // valid JSON, and those bytes can still be the only copy of a rotated
-        // refresh token. The name says what was being written; the contents do not.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -606,11 +566,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ADirectoryThatCannotBeListedCostsOnlyItself()
     {
-        // The sweep enumerates lazily, so an unlistable directory used to throw
-        // from the foreach header, past every guard, and take the host's start
-        // with it. Guarding the whole sweep instead would be worse than the crash:
-        // one unreadable profile folder would silently skip the live directory
-        // too, and a switch would proceed over a stranded credential temporary.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string stranded = Path.Combine(_liveDirectory, TemporaryName(CredentialFiles.FileName));
@@ -620,20 +575,17 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         DenyListing(unlistable);
         try
         {
-            // Pinned: without a real throw here the rest of this test asserts nothing.
             Should.Throw<UnauthorizedAccessException>(() => Directory.EnumerateFiles(unlistable, "*").ToList());
 
             ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
 
             report.JournalOutcome.ShouldBe("no open journal");
-            // The live directory was still swept despite the unreadable profile folder.
             File.Exists(stranded).ShouldBeFalse();
             report.Quarantined.ShouldHaveSingleItem().ShouldContain("-temp-live");
             report.SwitchingBlocked.ShouldBeTrue();
         }
         finally
         {
-            // Before Dispose deletes the tree, or the cleanup fails too.
             AllowListing(unlistable);
         }
     }
@@ -693,7 +645,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await WriteStateFileAsync("a@example.com");
         string residue = Path.Combine(_liveDirectory, TemporaryName(".claude.json"));
         await File.WriteAllTextAsync(residue, """{"numStartups":3}""", TestContext.Current.CancellationToken);
-        // Not this writer's name shape, so it is another program's file and is left alone.
         string foreign = Path.Combine(_liveDirectory, "something.tmp");
         await File.WriteAllTextAsync(foreign, "not ours", TestContext.Current.CancellationToken);
 
@@ -732,8 +683,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ACrashBetweenUnparkAndPatchIsReconciledAtStartup()
     {
-        // Files as the switch leaves them after the unpark: b's pair is live, a's is parked,
-        // but the state file still names a and the journal is open at Unparked.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
@@ -759,7 +708,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ACrashAfterParkingIsUnwoundAtStartup()
     {
-        // Live is empty, a's pair sits parked, b's pair still parked; journal at Parked.
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
         string folderB = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -779,8 +727,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AnUnwindWaitsForTheRefreshLockAndMovesNothingWhileASessionHoldsIt()
     {
-        // Same half-done switch as above, but a session is mid-refresh: the restore must not
-        // race it, so reconciliation reports the block and leaves every file where it is.
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
         string folderB = await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -807,10 +753,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
         await ParkedProfileAsync("c@example.com", "refresh-c");
-        // A zero gate wait is the endpoint's posture: a second switch during one is a 409, not a queue.
-        // The first switch blocks after the park, which is after it holds the gate and before it
-        // lets go. The second starts only once that block is reached, so the overlap is not an
-        // accident of the zero wait returning before the first await.
         TaskCompletionSource<bool> holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<bool> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         DelegatingPairStore pairs = new(new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System))
@@ -864,9 +806,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ARequestAbortedAfterTheParkStillCompletesTheUnpark()
     {
-        // The browser can abort the request at any moment (tab closed, navigation); once the
-        // first move has happened, the switch must run to completion rather than leave the
-        // live directory with no credential file.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -888,10 +827,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task TheOwnerRecordIsReboundWhenTheLivePairRotatesUnderTheSameAccount()
     {
-        // The CLI rotates the refresh token on its next refresh, which on a real machine
-        // happened within seconds of every unpark. The record must follow the rotation
-        // while the state file still names the recorded owner, or the guard it feeds
-        // silently stops applying.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -910,8 +845,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AStaleBlockASessionWroteBackIsRepatchedFromTheOwnersProfile()
     {
-        // Seen on the real machine: minutes after a switch, a running session rewrote the state
-        // file from memory, naming the outgoing account with a block stamped before the switch.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -932,8 +865,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchLandingBeforeTheWatcherRepairsAStaleBlockRepairsItAndParksTheRealOwner()
     {
-        // The stale name used to refuse the switch with LiveIdentityUnverified until
-        // the watcher got there, or for good when it could not.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -956,8 +887,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AStaleNameWithNoBlockToRestoreIsRefusedWithItsOwnReason()
     {
-        // A record from before the record carried a block, and an owner with no
-        // profile folder: nothing can put the state file right.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("c@example.com", "refresh-c");
@@ -979,7 +908,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task TheOwnerRecordCarriesTheBlockItRestoresFrom()
     {
-        // Restored from the record even after the owner's profile folder is gone.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -1002,7 +930,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await ParkedProfileAsync("b@example.com", "refresh-b");
         _cli.Email = "b@example.com";
         (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
-        // The user logged in as c through the CLI: a new pair and a block fetched after the record.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-c", TestContext.Current.CancellationToken);
         JsonObject fresh = AccountJson("c@example.com");
         fresh["profileFetchedAt"] = DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds();
@@ -1022,8 +949,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [InlineData("""{"fingerprint": "0000", "email": "a@example.com", "at": 5}""")]
     public async Task ACorruptOwnerRecordNeverFailsTheSwitch(string record)
     {
-        // A hand-edited or truncated record reads as no recorded owner (or, when its strings are
-        // intact and name the live account, as a plain rotation); it never throws out of the switch.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -1040,10 +965,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AJournaledSwitchWhoseLivePairHasRotatedIsStillCompletedAtStartup()
     {
-        // As on the real machine: the unpark happened, a session refreshed and rotated the
-        // live token before the tool came back, so the fingerprints no longer match the
-        // journal, but the folder layout is unambiguous (live holds a pair, b's folder
-        // holds none, a's folder holds a's pair).
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b-rotated", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
@@ -1073,8 +994,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
-        // A refresh rotated b's pair and could not write it back, so the file still
-        // in b's folder holds the refresh token the token endpoint already killed.
         Directory.CreateDirectory(Path.Combine(_appData, "recovery"));
         await File.WriteAllTextAsync(
             Path.Combine(_appData, "recovery", "b@example.com.credentials.json"),
@@ -1084,7 +1003,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
 
         result.Error.ShouldBe(SwitchRefusal.TargetStrandedInRecovery);
-        // Nothing moved: the restore still has the parked pair to compare against.
         (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), TestContext.Current.CancellationToken))
@@ -1111,7 +1029,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
-        // The record the previous switch to a@example.com left on its own slot.
         await HolderRecordFile.WriteAsync(
             Path.Combine(_profilesRoot, "a@example.com"),
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
@@ -1130,11 +1047,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchIsRefusedWhenTheAccountItWouldParkIsAlreadyClaimedIntoAMailbox()
     {
-        // The outgoing half of design 9.5's SlotInTransit, which #67 could only
-        // half build. The target is parked and perfectly switchable; it is the
-        // LIVE account that a hand-off has already claimed, and parking on top
-        // of that would put a second copy of its lineage in the store while the
-        // first is still crossing.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -1151,8 +1063,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task TheSameMailboxFileRefusesNothingWhenTheStoreIsNotShared()
     {
-        // The flag stays an honest rollback for this refusal too: with the store
-        // unshared there are no mailboxes to read, so the same files switch.
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
@@ -1194,7 +1104,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
-        // The shape a held slot really has: an identity but no pair, plus the record.
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
@@ -1259,8 +1168,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
 
         await Should.ThrowAsync<IOException>(() => Switch(pairs: crashing, sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken));
 
-        // The slot holds its pair and a record at once, which is exactly the row
-        // the reconciliation table drops: the file wins and nothing is stranded.
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
         (await ReadRecordAsync("b@example.com")).ShouldNotBeNull();
@@ -1336,8 +1243,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
 
         public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
         {
-            // Like the real adapter, honor the token: a switch that verifies under an aborted
-            // request token would throw here instead of returning its outcome.
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(true, Email, "claude.ai", "Personal", "max", null)));
         }
