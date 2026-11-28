@@ -32,9 +32,6 @@ public sealed class OutboundClientLoggingTests
             builder.AddProvider(logs);
         });
         AppComposition.AddOutboundClients(services, UserAgent);
-        // Nothing reaches the network: the factory's own handlers stay, only the
-        // socket at the bottom of the chain is replaced. Named, because the
-        // composition root's own primary handler runs after a defaults registration.
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, """{"limits":[]}"""));
         OutboundHandlerStub.Install(services, handler);
 
@@ -43,11 +40,8 @@ public sealed class OutboundClientLoggingTests
 
         (await client.ReadUsageAsync(AccessToken, TestContext.Current.CancellationToken)).Value.Dispose();
 
-        // The handler must have logged headers at all, or the rest asserts nothing.
         logs.Lines.ShouldContain(line => line.Contains("Authorization", StringComparison.Ordinal));
         logs.Lines.ShouldAllBe(line => !line.Contains(AccessToken, StringComparison.Ordinal));
-        // Every value, not just the obvious one: naming headers to redact would
-        // narrow the framework default and let this one through.
         logs.Lines.ShouldAllBe(line => !line.Contains(UserAgent, StringComparison.Ordinal));
     }
 

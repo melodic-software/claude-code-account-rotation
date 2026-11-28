@@ -88,10 +88,6 @@ internal static class DetachedLeader
         {
             while (true)
             {
-                // Read before the probe, so an exit is only reported after one more
-                // look. Another launch can take the lock in the moment between this
-                // process releasing it and the child starting; the child then exits,
-                // and the leader that won answers with its own file's token instead.
                 int? exitCode = child.ExitCode;
                 if (InstanceLock.ReadRunning(appDataDirectory) is var (url, token) && await probe(url, token, linked.Token))
                 {

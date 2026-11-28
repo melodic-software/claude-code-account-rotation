@@ -44,8 +44,6 @@ public sealed class SideSupervisorTests
     [Fact]
     public async Task ASideInstalledFirstIsStoppedAndStartedOnTheNewBuildWhenTheLeaderCatchesUp()
     {
-        // WSL was updated first: the follower kept running the old build, and
-        // the leader now starting on the new one finds it.
         using var side = Side.Running(Old, installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
 
@@ -60,9 +58,6 @@ public sealed class SideSupervisorTests
     [Fact]
     public async Task AStaleSideWithTheOldBuildStillInstalledIsRestartedSoItLearnsTheLeadersVersion()
     {
-        // The leader was updated first. The follower is restarted from the old
-        // binary anyway, so the leader's version reaches it and it can stop
-        // itself for the new build when that lands.
         using var side = Side.Running("2.0.8+older", installed: Old);
         using SideSupervisor supervisor = side.Supervisor();
 
@@ -110,7 +105,6 @@ public sealed class SideSupervisorTests
         await supervisor.StartAsync(TestContext.Current.CancellationToken);
         await Eventually(() => side.Host.Starts == 1);
 
-        // A crash, an operator's stop, the wrapper finding another follower: left alone.
         side.Instance.DashboardError = "connection refused";
         side.Host.Exit(0);
         side.Host.Exit(1);
@@ -233,8 +227,6 @@ public sealed class SideSupervisorTests
 
         public Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken)
         {
-            // The count is published last: a test that sees it can change the
-            // side's state without a start still in flight overwriting it.
             instance.Version = installed;
             instance.DashboardError = null;
             Interlocked.Increment(ref _starts);

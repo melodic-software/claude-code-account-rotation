@@ -40,8 +40,6 @@ public sealed class StartupReconciliationTests
 
         health.IsSuccessStatusCode.ShouldBeTrue();
         factory.Services.GetRequiredService<QuotaState>().RecoveryWarnings.ShouldNotBeEmpty();
-        // Moved aside rather than deleted: an unreadable file may still be the
-        // only copy of something, so it is kept where the operator can find it.
         File.Exists(Path.Combine(recovery, "a@example.com.credentials.json")).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(recovery, "stale")).Length.ShouldBe(1);
     }
@@ -49,9 +47,6 @@ public sealed class StartupReconciliationTests
     [Fact]
     public async Task ATornParkedCredentialFileDoesNotStopTheAppAndIsLeftInPlace()
     {
-        // Startup reconciliation reads every parked pair. A torn file used to
-        // throw out of StartAsync and the host never bound. The file is not a
-        // duplicate that can be proved, so it is not quarantined either.
         await using AppFactory factory = new();
         string folder = await factory.ParkedProfileAsync("a@example.com", "refresh-a", TestContext.Current.CancellationToken);
         string credentials = Path.Combine(folder, CredentialFiles.FileName);
@@ -102,10 +97,6 @@ public sealed class StartupReconciliationTests
     [Fact]
     public async Task AHeldMutationGateLeavesAStrandedPairWhereItIs()
     {
-        // Recovery compares a fingerprint and then writes the parked pair. Doing
-        // that while another mutation holds the gate can put a pair back into a
-        // folder that mutation just emptied, so the sweep waits and, at startup,
-        // leaves the file for a later pass.
         await using AppFactory factory = new();
         string folder = await factory.ParkedProfileAsync("a@example.com", "refresh-stranded", TestContext.Current.CancellationToken);
         string recovery = Path.Combine(factory.AppData, "recovery");
@@ -149,9 +140,6 @@ public sealed class StartupReconciliationTests
     [Fact]
     public async Task ACacheFilePresentAtStartPopulatesTheCardAsCached()
     {
-        // The operator restarts the tool to install a build. Without this the
-        // first dashboard read after a restart shows ten unknown cards and only a
-        // fresh pass, which costs the rate window, brings the numbers back.
         await using AppFactory factory = new();
         await factory.WriteStateFileAsync("live@example.com", TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(Parked, "refresh-a", TestContext.Current.CancellationToken);
@@ -160,8 +148,6 @@ public sealed class StartupReconciliationTests
         Directory.CreateDirectory(state);
         await File.WriteAllTextAsync(
             Path.Combine(state, "usage-cache.json"),
-            // The window this figure belongs to has not reset yet, so the card
-            // keeps the percentage instead of blanking the row.
             Cached(captured, factory.Clock.GetUtcNow().AddHours(3)).ToJsonString(),
             TestContext.Current.CancellationToken);
 
@@ -174,7 +160,6 @@ public sealed class StartupReconciliationTests
             .Single(account => account.GetProperty("email").GetString() == Parked);
         JsonElement usage = card.GetProperty("usage");
         usage.GetProperty("source").GetString().ShouldBe("cached");
-        // The instant the numbers were read, not the instant they were loaded.
         usage.GetProperty("capturedAt").GetDateTimeOffset().ShouldBe(captured);
         usage.GetProperty("limits")[0].GetProperty("percent").GetDouble().ShouldBe(43);
     }

@@ -57,8 +57,6 @@ internal sealed partial class StateFileWatcher : BackgroundService
                 IdentityRepair outcome = await _executor.RepairStaleIdentityAsync(stoppingToken);
                 if (outcome == IdentityRepair.Busy)
                 {
-                    // A switch is running; it patches the file itself and the write it makes
-                    // wakes this loop again.
                     continue;
                 }
             }
@@ -72,8 +70,6 @@ internal sealed partial class StateFileWatcher : BackgroundService
             }
             catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
             {
-                // Recorded once, on the read. Logging the exception would repeat
-                // the credential path on every wake.
             }
             catch (InvalidDataException exception)
             {
@@ -81,16 +77,10 @@ internal sealed partial class StateFileWatcher : BackgroundService
             }
             catch (JsonException exception)
             {
-                // The state file reader turns a torn read into an InvalidDataException
-                // above. This is the guard for every other file the repair parses: a
-                // parse failure anywhere under it is a bad file, never a reason to stop
-                // the host, which is what an unhandled one here does.
                 LogRepairFailed(exception.Message);
             }
             catch (ArgumentException exception)
             {
-                // A parsable but malformed record or profile (an e-mail the identity type
-                // refuses); the service keeps watching rather than stopping silently.
                 LogRepairFailed(exception.Message);
             }
             catch (InvalidOperationException exception)

@@ -76,7 +76,6 @@ public sealed class DetachedLeaderTests : IDisposable
     [Fact]
     public async Task AChildThatLostTheLockToAnotherLaunchOpensTheLeaderThatWon()
     {
-        // The other launch's leader holds the lock and wrote the file; the child exited 1 on it.
         _child.Code = 1;
         WriteInstanceFile("http://127.0.0.1:50123");
 
@@ -125,7 +124,6 @@ public sealed class DetachedLeaderTests : IDisposable
     public void AnInheritableHandleStopsBeingInherited()
     {
         using AnonymousPipeServerStream pipe = new(PipeDirection.Out, HandleInheritability.Inheritable);
-        // Inheritable applies to the client end; the server keeps its own end non-inheritable.
         nint handle = pipe.ClientSafePipeHandle.DangerousGetHandle();
         ProcessLeaderChild.IsInheritable(handle).ShouldBeTrue();
 

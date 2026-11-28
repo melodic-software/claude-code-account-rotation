@@ -28,9 +28,6 @@ internal sealed partial class StartupReconciliation(
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // The gate wait is zero, and hosted services start before Kestrel binds.
-        // A holder in that window is unlikely. A throw here would still abort
-        // startup, so a busy gate is logged and the host comes up anyway.
         ReconciliationReport? report = null;
         try
         {
@@ -42,17 +39,9 @@ internal sealed partial class StartupReconciliation(
             LogReconcileSkipped();
         }
 
-        // The leader half of the hand-off crash table, after the Windows one and
-        // before the first request: a hand-off this process died in the middle of
-        // is finished or left in transit by its own rules, not by a Windows
-        // switch's, which know nothing about mailboxes. A busy gate comes back
-        // as an undecided outcome, logged like any other.
         WslReconciliation handOff = await coordinator.ReconcileAsync(cancellationToken);
         LogHandOffReconciled(handOff.Outcome);
 
-        // One publication: a poll must not see the new report beside the banner
-        // this pass has not written yet. A pass that did not run leaves the
-        // previous value, which at startup is none.
         state.Publish(current => current with
         {
             LastReconciliation = report ?? current.LastReconciliation,
@@ -118,8 +107,6 @@ internal sealed partial class StartupReconciliation(
             IReadOnlyList<UsageSnapshot> cached = await cache.LoadAsync(cancellationToken);
             foreach (UsageSnapshot snapshot in cached)
             {
-                // Nothing has read an account yet: the refresh worker acts only on
-                // a request, and this runs before the first one is served.
                 quota.RecordSnapshot(snapshot);
             }
 
@@ -146,10 +133,6 @@ internal sealed partial class StartupReconciliation(
     [LoggerMessage(Level = LogLevel.Warning, Message = "startup recovery did not run: another credential mutation holds the gate")]
     private partial void LogRecoveryDeferred();
 
-    // The type and the curated reason where the operator will see them, the
-    // exception itself at Debug: a stack trace from a startup sweep over the
-    // profiles root quotes paths, and this console is read beside ten real
-    // accounts.
     [LoggerMessage(Level = LogLevel.Warning, Message = "the recovery sweep could not run ({Failure})")]
     private partial void LogRestoreSweepFailed(string failure);
 
