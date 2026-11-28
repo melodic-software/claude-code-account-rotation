@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Claude Code StopFailure hook, matcher rate_limit: asks the running dashboard to
-# read this side's live account once, so its card and "switch now" prompt show
-# the limit. Silent, and exits 0 whatever happens: Claude Code ignores a
-# StopFailure hook's output and exit code, and a stopped app is not an error.
+# Silent, and exits 0 whatever happens: Claude Code ignores a StopFailure hook's output and exit code.
+# https://code.claude.com/docs/en/hooks#stopfailure
 set -u
 
 if [[ -n "${LOCALAPPDATA:-}" ]]; then
@@ -14,7 +12,8 @@ fi
 [[ -r "$instance" ]] || exit 0
 { read -r url && read -r token; } <"$instance" || exit 0
 
-# The token goes in on stdin rather than argv, where other processes can read it.
+# The token goes in on stdin, not argv: by default any user can read a process's /proc/<pid>/cmdline.
+# https://man7.org/linux/man-pages/man5/proc.5.html
 printf 'Authorization: Bearer %s\n' "$token" | curl -fsS --max-time 5 -X POST \
   -H @- \
   -H "X-Claude-Code-Account-Rotation: 1" \

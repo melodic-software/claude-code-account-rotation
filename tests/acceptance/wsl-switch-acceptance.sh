@@ -1,53 +1,4 @@
 #!/usr/bin/env bash
-# The temp-root WSL acceptance (issue #69). Drives a real leader on Windows and
-# a real follower inside the distro over the real 9P mount.
-#
-# It runs on the WINDOWS side, in the shell the repository's other scripts run
-# in, and reaches into the distro with `wsl.exe` for everything that belongs
-# there. That is not a preference: the leader binds loopback only and refuses
-# any Origin but its own, and under WSL's default NAT networking a process
-# inside the distro cannot reach the Windows loopback at all. The traffic that
-# has to cross does cross the way the product's own does — Windows to the
-# follower's forwarded port — and the checks that need all four roots at once
-# run inside the distro, where they are all readable.
-#
-# Everything it touches is a temp root. The store, the Windows live directory
-# and the Windows app data sit under the Windows temp directory; the follower's
-# live directory and app data sit under /tmp inside the distro. No real profile
-# store, no real live directory, no login, and a `claudeExecutable` that does
-# not exist, so no CLI is ever started. The operator's own instance keeps
-# serving on its own port throughout: this run binds ports of its own, and
-# every process it kills is one whose PID it started.
-#
-# What it proves, in order:
-#   1. A first WSL switch with an EMPTY follower live directory: Exported
-#      {none}, no gate, no park, the switch completes. The phase-5 state.
-#   2. One iteration that corrupts the export between the follower's Exported
-#      answer and the leader's native read: the gate refuses, the switch is
-#      refused, and both sides' live pairs are unchanged.
-#   3. kill -9 of the follower at each of the six ImportStep values and of the
-#      leader at each of the four WslSwitchStep values, before and after each
-#      journal write, every one followed by a restart whose outcome is checked.
-#   4. N WSL switches and N Windows switches.
-#   5. The side goes offline when the follower stops and online again when the
-#      leader starts it.
-#   6. A mutating route with the custom header and no Origin is neither 400
-#      nor 403.
-#   7. No `auth login` anywhere in the follower's logs.
-#   8. check-single-holder.sh over the roots prints duplicates=0.
-#
-# Usage:
-#   wsl-switch-acceptance.sh --leader <dir> --follower <linux dir> [options]
-#     --leader    the published win-x64 directory (a path this shell can see)
-#     --follower  the published directory INSIDE the distro, a Linux path
-#     --distro    the distribution (default: WSL's own default)
-#     --switches  switches per side (default 20)
-#     --keep      leave the temp roots and logs behind for a post-mortem
-#
-# Every step decides for itself what a failure means — an unreachable side is a
-# finding to record and go on from, not a reason to stop — so the helpers are
-# called in conditions throughout and the set -e suppression that causes is
-# intended everywhere it happens.
 # shellcheck disable=SC2310
 set -euo pipefail
 
@@ -95,8 +46,6 @@ leader_exe="$leader_publish/claude-code-account-rotation.exe"
   exit 2
 }
 
-# The machine's own names are derived, never typed, which is what keeps
-# eng/check-no-machine-paths.sh true of this file.
 [[ -n "$distro" ]] || distro="$(wsl.exe --list --quiet 2>/dev/null | tr -d '\000\r' | head -1)"
 [[ -n "$distro" ]] || {
   echo "no WSL distribution found" >&2
@@ -108,13 +57,8 @@ wsl_user="$(wsl.exe -d "$distro" -e bash -c 'whoami' 2>/dev/null | tr -d '\000\r
   exit 2
 }
 
-# A login shell, because check-single-holder.sh needs the distro's own jq and a
-# non-login `bash -c` gets none of the operator's PATH.
 wsl_run() { wsl.exe -d "$distro" -u "$wsl_user" -e bash -lc "$1" 2>&1 | tr -d '\000\r'; }
 
-# Three spellings of the one Windows temp root: as .NET on Windows will open it
-# (forward slashes, so the JSON below needs no escaping), as this shell sees it,
-# and as the distro sees it through the mount.
 windows_profile="${USERPROFILE:-}"
 [[ -n "$windows_profile" ]] || {
   echo "USERPROFILE is not set" >&2
@@ -146,9 +90,6 @@ follower_wrapper="$follower_publish/claude-code-account-rotation-follower-log"
 repo="$(cd "$here/../.." && pwd)"
 repo_drive="$(printf '%s' "${repo:1:1}" | tr '[:upper:]' '[:lower:]')"
 wrapper_src_wsl="/mnt/$repo_drive${repo:2}/src/ClaudeCodeAccountRotation.App/follower-log"
-# Publish places the wrapper beside the binary. A directory copied into the
-# distro before that, or a copy that dropped the executable bit, is repaired
-# from this tree: the page's Start execs the wrapper, not the binary.
 wsl_run "test -f '$follower_wrapper' || cp -f '$wrapper_src_wsl' '$follower_wrapper'; chmod +x '$follower_wrapper' '$follower_exe'; test -x '$follower_wrapper'" >/dev/null ||
   {
     echo "the follower wrapper is not executable at $follower_wrapper" >&2
@@ -161,8 +102,6 @@ leader_url="http://127.0.0.1:$leader_port"
 follower_url="http://127.0.0.1:$follower_port"
 header="X-Claude-Code-Account-Rotation: 1"
 
-# Line 2 of instance.url is the loopback token. It is passed to curl on stdin
-# and this script never prints the instance file.
 leader_token() {
   sed -n '2p' "$win_appdata_here/instance.url" 2>/dev/null | tr -d '\r\n' || true
 }
@@ -189,9 +128,6 @@ fail() {
   printf '%s FAIL %s\n' "$(date -u +%H:%M:%S)" "$*"
 }
 
-# Nothing here is ever killed by name. The operator's own instance runs under
-# the same executable name on this machine, and a pkill would take it down.
-
 stop_leader() {
   [[ -n "$leader_pid" ]] || return 0
   kill -9 "$leader_pid" 2>/dev/null || true
@@ -200,8 +136,6 @@ stop_leader() {
 }
 
 stop_follower() {
-  # The Linux process first, by the PID it recorded for itself, then the
-  # wsl.exe wrapper that was holding the session open for it.
   wsl_run "[ -f '$wsl_root/follower.pid' ] && kill -9 \$(cat '$wsl_root/follower.pid') 2>/dev/null; rm -f '$wsl_root/follower.pid'; true" >/dev/null 2>&1 || true
   if [[ -n "$follower_wrapper_pid" ]]; then
     kill -9 "$follower_wrapper_pid" 2>/dev/null || true
@@ -210,11 +144,6 @@ stop_follower() {
   fi
 }
 
-# Whatever holds this run's follower port inside the distro, by the PID that
-# holds it and never by name. The liveness step has the leader start a follower
-# of its own, whose PID this script never learns; left behind, it would squat
-# the port and the next run would talk to it instead of its own follower, which
-# is a confusing failure a long way from its cause.
 # Invoked by cleanup above, which shellcheck does not follow through the trap.
 # shellcheck disable=SC2329
 free_follower_port() {
@@ -237,9 +166,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Before anything binds. A port already in use means some earlier run left a
-# process behind, and a run that talked to it instead of its own follower would
-# report nonsense with the cause hours upstream.
 for port_in_use in "$leader_port" "$follower_port"; do
   if curl -fsS --max-time 2 "http://127.0.0.1:$port_in_use/healthz" >/dev/null 2>&1 ||
     curl -fsS --max-time 2 "http://127.0.0.1:$port_in_use/api/dashboard" >/dev/null 2>&1; then
@@ -251,9 +177,6 @@ done
 mkdir -p "$store_here" "$win_live_here" "$win_appdata_here" "$mailbox_here" "$log_dir"
 wsl_run "mkdir -p '$wsl_live' '$wsl_appdata'" >/dev/null
 
-# A credential pair in the shape the product reads, with a refresh token that
-# is a label and never a secret. Only SHA-256 fingerprints of these are ever
-# compared or printed, which is what check-single-holder.sh does too.
 write_pair() {
   local path="$1" token="$2" now
   now="$(date +%s)"
@@ -262,9 +185,6 @@ write_pair() {
     "$token" "$token" "$(((now + 8 * 3600) * 1000))" "$(((now + 28 * 24 * 3600) * 1000))" >"$path"
 }
 
-# profile.json holds the oauthAccount block itself, not a document wrapping
-# it: the product writes account.Raw straight out, and a wrapped one reads as a
-# folder with no account at all.
 write_profile() {
   local folder="$1" email="$2"
   mkdir -p "$folder"
@@ -280,10 +200,6 @@ for index in 1 2 3 4 5 6; do
   write_pair "$store_here/$email/.credentials.json" "refresh-$email-$run_id"
 done
 printf '{"numStartups":7}\n' >"$win_root_here/.claude.json"
-
-# Both files are written on this side. The follower's lives under the mount and
-# is handed to it as a /mnt path: only its live directory and app data are
-# required to be off the mount, and its own configuration is neither.
 
 cat >"$win_root_here/leader-config.json" <<JSON
 {
@@ -335,7 +251,6 @@ wait_for() {
   return 1
 }
 
-# /healthz stays bare. A protected route sends the bearer from line 2.
 wait_for_follower_dashboard() {
   local attempts="${1:-120}" index token
   for index in $(seq 1 "$attempts"); do
@@ -351,11 +266,6 @@ wait_for_follower_dashboard() {
 start_follower() {
   local fail_after="${1:-}" log
   log="$log_dir/follower-$(date -u +%H%M%S)-$RANDOM.log"
-  # The wsl.exe child is what holds the distro session open: a process started
-  # and abandoned by a one-shot `wsl.exe -e` is reaped with that session.
-  # Into its own root first. `wsl.exe` inherits this shell's working directory,
-  # which is a Windows path under the mount, and a host started there has its
-  # content root there.
   wsl.exe -d "$distro" -u "$wsl_user" -e bash -c \
     "cd '$wsl_root' && echo \$\$ > follower.pid; exec env CCAR_FAIL_AFTER_STEP='$fail_after' '$follower_exe' --config '$win_root_wsl/follower-config.json'" \
     >"$log" 2>&1 &
@@ -385,8 +295,6 @@ start_leader() {
   }
 }
 
-# The last three characters, because curl writes one code per connection it
-# made and a leader killed mid-request leaves it having made two.
 wsl_switch() {
   local code
   code="$(curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 180 -X POST -H "$header" \
@@ -412,7 +320,6 @@ side_online() {
     sed -n 's/.*"online":\([a-z]*\).*/\1/p' | head -1
 }
 
-# One poll of the leader's dashboard, which is where its own crash table runs.
 poll_leader() { curl_with_token "$(leader_token)" -fsS --max-time 60 "$leader_url/api/dashboard" >/dev/null 2>&1 || true; }
 
 follower_live_account() {
@@ -442,8 +349,6 @@ journals_are_clear() {
   [[ "$open" == "clear" ]]
 }
 
-# The leader's crash table runs on a dashboard poll, so settling is polling
-# until the journal and the mailbox are both clear rather than sleeping.
 settle() {
   local attempts="${1:-60}" index
   for index in $(seq 1 "$attempts"); do
@@ -465,8 +370,6 @@ expect() {
   fi
 }
 
-# The next account this side could take: parked in the store and not the one
-# the side already holds.
 next_parked() {
   local held="$1" candidate
   for candidate in "${accounts[@]}"; do
@@ -478,10 +381,6 @@ next_parked() {
   return 1
 }
 
-# Every crash row ends in one of exactly two places, and both are states the
-# next start finished or unwound: the import completed and the incoming
-# account is live on that side, or it unwound and the account is parked again.
-# What is never allowed is a lineage in two files, which the final sweep checks.
 check_row() {
   local label="$1" victim="$2" incoming="$3" after
   after="$(follower_live_account)"
@@ -497,11 +396,6 @@ check_row() {
 
 present_or_absent() { [[ -f "$1" ]] && echo present || echo absent; }
 
-# A release ends in one of exactly two places, and both are states the next
-# start finished or unwound: the pair came back, so the follower holds nothing
-# and the slot holds the pair, or it did not, so the follower still holds it and
-# the slot still carries the record that says so. What is never allowed is the
-# account in neither place, or in both, which the final sweep also checks.
 check_release_row() {
   local label="$1" held="$2" after
   after="$(follower_live_account)"
@@ -519,13 +413,11 @@ check_release_row() {
   fi
 }
 
-# Set by start_leader; the gate assertion greps the current leader's log.
 leader_log=""
 say "distro=$distro store=$store_here follower-live=$wsl_live"
 start_follower || exit 1
 start_leader || exit 1
 
-# 1. The empty-follower iteration: Exported {none}, no gate, no park.
 say "iteration 1: an empty follower live directory"
 first="${accounts[0]}"
 expect "the first WSL switch returns 200" "200" "$(wsl_switch "$first")"
@@ -533,9 +425,6 @@ expect "the follower holds the first account" "$first" "$(follower_live_account)
 expect "nothing was left in a mailbox" "0" "$(mailbox_file_count)"
 journals_are_clear || fail "a journal was left open after the first switch"
 
-# 2. The export gate, run early so a failure here is not buried at the end of
-#    an hour. The leader is restarted with the export-gate injection, which
-#    truncates the export between the follower's answer and the native read.
 say "the export-gate corruption iteration"
 before_wsl="$(follower_live_account)"
 before_win_live="$(fingerprint_of "$win_live_here/.credentials.json")"
@@ -556,9 +445,6 @@ fi
 stop_leader
 start_leader || exit 1
 
-# 3a. The follower's six ImportStep crash rows, before and after each journal
-#     write. Every kill is the follower killing itself with Process.Kill at the
-#     named step: a SIGKILL with no unwinding, no finally, and no flush.
 say "the follower crash rows"
 for step in Planned Staged Exported Swapped Released Patched; do
   for timing in "$step" "$step:before-journal"; do
@@ -587,7 +473,6 @@ for step in Planned Staged Exported Swapped Released Patched; do
   done
 done
 
-# 3b. The leader's four WslSwitchStep crash rows.
 say "the leader crash rows"
 for step in Claimed ExportVerified Imported Parked; do
   for timing in "$step" "$step:before-journal"; do
@@ -616,9 +501,6 @@ for step in Claimed ExportVerified Imported Parked; do
   done
 done
 
-# 3c. The park-back, which is the one hand-off a switch cannot express: the
-#     side hands its account back and takes nothing in its place, which is the
-#     only way out for a fleet where WSL holds exactly one account.
 say "the release rows"
 held="$(follower_live_account)"
 if [[ "$held" == "none" || "$held" == "unreachable" ]]; then
@@ -630,12 +512,8 @@ else
   expect "the released account has no holder record" "absent" "$(present_or_absent "$store_here/$held/holder.json")"
   expect "nothing was left in a mailbox" "0" "$(mailbox_file_count)"
   journals_are_clear || fail "a journal was left open after the release"
-  # The refusal the page's own control is hidden behind, when it is bypassed.
   expect "a second release with nothing to hand back is refused" "409" "$(wsl_release)"
 
-  # The export gate in the release direction. The leader is restarted with the
-  # injection that truncates the export between the follower's answer and the
-  # native read, which is a window no external script can hit.
   say "the release export-gate corruption iteration"
   incoming="$(next_parked none)"
   expect "a switch back to $incoming returns 200" "200" "$(wsl_switch "$incoming")"
@@ -647,8 +525,6 @@ else
   expect "the follower still holds its account" "$incoming" "$(follower_live_account)"
   expect "the Windows live pair is unchanged" "$before_win_live" "$(fingerprint_of "$win_live_here/.credentials.json")"
   expect "the refused account has no pair in its slot" "absent" "$(present_or_absent "$store_here/$incoming/.credentials.json")"
-  # The asymmetry: a refused release keeps the record, because that side still
-  # holds the pair and nothing else in the store says where it is.
   expect "the refused release kept the holder record" "present" "$(present_or_absent "$store_here/$incoming/holder.json")"
   expect "the mailbox is empty after the gate refused" "0" "$(mailbox_file_count)"
   if grep -q "export gate refused" "$leader_log" 2>/dev/null; then
@@ -659,9 +535,6 @@ else
   stop_leader
   start_leader || exit 1
 
-  # The crash rows. The follower's torn F5 is the one that matters: the live
-  # pair is gone and the journal still reads Exported, and an unwind there
-  # would delete the export of a lineage that is live nowhere else.
   say "the release crash rows"
   for timing in Exported:before-journal Swapped:before-journal Patched; do
     held="$(follower_live_account)"
@@ -692,8 +565,6 @@ else
     fi
   done
 
-  # And the leader's own, which is the row where the commit landed and its
-  # journal write did not: it must resolve forward and never take a claim back.
   say "the leader's release crash row"
   held="$(follower_live_account)"
   if [[ "$held" == "none" ]]; then
@@ -711,7 +582,6 @@ else
   fi
 fi
 
-# 4. The volume of switches the criterion asks for, on both sides.
 say "$switches WSL switches"
 for index in $(seq 1 "$switches"); do
   held="$(follower_live_account)"
@@ -737,8 +607,6 @@ for index in $(seq 1 "$switches"); do
   [[ "$code" == "200" ]] || fail "Windows switch $index to $incoming answered $code"
 done
 
-# 5. Liveness: the side goes offline when the follower stops, and the leader
-#    starts it again through the page's own route.
 say "side liveness"
 stop_follower
 offline="no"
@@ -762,8 +630,6 @@ for index in $(seq 1 120); do
 done
 expect "the leader restarting the side reports online within 60 s" "yes" "$online"
 
-# 6. A mutating route with the custom header and no Origin is neither 400 nor
-#    403: this is exactly the shape the leader sends the follower.
 status="$(curl_with_token "$(follower_token)" -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H "$header" \
   -H 'Content-Type: application/json' -d '{"email":"nobody@example.com"}' \
   "$follower_url/api/import/abort" 2>/dev/null || echo "000")"
@@ -773,12 +639,9 @@ else
   say "ok: a mutating route with the header and no Origin answered $status"
 fi
 
-# 7. No login was ever performed inside the distro.
 expect "the follower logs carry no auth login" "0" \
   "$(cat "$log_dir"/follower-*.log 2>/dev/null | grep -c "auth login" || true)"
 
-# 8. The invariant, over every root this run touched. Run inside the distro,
-#    which is the one place all of them are readable at once.
 say "the single-holder sweep"
 sweep="$(wsl_run "bash '$holder_script_wsl' --root '$store_wsl' --root '$win_root_wsl/live' --root '$win_root_wsl/appdata' --root '$wsl_live' --root '$wsl_appdata'" || true)"
 printf '%s\n' "$sweep"

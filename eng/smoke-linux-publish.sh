@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Publishes the linux-x64 build and proves the follower it produces serves
-# GET /api/dashboard (anchor issue #65, R4). Everything it touches is a temp
-# directory: no store, no live directory, no login, and a fake `claude` on the
-# path the follower is configured with, so the runner's own CLI is never found.
 set -euo pipefail
 
 repository_root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
@@ -22,8 +18,6 @@ dotnet publish src/ClaudeCodeAccountRotation.App \
 
 mkdir -p "$work/live" "$work/appdata" "$work/store/.transit/wsl"
 
-# A follower's container registers no CLI adapter, no login runner and no
-# refresh engine, so nothing here can resolve the runner's own `claude`.
 cat >"$work/appdata/config.json" <<JSON
 {
   "role": "follower",
@@ -52,8 +46,6 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
-# Line 2 is the instance token. It is sent on curl's stdin and is not printed,
-# including when this curl fails. /healthz above stays without it.
 token="$(sed -n '2p' "$work/appdata/instance.url" | tr -d '\r\n')"
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --config - -s -o "$work/dashboard.json" -w '%{http_code}' "http://127.0.0.1:$port/api/dashboard")"
 if [[ "$status" != "200" ]]; then

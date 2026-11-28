@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# One honest-User-Agent read of the OAuth profile with the live access token,
-# printing the e-mail the live pair actually bills. Run once per acceptance
-# pass to confirm the account the page reports is the account the server sees.
-# The token is read into a variable and sent as a bearer header only; it is
-# never printed and never placed on a command line.
-#
-# Usage: check-live-identity.sh [<live-dir>]   (default: $CLAUDE_CONFIG_DIR or ~/.claude)
 set -euo pipefail
 
 live_dir="${1:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}"
@@ -24,9 +17,8 @@ access_token="$(jq -r '.claudeAiOauth.accessToken // empty' -- "$credential_file
   exit 2
 }
 
-# The bearer header travels on curl's stdin as a config line, never as an argument:
-# an argument would sit in the process list and /proc/<pid>/cmdline for the life of
-# the request.
+# The bearer header goes on curl's stdin as a config line: by default any user can read /proc/<pid>/cmdline.
+# https://man7.org/linux/man-pages/man5/proc.5.html
 response="$(printf 'header = "Authorization: Bearer %s"\n' "$access_token" | curl --silent --show-error --fail \
   --config - \
   --header "anthropic-beta: oauth-2025-04-20" \

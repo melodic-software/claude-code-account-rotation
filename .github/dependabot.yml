@@ -1,15 +1,3 @@
-# Dependabot keeps this repository's GitHub Actions (first-party `melodic-software/*`
-# refs track `@main`, vendor actions `actions/*`, `github/*` and `anthropics/*` use major
-# tags, other third-party actions stay hash-pinned and move by Dependabot), the global.json
-# .NET SDK and the centrally managed NuGet packages (Directory.Packages.props)
-# current with REVIEWED pull requests: GitHub-native, no third-party app and no
-# token.
-#
-# Merge lanes follow the standards dependabot-policy component: the
-# `vendor-actions` group (non-major only) is the auto-merge lane armed by
-# pr-automerge-dependabot.yml; every other PR is in the review tier. A
-# dependency joins the first group that matches it: a vendor major falls
-# through to the reviewed `github-actions` group.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -20,10 +8,12 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: build
-    # Let a brand-new release settle before proposing it (supply-chain caution);
-    # security-advisory updates bypass cooldown and still surface immediately.
+    # Security updates skip the cooldown; it delays only version updates.
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     cooldown:
       default-days: 3
+    # A dependency joins the first group that matches it, so a vendor major falls through to github-actions.
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     groups:
       vendor-actions:
         patterns:
@@ -35,7 +25,6 @@ updates:
         patterns:
           - "*"
 
-  # GitHub officially supports the dotnet-sdk ecosystem for global.json.
   - package-ecosystem: dotnet-sdk
     directory: /
     labels: ["dependencies"]
@@ -69,7 +58,6 @@ updates:
           - "*"
         update-types: [minor, patch]
 
-  # Minor and patch bumps batch into one reviewed PR; majors stay individual.
   - package-ecosystem: nuget
     directory: /
     labels: ["dependencies"]
