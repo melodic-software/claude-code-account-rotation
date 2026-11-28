@@ -30,8 +30,6 @@ function minutesAgo(minutes) {
   return new Date(NOW - minutes * 60000).toISOString();
 }
 
-// A card whose 5-hour and 7-day rows were read minutesOld ago, 5 by default:
-// current, unless a test says otherwise.
 function card(email, fields, session, weekly, minutesOld) {
   return Object.assign({
     email,
@@ -76,8 +74,6 @@ test("a card with no dated 5-hour or 7-day figure is never recommended", () => {
   assert.strictEqual(recommended([account], () => true, NOW), null);
 });
 
-// An Ultra plan has no 5-hour window: the server marks that row not applicable
-// when a full usage read lists only the weekly rows.
 function ultra(email, minutesOld) {
   const account = card(email, { hasCredentials: true, roster: null, refresh: { state: "read" } }, null, 0, minutesOld === undefined ? 1 : minutesOld);
   account.usage.limits[0] = { kind: "session", label: "5-hour", percent: null, known: false, notApplicable: true, windowReset: false };
@@ -362,14 +358,12 @@ test("the oldest figure behind the standing dates the card, a row from another s
   const account = readCard(5, 10, 20);
   account.usage.limits[1].capturedAt = new Date(NOW - 50 * 60000).toISOString();
   assert.strictEqual(usageAge(account, NOW), 50 * 60);
-  // A reset since the read still dates the row: nothing says the new window is unused.
   account.usage.limits[1].windowReset = true;
   assert.strictEqual(usageAge(account, NOW), 50 * 60);
   account.usage.limits[1].known = false;
   assert.strictEqual(usageAge(account, NOW), 5 * 60);
 });
 
-// Roles shaped as GET /api/dashboard returns them.
 const AUTOMATIONS = {
   name: "AUTOMATIONS", prefix: "AUTOMATIONS", repository: null, organization: "octo",
   tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", keySecret: "AUTOMATIONS_CLAUDE_API_KEY",
@@ -421,9 +415,7 @@ test("removedCiRoles sends nothing when no role was unticked", () => {
 });
 
 test("an Edit sends the CI token date only when the operator changed it", () => {
-  // A form drawn with no date, saved untouched after a token half was set: sending null would clear it.
   assert.strictEqual(changedCiTokenDate({ ciTokenGeneratedOn: null }, ""), undefined);
-  // A form drawn with 2026-01-01, saved untouched after the account lost that token: sending it back would make a hand marker.
   assert.strictEqual(changedCiTokenDate({ ciTokenGeneratedOn: "2026-01-01" }, "2026-01-01"), undefined);
   assert.strictEqual(changedCiTokenDate({ ciTokenGeneratedOn: "2026-01-01" }, "2026-02-01"), "2026-02-01");
   assert.strictEqual(changedCiTokenDate({ ciTokenGeneratedOn: "2026-01-01" }, ""), null);
@@ -473,7 +465,6 @@ test("ciRoleBadges keeps a hand-set marker readable and is empty with no marker"
   assert.deepStrictEqual(ciRoleBadges({ ciTokenGeneratedOn: "2026-09-01", ciRoles: [] }, Date.parse("2026-10-01T00:00:00Z")).map((badge) => badge.text), ["CI token · 2026-09-01"]);
   assert.deepStrictEqual(ciRoleBadges({ ciTokenGeneratedOn: null, ciRoles: [] }, Date.parse("2026-10-01T00:00:00Z")), []);
   assert.deepStrictEqual(ciRoleBadges(null, Date.parse("2026-10-01T00:00:00Z")), []);
-  // A roster with no ciRoles key at all reads as one with none.
   assert.deepStrictEqual(ciRoleBadges({ ciTokenGeneratedOn: "2026-09-01" }, Date.parse("2026-10-01T00:00:00Z")).map((badge) => badge.text), ["CI token · 2026-09-01"]);
 });
 
@@ -688,7 +679,6 @@ test("a role whose other half another account holds reads split and names both a
   const [previous] = ciRoleBadges(accounts[1].roster, at, accounts, "a@example.com");
   assert.strictEqual(previous.text, "automations · key · split");
   assert.match(previous.title, /split: token from b@example\.com, key from a@example\.com/);
-  // With no other holder, a lone half is not split.
   assert.strictEqual(ciRoleBadges(accounts[0].roster, at, [accounts[0]], "b@example.com")[0].text, "automations · token");
 });
 
@@ -699,7 +689,6 @@ test("the CI panel says what Start does before anything starts", () => {
 test("the CI panel's Start button names the browser profile it opens as the card does, or says a link comes instead", () => {
   const { browserLine } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   assert.strictEqual(ciPanelWords({ browser: "brave", browserProfileDirectory: "Profile 3" }, "Work (Profile 3)").start, "Start sign-in (opens brave / Work (Profile 3))");
-  // No profile directory: the launcher passes none, and the card names the browser alone.
   assert.strictEqual(ciPanelWords({ browser: "edge", browserProfileDirectory: null }, null).start, "Start sign-in (opens edge)");
   assert.strictEqual(ciPanelWords({ browser: null, browserProfileDirectory: null }, null).start, "Start sign-in (no browser mapped: you will get a link)");
   assert.strictEqual(ciPanelWords(null, null).start, "Start sign-in (no browser mapped: you will get a link)");
@@ -711,7 +700,6 @@ test("with no roles to offer, the CI panel points at Check roles, then says whic
   const { ciNoRolesWords } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   assert.match(ciNoRolesWords(null), /^No roles known yet: Check roles reads/);
   assert.strictEqual(ciNoRolesWords({ roles: [], failures: [] }), "Check roles found no role secrets: name a new role below.");
-  // A failed read is not "found none".
   assert.strictEqual(
     ciNoRolesWords({ roles: [], failures: [{ organization: "octo", error: "HTTP 403" }, { organization: "acme", error: "rate limited" }] }),
     "Check roles could not read org octo (HTTP 403), org acme (rate limited): check again, or name a new role below.");
@@ -723,7 +711,6 @@ test("after a key is stored, the panel names the store and the push targets the 
     "Stored in Credential Manager on this machine. Push API key sends it to AUTOMATIONS_CLAUDE_API_KEY in org octo, LANE_CLAUDE_API_KEY in octo/lane-one.");
   assert.strictEqual(keyStoredWords({ storedIn: "the Secret Service", pushesTo: [] }, false),
     "Stored in the Secret Service on this machine. No GitHub secret yet: use Generate CI token and pick a role with a key half.");
-  // An Admin key never goes to GitHub.
   assert.strictEqual(keyStoredWords({ storedIn: "Credential Manager", pushesTo: [] }, true),
     "Stored in Credential Manager on this machine. It is used only when you click Check API key.");
 });
@@ -751,8 +738,6 @@ test("assignableRoles offers each roster role once, then the unclaimed roles Che
   assert.deepStrictEqual(assignableRoles([], null), []);
 });
 
-// The lane catalog as GET /api/lane-catalog sends it once read: no key
-// secret on a role that is not keyed.
 const CATALOG = { configured: true, readAt: "2026-10-23T00:00:00Z", error: null, organization: "octo", roles: [
   { id: "reviews", prefix: "REVIEWS", organization: "octo", tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, keyed: false, category: "review", lanes: ["pr-review"] },
   { id: "automations", prefix: "AUTOMATIONS", organization: "octo", tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", keySecret: "AUTOMATIONS_CLAUDE_API_KEY", keyed: true, category: "maintenance", lanes: ["judge"] }
@@ -818,7 +803,6 @@ test("newRoleItem refuses a role in one repository and asks nothing", () => {
 
 const { ciPanelChecked, meterTicks, alertLines } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-// Three accounts as the dashboard sends them: two back a role, one does not.
 const BACKER = { email: "a@example.com", roster: { backsCiRole: true, ciRoles: [AUTOMATIONS] } };
 const OTHER_BACKER = { email: "b@example.com", roster: { backsCiRole: true, ciRoles: [LEGACY_LANE_ONE] } };
 const NO_ROLE = { email: "c@example.com", roster: { backsCiRole: false, ciRoles: [], ciTokenGeneratedOn: "2026-10-01" } };
@@ -827,7 +811,6 @@ const UNCLAIMED = { roles: [
 ] };
 
 test("the CI token panel opens with the account's own roles preselected", () => {
-  // The panel ticks the opened account's AUTOMATIONS role, not another account's role or an unclaimed one.
   const roles = assignableRoles([BACKER, OTHER_BACKER, NO_ROLE], UNCLAIMED);
   assert.deepStrictEqual(ciPanelChecked(roles, BACKER.email), [true, false, false]);
 });
@@ -839,7 +822,6 @@ test("ciPanelChecked ticks exactly the roles the given account backs", () => {
 });
 
 test("meterTicks marks the server's thresholds only on an account that backs a CI role", () => {
-  // Not the shipped thresholds, so a value copied into the page would show here.
   assert.deepStrictEqual(meterTicks(BACKER, [60, 85]), [60, 85]);
   assert.deepStrictEqual(meterTicks(NO_ROLE, [60, 85]), []);
   assert.deepStrictEqual(meterTicks(BACKER, undefined), []);
@@ -887,7 +869,6 @@ test("alertLines gives an account one line for all its windows, in the worst ton
 
 const { bestSpareActions } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-// The alerted account backs two roles; only AUTOMATIONS's token half is its own.
 const KEY_ONLY = Object.assign({}, LEGACY_LANE_ONE, { tokenSetOn: null, keySetOn: "2026-01-02" });
 const ALERTED = { email: "a@example.com", roster: { backsCiRole: true, ciRoles: [AUTOMATIONS, KEY_ONLY, Object.assign({}, LEGACY_LANE_ONE, { repository: "octo/lane-two" })] } };
 const SPARE = { email: "s@example.com", roster: { alias: "Spare", ciTokenStoredOn: "2026-10-20", ciRoles: [] } };
@@ -920,7 +901,6 @@ test("bestSpareActions offers nothing without a spare, or for a spare with no st
 
 const { killSwitchRows, toggleKillSwitch } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-// Kill switches in the shape POST /api/roles/check returns them.
 const LANES = { name: "CLAUDE_LANES_DISABLED", scope: "organization", owner: "octo", exists: true, value: "false", state: "running", writable: true, error: null };
 function repoSwitch(owner, value, state) {
   return { name: "CLAUDE_LANES_REPO_DISABLED", scope: "repository", owner: owner, exists: value !== null, value: value, state: state, writable: false, error: null };
@@ -1058,7 +1038,6 @@ test("the figure decides, not the source's severity: a statusline 95% with no se
 });
 
 test("an account with no usage read says its limits were not checked", () => {
-  // The dashboard sends an unread account placeholder rows with known false and no percent.
   const unread = { email: "a@example.com", usage: { source: null, limits: [
     { kind: "session", label: "5-hour", percent: null, severity: null, resetsAt: null, known: false, windowReset: false },
     { kind: "weekly_all", label: "7-day", percent: null, severity: null, resetsAt: null, known: false, windowReset: false }
@@ -1074,8 +1053,6 @@ test("an account with no usage read says its limits were not checked", () => {
 
 const { keyRoleChoices, costSettingsBody, extraUsageStatus, compactNotice, creditsLine, typedRoleNeedsKey, extraDetailLimits } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-// A catalog with one keyed and one token-only role, built by hand: issue #259
-// asks that Set API key offer keyed roles only.
 const KEY_CATALOG = { configured: true, readAt: "2026-10-23T00:00:00Z", error: null, organization: "octo", roles: [
   { id: "reviews", prefix: "REVIEWS", organization: "octo", tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, keyed: false, category: "review", lanes: ["pr-review"] },
   { id: "pr-verify", prefix: "PR_VERIFY", organization: "octo", tokenSecret: "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", keySecret: "PR_VERIFY_CLAUDE_API_KEY", keyed: true, category: "pr", lanes: ["pr-verify"] },
@@ -1092,7 +1069,6 @@ test("Set API key offers the catalog's keyed roles only, in its order, naming wh
     { item: { prefix: "INTAKE", organization: "octo" }, holder: "a@example.com", checked: false, label: "INTAKE in org octo · INTAKE_CLAUDE_API_KEY · key from a@example.com" }
   ]);
   assert.ok(keyRoleChoices(accounts, KEY_CATALOG, "a@example.com")[1].checked);
-  // The keyed flag decides, even beside a key secret name.
   const named = { roles: [{ id: "automations", prefix: "AUTOMATIONS", organization: "octo", keySecret: "AUTOMATIONS_CLAUDE_API_KEY", keyed: false }] };
   assert.deepStrictEqual(keyRoleChoices(accounts, named, "me@example.com"), []);
 });
@@ -1251,8 +1227,6 @@ test("a reset's title names the weekday and the time", () => {
   assert.match(title, /8:00/);
 });
 
-// A usable card whose 7-day window resets hours from NOW, the instant the
-// server sorted it by.
 function dated(email, hours, fields, weekly) {
   const at = new Date(NOW + hours * HOUR * 1000).toISOString();
   const account = card(email, Object.assign({ nextResetAt: at }, fields), 0, weekly === undefined ? 40 : weekly);
@@ -1260,8 +1234,6 @@ function dated(email, hours, fields, weekly) {
   return account;
 }
 
-// The fleet's shape: eleven usable accounts in the server's order, soonest
-// 7-day reset first, then two exhausted ones.
 function fleet() {
   const usable = [26, 30, 49, 50, 58, 58.5, 61, 70, 90, 120, 163].map((hours, index) => dated("u" + index + "@x", hours));
   return usable.concat([
@@ -1351,8 +1323,6 @@ test("the fleet in burn order is two groups, each headed by its label, count and
 
 test("no row crosses a group while grouping is on, whatever the order", () => {
   const accounts = fleet();
-  // An exhausted account whose reset comes before every usable one, and a
-  // name that sorts first, would lead a flat list.
   accounts[11].usage.limits[1].resetsAt = new Date(NOW + HOUR * 1000).toISOString();
   accounts[11].email = "aaa@x";
   ["burn", "reset7", "reset5", "left", "name"].forEach((order) => {
@@ -1616,7 +1586,6 @@ test("a rebuilt row gives the focus back to the same control by its label, and t
   const labels = ["Rename this account", "This machine", "WSL", "More actions for a"];
   assert.strictEqual(pickControl(labels, { index: 2, label: "WSL" }), 2);
   assert.strictEqual(pickControl(["Rename this account", "Log in again", "This machine", "WSL"], { index: 2, label: "WSL" }), 3);
-  // Log in again went away: the focus must not fall to the switch at its place.
   assert.strictEqual(pickControl(labels, { index: 1, label: "Log in again" }), -1);
 });
 
@@ -1629,7 +1598,6 @@ test("a view change is said in one sentence: the order, the rows shown, and what
 
 const { credentialBlocked, usableNow, rowStatus, localStamps, fiveHourSparse } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-// A usable account in every way but its login.
 function blocked(email, hours, fields) {
   return dated(email, hours, Object.assign({ hasCredentials: true, refresh: { state: "read" } }, fields));
 }
