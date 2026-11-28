@@ -19,8 +19,6 @@ internal static class ConfigurationValidator
 {
     private static readonly string[] _syncEnvironmentVariables = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"];
 
-    // Matched as prefixes of the folder directly under the home directory, since the
-    // clients decorate the name: "OneDrive - Contoso", "Dropbox (Personal)", "My Drive".
     private static readonly string[] _syncFolderPrefixes = ["OneDrive", "Dropbox", "Google Drive", "My Drive", "iCloudDrive", "iCloud Drive", "Box"];
 
     public static Result<Unit, string> Validate(
@@ -39,15 +37,11 @@ internal static class ConfigurationValidator
             return Failure("listenPort must be between 1 and 65535");
         }
 
-        // A task in the Task Scheduler root folder, named exactly: a path or a
-        // wildcard would let the state read and /End, /Run name different tasks.
         if (configuration.RemoteControlTask is string task && task.IndexOfAny(['\\', '/', '*', '?', '[', ']']) >= 0)
         {
             return Failure("remoteControlTask must be the name of a task in the Task Scheduler root folder, without a path or wildcard (\\ / * ? [ ]): " + task);
         }
 
-        // Each becomes part of a GitHub API path, so it is held to GitHub's
-        // repository rule, and a name of . or .. is refused as a traversal.
         foreach (string repository in configuration.LaneRepositories ?? [])
         {
             if (CiTokenSecret.Parse(CiTokenSecret.DefaultName, repository, null).IsFailure
@@ -57,7 +51,6 @@ internal static class ConfigurationValidator
             }
         }
 
-        // Each becomes a gh argument, so each is held to GitHub's secret-name rules.
         foreach (string name in configuration.ExtraTokenSecrets ?? [])
         {
             if (CiTokenSecret.Parse(name, null, "octo").IsFailure)
@@ -66,8 +59,6 @@ internal static class ConfigurationValidator
             }
         }
 
-        // Each part becomes part of a contents API path or its ref query, so
-        // nothing in it may leave that path: no traversal, no query, no option.
         if (configuration.LaneCatalog is LaneCatalogSource catalog)
         {
             if (CiTokenSecret.Parse(CiTokenSecret.DefaultName, catalog.Repository, null).IsFailure || catalog.Repository.Split('/')[1] is "." or "..")
@@ -130,11 +121,6 @@ internal static class ConfigurationValidator
             return Failure("the profiles root must be a folder of its own, not the home directory " + home);
         }
 
-        // Both roots that ever hold a credential file: the profiles root (parked pairs) and
-        // the app data directory (quarantined pairs). Each must share the live volume, since
-        // every move is a rename, and neither may sit under a sync folder. The paths here
-        // are the resolved ones, so a link into a sync folder or onto another volume is
-        // judged by where the files would land.
         string? liveVolume = volumeOf(live);
         foreach ((string label, string configured, string root) in new[]
         {
@@ -161,9 +147,6 @@ internal static class ConfigurationValidator
                 return Failure("the " + label + " " + root + " sits under the " + syncFolder + " folder; credentials must never be synced");
             }
 
-            // After the target has been checked. A link whose target is a sync
-            // folder or another volume was already refused above; a link whose
-            // target would otherwise pass is still refused. The reason names no path.
             if (DirectoryLinks.ItselfALink(configured))
             {
                 return Failure("the " + label + " is a junction or symbolic link; credentials are not stored through one");
@@ -195,14 +178,8 @@ internal static class ConfigurationValidator
         ClaudeCodeAccountRotationConfiguration configuration,
         Func<string, string?> volumeOf)
     {
-        // The configured spelling, not the normalized one: Path.GetFullPath turns
-        // "/mnt/c/..." into a drive-rooted path on Windows, where this check would
-        // then pass for exactly the configuration it exists to refuse. And the
-        // resolved one too, so neither "/tmp/../mnt/c/..." nor a link under the
-        // home directory that points onto the mount can spell its way past.
-        // The mount check runs before a missing-target refusal so a link onto
-        // the mount is still named as the mount, including when the final
-        // directory has not been created.
+        // On Windows Path.GetFullPath roots "/mnt/c/..." at the current drive, so the mount check reads the configured
+        // spelling as well as the resolved one: https://learn.microsoft.com/dotnet/standard/io/file-path-formats
         Result<DirectoryLinks.CanonicalPath, string> liveCanonical = DirectoryLinks.Canonicalize(configuration.LiveConfigDirectory);
         if (liveCanonical.IsFailure)
         {
@@ -289,8 +266,6 @@ internal static class ConfigurationValidator
     {
         try
         {
-            // The mount or drive of the final target. A junction's own drive
-            // letter is not the volume a file created through it lands on.
             Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(path);
             if (canonical.IsFailure || canonical.Value.TargetMissing)
             {

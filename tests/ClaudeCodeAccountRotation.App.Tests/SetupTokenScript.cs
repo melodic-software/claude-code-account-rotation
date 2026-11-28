@@ -77,7 +77,6 @@ internal sealed class ScriptedSetupTokenChild : ILoginChild
         Emit(Escape + "[?25lWelcome to Claude Code v2.1.290\r\n\r\n");
         if (script.PrintsUrl)
         {
-            // Split across two reads, the way a pipe can deliver it.
             Emit(" Browser didn't open? Use the url below to sign in (c to copy)\r\n\r\n" + Escape + "[2m" + SetupTokenScript.SignInUrl[..40]);
             Emit(SetupTokenScript.SignInUrl[40..] + Escape + "[22m\r\n\r\n Paste code here if prompted > ");
         }

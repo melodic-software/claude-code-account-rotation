@@ -60,8 +60,6 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
             return Result<Func<CiRole, bool>, string>.Success(KeyedBy(null));
         }
 
-        // A catalog held from an earlier read does not outlive a read that
-        // failed since: it stays for the page, and writes wait for a good read.
         LaneCatalogSnapshot held = Snapshot;
         if (held.Error is string failed)
         {

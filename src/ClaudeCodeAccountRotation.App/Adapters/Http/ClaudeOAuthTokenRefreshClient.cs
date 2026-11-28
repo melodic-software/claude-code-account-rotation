@@ -66,11 +66,8 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         {
             if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
             {
-                // Only invalid_grant (RFC 6749 section 5.2) or a 401 says the
-                // refresh token itself is dead. Any other 400, invalid_client or
-                // invalid_request or a proxy's HTML page, says nothing certain
-                // about the login, so it is its own kind: the caller retries it
-                // and marks the login dead only after several in a row.
+                // invalid_grant: the refresh token is invalid, expired or revoked (RFC 6749 section 5.2),
+                // https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
                 string status = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 string error = await OAuthErrorAsync(response, cancellationToken);
                 return response.StatusCode == HttpStatusCode.Unauthorized || error == "invalid_grant"
@@ -111,7 +108,6 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         DateTimeOffset now = _timeProvider.GetUtcNow();
         return Result<RefreshedTokens, UsageReadFailure>.Success(new RefreshedTokens(
             accessToken,
-            // An endpoint that declines to rotate leaves the pair on the token it sent.
             Text(body, "refresh_token") ?? sentRefreshToken,
             now + TimeSpan.FromSeconds(Number(body, "expires_in") ?? 0),
             Number(body, "refresh_token_expires_in") is double loginSeconds ? now + TimeSpan.FromSeconds(loginSeconds) : null,
@@ -130,8 +126,6 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         try
         {
             using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken));
-            // Flat OAuth (`"error":"invalid_grant"`) or Anthropic's API envelope
-            // (`"error":{"type":"invalid_grant"}`); the code is read from either.
             return body.RootElement.ValueKind == JsonValueKind.Object
                 && body.RootElement.TryGetProperty("error", out JsonElement field)
                 && (field.ValueKind == JsonValueKind.Object ? Text(field, "type") : Text(body.RootElement, "error")) is string error

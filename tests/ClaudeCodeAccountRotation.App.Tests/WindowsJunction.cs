@@ -118,8 +118,8 @@ internal static class WindowsJunction
         }
 
         byte[] name = Encoding.Unicode.GetBytes(substitute);
-        // Header, the four name fields, the substitute name, and the two nulls
-        // the mount-point buffer keeps after it. The print name is empty.
+        // Header, the four name fields, the substitute name, and two nulls (the print name is empty):
+        // https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer
         byte[] buffer = new byte[name.Length + 20];
         WriteUInt32(buffer, 0, MountPointTag);
         WriteUInt16(buffer, 4, (ushort)(name.Length + 12));

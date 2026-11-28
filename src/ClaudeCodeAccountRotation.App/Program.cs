@@ -22,15 +22,8 @@ if (parsed.Value.ShowVersion)
     return 0;
 }
 
-// The content root is pinned to the binary's own directory rather than left as
-// the working directory the launcher happened to have. The host watches the
-// content root for a reloadable appsettings.json, and this tool is started by
-// other things: a logon shortcut whose working directory is the system folder,
-// and a leader that spawns the follower through wsl.exe, which inherits the
-// caller's. Started from a home directory on a 9P mount that watch took the
-// whole startup with it, in uninterruptible I/O, before a line was logged.
-// Nothing here reads appsettings.json; the configuration is the JSON file
-// --config names, and the page's assets are embedded in the assembly.
+// The host watches appsettings.json in the content root (reloadOnChange), a watch that stalled startup from a 9P
+// mount, so the root is the binary's directory: https://learn.microsoft.com/aspnet/core/fundamentals/configuration/
 WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
@@ -52,5 +45,4 @@ WebApplication app = builder.Build();
 AppComposition.MapRoutes(app);
 AppComposition.AnnounceDashboard(app, parsed.Value.Open);
 await app.RunAsync();
-// Zero unless a follower stopped to take an installed build (FollowerUpgrade.ExitCode).
 return Environment.ExitCode;

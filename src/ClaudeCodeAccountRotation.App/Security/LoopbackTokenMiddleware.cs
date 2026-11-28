@@ -69,9 +69,6 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         await next(context);
     }
 
-    // The stylesheet's fonts and the page's icon load while the page parses,
-    // before the first /api call has set the cookie, so they are open like the
-    // stylesheet itself.
     private static bool IsOpen(HttpRequest request) =>
         HttpMethods.IsGet(request.Method)
         && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
@@ -95,7 +92,6 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
             return new Presented(true, parameter);
         }
 
-        // Present, but not a single bearer value. Compared as a failed decode.
         return new Presented(true, string.Empty);
     }
 

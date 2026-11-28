@@ -18,13 +18,13 @@ namespace ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 /// </summary>
 internal sealed partial class WindowsCredentialStore : ISecretStore
 {
-    // wincred.h.
     internal const uint CredTypeGeneric = 1;
     internal const uint CredPersistLocalMachine = 2;
     internal const int ErrorNotFound = 1168;
     internal const int ErrorNoSuchLogonSession = 1312;
 
     // CRED_MAX_CREDENTIAL_BLOB_SIZE: 5 * 512 bytes.
+    // https://learn.microsoft.com/windows/win32/api/wincred/ns-wincred-credentialw
     private const int MaximumBlobBytes = 5 * 512;
 
     /// <summary>What a write hands <c>CredWriteW</c> besides the blob.</summary>
@@ -36,8 +36,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
 
     public string DisplayName => "Credential Manager";
 
-    // Credential Manager exists on every Windows this runs on. A session with
-    // no credential set (SSH, a service) is found by the write, which says so.
     public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
@@ -92,8 +90,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
     public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
     {
         int error = DeleteCredential(SecretNames.Target(kind, email));
-        // A session with no credential set (1312) cannot see the user's store,
-        // so the key may still be there: a failure, not "nothing stored".
         return Task.FromResult(error is 0 or ErrorNotFound
             ? Result<Unit, string>.Success(Unit.Value)
             : Result<Unit, string>.Failure(Cause(error)));
@@ -159,7 +155,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
     internal static int DeleteCredential(string target) =>
         CredDelete(target, CredTypeGeneric, 0) ? 0 : Marshal.GetLastPInvokeError();
 
-    // CREDENTIALW, with every pointer as nint so the struct stays blittable.
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeCredential
     {

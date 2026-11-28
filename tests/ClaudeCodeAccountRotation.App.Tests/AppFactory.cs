@@ -74,10 +74,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         };
         if (peerStorePath is not null)
         {
-            // The address is never called: a two-host test replaces the registry
-            // with one built over the other factory's client. What the entry buys
-            // is the composition path, so the peer the page sees is the configured
-            // one and not something only a test knows how to make.
             configuration["peers"] = new JsonArray(new JsonObject
             {
                 ["side"] = SideName.Wsl.Value,
@@ -250,35 +246,17 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 RemoveStateFileWatcher(services);
             }
 
-            // Nothing reaches the network: the factory's own handler chain stays
-            // and only the socket underneath it is replaced. The composition root
-            // installs that socket itself, after any ConfigureHttpClientDefaults,
-            // so the stub has to be named too or it would be overwritten.
             OutboundHandlerStub.Install(services, Outbound);
-            // The clock the login runner already reads, now for everything the
-            // container hands a TimeProvider. A refresh pass decides whether an
-            // access token has expired and how long a lockout still has to run
-            // from it, and a test that could not move that clock would have to
-            // sleep through both. Every instant a test compares against one the
-            // host produced must now come from this clock too: a wall-clock
-            // instant means nothing to a host frozen four days earlier.
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
-            // The pacing delegate, recorded rather than taken; see Waits.
             services.Replace(ServiceDescriptor.Singleton<Func<TimeSpan, CancellationToken, Task>>(Waits.Record));
             services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(Desktop));
-            // Never a look of its own: a test that moves the clock past a reset
-            // it seeded would otherwise get a read it never scripted.
             services.Replace(ServiceDescriptor.Singleton<UsageResetDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(Cli));
-            // Never the CLI on this machine: a live read falls back to the stub.
             services.Replace(ServiceDescriptor.Singleton<ILiveUsageReader>(LiveUsage));
-            // Both ports, or a removal would resolve the real CLI on this machine.
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliLogout>(Cli));
             services.Replace(ServiceDescriptor.Singleton<IBrowserLauncher>(Browser));
             services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(RemoteControl));
             services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader>(BrowserProfiles));
-            // The real runner over a scripted child: the URL parsing, the retry, the
-            // expiry, and the profile rewrite are the code under test, not doubles.
             services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(provider => new ClaudeCliLoginSessionRunner(
                 LoginChild.Start,
                 provider.GetRequiredService<ProfileFolderStore>(),
@@ -288,8 +266,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 provider.GetRequiredService<IClaudeCliLogout>(),
                 Clock,
                 provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>())));
-            // The same for "Generate CI token": the real runner, a scripted
-            // setup-token, and a gh that only records what it was handed.
             services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(Secrets));
             services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(Variables));
             services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
@@ -304,8 +280,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         });
     }
 
-    // The base Dispose(bool) routes through DisposeAsync, so the host (and with it the
-    // instance lock's delete-on-close handle) is only certainly gone once this returns.
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();

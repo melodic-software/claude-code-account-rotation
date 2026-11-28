@@ -59,8 +59,6 @@ internal static class ConfigurationDefaults
             DefaultRefreshLockWaitBound,
             ClaudeExecutable: null,
             ProductToken,
-            // No override until the operator writes one: the launcher looks in the
-            // platform's known install locations first.
             System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty,
             RemoteControlTask: RemoteControlTask,
             ExtraTokenSecrets: DefaultExtraTokenSecrets);

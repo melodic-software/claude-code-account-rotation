@@ -157,9 +157,6 @@ public sealed class FollowerConfigurationTests : IDisposable
     [Fact(SkipUnless = nameof(HasTwoVolumes), Skip = "Needs two mount points, which only the Unix legs have")]
     public void AFollowerWhoseAppDataIsOnAnotherVolumeThanItsLiveDirectoryIsRefused()
     {
-        // The journal is what decides, after a crash, whether the swap happened,
-        // so a journal that can be present when the live file it describes is not
-        // (or the reverse) is the one arrangement the crash table cannot survive.
         string live = Path.Combine("/tmp", "ccar-volume-" + Guid.NewGuid().ToString("N"));
         string appData = Path.Combine("/dev/shm", "ccar-volume-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(live);
@@ -182,8 +179,6 @@ public sealed class FollowerConfigurationTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
     public void AFollowerLiveDirectoryThatIsALinkOnItsOwnVolumeIsAccepted()
     {
-        // The live directory is not refused for being a link. The mount and
-        // volume rules still see the target, which here is the test directory.
         string real = Path.Combine(_root, "real-live");
         string link = Path.Combine(_root, "live-link");
         Directory.CreateDirectory(real);
@@ -214,8 +209,6 @@ public sealed class FollowerConfigurationTests : IDisposable
     [Fact]
     public void AFollowerIsNotHeldToTheLeadersProfilesRootRules()
     {
-        // A profiles root inside the live directory is the leader's first refusal
-        // and means nothing to a follower, which never parks a pair.
         Result<Unit, string> verdict = Validate(Follower() with { ProfilesRoot = Path.Combine(Live, "profiles") });
 
         verdict.IsSuccess.ShouldBeTrue(verdict.IsFailure ? verdict.Error : null);

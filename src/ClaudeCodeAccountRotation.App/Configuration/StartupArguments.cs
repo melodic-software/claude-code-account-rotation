@@ -68,8 +68,6 @@ internal sealed record StartupArguments(string? ConfigPath, int? Port, bool Open
                     showHelp = true;
                     break;
                 default:
-                    // Anything else is the host's: WebApplication.CreateBuilder reads --key value
-                    // pairs into configuration, and a test host passes its own runner arguments.
                     break;
             }
         }

@@ -102,9 +102,6 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         await File.WriteAllTextAsync(ownerPath, owner.ToJsonString(), cancellationToken);
         byte[] ownerBytes = await File.ReadAllBytesAsync(ownerPath, cancellationToken);
 
-        // Newer than the owner record. A reader that ignored the fingerprint and
-        // treated this as a later login would release the record; the match has
-        // to win first for the owner to still be supplied.
         JsonObject staleAccount = new()
         {
             ["accountUuid"] = "uuid-" + LiveEmail,

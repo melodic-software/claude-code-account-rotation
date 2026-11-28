@@ -1,40 +1,6 @@
 #!/bin/sh
-# The leader execs this instead of the follower binary. wsl.exe's stdout is a
-# discarded pty, so the child's stdout and stderr go to
-# <appDataDirectory>/follower.log. On every start a regular follower.log is
-# renamed to follower.log.1, and an existing follower.log.1 and follower.log.2
-# shift with it. A regular follower.log.3 is removed first, so a restart keeps
-# the invocation that just ended and at most three previous files remain.
-# After that shift, follower.log.1, follower.log.2, and follower.log.3 stay
-# within 1 MiB together: the oldest is deleted until the sum fits, except the
-# log just rotated is kept for this start even when it alone is larger. The
-# next start may drop it once it has become follower.log.2. The redirect below
-# creates a new empty follower.log. This script writes nothing to that file:
-# it only rotates and redirects the child.
-#
-# A follower can outlive the leader. Renaming the log it still has open would
-# leave it writing under a later name, and the size cap would then remove that
-# name. follower.lock records this process's id before the rename. exec keeps
-# that id, so the next start can see the process is alive, leave the log where
-# it is, and not start a second follower. A lock whose process is gone is taken
-# again, so a crashed follower does not stick.
-#
-# R2's check is grep -F -c "auth login" over follower.log and whichever of
-# follower.log.1, follower.log.2, and follower.log.3 exist. With one file,
-# grep prints 0. With more than one, each line is path:0. The check passes
-# when every count is 0.
-#
-# POSIX sh, because Ubuntu's /bin/sh is dash. The leader passes the configured
-# executable as --follower. Without that flag, the sibling binary is
-# claude-code-account-rotation-linux-x64 when that file sits beside this
-# script, otherwise claude-code-account-rotation for a local build.
-#
-# appDataDirectory is read the way ConfigurationFile.Merge reads it: a missing
-# file, or a missing, null, blank, or non-string value, keeps the platform
-# default (XDG_DATA_HOME when that is absolute, otherwise ~/.local/share). A
-# JSON string is decoded, including the \u escapes the default serializer
-# writes. Comments and trailing commas are skipped, matching the application's
-# parser.
+# POSIX sh, because Ubuntu's /bin/sh is dash.
+# https://documentation.ubuntu.com/release-notes/6.10/
 
 set -eu
 
@@ -115,8 +81,6 @@ default_app_data() {
 
 if [ "$saw_config" -eq 1 ]; then
   if [ ! -f "$config" ]; then
-    # First run: the application creates the file from the template and fills
-    # app data from the same default.
     app_data=$(default_app_data)
   elif [ ! -r "$config" ]; then
     printf '%s\n' "follower-log: the configuration file could not be read" >&2
@@ -339,10 +303,6 @@ if [ -z "$app_data" ]; then
   exit 1
 fi
 
-# Rename the previous invocation aside, then keep follower.log.1, follower.log.2,
-# and follower.log.3 within 1048576 bytes. A symlink at any of those names is
-# refused before the first mv, so rotation never follows a link. The file just
-# rotated (follower.log.1) is not deleted on this start.
 rotate_follower_log() {
   current=$1
   previous1=$1.1
@@ -391,12 +351,6 @@ rotate_follower_log() {
   done
 }
 
-# follower.lock is a directory whose pid file is this process. mkdir is the
-# atomic claim. A live id means a follower still holds the current log, so
-# this start does not rename it and does not exec. An empty pid file is a
-# start that has not recorded its id yet, or one that died in that window;
-# one second distinguishes them. A dead id is moved aside and the claim is
-# retried, so two starters cannot both delete a lock the other just took.
 claim_follower_lock() {
   lock=$1
   attempt=0
