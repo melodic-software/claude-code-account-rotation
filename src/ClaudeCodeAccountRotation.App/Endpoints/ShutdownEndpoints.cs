@@ -94,8 +94,6 @@ internal static class ShutdownEndpoints
                 return Results.Json(new { error = SwitchOrImportInFlight }, statusCode: StatusCodes.Status409Conflict);
             }
 
-            // One side's 409 must stop nothing, and with two a later refusal would
-            // come after the first had already stopped.
             if (peers is { Count: > 1 })
             {
                 return Results.Json(new { error = MoreThanOneSide }, statusCode: StatusCodes.Status409Conflict);
@@ -104,8 +102,6 @@ internal static class ShutdownEndpoints
             List<SideStopView> sides = [];
             foreach (Peer peer in peers ?? [])
             {
-                // Not the request's token: a tab closed mid-stop must not turn a
-                // side that would have answered into one that did not.
                 Result<string, string> answer = await peer.Instance.ShutdownAsync(CancellationToken.None);
                 if (answer.IsFailure)
                 {
@@ -117,9 +113,6 @@ internal static class ShutdownEndpoints
                 sides.Add(new SideStopView(peer.Side.Value, answer.Value));
             }
 
-            // StopApplication inside the handler cancels the request before the
-            // 200 is written. OnCompleted runs after that write. The permit stays
-            // held until then, so a new mutation cannot take the gate first.
             http.Response.OnCompleted(() =>
             {
                 lifetime.StopApplication();

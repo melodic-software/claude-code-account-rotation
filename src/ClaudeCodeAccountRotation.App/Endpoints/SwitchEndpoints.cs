@@ -36,9 +36,6 @@ internal static class SwitchEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        // Read by the page when Switch is clicked, not on every poll: one
-        // schtasks.exe per click rather than one every ten seconds. A running
-        // task is what makes the page ask before switching.
         routes.MapGet("/api/remote-control", static async (IRemoteControlTask remoteControl, CancellationToken cancellationToken) =>
         {
             Result<bool, string> running = await remoteControl.IsRunningAsync(cancellationToken);
@@ -64,20 +61,12 @@ internal static class SwitchEndpoints
 
             await worker.YieldAsync(cancellationToken);
 
-            // A paused login is retried once before the switch takes the gate,
-            // so a run of 400s that was the endpoint's fault costs one click.
             Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
             if (retried.IsFailure)
             {
                 return Results.Json(SwitchRefusalView.Of(retried.Error), statusCode: StatusCodes.Status409Conflict);
             }
 
-            // From the running-state read through the restart, one switch at a
-            // time: the switch's own gate is released before the restart, and a
-            // second switch landing in between would read the task mid-restart
-            // and change the account under the session the first one starts.
-            // Refused rather than queued, as the switch's own gate refuses a
-            // switch already in flight.
             if (!restartLock.TryEnter())
             {
                 return Results.Json(SwitchRefusalView.Of(SwitchRefusal.MutationInProgress), statusCode: StatusCodes.Status409Conflict);
@@ -102,27 +91,13 @@ internal static class SwitchEndpoints
         IRemoteControlTask remoteControl,
         CancellationToken cancellationToken)
     {
-        // Read before the switch: Claude Code may end the session itself once
-        // the account changes, and a task the operator had stopped is not
-        // started on their behalf. A state that cannot be read is not taken for
-        // stopped: the restart runs and its own checks decide, so a running
-        // server is never skipped in silence. Those checks refuse to end or run
-        // a task whose processes they cannot identify, and never start a task
-        // found stopped unless it was known to be running here.
         Result<bool, string> remoteControlState = await remoteControl.IsRunningAsync(cancellationToken);
         bool remoteControlWasRunning = remoteControlState.IsFailure || remoteControlState.Value;
 
-        // Remember the outgoing account's windows before the swap. A session
-        // mid-turn at switch time writes them back under the incoming
-        // account's name, and the dashboard must not read them as its own.
         StatuslineSnapshot? before = await tee.ReadAsync(cancellationToken);
         Result<SwitchOutcome, SwitchRefusal> outcome = await executor.SwitchToAsync(target, cancellationToken);
         if (outcome.IsSuccess)
         {
-            // Assigned on every success, including when the tee could not be
-            // read: leaving an earlier switch's values in place would let them
-            // disown a later account's own snapshot whose reset times happened
-            // to match.
             PreSwitchWindows? windows = before is null
                 ? null
                 : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
@@ -160,8 +135,6 @@ internal static class SwitchEndpoints
     /// </summary>
     private static async Task<(bool Restarted, string? Warning)> RestartRemoteControlAsync(IRemoteControlTask remoteControl, SwitchOutcome done, bool startIfStopped)
     {
-        // Stop-ScheduledTask ends only the task's root process, so the claude.exe
-        // under it has to be ended by hand before the start, or two servers run.
         string manual = "; restart it by hand: Stop-ScheduledTask " + remoteControl.Name
             + ", end the claude.exe running remote-control that it leaves behind, then Start-ScheduledTask " + remoteControl.Name;
         bool reportsIncoming = done.CliVerification.IsSuccess

@@ -257,8 +257,6 @@ internal static partial class ApiKeyEndpoints
             return NotOnRoster(target);
         }
 
-        // Which roles are keyed, from the catalog when one is configured; one
-        // that cannot be read refuses before any key moves.
         Result<Func<CiRole, bool>, string> keying = await laneCatalog.KeyedForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
@@ -268,7 +266,6 @@ internal static partial class ApiKeyEndpoints
         IReadOnlyList<CiRole> roles;
         if (picked.Value is IReadOnlyList<CiRole> chosen)
         {
-            // With a catalog, only the roles it lists; then only keyed ones.
             LaneCatalog? catalog = laneCatalog.Source is null ? null : laneCatalog.Snapshot.Catalog;
             bool Listed(CiRole role) => catalog is null
                 || (role.Scope == CiSecretScope.Organization
@@ -326,8 +323,6 @@ internal static partial class ApiKeyEndpoints
             return Refused("NoConsoleKey", "the OS store holds no Console key for " + target.Value + "; paste it again (Set API key).");
         }
 
-        // From the first write on, the request's token is not consulted: a set
-        // that reached GitHub must reach the roster.
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
         List<(CiRole Role, DateTimeOffset SetAt)> sent = [];
         List<string> failed = [];
@@ -377,7 +372,6 @@ internal static partial class ApiKeyEndpoints
 
         await ResetKeyCreditAsync([.. sent.Select(static half => half.Role.KeySecret!)], stopped, github, variables, clock, logger);
 
-        // The secrets are set whatever went wrong with the roster, so the answer says which.
         return unrecorded is null
             ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keying.Value), message, failed.Count))
             : Failed(message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; push again to record it.");
@@ -511,7 +505,6 @@ internal static partial class ApiKeyEndpoints
             return Results.BadRequest(new { error = parsed.Error });
         }
 
-        // Trimmed, since a paste often brings a line break with it.
         string field = kind == SecretKind.CiToken ? "token" : "key";
         string? key = body[field] is JsonValue value && value.TryGetValue(out string? text) ? text.Trim() : null;
         if (string.IsNullOrEmpty(key))
@@ -519,8 +512,6 @@ internal static partial class ApiKeyEndpoints
             return Results.BadRequest(new { error = field + " must be the " + Title(kind) + ", as text" });
         }
 
-        // A Console key pasted here would go to token secrets, so only a
-        // setup-token token's shape is kept.
         if (kind == SecretKind.CiToken && !LooksLikeCiToken(key))
         {
             return Results.BadRequest(new { error = "token must be the one claude setup-token printed: sk-ant-oat01- followed by letters, digits, '_' and '-'" });
@@ -529,9 +520,6 @@ internal static partial class ApiKeyEndpoints
         AccountEmail target = parsed.Value;
         string label = Label(kind);
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        // The one credential gate, as account removal takes it, so a removal
-        // cannot land between this check of the roster and its record: that
-        // would leave a key in the store for an account the roster no longer names.
         using IDisposable? permit = await TryAcquireAsync(gate, options, cancellationToken);
         if (permit is null)
         {
@@ -544,8 +532,6 @@ internal static partial class ApiKeyEndpoints
         }
 
         Result<Unit, string> usable = await store.ProbeAsync(cancellationToken);
-        // Not the request's token from here: a write the store may still
-        // complete must be followed by its record, whatever the browser does.
         Result<Unit, string> written = usable.IsSuccess
             ? await store.WriteAsync(kind, target, key, CancellationToken.None)
             : usable;
@@ -560,16 +546,12 @@ internal static partial class ApiKeyEndpoints
         Result<RosterEntry, string> recorded = await TryRecordAsync(rosterFile, kind, target, today);
         if (recorded.IsSuccess)
         {
-            // Only a Console key has push targets: an Admin key never goes to
-            // GitHub, and a CI token goes with Assign to role.
             IReadOnlyList<string> pushesTo = kind == SecretKind.ConsoleApiKey
                 ? [.. PushTargets(recorded.Value, laneCatalog.IsKeyedNow).Select(static role => role.KeySecret!.ToString())]
                 : [];
             return Results.Ok(new ApiKeyStoredView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow)!, store.DisplayName, pushesTo));
         }
 
-        // A key the roster does not record is one the page cannot show or
-        // delete, so it goes back out of the store.
         Result<Unit, string> undone = await store.DeleteAsync(kind, target, CancellationToken.None);
         LogRecordFailedAfterWrite(logger, label, target.Value, undone.IsSuccess);
         return Failed("The key was stored but the roster could not record it ("
@@ -614,17 +596,12 @@ internal static partial class ApiKeyEndpoints
             return NotOnRoster(target);
         }
 
-        // Past the read, the request's token is not consulted: a delete the
-        // store has done must reach the roster.
         StoredKeyRemoval removal = await DeleteStoredKeysAsync(store, existing, [kind], keepStoredKey ?? false, logger, CancellationToken.None);
         if (removal.Refusal is string refusal)
         {
             return Refused("StoredKeyKept", refusal);
         }
 
-        // "deleted" only when the store said so; a key left behind is logged
-        // where it is left, and an unrecorded key the store could not reach
-        // is not called deleted.
         if (removal.AllDeleted)
         {
             LogKeyDeleted(logger, label, target.Value);
@@ -777,7 +754,6 @@ internal static partial class ApiKeyEndpoints
         } is not null;
 
     /// <summary>The command that removes a stored key by hand, on this platform.</summary>
-    // secret-tool clear removes only unlocked items, so the keyring is unlocked first.
     internal static string ManualRemoval(SecretKind kind, AccountEmail email) => OperatingSystem.IsWindows()
         ? "cmdkey /delete:" + SecretNames.Target(kind, email)
         : "unlock the keyring, then run secret-tool clear kind " + SecretNames.Kind(kind) + " email " + email.Value;
@@ -805,8 +781,6 @@ internal static partial class ApiKeyEndpoints
     private static IResult NotOnRoster(AccountEmail email) =>
         Results.NotFound(new { error = email.Value + " is not on the roster." });
 
-    // The account and the outcome only: never the key, and not the store's
-    // own diagnostic either, which reaches the page instead.
     [LoggerMessage(Level = LogLevel.Information, Message = "{Key} for {Account} stored")]
     private static partial void LogKeyStored(ILogger logger, string key, string account);
 

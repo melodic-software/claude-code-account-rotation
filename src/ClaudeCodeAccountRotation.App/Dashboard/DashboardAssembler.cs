@@ -121,9 +121,6 @@ internal sealed partial class DashboardAssembler(
 
     public async Task<DashboardView> AssembleAsync(CancellationToken cancellationToken)
     {
-        // The repair reads the live pair on its way to the state file. A torn
-        // credential file there used to fail the whole payload. The page still
-        // comes back; the live card is the part that degrades.
         try
         {
             _ = await executor.RepairStaleIdentityAsync(cancellationToken);
@@ -132,7 +129,6 @@ internal sealed partial class DashboardAssembler(
         catch (Exception exception) when (exception is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            // Token absence is recorded on the read. The exception names the path.
             if (!CliLogoutMonitor.IsTokenAbsence(exception))
             {
                 WarnUnreadableOnce(options.LiveConfigDirectory, exception.Message, live: true);
@@ -148,25 +144,13 @@ internal sealed partial class DashboardAssembler(
         DateTimeOffset capturedAt = timeProvider.GetUtcNow();
         string? cliLoggedOutSentence = cliLogout.Sentence(capturedAt);
         bool cliLoggedOut = cliLoggedOutSentence is not null;
-        // One read of the other sides per poll, shared by every card: the chip
-        // for a held account needs to know whether that side is answering, and
-        // its figures can only come from that side's own tee.
         IReadOnlyList<WslSideState> sides = await coordinator.ReadSidesAsync(cancellationToken);
 
-        // The one reading of what this side holds, shared by every slot verdict
-        // below: the account the state file names settles the design's "or its
-        // rotation" once the CLI has rotated the live token past the record.
         WindowsHold hold = new(liveEmail, livePair?.Fingerprint);
 
-        // Filled as the slots are read, because a superseded family is a fact
-        // about one slot and the reading that notices it is the one below.
         List<string> warnings = [];
         List<(AccountCardView Card, AccountStanding Standing)> built = [];
-        // One publication for the whole payload: the report, the hand-off line,
-        // and the pre-switch windows below are this snapshot's, not a second read.
         DashboardSnapshot published = state.Read();
-        // Before any card is built, so each one reads the newest observation of
-        // its account whichever side's tee it came from and whenever it came.
         ObserveSides(sides, published);
         if (liveEmail is AccountEmail live)
         {
@@ -195,8 +179,6 @@ internal sealed partial class DashboardAssembler(
                 cliLoggedOutSentence));
         }
 
-        // A read per parked folder rather than a projection, because the expiry
-        // sits inside the credential file and only the file can answer for it.
         foreach (ParkedProfile profile in parked.Where(candidate => candidate.Email != liveEmail))
         {
             CredentialPair? parkedPair = await ReadParkedPairAsync(profile, cancellationToken);
@@ -219,9 +201,6 @@ internal sealed partial class DashboardAssembler(
                     && !quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint)));
         }
 
-        // A roster entry the operator added but has not logged in yet owns no
-        // identity file, so the folder listing above cannot see it. Its card is
-        // what makes Add visible on the page at all.
         foreach (RosterEntry entry in roster.Entries
             .Where(entry => !built.Exists(pair => string.Equals(pair.Card.Email, entry.Email.Value, StringComparison.Ordinal))))
         {
@@ -235,15 +214,6 @@ internal sealed partial class DashboardAssembler(
                 cliLoggedOut));
         }
 
-        // One arrangement for the whole payload, and the cards go out in the
-        // order it hands back: the group and the instant on each card are read
-        // off the key that placed it, never derived a second time here, so what
-        // the operator reads on a card cannot disagree with where the card is.
-        // The match back to a card is by the standing instance the arrangement
-        // was handed, not by e-mail: two entries can share an address (a
-        // hand-copied profile folder is not de-duplicated), and a dictionary
-        // keyed on the address would throw on the second one where the page
-        // used to just show two cards.
         var byStanding = built.ToDictionary(
             static pair => pair.Standing,
             static pair => pair.Card,
@@ -262,9 +232,6 @@ internal sealed partial class DashboardAssembler(
             warnings.Add("The live directory holds a credential pair but the state file names no account.");
         }
 
-        // The sentence normally rides the live card. With no account in the
-        // state file there is no live card, and the parked cards only show
-        // disabled switches. The warning is what still says why.
         if (liveEmail is null && cliLoggedOutSentence is not null)
         {
             warnings.Add(cliLoggedOutSentence);
@@ -282,16 +249,10 @@ internal sealed partial class DashboardAssembler(
 
         warnings.AddRange(QuarantinedFamilies());
 
-        // Every poll, for as long as they stand: a recovery file that could not be
-        // applied is a credential the operator has to act on, and a warning drained
-        // by the first page that saw it would be a warning nobody sees.
         warnings.AddRange(quota.RecoveryWarnings);
 
         UsageAlertSnapshot? alerts = quota.Alerts;
 
-        // The figures the alerts and the notification's best spare come from
-        // (QuotaRefresh.LimitsFor), read now, so a pause or a role moved since
-        // the pass is already reflected.
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
             quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
@@ -394,10 +355,6 @@ internal sealed partial class DashboardAssembler(
         MaxTierVerdict verdict = MaxTierAdmission.Evaluate(status.IsSuccess ? status.Value : null, liveAccount).Verdict;
         if (verdict == MaxTierVerdict.Unknown)
         {
-            // A failed or empty read is not a Team seat. Remembering it as
-            // "not refused" would keep naming Adopt after a later read reports
-            // enterprise. The next poll asks again. Adopt itself still allows
-            // an unknown seat; only Refused is a 409.
             return false;
         }
 
@@ -441,40 +398,23 @@ internal sealed partial class DashboardAssembler(
     {
         WslSideState? holder = Holder(slot, sides);
         bool heldAway = slot?.State is SlotState.HeldElsewhere or SlotState.InTransit;
-        // Every figure known for this account, whichever slot state it is in:
-        // the newest tee observation from either side, and the newest read of
-        // the endpoint, merged per bucket so the newer figure wins. A switch
-        // or a hand-off changes who holds the pair, not what is known about
-        // its usage; the card states each figure's source and age, and a
-        // window that has reset since loses its percentage (Row).
         MergedUsage? merged = quota.MergedFor(email, observed);
 
         if (slot?.State == SlotState.HeldElsewhere)
         {
             string side = Named(slot, holder);
             note = "in use by " + side + "; figures come from " + side + " sessions and from Refresh";
-            // One family per account, so the expiry of a pair this side does not
-            // hold can only come from the side that does, and only while that
-            // side says this is the account it holds. Nothing to say beats a
-            // number from before the hand-off: the 28-day window is fixed, and a
-            // stale one would have the operator schedule the wrong re-login.
             loginExpiresAt = holder is { Online: true } && holder.LiveAccount == email
                 ? holder.LoginExpiresAt
                 : null;
         }
 
-        // An online side live on this account through a login made there: a
-        // login here would put a second live family beside that one, which no
-        // hand-off can clear. A dead pair parked here is set aside by the next
-        // hand-off instead, so the card says that rather than offering Login.
         string? liveOn = isLive ? null : sides.FirstOrDefault(side => side.Online && side.LiveAccount == email)?.Side.Value;
         RosterEntry? entry = roster.Find(email);
         RefreshStateView refresh = Refresh(email, folder);
         bool stranded = refresh.State == Kebab(RefreshOutcomeKind.Stranded);
         if (stranded)
         {
-            // Recovery, not a login, is what a stranded folder needs, so no
-            // sentence about the login replaces its own.
         }
         else if (liveOn is not null && loginDead)
         {
@@ -486,29 +426,18 @@ internal sealed partial class DashboardAssembler(
         }
         else if (loginPaused)
         {
-            // The pause is the mark, not the last outcome: a later turn that
-            // sent nothing still reports it, and Switch is what retries it. A
-            // roster pause stops that retry, so that card says so instead.
             refresh = new RefreshStateView(
                 Kebab(RefreshOutcomeKind.LoginDead),
                 entry is { Paused: true } ? RefreshMessages.LoginPausedOnRoster : RefreshMessages.LoginPresumedDead,
                 RetryAt: null);
         }
 
-        // Whether this pair can be made live at all, on either side: the planner
-        // both sides go through refuses a stranded folder and an expired login
-        // whichever side asked, so the two controls below share one verdict
-        // rather than the page offering a side an account its own switch would
-        // then refuse. A recorded CLI logout is the same kind of block: the live
-        // file is not a pair that can be parked, so no card offers Switch while
-        // it stands. Refresh and Pause stay as they are.
         bool usable = hasCredentials
             && !cliLoggedOut
             && !stranded
             && !(loginExpiresAt <= capturedAt)
             && !loginDead
             && !(loginPaused && entry is { Paused: true });
-        // The side holding this account answers that its CLI logged out of it.
         string? loggedOutOn = slot?.State == SlotState.HeldElsewhere && holder is { Online: true, LiveLoginDead: true } && holder.LiveAccount == email
             ? holder.Side.Value
             : null;
@@ -528,9 +457,6 @@ internal sealed partial class DashboardAssembler(
                 View(entry, laneCatalog.IsKeyedNow),
                 LoginExpiresAt: loginExpiresAt,
                 LoggedInAt: loggedInAt,
-                // Not on a stranded card: the mark names the spent pair still in
-                // the folder, and the page would read it as a login to renew
-                // when recovery is what the card needs.
                 LoginDead: loginDead && !stranded,
                 LoginPaused: loginPaused && !stranded,
                 LiveOn: liveOn,
@@ -581,10 +507,6 @@ internal sealed partial class DashboardAssembler(
         {
             SlotState.HeldHere => "live here",
             SlotState.Parked => "parked",
-            // Which way this account's own pair is going, read off the suffix of
-            // its file in the mailbox: an export is coming back to the store, a
-            // claim is going to that side. During a switch's export window one
-            // pair is moving each way and each card says its own direction.
             SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + side,
             SlotState.HeldElsewhere => "in use by " + side + (holder is null or { Online: false } ? " (offline)" : string.Empty),
             _ => null,
@@ -629,11 +551,6 @@ internal sealed partial class DashboardAssembler(
             await slots.DropStaleRecordAsync(email, folder, slot, hold, cancellationToken);
         }
 
-        // A second token family, the one thing in this design allowed to make
-        // one. Said on every poll for as long as the record stands, because the
-        // rule a second family is held to is that it is always shown and never
-        // silent; the only thing that ends the line is that family being
-        // quarantined when the other side hands it back.
         if (await slots.ReadSupersededAsync(email, folder, slotHoldsPair, hold, cancellationToken) is SupersededFamily superseded)
         {
             if (superseded.Stale)
@@ -688,8 +605,6 @@ internal sealed partial class DashboardAssembler(
         catch (Exception exception) when (exception is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            // The first warning is kept. A folder that stays unreadable does not
-            // log again on the next poll.
             WarnUnreadableOnce(profile.FolderPath, exception.Message, live: false);
             return null;
         }
@@ -1043,10 +958,6 @@ internal sealed partial class DashboardAssembler(
                 return (null, "Pre-switch windows: this snapshot still carries the outgoing account's reset times.");
             }
 
-            // The first snapshot whose windows differ is the incoming account's own.
-            // Cleared only while the published marker is the instance this poll
-            // observed. A switch that landed during this poll keeps its marker,
-            // including one that carries the same two reset times.
             state.Publish(current => current.WithoutObservedPreSwitchWindows(before));
         }
 

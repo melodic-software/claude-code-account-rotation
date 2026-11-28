@@ -55,14 +55,6 @@ internal static class RefreshEndpoints
             QuotaState state,
             TimeProvider timeProvider) => Start(worker, state, timeProvider, RefreshRequest.All));
 
-        // The fifteen-minute read's pass, at once: what --read-ci-usage posts,
-        // for a CI run that saw its subscription warn. With ?wait=true the
-        // request stays open until the pass ends and answers with the CI-role
-        // table, so the command makes one request instead of polling. Only the
-        // wait belongs to the request: the pass still runs on the worker, and a
-        // caller that disconnects or times out ends its wait, never the pass.
-        // With all=true the table has a row for every roster account; the pass
-        // still reads only the CI-role ones, and the rest show their last figures.
         mutations.MapPost("/refresh/ci-roles", static async (
             bool? wait,
             bool? all,
@@ -83,7 +75,6 @@ internal static class RefreshEndpoints
                 return refused;
             }
 
-            // Taken right after the claim, which created it, so this is this pass.
             Task run = state.CurrentRun;
             using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             bool finished = await Task.WhenAny(run, delay(CiRoleWait, ceiling.Token)) == run;
@@ -115,10 +106,6 @@ internal static class RefreshEndpoints
                 : Results.NotFound(new { error = "This machine has no account called " + target.Value.Value + "." });
         });
 
-        // A session stopped by a rate limit fires this on every stopped turn, so
-        // the account's one-minute gap refuses here rather than starting a pass
-        // the budget would only refuse: that pass would still take the run slot
-        // and overwrite the card's last outcome.
         mutations.MapPost("/hooks/rate-limit", static async (
             QuotaRefreshWorker worker,
             QuotaState state,
@@ -132,9 +119,6 @@ internal static class RefreshEndpoints
                 return Refused("NoLiveAccount", "No account is logged in on this side");
             }
 
-            // The longest of the waits that stand, so the countdown is the one after
-            // which the hook is next accepted: a real 429 leaves both the gap and
-            // the longer lockout. Max skips the ones that are null.
             DateTimeOffset now = timeProvider.GetUtcNow();
             return new[] { budget.GapRemaining(live), budget.LockedOutFor(live), state.LockedUntil(now) - now }.Max() is TimeSpan wait
                 ? Refused("RateLimited", RefreshMessages.RateLimited(wait))

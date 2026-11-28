@@ -35,8 +35,6 @@ internal static partial class RoleEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        // The lane catalog as held, never read for this: the read is the
-        // refresh's, a POST behind the mutation filter since it spends a call.
         routes.MapGet("/api/lane-catalog", static (LaneCatalogStore laneCatalog) => Results.Ok(LaneCatalogView.Of(laneCatalog)));
 
         mutations.MapPost("/lane-catalog/refresh", static async (LaneCatalogStore laneCatalog, CancellationToken cancellationToken) =>
@@ -68,8 +66,6 @@ internal static partial class RoleEndpoints
                 : null;
             if (typed is not null)
             {
-                // The organization becomes part of a path, so it is held to
-                // GitHub's login rules first.
                 Result<CiTokenSecret, string> valid = CiTokenSecret.Parse(CiTokenSecret.DefaultName, null, typed);
                 if (valid.IsFailure)
                 {
@@ -104,8 +100,6 @@ internal static partial class RoleEndpoints
                 }
             }
 
-            // The kill switches of each organization whose secrets were read,
-            // then the read-only one of each configured lane repository.
             List<KillSwitchView> switches = [];
             IEnumerable<(KillSwitch Switch, string Owner)> targets = read
                 .SelectMany(static listed => KillSwitches.All.Where(static kill => kill.Scope == KillSwitchScope.Organization).Select(kill => (kill, listed.Organization)))
@@ -125,10 +119,6 @@ internal static partial class RoleEndpoints
             return Results.Ok(View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, clock.GetUtcNow(), clock.LocalTimeZone), failures, switches, laneCatalog.IsKeyedNow));
         });
 
-        // Flips one organization kill switch that already exists, sending back
-        // the visibility read just before, then reads it back. Only the organization names in the table are writable; no
-        // repository or environment variable is ever written, and nothing is
-        // created or deleted.
         mutations.MapPost("/kill-switches", static async (
             JsonObject? body,
             IGhVariableWriter writer,
@@ -157,9 +147,8 @@ internal static partial class RoleEndpoints
             string organization = valid.Value.Owner;
             ILogger log = loggers.CreateLogger(typeof(RoleEndpoints));
 
-            // The current visibility first, sent back with the value: GitHub's
-            // docs do not promise an omitted one is kept. A read that fails
-            // writes nothing.
+            // The current visibility is sent back with the value: GitHub's docs do not say an omitted one is kept.
+            // https://docs.github.com/en/rest/actions/variables#update-an-organization-variable
             Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(organization, kill.Name, cancellationToken);
             if (visibility.IsFailure)
             {
@@ -169,8 +158,6 @@ internal static partial class RoleEndpoints
                     : Results.Json(new { error = "nothing was written: " + visibility.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
 
-            // Not the request's token, as secret sets do not take it: a page that
-            // goes away must not leave a PATCH that may have landed unaudited.
             Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync(organization, kill.Name, value, visibility.Value, CancellationToken.None);
             if (set.IsFailure)
             {
@@ -182,14 +169,10 @@ internal static partial class RoleEndpoints
 
             LogKillSwitchSet(log, kill.Name, organization, value);
 
-            // The write happened; a re-read that fails, a rate limit included,
-            // is shown on the switch rather than as a refusal.
             return Results.Ok(KillSwitchView.Of(kill, organization, await reader.GetVariableAsync(kill.PathIn(organization), cancellationToken)));
         });
     }
 
-    // Audit lines: which switch, which organization, the value asked for, and
-    // the outcome. Nothing gh printed is in a failure's message.
     [LoggerMessage(Level = LogLevel.Information, Message = "kill switch {Name} in org {Organization} set to {Value}")]
     private static partial void LogKillSwitchSet(ILogger logger, string name, string organization, bool value);
 
@@ -219,7 +202,6 @@ internal static partial class RoleEndpoints
             rows[found.Role] = Row(found.Role, null, catalog, keyed, found.HasToken ? "unclaimed" : null, found.HasKey && keyed(found.Role) ? "unclaimed" : null);
         }
 
-        // A token-only role's lanes read no key, so its key half is not judged.
         foreach (ClaimedHalf half in report.Claimed.Where(half => half.Half == RoleHalf.Token || keyed(half.Role)))
         {
             RoleCheckRowView row = rows.GetValueOrDefault(half.Role) ?? Row(half.Role, half.Holder.Value, catalog, keyed, null, null);
@@ -228,7 +210,6 @@ internal static partial class RoleEndpoints
                 : row with { Key = Verdict(half.Verdict), KeyReason = Reason(half.Reason) };
         }
 
-        // A role a roster entry claims with no half recorded still shows its holder.
         foreach (KeyValuePair<CiRole, RoleSecrets> found in catalog.Roles.Where(found => !rows.ContainsKey(found.Key)))
         {
             string? holder = roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(held => held.Role.Equals(found.Key)))?.Email.Value;
