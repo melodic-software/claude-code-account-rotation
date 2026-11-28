@@ -47,8 +47,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private readonly Lock _pendingMutex = new();
     private readonly List<Task> _pending = [];
 
-    // The host's ApplicationStopping, which it owns and cancels before any
-    // hosted service's StopAsync; _stopped covers a stop with no host behind it.
     private readonly CancellationToken _stopping;
     private volatile bool _stopped;
 
@@ -102,7 +100,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Stopping: an unfinished pass is abandoned, and the side is left as it is.
         }
     }
 
@@ -241,13 +238,11 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
         catch (OperationCanceledException) when (Stopping)
         {
-            // The leader is stopping.
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            // A background pass must not take the leader down; the side reads offline and the page's button is still there.
             LogNotBroughtUp(peer.Side.Value, reason, exception.GetType().Name);
         }
     }

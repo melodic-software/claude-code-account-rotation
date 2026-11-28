@@ -83,11 +83,9 @@ internal static class AppComposition
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(commandLine);
         ConfigureConsoleTimestamp(builder.Logging);
-        // The hosting diagnostics log every request's full URL, query string
-        // included, at Information, so a key pasted into a URL would land in a log.
+        // Hosting diagnostics log each request's URL, query string included, at Information, so a key in a URL would be logged:
+        // https://github.com/dotnet/aspnetcore/blob/main/src/Hosting/Hosting/src/Internal/HostingRequestStartingLog.cs
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-        // The HTTP factory logs a start and an end line per request at Information,
-        // and the peer polls make those most of the leader's log.
         builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
         ClaudeCodeAccountRotationConfiguration defaults = ConfigurationDefaults.ForCurrentUser();
@@ -108,8 +106,6 @@ internal static class AppComposition
             await Console.Out.WriteLineAsync("Created configuration at " + fullConfigPath, cancellationToken);
         }
 
-        // Port 0 is this launch only: the file keeps a real listenPort, which is
-        // what validation checks, and the socket asks the operating system for one.
         ClaudeCodeAccountRotationConfiguration configuration = arguments.Port is int port && port != 0
             ? loaded.Value with { ListenPort = port }
             : loaded.Value;
@@ -152,9 +148,6 @@ internal static class AppComposition
 
         if (DetachedLeader.Applies(arguments.Open, OperatingSystem.IsWindows(), configuration.Role))
         {
-            // Released first, which also deletes instance.url. A file the wait reads
-            // afterwards is the child's, or that of a leader another launch started
-            // in the gap; the token probe accepts either, and both are the running leader.
             instance.Value.Dispose();
             if (DetachedLeader.PortInUse(bindPort) is string busy)
             {
@@ -173,7 +166,6 @@ internal static class AppComposition
         }
 
         IServiceCollection services = builder.Services;
-        // Factory-registered so the container owns it and releases the lock file at shutdown.
         InstanceLock acquired = instance.Value;
         services.AddSingleton(_ => acquired);
         services.AddSingleton(configuration);
@@ -188,20 +180,9 @@ internal static class AppComposition
             MutationGateTimeout: TimeSpan.Zero,
             configuration.Mailbox,
             Environment.GetEnvironmentVariable(CrashInjection.EnvironmentVariableName),
-            // Whitespace is off, not on. A caller that sets the variable to an
-            // empty string means "no injection", and a launcher that exports it
-            // unconditionally is the ordinary way to write one; reading that as
-            // "on" turns every later run into a corrupted export.
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(CrashInjection.CorruptExportEnvironmentVariableName))));
-        // A pass is a credential operation, not a request: the account in flight
-        // must be allowed to finish or its rotated pair is stranded. The worst
-        // case is one gated refresh unit — a 2 s wait for the mutation gate, a
-        // 20 s token POST, three write attempts each wrapping AtomicBytesFile's
-        // 2 s transient retry, and 1.75 s of pacing between them — which is about
-        // 30 s. The framework's default 30 s would cut that unit off at its worst
-        // moment, so the drain is given 45 s. Set before the role split so the
-        // follower gets the same drain: its import releases the refresh lock from
-        // Dispose when the container shuts down.
+        // The default 30 s shutdown timeout is below a gated refresh unit's ~30 s worst case:
+        // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/generic-host#shutdown-timeout
         services.Configure<Microsoft.Extensions.Hosting.HostOptions>(
             static options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
         if (configuration.Role == RotationRole.Follower)
@@ -212,9 +193,6 @@ internal static class AppComposition
             return Result<bool, string>.Success(true);
         }
 
-        // Registered as itself as well as behind the port: the coordinator needs
-        // the mailbox operations, which are the leader's alone and deliberately
-        // not on ICredentialPairStore, since a follower has no store to claim in.
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CliLogoutMonitor>();
         services.AddSingleton(provider => new FileSystemCredentialPairStore(
@@ -227,7 +205,6 @@ internal static class AppComposition
             configuration.ProfilesRoot,
             provider.GetRequiredService<ILogger<ProfileFolderStore>>()));
         services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
-        // Through the factory so the container owns the gate this file disposes.
         services.AddSingleton(provider => new RosterFile(
             configuration.AppDataDirectory,
             provider.GetRequiredService<TimeProvider>(),
@@ -252,8 +229,6 @@ internal static class AppComposition
             Environment.SystemDirectory);
         AddCli(services, cli);
         AddLiveUsageReader(services, cli, configuration);
-        // The login child factory: a real process, or a start that reports why no
-        // CLI could be resolved rather than throwing at the first login.
         LoginChildFactory loginChild = cli.IsSuccess
             ? ProcessLoginChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
@@ -266,14 +241,11 @@ internal static class AppComposition
             provider.GetRequiredService<IClaudeCliLogout>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>()));
-        // "Generate CI token": setup-token needs a terminal for its standard
-        // input, and the token goes to gh, found on PATH, never anywhere else.
         LoginChildFactory setupTokenChild = cli.IsSuccess
             ? PseudoTerminalChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
         Result<string, string> gh = GhSecretWriter.Locate(Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows());
         AddGhWriters(services, gh);
-        // "Check roles": GitHub reads through the same gh, only on that click.
         services.AddSingleton<IGhApiReader>(gh.IsSuccess
             ? new GhApiReader(gh.Value, TimeSpan.FromSeconds(60))
             : new UnavailableGhApiReader(gh.Error));
@@ -287,15 +259,12 @@ internal static class AppComposition
             keys: provider.GetRequiredService<ISecretStore>(),
             gate: provider.GetRequiredService<CredentialMutationGate>(),
             gateTimeout: provider.GetRequiredService<SwitchOptions>().MutationGateTimeout));
-        // Console and Admin keys live in the OS store or nowhere: no file fallback.
         services.AddSingleton<ISecretStore>(
             OperatingSystem.IsWindows() ? new WindowsCredentialStore()
             : OperatingSystem.IsLinux() ? LibsecretStore.ForCurrentProcess()
             : new UnavailableSecretStore("this platform has no OS secret store this tool supports"));
         services.AddSingleton<LiveDirectorySwitch>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<LiveDirectorySwitch>());
-        // Windows only: the task is a Windows scheduled task, and a Linux leader
-        // has nothing to restart.
         services.AddSingleton<IRemoteControlTask>(provider => OperatingSystem.IsWindows() && configuration.RemoteControlTask is string remoteControlTask
             ? new ScheduledTaskRemoteControl(
                 remoteControlTask,
@@ -317,9 +286,6 @@ internal static class AppComposition
         AddRefresh(services);
         services.AddHostedService<InstanceLockHolder>();
         services.AddHostedService<StartupReconciliation>();
-        // After reconciliation, because hosted services start in registration order.
-        // Registered twice over one instance, like the refresh worker, because the
-        // page's Start route calls it too.
         services.AddSingleton(static provider => new SideSupervisor(
             provider.GetRequiredService<PeerRegistry>(),
             Version,
@@ -327,26 +293,16 @@ internal static class AppComposition
             provider.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping));
         services.AddHostedService(static provider => provider.GetRequiredService<SideSupervisor>());
         services.AddHostedService<StateFileWatcher>();
-        // The worker is registered twice over one instance because the refresh
-        // routes call TryStart on it: AddHostedService alone registers it as an
-        // IHostedService and nothing else, so the route could not resolve the very
-        // object holding the channel its 202 writes to.
         services.AddSingleton<QuotaRefreshWorker>();
         services.AddHostedService(static provider => provider.GetRequiredService<QuotaRefreshWorker>());
-        // After the worker it drives. The leader only: the follower serves no refresh.
         services.AddSingleton<ScheduleDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddSingleton<CiRoleWaitDelay>(static (ceiling, cancellationToken) => Task.Delay(ceiling, cancellationToken));
         services.AddHostedService<CiUsageSchedule>();
         services.AddSingleton<UsageResetDelay>(static (wait, cancellationToken) => Task.Delay(wait, cancellationToken));
         services.AddHostedService<UsageResetSchedule>();
-        // No checks registered: liveness only. MapRoutes maps the /healthz route this serves.
         services.AddHealthChecks();
 
-        // Loopback only: the page is a local control surface, never a network service.
         ListenOn(builder, bindPort);
-        // The framework's own host filter, ahead of everything of ours: a request
-        // carrying a rebound name is refused before the pipeline reaches a route.
-        // Set here rather than left to configuration, whose default is "*".
         services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
         return Result<bool, string>.Success(true);
     }
@@ -370,16 +326,11 @@ internal static class AppComposition
 
             if (Uri.TryCreate(url, UriKind.Absolute, out Uri? bound) && bound.Port > 0)
             {
-                // Before the URL is printed, so a page opened from that line posts
-                // to the port that was bound, including a launch that asked for 0.
                 app.Services.GetRequiredService<LoopbackOrigins>().UseBoundPort(bound.Port);
             }
 
             InstanceLock instanceLock = app.Services.GetRequiredService<InstanceLock>();
             instanceLock.PublishListenUrl(url);
-            // Opened only with --open; otherwise the operator chooses when to visit.
-            // The instance file's path is printed so the operator can read its
-            // second line. The token itself is not printed.
             Console.Out.WriteLine("Dashboard: " + url);
             Console.Out.WriteLine("Instance file: " + instanceLock.UrlFilePath);
             if (open)
@@ -413,15 +364,8 @@ internal static class AppComposition
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
 
-        // The framework's liveness probe with no checks registered: the body is the
-        // status word and the middleware writes the no-store cache headers itself.
         app.MapHealthChecks("/healthz");
 
-        // The follower serves four import routes, the shutdown route, and a dashboard
-        // the leader reads, and nothing else. The roster, login, switch and refresh
-        // routes are not mapped at all, so R1's "the WSL side exposes no add, no login,
-        // no roster write" is a 404 from the router rather than a check inside a
-        // handler that a later edit could forget.
         if (app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower)
         {
             ImportEndpoints.Map(app);
@@ -433,8 +377,6 @@ internal static class AppComposition
         {
             FileProvider = new EmbeddedFileProvider(typeof(AppComposition).Assembly, "ClaudeCodeAccountRotation.App.wwwroot"),
         });
-        // GET / is written by LoopbackTokenMiddleware, which embeds or withholds
-        // the instance token. The static files are the script and the stylesheet.
         DashboardEndpoints.Map(app);
         SwitchEndpoints.Map(app);
         SideEndpoints.Map(app);
@@ -507,19 +449,10 @@ internal static class AppComposition
     {
         foreach (PeerConfiguration peer in configuration.Peers ?? [])
         {
-            // The follower refuses to start until its mailbox exists, and the
-            // only other creator is the first claim — which cannot happen until
-            // a follower is running. Creating it here is what the follower's own
-            // refusal already promises ("the leader creates it in the store
-            // under .transit/"), and an empty directory holds nothing, so a side
-            // removed from peers[] leaves only that behind.
             Directory.CreateDirectory(FileSystemCredentialPairStore.MailboxPath(configuration.ProfilesRoot, peer.Side));
             services.AddHttpClient(PeerClientName(peer.Side), client =>
             {
                 client.BaseAddress = peer.BaseAddress;
-                // Above the coordinator's own 60 s import bound, so the bound
-                // that fires is the one whose failure the crash table is
-                // written for rather than the client's generic one.
                 client.Timeout = WslSwitch.ImportTimeout + TimeSpan.FromSeconds(30);
             }).AddHttpMessageHandler(provider => new FollowerLoopbackTokenHandler(
                 new WslFollowerInstanceTokenSource(peer),
@@ -551,10 +484,6 @@ internal static class AppComposition
     {
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CredentialMutationGate>();
-        // The follower's tee, which the leader's card for an account this side
-        // holds reads between Refresh clicks, and the usage client a Refresh
-        // click reads through (design 12). No token client: this side never
-        // POSTs a refresh token, so nothing here could rotate one.
         services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
         AddUsageClient(services, AnthropicEndpoints.UserAgent(configuration.UserAgentProductToken, Version));
         AddLiveUsageReader(
@@ -583,9 +512,6 @@ internal static class AppComposition
             provider.GetRequiredService<ILogger<FollowerImport>>()));
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<FollowerImport>());
         services.AddHostedService<InstanceLockHolder>();
-        // A session on this side that predates an import writes its older
-        // identity back over the one the import put there, exactly as on the
-        // leader, so this side runs the same watcher over its own state file.
         services.AddHostedService<StateFileWatcher>();
         services.AddHostedService(static provider => new FollowerUpgradeWatcher(
             Environment.GetEnvironmentVariable(FollowerUpgrade.LeaderVersionVariable),
@@ -619,7 +545,6 @@ internal static class AppComposition
         services.AddHttpClient(nameof(ClaudeOAuthTokenRefreshClient))
             .ConfigurePrimaryHttpMessageHandler(static () => OutboundPrimaryHandler.Create())
             .AddTypedClient<ITokenRefreshClient>((http, provider) => new ClaudeOAuthTokenRefreshClient(http, userAgent, provider.GetRequiredService<TimeProvider>()));
-        // The leader's alone: the Admin API key listing, read only on a Check click.
         services.AddHttpClient(nameof(AnthropicAdminKeysClient))
             .ConfigurePrimaryHttpMessageHandler(static () => OutboundPrimaryHandler.Create())
             .AddTypedClient<IAdminApiKeysClient>(http => new AnthropicAdminKeysClient(http, userAgent));
@@ -633,11 +558,6 @@ internal static class AppComposition
     internal static void AddUsageClient(IServiceCollection services, string userAgent)
     {
         ArgumentNullException.ThrowIfNull(services);
-        // The clock comes from the container, not from TimeProvider.System: a
-        // Retry-After given as an absolute date is turned into a wait against it,
-        // and a test that moves the clock must be able to move that too. TryAdd,
-        // so the composition root's own registration (or a test's replacement of
-        // it) stands and a caller wiring only these clients still gets a clock.
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpClient(nameof(AnthropicUsageEndpointClient))
             .ConfigurePrimaryHttpMessageHandler(static () => OutboundPrimaryHandler.Create())

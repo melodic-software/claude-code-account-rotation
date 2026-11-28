@@ -74,7 +74,6 @@ internal static class CiUsageTrigger
             }
             catch (System.Text.Json.JsonException)
             {
-                // Not the refusal shape: report the status alone.
             }
 
             return Result<CiUsageReport, string>.Failure("the instance refused the read (" + (int)response.StatusCode + ")" + (message is null ? string.Empty : ": " + message));

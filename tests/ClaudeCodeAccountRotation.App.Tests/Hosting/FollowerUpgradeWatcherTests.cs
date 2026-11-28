@@ -51,8 +51,6 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
     [Fact]
     public async Task TheLeadersBuildInstalledBeforeTheWatcherExistedStillStopsTheFollower()
     {
-        // The rename lands between the process starting on the old image and
-        // the host building this watcher: the file on disk is already new.
         Replace("new build");
         using FollowerUpgradeWatcher watcher = Watcher(Leader);
         _probes.Enqueue(Result<string, string>.Success(Leader));
@@ -77,8 +75,6 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
     [Fact]
     public async Task ABuildTheLeaderDoesNotRunKeepsTheFollowerAndIsNotProbedAgain()
     {
-        // The side was updated first: the old follower still matches the old
-        // leader, which restarts it once it runs the new build itself.
         using FollowerUpgradeWatcher watcher = Watcher(Own);
         Replace("new build");
         _probes.Enqueue(Result<string, string>.Success(Leader));
@@ -177,13 +173,10 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
             lifetime.Stopped.ShouldBeTrue();
             Environment.ExitCode.ShouldBe(FollowerUpgrade.ExitCode);
 
-            // The gate stays closed while the host drains: an import that was
-            // waiting on it times out rather than starting mid-shutdown.
             await Should.ThrowAsync<TimeoutException>(() => gate.AcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken));
         }
         finally
         {
-            // The test host's own exit code.
             Environment.ExitCode = 0;
         }
     }

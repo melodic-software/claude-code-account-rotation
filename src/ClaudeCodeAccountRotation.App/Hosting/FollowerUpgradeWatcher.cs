@@ -36,13 +36,8 @@ internal sealed partial class FollowerUpgradeWatcher(
 {
     private readonly ILogger<FollowerUpgradeWatcher> _logger = logger;
 
-    // Held from an upgrade exit until the process ends, so no credential change
-    // starts while the host drains.
     private static IDisposable? _heldForShutdown;
 
-    // None until the first tick has asked the installed build for its version:
-    // a build renamed in between this process starting and this watcher being
-    // built is not the image this process runs, so it must not be the baseline.
     private BinaryStamp? _baseline;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -65,7 +60,6 @@ internal sealed partial class FollowerUpgradeWatcher(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Stopping.
         }
     }
 
@@ -77,7 +71,6 @@ internal sealed partial class FollowerUpgradeWatcher(
             return false;
         }
 
-        // Missing is a replace between its unlink and its rename; the next tick sees the result.
         if (Stamp(executablePath) is not BinaryStamp current || current == _baseline)
         {
             return false;
@@ -200,7 +193,6 @@ internal sealed partial class FollowerUpgradeWatcher(
             }
             catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
             {
-                // Already gone.
             }
 
             return Result<string, string>.Failure("the installed build did not print a version within 10 s");

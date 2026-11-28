@@ -14,9 +14,6 @@ public sealed class StateFileWatcherTests
 {
     private static async Task<string?> StateFileEmailAsync(string path, CancellationToken cancellationToken)
     {
-        // The watcher replaces this file atomically while the test reads it, so the read goes
-        // through SharedFileReader like every other read of a file Claude Code also writes;
-        // File.ReadAllTextAsync opens with FileShare.Read and loses that race.
         var node = JsonNode.Parse(await SharedFileReader.ReadAllBytesAsync(path, cancellationToken));
         return node?["oauthAccount"]?["emailAddress"]?.GetValue<string>();
     }
@@ -34,7 +31,6 @@ public sealed class StateFileWatcherTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await StateFileEmailAsync(factory.StateFilePath, TestContext.Current.CancellationToken)).ShouldBe("b@example.com");
 
-        // A session writes its in-memory block back; no dashboard read follows.
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
 
         string? email = null;
@@ -59,8 +55,6 @@ public sealed class StateFileWatcherTests
         using HttpResponseMessage response = await client.PostAsync(new Uri("/api/accounts/b%40example.com/switch", UriKind.Relative), content: null, TestContext.Current.CancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        // Claude Code truncates the file before it rewrites it, so the debounced read
-        // can land on zero bytes.
         await File.WriteAllBytesAsync(factory.StateFilePath, [], TestContext.Current.CancellationToken);
         for (int attempt = 0; attempt < 40 && !factory.Logs.Lines.Any(Warned); attempt++)
         {
@@ -69,7 +63,6 @@ public sealed class StateFileWatcherTests
 
         factory.Logs.Lines.Any(Warned).ShouldBeTrue("the torn read is logged rather than taken as a reason to stop");
 
-        // Still watching: the next write-back is repaired like any other.
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
         string? email = null;
         for (int attempt = 0; attempt < 40 && email != "b@example.com"; attempt++)
@@ -84,8 +77,6 @@ public sealed class StateFileWatcherTests
     [Fact]
     public async Task TheFollowerRepairsAStaleBlockWithoutAnyRequest()
     {
-        // The follower's composition registered no watcher, so a block a WSL session
-        // wrote back stood for hours and every WSL switch was refused.
         await using FollowerAppFactory factory = new(stateFileWatcher: true);
         FollowerRoots roots = factory.Roots;
         RefreshTokenFingerprint live = await roots.WriteLiveAsync("a@example.com", "refresh-b", TestContext.Current.CancellationToken);
@@ -110,8 +101,6 @@ public sealed class StateFileWatcherTests
         email.ShouldBe("b@example.com", "the follower's own watcher repairs the block at start");
     }
 
-    // Its startup pass holds the mutation gate about a second after the host
-    // starts; a test that needs the gate free then was refused under load (#305).
     [Fact]
     public async Task TheTestHostsRunNoWatcherUnlessATestAsksForOne()
     {
