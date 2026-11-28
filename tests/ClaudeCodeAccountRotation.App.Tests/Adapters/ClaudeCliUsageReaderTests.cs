@@ -162,7 +162,6 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
             read.IsSuccess.ShouldBeTrue(read.IsFailure ? read.Error : null);
             read.Value.Body["limits"]![0]!["percent"]!.GetValue<double>().ShouldBe(23);
             read.Value.Body["extra_usage"]!["is_enabled"]!.GetValue<bool>().ShouldBeFalse();
-            // Only the two blocks the parser reads; codenamed windows stay behind.
             read.Value.Body.Select(static pair => pair.Key).ShouldBe(["limits", "extra_usage"], ignoreOrder: true);
             read.Value.CapturedAt.ShouldBe(asOf);
         }
@@ -174,7 +173,6 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
 
         JsonObject record = Record();
         record["args"]!.AsArray().Select(static arg => arg!.GetValue<string>()).ShouldBe(ClaudeCliUsageReader.Arguments);
-        // By name rather than whole: a Windows runner's temp path may come back in its long or short form.
         string cwd = Path.TrimEndingDirectorySeparator(record["cwd"]!.GetValue<string>());
         Path.GetFileName(cwd).ShouldBe("cli-usage");
         Path.GetFileName(Path.GetDirectoryName(cwd)).ShouldBe(Path.GetFileName(_root));

@@ -83,8 +83,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     private const int ScreenTailLines = 6;
     private const int ScreenTailLength = 600;
 
-    // The shortest run of the code's characters that marks a word as the code
-    // echoed back: setup-token masks what is typed but its last six characters.
     private const int EchoedCodeRun = 6;
     private const string ExpiredMessage = "This CI token session expired after ten minutes. Start it again.";
     private const string EndedSentence = "claude setup-token ended without printing a token.";
@@ -137,8 +135,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        // Before any token exists: one that could not then be stored would be a
-        // credential made for nothing.
         Result<Unit, string> writable = await _secrets.CheckAsync(cancellationToken);
         if (writable.IsFailure)
         {
@@ -149,8 +145,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         lock (_admission)
         {
             EvictFinishedSessions();
-            // One at a time: two setup-token screens side by side would leave the
-            // operator pasting a code into the wrong one.
             if (_sessions.Values.FirstOrDefault(static running => running.State == LoginSessionState.Pending) is Session running)
             {
                 EnforceExpiry(running);
@@ -182,8 +176,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (OperationCanceledException)
         {
-            // The page that asked never learns this session's id, so nothing
-            // could finish it; left pending it would refuse every start for ten minutes.
             Settle(session, LoginSessionState.Failed, CancelledMessage);
             Cancel(session);
             throw;
@@ -231,8 +223,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
         lock (session.Sync)
         {
-            // One code per session: setup-token answers a rejected code with a
-            // retry screen, and this runner ends the session there instead.
             if (session.CodeSubmitted)
             {
                 return Result<LoginSession, string>.Failure("a code was already submitted to this session; wait for its answer or start again");
@@ -249,7 +239,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
-            // The child ended between the state check and the write.
             Settle(session, LoginSessionState.Failed, EndedMessage);
             Cancel(session);
             return Result<LoginSession, string>.Failure(EndedMessage);
@@ -259,11 +248,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         bool unanswered;
         lock (session.Sync)
         {
-            // No token, no error and no exit within the reply budget: what the
-            // child shows now is all the operator can act on, so it ends here
-            // with that screen rather than waiting out the session's lifetime.
-            // Checked and settled under one lock, so a token read meanwhile
-            // (which sets Delivering under it too) is never cut off.
             unanswered = session.State == LoginSessionState.Pending && !session.Delivering;
             if (unanswered)
             {
@@ -436,7 +420,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException)
         {
-            // The child was killed or its pipes closed; the settle below says how it ended.
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
@@ -467,7 +450,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                     last = session.CodeSubmitted ? ScreenTail(Visible(session.Output.ToString()), session.Code) : null;
                 }
 
-                // Before a code the pump's own settle says how it ended.
                 if (last is not null)
                 {
                     session.Child.Kill();
@@ -505,7 +487,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                     session.Output.Clear();
                 }
 
-                // The child has printed what it is for; nothing it does next is wanted.
                 session.Child.Kill();
                 if (tokens.Count > 1 || AnyTokenLooksWrapped(visible))
                 {
@@ -515,15 +496,11 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
                 lock (session.Sync)
                 {
-                    // A reply budget that ran out first has already ended the
-                    // session as failed; a secret written now would contradict it.
                     if (session.State != LoginSessionState.Pending)
                     {
                         return;
                     }
 
-                    // From here the secret may be written, so the session ends as
-                    // what that write did, never as an expiry noticed meanwhile.
                     session.Delivering = true;
                 }
 
@@ -531,9 +508,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                 return;
             }
 
-            // After the code, any word of failure ends the session on the
-            // child's own answer: the retry screen ("OAuth error ... Press Enter
-            // to retry") and whatever other refusal a later CLI words differently.
             if (FailureWordPattern().IsMatch(visible))
             {
                 string said;
@@ -542,8 +516,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                     said = ScreenTail(visible, session.Code);
                 }
 
-                // Killed before the settle wakes the code's caller, so a session
-                // it reads as ended has no child left running.
                 session.Child.Kill();
                 Settle(session, LoginSessionState.Failed, "That code was rejected; claude setup-token said: \"" + said + "\". Start again and paste the whole code from the browser." + ManualFallback);
                 return;
@@ -566,10 +538,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     private async Task DeliverAsync(Session session, string token)
     {
         CiTokenRequest request = session.Request;
-        // Kept in the OS store first, so a token no secret took can still be
-        // sent with Assign to role; a store that refuses stops nothing. The
-        // token it replaces is held, so a roster that cannot record the new one
-        // gets back the token its date describes.
         string? previous = await _keys.ReadAsync(SecretKind.CiToken, request.Email, CancellationToken.None) is { IsSuccess: true, Value: string stored } ? stored : null;
         Result<Unit, string> kept = await _keys.WriteAsync(SecretKind.CiToken, request.Email, token, CancellationToken.None);
         if (kept.IsFailure)
@@ -608,9 +576,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             }
         }
 
-        // Under the credential gate, so a Store or Delete CI token clicked
-        // while this ran cannot land between the check and the record: the
-        // token is recorded only when the store still holds this one.
         using IDisposable? permit = kept.IsSuccess ? await TryHoldGateAsync() : null;
         bool stillKept = kept.IsSuccess
             && await _keys.ReadAsync(SecretKind.CiToken, request.Email, CancellationToken.None) is { IsSuccess: true, Value: string held }
@@ -643,15 +608,10 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             await _roster.UpdateAsync(
                 roster =>
                 {
-                    // An account removed while its session ran is not put back,
-                    // but each half it set is still taken off the account that
-                    // held it: that secret no longer holds their value.
                     RosterEntry? found = roster.Find(request.Email);
                     removed = found is null;
                     RosterEntry entry = found ?? new RosterEntry(request.Email);
 
-                    // Who set each half that was not set this time: that secret
-                    // still holds their value, so the message names them.
                     foreach ((RoleTarget role, bool isKey, _) in failed)
                     {
                         if (roster.Entries.FirstOrDefault(other => other.Email != request.Email && other.CiRoles.Any(held => held.Role.Equals(role.Role) && (isKey ? held.HasKey : held.HasToken))) is RosterEntry holder)
@@ -670,8 +630,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                         entry = entry with { CiTokenStoredOn = today };
                     }
 
-                    // Claimed by halves: a half not set this time still holds its
-                    // holder's value, and stays theirs.
                     return removed ? roster.With(entry).Without(request.Email) : roster.With(entry);
                 },
                 CancellationToken.None,
@@ -681,16 +639,12 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         catch (Exception)
 #pragma warning restore CA1031
         {
-            // A kept token the roster does not record is one the page cannot
-            // show or delete, so the store goes back to what the roster says.
             if (stillKept)
             {
                 await RestoreAsync(request.Email, previous);
                 keptNote = previous is null ? " The token was not kept in the OS store." : " The token was not kept in the OS store; the one stored before it still is.";
             }
 
-            // The secrets are set whatever went wrong here, and the session must
-            // say so rather than fall through to "no token was printed".
             Settle(
                 session,
                 failed.Count == 0 ? LoginSessionState.Completed : LoginSessionState.Failed,
@@ -835,8 +789,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     {
         lock (session.Sync)
         {
-            // The first terminal state is the one kept: the pump's closing settle
-            // runs after every other and must not overwrite how the session ended.
             if (session.State != LoginSessionState.Pending)
             {
                 return;
@@ -887,7 +839,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // Still running; the caller reports the session as it stands.
         }
     }
 
@@ -907,22 +858,15 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A temp directory the CLI still held; the OS temp cleanup has it.
         }
     }
 
-    // CSI (ESC [ ... final), OSC (ESC ] ... BEL or ESC \), other two-byte
-    // escapes, and the C0/C1 controls a person never reads.
     [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)?|\x1B[@-Z\\-_]|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex ControlSequencePattern();
 
-    // The prefix setup-token's tokens carry, then the base64url alphabet, alone
-    // between whitespace (or the start of the text) and the whitespace after it.
     [GeneratedRegex(@"(?<![^\s])sk-ant-oat01-[A-Za-z0-9_-]{32,}(?=\s)", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex TokenPattern();
 
-    // From the end of a token: the line break, then a row that is one run of
-    // token characters and nothing else.
     [GeneratedRegex(@"\G[ \t]*\r?\n[ \t]*[A-Za-z0-9_-]+[ \t]*(?:\r?\n|$)", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex WrappedTailPattern();
 
@@ -935,7 +879,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     [GeneratedRegex(@"\b(?:error|failed|failure|invalid|expired|denied|unauthorized|retry)\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 2000)]
     private static partial Regex FailureWordPattern();
 
-    // Audit lines name the account and the secret, never the token or the code.
     [LoggerMessage(Level = LogLevel.Information, Message = "CI token for {Account} started (secret {Secret})")]
     private partial void LogStarted(string account, string secret);
 

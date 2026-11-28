@@ -141,8 +141,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
     private static async Task<string> PrintedAfterKillAsync(Task<string> standardOutput, Task<string> standardError)
     {
         using CancellationTokenSource bound = new(_pipeDrainAfterKill);
-        // Both drains start before either is awaited, and WhenAll waits out a fault
-        // from one so the other cannot be abandoned.
         string[] printed = await Task.WhenAll(
             DrainPipeAsync(standardError, bound.Token),
             DrainPipeAsync(standardOutput, bound.Token));
@@ -157,15 +155,12 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         }
         catch (OperationCanceledException)
         {
-            // The bound elapsed, or the read was canceled with the caller.
         }
         catch (IOException)
         {
-            // The pipe closed when the child was killed.
         }
         catch (InvalidOperationException)
         {
-            // The process object was disposed while the read was still pending.
         }
 
         if (read.IsCompletedSuccessfully)
@@ -227,8 +222,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
             using var document = JsonDocument.Parse(output.Trim());
             JsonElement root = document.RootElement;
             return Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(
-                // A logged-out account is a successful status. Callers judge LoggedIn
-                // false as an ordinary result; it is not turned into an error here.
                 LoggedIn: root.TryGetProperty("loggedIn", out JsonElement loggedIn) && loggedIn.ValueKind == JsonValueKind.True,
                 Email: Text(root, "email"),
                 AuthMethod: Text(root, "authMethod"),
@@ -238,9 +231,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         }
         catch (JsonException)
         {
-            // The exception message quotes an invalid literal, which is the child's
-            // own text, so it stays out of the failure the page renders. The bounded
-            // printout is logged by the caller.
             return Result<ClaudeAuthStatus, string>.Failure("claude auth status printed no JSON object");
         }
     }

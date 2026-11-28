@@ -21,11 +21,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
 {
     private const string RequireVariable = "CCAR_REQUIRE_REAL_CLI_TESTS";
 
-    // Stands in for setup-token: no terminal on stdin, no screen. Under one, it
-    // goes raw, turns on bracketed paste, prints a sign-in URL, masks what is
-    // typed, and on Enter prints either the retry screen (for "bad") or a token
-    // built from the code. Like the real CLI, it takes one unbracketed read of
-    // 64 characters or more as pasted text, Enter included, and does not submit.
     private const string Probe = """
         if (!process.stdin.isTTY) { process.stdout.write("stdin is not a terminal\n"); process.exit(3); }
         process.stdin.setRawMode(true);
@@ -151,7 +146,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Reported below with whatever arrived.
         }
 
         return ClaudeCliSetupTokenRunner.Visible(seen);
@@ -269,9 +263,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
         Uri? url = ClaudeCliSetupTokenRunner.ExtractAuthorizeUrl(screen);
         url.ShouldNotBeNull("no sign-in URL in what setup-token drew:\n" + screen);
         url.Query.ShouldContain("scope=user%3Ainference");
-        // Whole, not cut at a terminal edge: the parameters after scope are there too.
         url.Query.ShouldContain("code_challenge_method=S256");
-        // Both are 32 random bytes in base64url: exactly 43 characters each.
         url.Query.ShouldMatch("[?&]code_challenge=[A-Za-z0-9_-]{43}&");
         url.Query.ShouldMatch("[?&]state=[A-Za-z0-9_-]{43}$");
     }

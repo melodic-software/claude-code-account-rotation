@@ -257,7 +257,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         const char escape = (char)0x1b;
         string rendered = escape + "[2K" + escape + "[1;1H" + escape + "]8;;https://example.com" + (char)0x07 + "link" + escape + "]8;;" + (char)0x07 + escape + "[32mgreen" + escape + "[0m";
 
-        // Erase and cursor-position become row breaks; the hyperlink and color go.
         ClaudeCliSetupTokenRunner.Visible(rendered).ShouldBe("\n\nlinkgreen");
     }
 
@@ -268,7 +267,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     [Fact]
     public void ACursorMoveToTheNextRowIsNotGluedOntoTheToken()
     {
-        // A console repaint reaches the next row by moving the cursor, not by a line break.
         const char escape = (char)0x1b;
         string rendered = SetupTokenScript.Token + escape + "[K" + escape + "[12;1HStore this token securely.";
 
@@ -330,7 +328,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     [Fact]
     public async Task ACodeThatGetsNoAnswerFailsWithinTheReplyBudgetShowingTheScreen()
     {
-        // What #334 saw: the code goes in, the child redraws and then waits.
         _script.OnCode = static (child, _) => child.Emit("\r\n Paste code here if prompted > ******************ef#state\r\n Still thinking\r\n");
         using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(300));
 
@@ -349,9 +346,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     [Fact]
     public async Task AReplyBudgetThatRunsOutAsTheTokenArrivesNeverLeavesASetSecretReportedAsFailed()
     {
-        // Once the code is typed the reply budget runs out at once, racing the pump
-        // that is reading the token: whichever wins, the secret is set exactly when
-        // the session completes.
         await OnRosterAsync();
         ExpiringClock clock = new();
         _script.OnCode = (child, _) =>
@@ -372,7 +366,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     [Fact]
     public async Task TheScreenShownForAStuckSessionNeverCarriesATokenStillArriving()
     {
-        // A token with no whitespace after it yet is not taken, and must not be shown either.
         _script.OnCode = static (child, _) => child.Emit("\r\n Your OAuth token (valid for 1 year):\r\n\r\n " + SetupTokenScript.Token);
         using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(300));
 
@@ -392,7 +385,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task AnErrorScreenOtherThanTheRetryOneEndsTheSessionAtOnce(string screen)
     {
         _script.OnCode = (child, _) => child.Emit("\r\n " + screen + "\r\n");
-        // Ended by the screen, not the budget: a budget run out says "did not answer", never "rejected".
         using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromSeconds(5));
 
         LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;

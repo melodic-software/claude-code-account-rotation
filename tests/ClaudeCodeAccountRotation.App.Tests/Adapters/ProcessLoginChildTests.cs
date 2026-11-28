@@ -65,8 +65,6 @@ public sealed class ProcessLoginChildTests : IDisposable
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
         using ILoginChild child = started.Value;
 
-        // The prompt is printed without a line ending, so a reader waiting for one
-        // would never see it; this must arrive before anything is written back.
         string greeting = await child.ReadAsync(TestContext.Current.CancellationToken) ?? string.Empty;
         while (!greeting.Contains("Paste code here", StringComparison.Ordinal))
         {
@@ -81,13 +79,8 @@ public sealed class ProcessLoginChildTests : IDisposable
         string rest = await DrainAsync(child, TestContext.Current.CancellationToken);
 
         rest.ShouldContain("Invalid code");
-        // The code is read back whole. A CRLF written to the prompt would leave a
-        // carriage return inside it, which the brackets would show.
         rest.ShouldContain("accepted [123456-right]");
-        // The login ran under the folder it was given and no other config root.
         rest.ShouldContain(_root);
-        // Null only once the pipes are drained and the process has exited, which is
-        // what the runner treats as the moment to read the folder.
         (await child.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
@@ -95,8 +88,6 @@ public sealed class ProcessLoginChildTests : IDisposable
     public async Task StandardErrorIsDrainedRatherThanLeftToFillAndBlockTheChild()
     {
         string path = Path.Combine(_root, "claude.cmd");
-        // Enough on the error pipe to fill it if nobody read it; a blocked child is
-        // what the operator would see as a hang right after pasting the code.
         await File.WriteAllTextAsync(
             path,
             "@echo off\r\nfor /l %%i in (1,1,400) do echo warning line %%i 1>&2\r\necho done\r\n",

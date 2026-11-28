@@ -66,9 +66,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task TwoStartsAgainstOneFolderSpawnOneChild()
     {
-        // A double-submit from the page. The check for a login already running and
-        // the registration that makes this one visible to it have to be one step,
-        // or both calls pass the check and two CLIs write one CLAUDE_CONFIG_DIR.
         using ManualResetEventSlim insideTheFactory = new();
         using ManualResetEventSlim release = new();
         int started = 0;
@@ -103,8 +100,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task TheMutationGateIsHeldWhileTheChildIsSpawned()
     {
-        // Which is what stops a switch from renaming that folder's pair away while
-        // the child is writing a fresh one into it.
         bool gateWasHeld = false;
         using ClaudeCliLoginSessionRunner runner = Runner((arguments, folder) =>
         {
@@ -129,9 +124,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task AStartIsRefusedWhenTheStateFileNamesThatAccountLive()
     {
-        // The endpoint reads the live account once, before the gate. A switch that
-        // completes in between would leave this login writing a second pair for the
-        // account already live, so the authority is this read, under the gate.
         await WriteStateFileAsync(ParkedEmail);
         using ClaudeCliLoginSessionRunner runner = Runner();
 
@@ -159,9 +151,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task ASecondCodeSubmittedWhileOneIsInFlightIsRefusedRatherThanLosingTheAnswer()
     {
-        // The pump answers through one field per session. A second submit that
-        // replaced it left the first caller waiting out its whole reply budget for
-        // a signal that had already been sent to the field it no longer holds.
         using ManualResetEventSlim writing = new();
         using ManualResetEventSlim release = new();
         _script.OnCode = (child, code) =>
@@ -192,9 +181,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task AnUnexpectedPumpExceptionFailsTheSessionBeforeItsExpiry()
     {
-        // A fault the read loop does not treat as the child ending used to leave
-        // the pump task unobserved and the session pending until the ten-minute
-        // expiry. The clock is not moved, so a failure here is the fault path.
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         RecordingLogger<ClaudeCliLoginSessionRunner> logger = new();
         using ClaudeCliLoginSessionRunner runner = Runner(
@@ -234,8 +220,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task DisposeWaitsABoundedTimeForAPumpThatDoesNotFinish()
     {
-        // The read ignores cancellation and Kill does not unblock it, so the
-        // only way Dispose returns is the bound. A second call must not wait again.
         using var child = new HungLoginChild();
         using ClaudeCliLoginSessionRunner runner = Runner((_, _) => Result<ILoginChild, string>.Success(child));
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
@@ -274,8 +258,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task AFinishedSessionDropsItselfWhenTheWindowEndsAndNobodyAsksAgain()
     {
-        // The page does not poll a finished login. The timer armed when the
-        // session leaves pending is what drops it; this test never calls the sweep.
         var clock = new CapturingClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
@@ -301,9 +283,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task ARunningSessionIsNotEvictedAfterItsLifetime()
     {
-        // Still pending when the sweep runs, even though both the login's own
-        // lifetime and the readable window after a finish have passed. Expiry
-        // is a separate step and happens when something next reads the session.
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
@@ -318,9 +297,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task ASessionWhoseReaderIsStillFinishingIsNotEvicted()
     {
-        // Expiry settles the session in the request; the folder is finished on
-        // the pump afterwards. That pump holds the mutation gate here, so the
-        // readable window can elapse while the reader is still in the finish.
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
@@ -374,8 +350,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
 
         public void Kill()
         {
-            // The pump's own kill is the fault. Shutdown kills again on the way
-            // out, and that call has to be safe.
             if (Interlocked.Increment(ref _kills) == 1)
             {
                 throw new NotSupportedException(Sentinel);

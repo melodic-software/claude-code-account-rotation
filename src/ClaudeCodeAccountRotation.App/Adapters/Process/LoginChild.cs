@@ -83,8 +83,6 @@ internal sealed class ProcessLoginChild : ILoginChild
 
     public async Task WriteCodeAsync(string code, CancellationToken cancellationToken)
     {
-        // A bare newline, not Environment.NewLine: the prompt reads one piped
-        // line, and a carriage return would ride along inside the code.
         await _process.StandardInput.WriteAsync((code + "\n").AsMemory(), cancellationToken);
         await _process.StandardInput.FlushAsync(cancellationToken);
     }
@@ -106,11 +104,9 @@ internal sealed class ProcessLoginChild : ILoginChild
         }
         catch (IOException)
         {
-            // A killed child closes its pipes mid-read; the completion below is the signal.
         }
         catch (InvalidOperationException)
         {
-            // The process object was disposed while draining.
         }
         finally
         {
@@ -129,8 +125,6 @@ internal sealed class ProcessLoginChild : ILoginChild
                 return;
             }
 
-            // The prompt arrives without a newline, so this reads characters
-            // rather than lines: waiting for a line ending would hide it.
             _output.Writer.TryWrite(new string(buffer, 0, read));
         }
     }
@@ -148,11 +142,9 @@ internal static class ChildProcess
         }
         catch (InvalidOperationException)
         {
-            // Already exited, or never started.
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            // Could not be killed; nothing more to do here.
         }
     }
 }

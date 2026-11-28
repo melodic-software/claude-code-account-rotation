@@ -33,8 +33,6 @@ internal static class GhProcess
             startInfo.ArgumentList.Add(argument);
         }
 
-        // No prompt may wait on a terminal that is not there, and no update
-        // notice is wanted on output nobody reads.
         startInfo.Environment["GH_PROMPT_DISABLED"] = "1";
         startInfo.Environment["GH_NO_UPDATE_NOTIFIER"] = "1";
 
@@ -53,6 +51,7 @@ internal static class GhProcess
         try
         {
             // Both read to the end: a full pipe would block gh.
+            // https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.standardoutput
             Task<string> output = process.StandardOutput.ReadToEndAsync(budget.Token);
             Task<string> error = process.StandardError.ReadToEndAsync(budget.Token);
             if (input is not null)

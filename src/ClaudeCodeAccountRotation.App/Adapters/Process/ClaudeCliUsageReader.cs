@@ -190,7 +190,8 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(_timeout);
-        // Read to the end so a full pipe cannot block the child; never looked at.
+        // Never looked at, but read to the end so a full pipe cannot block the child:
+        // https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.standardoutput
         Task<string> standardError = process.StandardError.ReadToEndAsync(budget.Token);
         try
         {
@@ -208,12 +209,10 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 
             try
             {
-                // End of input is the CLI's cue to exit.
                 process.StandardInput.Close();
             }
             catch (IOException)
             {
-                // It has already gone; the pipe was closed under the flush.
             }
 
             if (answer is null)
@@ -230,7 +229,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                // The answer is in; a child slow to exit costs nothing but its kill.
                 await KillAndReapAsync(process);
             }
 
@@ -266,7 +264,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         }
         catch (OperationCanceledException)
         {
-            // Not gone within the bound; nothing more to do for it here.
         }
     }
 
@@ -381,10 +378,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
                 && fiveHour.ValueKind != JsonValueKind.Null
                 && Window("session", "session", fiveHour, scope: null) is null)
             {
-                // Left out, the window would read as one the plan does not have
-                // (an Ultra plan's answer carries none), so the dashboard would
-                // treat a possibly spent window as not applicable. The endpoint
-                // is read instead.
                 return Failure("the CLI's answer carries a 5-hour window whose figure this build cannot read");
             }
             else

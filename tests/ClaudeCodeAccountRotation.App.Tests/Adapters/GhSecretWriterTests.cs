@@ -160,7 +160,6 @@ public sealed class GhSecretWriterTests : IDisposable
     public async Task FourSetsInARowStartAtLeastOneSecondAfterTheLastEnded()
     {
         string log = Path.Combine(_root, "calls");
-        // Each call logs when it started and when it ended, in nanoseconds on the monotonic clock.
         string gh = Script("echo \"start " + StandInScripts.MonotonicNanoseconds + "\" >> '" + log + "'\ncat > /dev/null\necho \"end " + StandInScripts.MonotonicNanoseconds + "\" >> '" + log + "'\n");
         GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 

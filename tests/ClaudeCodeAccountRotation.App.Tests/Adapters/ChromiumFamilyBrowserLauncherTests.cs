@@ -34,9 +34,6 @@ public sealed class ChromiumFamilyBrowserLauncherTests
     }
 
     [Fact]
-    // The roster file can carry a name an older build or a hand edit let
-    // through; the launcher is the last hop and refuses it rather than handing
-    // the browser a switch value that walks out of its user-data directory.
     public void AProfileDirectoryThatIsNotASingleNameIsRefusedAndNothingIsStarted()
     {
         Recorder recorder = new();
