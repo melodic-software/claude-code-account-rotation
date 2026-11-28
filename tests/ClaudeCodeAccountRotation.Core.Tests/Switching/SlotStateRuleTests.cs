@@ -25,8 +25,6 @@ public sealed class SlotStateRuleTests
     [Fact]
     public void ASlotFileWithARecordNamingThisSideIsStillParked()
     {
-        // The pair is in the slot, so nobody holds it; the record is stale and the
-        // caller drops it. The rule only says what the files mean.
         SlotStateRule.Resolve(slotFileExists: true, Record(SideName.Windows), SideName.Windows, transitFileExists: false)
             .ShouldBe(SlotState.Parked);
     }
@@ -41,8 +39,6 @@ public sealed class SlotStateRuleTests
     [Fact]
     public void ARecordNamingThisSideIsHeldHere()
     {
-        // Whether the recorded fingerprint matches this side's live pair or its
-        // rotation is the caller's own check; the rule reads the side alone.
         SlotStateRule.Resolve(slotFileExists: false, Record(SideName.Windows), SideName.Windows, transitFileExists: false)
             .ShouldBe(SlotState.HeldHere);
     }

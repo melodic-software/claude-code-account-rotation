@@ -62,24 +62,11 @@ public static class UsageMerge
                 }
                 else if (source.CapturedAt > rows[existing].Source.CapturedAt)
                 {
-                    // Strict, so two sources captured at the same instant leave the
-                    // first one's row where it is. An equal instant says nothing
-                    // about which writer is later, and a rule that let the second
-                    // one win would make the same two sources render differently
-                    // depending on the order they were gathered in.
                     rows[existing] = new MergedLimit(limit, source);
                 }
             }
         }
 
-        // A live read lists every window the account's plan has, so its newest one
-        // listing no 5-hour window says the plan has none (an Ultra plan). A
-        // session figure some source took before that read is from a window that
-        // no longer exists and is dropped; one taken after it is newer evidence
-        // that the window does exist, and stands. Neither the tee nor a cached read
-        // counts: the tee omits a window it has no figure for, and the cache may
-        // hold a CLI read from an earlier release that left out a 5-hour window it
-        // could not read.
         UsageSnapshot? read = sources
             .Where(static source => source.Source == QuotaSource.OnDemandRefresh)
             .MaxBy(static source => source.CapturedAt);
@@ -90,9 +77,6 @@ public static class UsageMerge
             sessionless = rows.Exists(static row => row.Limit.Kind == LimitKind.Session) ? null : read;
         }
 
-        // The card's own line names the newest source that actually contributed a
-        // row, falling back to the newest source there is when none did: a tee
-        // observation that carried no percentages at all is still an "as of".
         UsageSnapshot card = rows.Select(row => row.Source).MaxBy(source => source.CapturedAt)
             ?? sources.MaxBy(source => source.CapturedAt)!;
 
@@ -102,9 +86,6 @@ public static class UsageMerge
                 card.CapturedAt,
                 card.Source,
                 [.. rows.Select(row => row.Limit)],
-                // The newest source that has a credits block rather than the newest
-                // source outright, for the reason the rows are merged per bucket:
-                // the tee never carries one, and a tee write must not blank the line.
                 sources.Where(source => source.ExtraUsage is not null).MaxBy(source => source.CapturedAt)?.ExtraUsage),
             card,
             rows,

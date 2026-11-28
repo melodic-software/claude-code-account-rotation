@@ -81,8 +81,6 @@ public sealed class RoleSecretCheckTests
             Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", new DateTimeOffset(2026, 10, 2, 8, 0, 0, TimeSpan.Zero))),
             _west).ShouldBe(RoleSecretVerdict.ChangedOutsideTool);
 
-    // 2026-10-01 20:00 seven hours west of UTC is 2026-10-02 03:00 UTC: the
-    // same local day the roster recorded, though a later UTC day.
     [Fact]
     public void AnEveningWriteWestOfUtcIsTheSameLocalDay() =>
         TokenVerdict(

@@ -46,8 +46,6 @@ public sealed class RefreshOrderTests
     [Fact]
     public void AccountsReadAtTheSameInstantAreOrderedByEmail()
     {
-        // Ten accounts read in one pass share an instant often enough that an
-        // unspecified tie order would make successive passes non-reproducible.
         IReadOnlyList<RefreshCandidate> ordered = RefreshOrder.Order(
         [
             Candidate("dev.c@example.com", _noon),

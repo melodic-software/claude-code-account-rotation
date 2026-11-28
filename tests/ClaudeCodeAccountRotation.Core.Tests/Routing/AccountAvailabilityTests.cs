@@ -54,8 +54,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void APausedAccountSortsLast()
     {
-        // After the never-read ones too: an account the operator took out of the
-        // rotation is not a candidate whatever is or is not known about it.
         Order(
             Read("a@example.com", Weekly(50, _now.AddDays(2))) with { IsPaused = true },
             NeverRead("b@example.com"))
@@ -65,9 +63,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountNeverReadIsGroupedAfterTheExhaustedOnes()
     {
-        // An account nothing has read has no position, and a missing figure is
-        // not a zero: treating it as headroom would send the operator to the one
-        // account nobody can say anything about.
         Order(
             NeverRead("a@example.com"),
             Read("b@example.com", Session(100, _now.AddHours(3))))
@@ -100,9 +95,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountWhoseOnlyFigureIsScopedIsUnread()
     {
-        // A scoped window says nothing about the two windows that decide whether
-        // the account can be worked at all, so an account carrying only one has
-        // been read about something else, not about this.
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read("a@example.com", Scoped("Fable", 100, _now.AddDays(2))),
             _now);
@@ -114,9 +106,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void OrdersByEarliestWeeklyResetAmongUsableAccounts()
     {
-        // The whole point of the order: spend the subscription closest to its
-        // boundary first, because what is left in that window is lost when it
-        // turns over and what is left in the others is not.
         Order(
             Read("a@example.com", Weekly(20, _now.AddDays(5))),
             Read("b@example.com", Weekly(20, _now.AddDays(1))))
@@ -126,9 +115,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AUsableAccountWithNoResetTimeSortsAfterTheOnesThatHaveOne()
     {
-        // The nullable comparer the refresh order relies on puts null first,
-        // which here would read as "frees up soonest" about the one account
-        // whose window nobody can date.
         Order(
             Read("a@example.com", Weekly(20)),
             Read("b@example.com", Weekly(20, _now.AddDays(5))))
@@ -138,10 +124,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void ExhaustedAccountsAreOrderedByTheResetThatActuallyFreesThem()
     {
-        // Not by the earliest window either account happens to hold: b is out of
-        // five-hour quota, so its weekly window turning over later changes
-        // nothing, and a is out of weekly quota, so its session window turning
-        // over sooner frees nothing.
         Order(
             Read("a@example.com", Session(10, _now.AddHours(2)), Weekly(100, _now.AddHours(12))),
             Read("b@example.com", Session(100, _now.AddHours(6)), Weekly(50, _now.AddHours(20))))
@@ -151,9 +133,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountExhaustedOnBothBucketsKeysOnTheLaterReset()
     {
-        // The five-hour window turning over leaves the account still out of
-        // weekly quota, so keying on it would put the card ahead of accounts
-        // that really do free up first and promise a wait that is not over.
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read("a@example.com", Session(100, _now.AddHours(3)), Weekly(100, _now.AddHours(30))),
             _now);
@@ -165,11 +144,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnExhaustedAccountWhoseResetCannotBeDatedSortsAfterTheOnesThatCan()
     {
-        // Spent, and nothing says when it comes back: the account is still out of
-        // the running, so it stays in the exhausted group, and it states no wait
-        // at all rather than one the page would have to invent. Last of that
-        // group, because an account whose return nobody can date must not be
-        // offered ahead of one that really does free up at a known hour.
         AvailabilityKey key = AccountAvailability.KeyFor(Read("a@example.com", Weekly(100)), _now);
 
         key.Standing.ShouldBe(AvailabilityStanding.Exhausted);
@@ -184,10 +158,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountSpentOnBothWindowsWithOneUndatedCarriesNoInstant()
     {
-        // The undated window can still be blocking when the dated one turns
-        // over, so the reset that is known is not the hour the account comes
-        // back: stating it would promise a return nobody can vouch for and put
-        // the card ahead of accounts that really do free up later.
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read("a@example.com", Session(100), Weekly(100, _now.AddDays(1))),
             _now);
@@ -204,10 +174,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AWindowThatHasResetSinceCaptureCountsAsUsable()
     {
-        // A cached hundred per cent from the window before this one measures
-        // nothing the operator can act on, and its instant is in the past: kept,
-        // it would sort ahead of every account that really does free up next and
-        // render as a wait that ended hours ago.
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read("a@example.com", Weekly(100, _now.AddHours(-2))),
             _now);
@@ -228,8 +194,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void APausedAccountThatIsAlsoLiveStillSortsLast()
     {
-        // The operator can pause the account they are working on, and the pause
-        // is the instruction: being live is not a reason to offer it next.
         Order(
             Read("a@example.com", Weekly(20, _now.AddDays(1))) with { IsLive = true, IsPaused = true },
             Read("b@example.com", Weekly(20, _now.AddDays(6))))
@@ -239,8 +203,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void TheLiveAccountIsNotPinnedToTheTop()
     {
-        // Where the live account sits is a fact about its own windows; the page
-        // marks it wherever it lands.
         Order(
             Read("a@example.com", Weekly(20, _now.AddDays(6))) with { IsLive = true },
             Read("b@example.com", Weekly(20, _now.AddDays(1))))
@@ -250,8 +212,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void FiveHourAtOneHundredIsLimitedUntilItsResetAndNinetyNineIsUsable()
     {
-        // A spent five-hour window is hours away from use, not exhausted: that
-        // word is the weekly window's alone (Q34).
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read("a@example.com", Session(100, _now.AddHours(3)), Weekly(40, _now.AddDays(4))),
             _now);
@@ -282,8 +242,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void SevenDayExhaustedAtOneHundredAndUsableAtNinetyNine()
     {
-        // The weekly window is spent only when it is actually spent: at
-        // ninety-nine there is still work the operator can put through it.
         AccountAvailability.KeyFor(Read("a@example.com", Weekly(100, _now.AddDays(2))), _now)
             .Standing.ShouldBe(AvailabilityStanding.Exhausted);
         AccountAvailability.KeyFor(Read("a@example.com", Weekly(99, _now.AddDays(2))), _now)
@@ -293,9 +251,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountAtItsFableWeeklyLimitIsModelLimitedUntilThatWindowResets()
     {
-        // The 5-hour and 7-day windows are open, so other models still work, but
-        // the operator works mostly on Fable and the tool cannot tell which model
-        // a session runs: the account is not usable, and it names the window.
         AvailabilityKey key = AccountAvailability.KeyFor(
             Read(
                 "a@example.com",
@@ -327,8 +282,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AnAccountWithFableHeadroomIsListedAheadOfOneWithoutAndAModelLimitedOneAheadOfALimitedOne()
     {
-        // b turns over first and would lead on its weekly reset, but its Fable
-        // window is spent; it still sits above c, which can run nothing for hours.
         Order(
             Read("c@example.com", Session(100, _now.AddHours(2)), Weekly(10, _now.AddDays(1))),
             Read("b@example.com", Session(0), Weekly(10, _now.AddDays(1)), Scoped("Fable", 100, _now.AddDays(1))),
@@ -350,8 +303,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void AccountsWithTheSameKeyInstantAreOrderedByEmail()
     {
-        // Ten accounts refreshed in one pass share a reset instant often enough
-        // that an unspecified tie order would reshuffle the page between polls.
         Order(
             Read("c@example.com", Weekly(20, _now.AddDays(1))),
             Read("a@example.com", Weekly(20, _now.AddDays(1))),
@@ -362,8 +313,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void TheThresholdsAreParametersSoAPolicyCanMoveThem()
     {
-        // A policy binds these two numbers later; moving them must not need a
-        // signature change here, or card order and queue order could diverge.
         AccountStanding account = Read("a@example.com", Session(60, _now.AddHours(3)), Weekly(70, _now.AddDays(4)));
 
         AccountAvailability.KeyFor(account, _now).Standing.ShouldBe(AvailabilityStanding.Usable);
@@ -374,10 +323,6 @@ public sealed class AccountAvailabilityTests
     [Fact]
     public void TheOperatorsRosterShapeOrdersAsPresented()
     {
-        // Ten accounts in the shape a real roster has, and one sequence the
-        // operator judged and approved. Every fact above says a rule is obeyed;
-        // this one says the rules together produce the list a person wanted, and
-        // a rule change that keeps all of them green can still fail here.
         IReadOnlyList<AccountStanding> roster =
         [
             Read("a@example.com", Session(0), Weekly(42, At(15, 9, 0))),

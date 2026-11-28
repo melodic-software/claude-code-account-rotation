@@ -136,8 +136,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
             return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " a keyed that is not true or false");
         }
 
-        // A list of any other shape is refused, never read as empty: an empty
-        // currentSecrets would quietly turn a keyed role token-only.
         if (item["lanes"] is JsonNode laneList && laneList is not JsonArray)
         {
             return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " lanes that are not a list");

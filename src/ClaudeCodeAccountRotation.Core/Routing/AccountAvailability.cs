@@ -122,10 +122,6 @@ public static class AccountAvailability
             return new AvailabilityKey(AvailabilityStanding.Unread, NextResetAt: null, standing.Email, standing.IsLive || standing.HeldElsewhere);
         }
 
-        // A window that has turned over since it was read is a window at zero
-        // with no wait left, so its figure and its instant are dropped together.
-        // Keeping the instant would sort a card that is free now ahead of every
-        // card that really does free up next, and date the wait in the past.
         session = session?.HasResetBy(now) == true ? null : session;
         weekly = weekly?.HasResetBy(now) == true ? null : weekly;
 
@@ -149,10 +145,6 @@ public static class AccountAvailability
             return new AvailabilityKey(AvailabilityStanding.Limited, session?.ResetsAt, standing.Email);
         }
 
-        // The account comes back when the last of the windows that spent it
-        // turns over, so one of them carrying no reset leaves the whole wait
-        // undatable: the other window's instant would promise a return the
-        // undated one may still be blocking.
         List<DateTimeOffset?> frees = [];
         if (sessionSpent)
         {

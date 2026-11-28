@@ -103,7 +103,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void RefusesWhenTheLivePairHasNoAccountIdentity()
     {
-        // The pair exists but the state file names nobody: there is no folder to park it under.
         SwitchPlanningInput input = Baseline();
         input = input with { Live = input.Live with { Account = null }, LiveFingerprintOwner = null };
 
@@ -171,11 +170,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void RefusesWhenTheTargetIsStrandedInRecovery()
     {
-        // The parked file still on disk is the pair the failed write-back was meant
-        // to replace, and its refresh token died the moment the token endpoint
-        // answered. Moving it to live would put a dead pair where the CLI reads,
-        // and no restore could apply afterwards. The refusal outranks the expiry
-        // check, which would otherwise report the wrong reason for the same folder.
         SwitchPlanningInput input = Baseline() with
         {
             TargetHasRecoveryFile = true,
@@ -197,8 +191,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void RefusesWhenTheTokenEndpointRejectedTheTargetLogin()
     {
-        // A login Anthropic refused is dead though its recorded expiry is weeks
-        // away; moving it to live hands the CLI a pair that asks for /login.
         SwitchPlanningInput input = Baseline() with
         {
             TargetCredentials = Pair("refresh-b", loginExpiresAt: _now.AddDays(20)),
@@ -252,8 +244,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void ASlotHeldByTheOtherSideIsRefused()
     {
-        // The refusal has to name the holder, not the missing pair: an account the
-        // other side holds is in use, not logged out.
         SwitchPlanner.Plan(EmptiedSlot(SlotState.HeldElsewhere)).Error.ShouldBe(SwitchRefusal.HeldByOtherSide);
     }
 
@@ -266,20 +256,12 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void AnOutgoingAccountAlreadyClaimedIntoAMailboxIsRefused()
     {
-        // The other half of design 9.5's SlotInTransit, which #67 could not build:
-        // the target is parked and perfectly switchable, but the account that would
-        // be parked by this switch has already had its pair renamed into a mailbox
-        // by a WSL hand-off. Parking on top of that would put a second copy of the
-        // outgoing lineage in the store while the first is still in flight.
         SwitchPlanner.Plan(Baseline() with { OutgoingSlotInTransit = true }).Error.ShouldBe(SwitchRefusal.SlotInTransit);
     }
 
     [Fact]
     public void AnOutgoingAccountInAMailboxDoesNotRefuseASwitchWithNothingToPark()
     {
-        // With no live pair there is no outgoing account, so the flag describes
-        // nothing this switch would move and must not refuse it. The empty live
-        // directory is the phase-5 starting state, so this is the ordinary case.
         SwitchPlanningInput input = Baseline();
         input = input with
         {
@@ -295,9 +277,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void AnOutgoingAccountWhoseSlotAlreadyHoldsAPairIsRefused()
     {
-        // Parking the live pair needs its account's slot empty. The App sets an
-        // older family aside itself; a file it cannot set aside reaches the
-        // planner as this flag and is refused before anything is journaled.
         SwitchPlanner.Plan(Baseline() with { OutgoingSlotHoldsPair = true }).Error.ShouldBe(SwitchRefusal.OutgoingSlotHoldsPair);
     }
 
@@ -319,8 +298,6 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void AnUnverifiedLiveIdentityOutranksEveryOtherAnswer()
     {
-        // The state file already names the target, but with a switch unreconciled that
-        // claim cannot be trusted, so the refusal is the unverified identity, not AlreadyOnTarget.
         SwitchPlanningInput input = Baseline();
         input = input with { Live = input.Live with { Account = Account("b@example.com") }, JournalOpen = true };
 

@@ -36,11 +36,6 @@ public static class UsageResponseParser
             LimitKind kind = KindOf(rawKind);
             if (Number(entry, "percent") is not double percent)
             {
-                // Read as 0% it would overstate headroom and recommend an account
-                // whose window may be spent, so a window routing counts refuses
-                // the read and the last good snapshot stands. A bucket this build
-                // does not know decides nothing and is dropped, so a new one
-                // cannot block every read.
                 if (kind == LimitKind.Unknown)
                 {
                     continue;

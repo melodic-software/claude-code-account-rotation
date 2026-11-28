@@ -155,8 +155,6 @@ public sealed class UsageAlertsTests
             [high] = [Weekly(20), Session(30)],
         };
 
-        // ci has the most headroom, but it is the account being warned about;
-        // high's binding window is 30% used, low's 60%.
         UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now).ShouldBe(high);
     }
 

@@ -43,9 +43,6 @@ public sealed class AccountEmailTests
     [InlineData("a!b@x.com")]
     public void ParseRefusesEveryCharacterOutsideTheAllowlist(string value)
     {
-        // Each of these is legal RFC 5322 atext and each is a command-interpreter
-        // metacharacter, a forbidden file-name character, or both. The address
-        // reaches both of those, so the boundary admits neither.
         Result<AccountEmail, string> result = AccountEmail.Parse(value);
 
         result.IsFailure.ShouldBeTrue();
@@ -57,8 +54,6 @@ public sealed class AccountEmailTests
     [InlineData(".user@example.com")]
     public void ParseRefusesAnAddressWithADotAtEitherEnd(string value)
     {
-        // The profile folder name trims a trailing dot, so this address and the one
-        // without it would share a folder, and with it a refresh token.
         Result<AccountEmail, string> result = AccountEmail.Parse(value);
 
         result.IsFailure.ShouldBeTrue();

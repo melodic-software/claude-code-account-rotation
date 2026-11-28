@@ -64,8 +64,6 @@ public sealed class UsageResponseParserTests
     }
 
     [Theory]
-    // The endpoint's number, not the tool's: out of DateTimeOffset's range it
-    // must leave the reset time unknown rather than throw out of the parse.
     [InlineData(1000000000000000000L)]
     [InlineData(-1000000000000000000L)]
     public void AnOutOfRangeResetTimeLeavesTheLimitWithoutOne(long absurd)
