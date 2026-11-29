@@ -444,6 +444,7 @@ public sealed class ApiKeyEndpointTests
     }
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Ensure tasks using 'IDisposable' instances complete before the instances are disposed", Justification = "The put is awaited before the client is disposed; only the hold wait or the delete throwing, which already fails the test, exits earlier.")]
     public async Task ARemovalWhileAPutHoldsTheGateIsRefusedAndTheKeyIsRecorded()
     {
         (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
