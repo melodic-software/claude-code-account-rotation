@@ -83,8 +83,9 @@ jobs:
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
         run: |
           cp -- "$STANDARDS_PATH/.shellcheckrc" .shellcheckrc
-          shellcheck eng/*.sh
-      - name: No machine paths in shipped surfaces
+          git ls-files -z -- '*.sh' | xargs -0 shellcheck
+          shellcheck --shell=sh src/ClaudeCodeAccountRotation.App/follower-log
+      - name: No machine paths in tracked files
         run: bash eng/check-no-machine-paths.sh
       - name: Page script tests
         run: node --test tests/js/*.test.js
