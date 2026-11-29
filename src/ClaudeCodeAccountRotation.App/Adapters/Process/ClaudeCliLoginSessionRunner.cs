@@ -949,18 +949,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
 
         Task[] pumps = [.. sessions.Select(static session => session.Pump)];
-        using CancellationTokenSource cancel = new();
         var all = Task.WhenAll(pumps);
-        var delay = Task.Delay(DisposeWait, cancel.Token);
-        Task.WhenAny(all, delay).GetAwaiter().GetResult();
-        cancel.Cancel();
-        try
-        {
-            delay.GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        all.WaitAsync(DisposeWait).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
 
         ObserveFault(all);
         foreach (Task pump in pumps)
