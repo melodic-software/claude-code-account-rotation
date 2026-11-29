@@ -4,9 +4,6 @@ set -euo pipefail
 repository_root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$repository_root"
 
-surfaces=(src tests README.md docs)
-[[ -f config.template.json ]] && surfaces+=(config.template.json)
-
 pattern='(^|[^A-Za-z])[A-Za-z]:[\\/]|[\\/]Users[\\/][A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+'
 name_args=()
 if [[ -n "${CHECK_NO_MACHINE_PATHS_NAMES:-}" ]]; then
@@ -24,7 +21,7 @@ while IFS= read -r -d '' file; do
   if ((${#name_args[@]} > 0)) && grep -InF "${name_args[@]}" -- "$file"; then
     findings=1
   fi
-done < <(git ls-files -z -- "${surfaces[@]}")
+done < <(git ls-files -z)
 
 if [[ "$findings" -ne 0 ]]; then
   echo "check-no-machine-paths: machine-specific path or name found in the files above." >&2
