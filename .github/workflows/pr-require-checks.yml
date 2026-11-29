@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - name: Lint the comments the change adds
         timeout-minutes: 8
-        uses: melodic-software/ci-workflows/.github/actions/check-comment-lint@82a4c07a854c6e1885f8d8080bbd2a845a9ce999 # main
+        uses: melodic-software/ci-workflows/.github/actions/check-comment-lint@main
       - name: Download standards
         id: standards
         uses: melodic-software/ci-workflows/.github/actions/download-standards@main
