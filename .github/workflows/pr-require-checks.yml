@@ -64,12 +64,15 @@ jobs:
     name: Check Repository
     if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check out
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Lint the comments the change adds
+        timeout-minutes: 8
+        uses: melodic-software/ci-workflows/.github/actions/check-comment-lint@82a4c07a854c6e1885f8d8080bbd2a845a9ce999 # main
       - name: Download standards
         id: standards
         uses: melodic-software/ci-workflows/.github/actions/download-standards@main
