@@ -1,5 +1,8 @@
 # claude-code-account-rotation
 
+Build and test: `dotnet build ClaudeCodeAccountRotation.slnx -c Release`, then
+`dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build` ([Build](README.md#build)).
+
 ## Code Review Rules
 
 Each line names a rule CI does not enforce; the linked file states it in full.
