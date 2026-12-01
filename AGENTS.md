@@ -12,3 +12,4 @@ Each line names a rule CI does not enforce; the linked file states it in full.
   or schema bump: [README](README.md#upgrading-a-release).
 - A dated CHANGELOG heading publishes a release on merge:
   [README](README.md#releasing).
+- PR title and body: [filing PRs and issues](https://github.com/melodic-software/standards/blob/main/standards/process/filing-prs-and-issues.md).
