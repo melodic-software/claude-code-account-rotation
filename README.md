@@ -657,23 +657,27 @@ configured. With no `roles`, it sends the key to every keyed role the account ba
 
 ### Assign roles
 
-Assign roles, in the header, moves several roles at once from the tokens and keys this machine
-holds (see [Assign to role](#assign-to-role)). It lists the roles the Assign to role panel
-lists, one dropdown per role, each starting at Keep, which names the account that backs the role
-now. Set all points every dropdown at the account picked beside it. A row counts as changed when
-it names an account that does not already hold every half the role reads: the token, and for a
-keyed role the key. Only changed rows are sent, a keyed role's with both halves and any other
-role's with its token. A changed row whose account has no CI token, or no API key for a keyed
-role, stored on this machine says which is missing, and Apply stays off until you pick another
-account or store it. The cost questions are asked once per account that sends a key. The
-limit-stop check below covers every account a changed row takes a role off.
+Assign roles, in the header, opens a dialog that moves several roles at once from the tokens and
+keys this machine holds (see [Assign to role](#assign-to-role)). Its table lists the roles the
+Assign to role panel lists, one row each, with columns Role, Current holder, Account, Send and
+Status. Account starts at Keep current. Send, on a keyed role only, picks Token + key (the
+default), Token only or Key only; a token-only role always sends its token. The Every role row at
+the top fills every row's Account and Send when you press Set all; with Key only it leaves the
+token-only roles as they are. A row counts as changed when it names an account that does not
+already hold every half its Send includes, and only changed rows are sent, each with the halves
+its Send names. A changed row whose account has not stored a half its Send includes (a CI token,
+or an API key) on this machine says which is missing, and Apply stays off until you pick another
+account, another Send, or store it. The cost questions are asked once per account that sends a
+key. The limit-stop check below covers every account a changed row takes a role off. Below a
+narrow width each row shows as a card.
 
 Apply checks every row before anything is sent: the first refusal answers for the whole change,
 shown in the panel, and nothing is sent. Once every row passes, the tool sends one secret at a
 time in the background, and each row shows its state as it goes: pending, sending, sent, failed,
 or not sent, with what was set and what was not. A failed row does not stop the rest, except a
 rate limit, or a row the roster cannot record, which leaves every later row not sent. Closing the
-panel does not stop the sends, and the panel shows them again when reopened. Leaving the page
+dialog (Close, Cancel, Esc or a click outside it) does not stop the sends, and the dialog shows
+them again when reopened. Leaving the page
 stops the page watching them, not the sends. The Stop button and `/api/shutdown` refuse while a job is
 still sending. Once a stop has passed that check, a new Assign roles request is refused with 409
 `Stopping` and nothing is sent; if the stop is then refused, Assign roles works again.
