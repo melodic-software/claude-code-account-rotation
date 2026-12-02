@@ -7,8 +7,6 @@ accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset
 whole machine to the account you pick, with no browser step. Every open Claude Code session follows
 the switch on its next request.
 
-Status: a tagged release exists.
-
 ## Posture
 
 - Nothing calls the model API outside the unmodified `claude` binary.
@@ -20,15 +18,13 @@ Status: a tagged release exists.
 - An account's two CI credentials, its Console API key and its `claude setup-token` CI token, are
   kept only in the OS store (Windows Credential Manager, persisted for this computer only, or the
   Secret Service through libsecret on Linux), once per account, so Assign to role can send either
-  to any role without a new sign-in. Storing CI tokens is an owner decision (2026-10-25); earlier
-  releases kept them in memory only. You paste the key once per machine; the token is kept when
+  to any role without a new sign-in. You paste the key once per machine; the token is kept when
   Generate CI token makes it, or pasted with Store CI token. The tool never writes either to a
   file of its own, a log, a page or a command line, and never copies one to another machine. Each
-  belongs to your
-  user on this machine, so setting or removing it needs your interactive sign-in: an SSH or service
-  session has no credential store (Windows error 1312). With no usable store, setting a key is
-  refused with the cause. A store that does not answer within 15 s is reported as a failure, but
-  the write or delete may still complete.
+  belongs to your user on this machine, so setting or removing it needs your interactive sign-in:
+  an SSH or service session has no credential store (Windows error 1312). With no usable store,
+  setting a key is refused with the cause. A store that does not answer within 15 s is reported as
+  a failure, but the write or delete may still complete.
 - Removing an account, or its key, deletes the stored key. If the roster records a key and the
   store cannot be reached or refuses, the removal is refused with the cause and the account stays
   on the roster with its key record (a removed account's login and folder are already handled);
@@ -54,12 +50,12 @@ Status: a tagged release exists.
 - Every other read, and a live read the binary could not answer (no CLI, a CLI too old for the
   request, a refused or stale answer, or a live account that changed while it ran, each logged
   with the reason), goes to the undocumented usage endpoint with the tool's own User-Agent, which
-  the research rates GRAY (no Anthropic statement either way), not ALLOWED. A binary that sent
-  its own request and then failed makes that turn two requests. It reads when the dashboard is opened,
-  Refresh is pressed, the rate-limit stop hook fires, `--read-ci-usage` asks, every 15 minutes
-  for the accounts that back a CI role (owner decision, 2026-10-25), and once for any roster
-  account just after a usage window its last read was captured in resets (issue #373), at most
-  once a minute per account. No other account is read on a timer. It reads GitHub only through `gh api`, with gh's
+  no Anthropic statement allows or forbids. A binary that sent its own request and then failed
+  makes that turn two requests. It reads when the dashboard is opened, Refresh is pressed, the
+  rate-limit stop hook fires, `--read-ci-usage` asks, every 15 minutes for the accounts that back
+  a CI role, and once for any roster account just after a usage window its last read was captured
+  in resets, at most once a minute per account. No other account is read on a timer. It reads
+  GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Check roles, Generate CI token, Assign to role (or
   an alert's Assign to best spare), Push API key, or a kill switch's Stop or Start: those read secret names, dates and visibility, never a secret's value, and the kill
   switches' values. Stop or Start reads the variable's visibility first and reads the switch back
@@ -409,7 +405,7 @@ accounts are read, and the rest show their last figures, with `-` for their role
 non-zero with the reason when nothing is running, the read is refused, the pass has not ended
 after 3 minutes (it keeps running, and the dashboard shows it land), or it runs on the follower,
 which has no refresh route: run it with the leader's executable. Without `?wait=true` the route
-answers 202 at once, as before.
+answers 202 at once.
 
 When one of those accounts reaches the warning threshold of its 5-hour window, its 7-day window,
 or a model's weekly window (such as Fable's), a line above the cards says so; from the critical
@@ -831,12 +827,11 @@ has to stop the other side.
    leader. Send `Authorization: Bearer` with the token on the second line of the leader's
    `instance.url`, and the same `X-Claude-Code-Account-Rotation: 1` header as the other
    dashboard writes. A 409 means a switch or import is in flight, so the leader was left
-   running: try again once it finishes. If the logon task from
-   melodic-software/provisioning#552 is installed, disable it before the stop and enable it after
-   the start. This repository does not name that task.
+   running: try again once it finishes. If a scheduled task starts the leader at logon, disable
+   it before the stop and enable it after the start.
 3. **WSL side.** Replace the Linux binary and the wrapper while the follower runs. Rename a new
    file over each one, as chezmoi does. Do not copy over the running binary: Linux refuses that
-   with "Text file busy". Do not stop the follower.
+   with "Text file busy". Leave the follower running.
 
 What happens after each order:
 
@@ -865,9 +860,9 @@ to run again and then start the side. It checks every 30 seconds with
 maintenance stays off. The wait ends when the leader stops or the side is started another way.
 To keep the follower down, stop the leader with the Stop button.
 
-Upgrading onto this release from an earlier one, Windows first: the old follower does not stop
-for a new build by itself, so click Start WSL side once after both installs. Installing WSL
-first needs no click.
+Upgrading Windows first from a release before v2.1.0: the old follower does not stop for a new
+build by itself, so click Start WSL side once after both installs. Installing WSL first needs no
+click.
 
 When both sides are done, `claude-code-account-rotation --version` prints the same version on
 each, and the page shows the WSL side online.
@@ -877,8 +872,7 @@ each, and the page shows the WSL side online.
 There is no `--uninstall` switch, no uninstall script, and no uninstall route. Remove the tool by
 hand, in this order.
 
-1. If the logon task from melodic-software/provisioning#552 is installed, disable it. This
-   repository does not name that task.
+1. If a scheduled task starts the leader at logon, disable it.
 2. Start the leader and the follower if either is not running. Startup finishes or unwinds an
    open switch or import journal, and it restores a recovery file. Do this even when you already
    stopped the processes: a journal left behind is what the next start uses to finish a move, and
