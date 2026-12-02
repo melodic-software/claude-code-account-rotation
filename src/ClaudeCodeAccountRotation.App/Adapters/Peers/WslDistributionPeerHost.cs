@@ -18,7 +18,8 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 /// <para>
 /// Design decision 3 makes the follower leader-spawned, so nothing is
 /// installed in the distro that a running leader does not start. This class is
-/// deliberately thin: it starts the child and reports whether it is alive.
+/// deliberately thin: it starts the child, reports whether it is alive, and
+/// reports whether its distribution is running.
 /// Whether the side is <i>usable</i> is a different question, answered by
 /// <see cref="IPeerRotationInstance.ReadDashboardAsync"/>, because a
 /// <c>wsl.exe</c> that exited says nothing about a follower the operator
@@ -107,6 +108,103 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
 
             stale?.Dispose();
             return Task.FromResult(result);
+        }
+    }
+
+    /// <summary>
+    /// Asks <c>wsl.exe --list --running --quiet</c>, which only enumerates
+    /// distributions and so never boots one: a distribution kept off for
+    /// maintenance stays off. A <c>wsl.exe</c> that cannot be started, fails,
+    /// or does not answer within <see cref="_runningListBound"/> says false.
+    /// </summary>
+    public async Task<bool> IsDistributionRunningAsync(CancellationToken cancellationToken)
+    {
+        using System.Diagnostics.Process list = new() { StartInfo = RunningListStartInfo() };
+        try
+        {
+            if (!list.Start())
+            {
+                return false;
+            }
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            LogRunningListFailed(Side.Value, exception.Message);
+            return false;
+        }
+
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(_runningListBound);
+        Task<string> output = list.StandardOutput.ReadToEndAsync(bounded.Token);
+        Task<string> error = list.StandardError.ReadToEndAsync(bounded.Token);
+        try
+        {
+            await list.WaitForExitAsync(bounded.Token);
+            string listed = await output;
+            _ = await error;
+            return list.ExitCode == 0 && IsListed(listed, _launch.Distribution);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(list);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            LogRunningListTimedOut(Side.Value, _runningListBound.TotalSeconds);
+            return false;
+        }
+    }
+
+    private static readonly TimeSpan _runningListBound = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The list command, separated so a test can assert it without spawning
+    /// anything. <c>wsl.exe</c> writes UTF-16 unless <c>WSL_UTF8=1</c>.
+    /// </summary>
+    public static ProcessStartInfo RunningListStartInfo()
+    {
+        ProcessStartInfo start = new("wsl.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        start.ArgumentList.Add("--list");
+        start.ArgumentList.Add("--running");
+        start.ArgumentList.Add("--quiet");
+        start.Environment["WSL_UTF8"] = "1";
+        return start;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="distribution"/> is one of the names <paramref name="output"/>
+    /// lists, one per line. NULs are dropped first, so a <c>wsl.exe</c> too old to
+    /// honor <c>WSL_UTF8</c> still matches.
+    /// </summary>
+    public static bool IsListed(string output, string distribution)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        return output.Replace("\0", string.Empty, StringComparison.Ordinal)
+            .Split('\n')
+            .Any(line => string.Equals(line.Trim('\r', ' ', '\t', '﻿'), distribution, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void TryKill(System.Diagnostics.Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
         }
     }
 
@@ -249,17 +347,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
             return;
         }
 
-        try
-        {
-            if (!child.HasExited)
-            {
-                child.Kill(entireProcessTree: true);
-            }
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
-        {
-        }
-
+        TryKill(child);
         child.Dispose();
     }
 
@@ -299,4 +387,10 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side could not be started: {Reason}")]
     private partial void LogStartFailed(string side, string reason);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "could not list running distributions for the {Side} side: {Reason}")]
+    private partial void LogRunningListFailed(string side, string reason);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "listing running distributions for the {Side} side did not answer within {Seconds} s")]
+    private partial void LogRunningListTimedOut(string side, double seconds);
 }

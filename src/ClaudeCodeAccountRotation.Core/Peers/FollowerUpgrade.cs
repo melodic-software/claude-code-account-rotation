@@ -6,7 +6,8 @@ namespace ClaudeCodeAccountRotation.Core.Peers;
 /// starts in <see cref="LeaderVersionVariable"/>. A follower that sees a build
 /// of exactly that version installed over its own binary stops, when nothing is
 /// in flight, with <see cref="ExitCode"/>, and the leader starts it again from
-/// the new binary. Any other exit is left alone.
+/// the new binary at once. After any other exit the leader first waits for the
+/// side's distribution to run.
 /// </summary>
 public static class FollowerUpgrade
 {

@@ -31,6 +31,13 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 /// button and an upgrade exit cannot interleave a stop with a start.
 /// </para>
 /// <para>
+/// Any other exit, such as <c>wsl --shutdown</c> taking the distribution down,
+/// starts the side again only once its distribution runs again, so the leader
+/// never boots a distribution that was shut down for maintenance. One wait runs
+/// per side; it ends when the leader stops or the side is brought up any other
+/// way.
+/// </para>
+/// <para>
 /// The startup pass runs after <see cref="StartupReconciliation"/>, because
 /// hosted services start in registration order, and in the background, so the
 /// page binds while a stale side drains.
@@ -42,20 +49,33 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private readonly string _version;
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _stopBudget;
+    private readonly TimeSpan _distributionPoll;
     private readonly ILogger<SideSupervisor> _logger;
     private readonly Dictionary<SideName, SemaphoreSlim> _gates;
     private readonly Lock _pendingMutex = new();
     private readonly List<Task> _pending = [];
+    private readonly Dictionary<SideName, CancellationTokenSource> _waits = [];
 
     private readonly CancellationToken _stopping;
     private volatile bool _stopped;
 
+    /// <summary>
+    /// A stopped side's distribution is checked every 30 s: each check spawns
+    /// one <c>wsl.exe</c>, the maintenance that shuts WSL down runs for minutes,
+    /// and the side is back within one interval of its distribution.
+    /// </summary>
     public SideSupervisor(PeerRegistry peers, string version, ILogger<SideSupervisor> logger, CancellationToken stopping)
-        : this(peers, version, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), logger, stopping)
+        : this(peers, version, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), logger, stopping)
     {
     }
 
+    /// <summary><paramref name="pollInterval"/> paces both the wait for a stopping side and the wait for a stopped side's distribution.</summary>
     internal SideSupervisor(PeerRegistry peers, string version, TimeSpan pollInterval, TimeSpan stopBudget, ILogger<SideSupervisor> logger, CancellationToken stopping)
+        : this(peers, version, pollInterval, stopBudget, pollInterval, logger, stopping)
+    {
+    }
+
+    private SideSupervisor(PeerRegistry peers, string version, TimeSpan pollInterval, TimeSpan stopBudget, TimeSpan distributionPoll, ILogger<SideSupervisor> logger, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(peers);
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
@@ -65,6 +85,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         _stopping = stopping;
         _pollInterval = pollInterval;
         _stopBudget = stopBudget;
+        _distributionPoll = distributionPoll;
         _logger = logger;
         _gates = peers.All.ToDictionary(static peer => peer.Side, static _ => new SemaphoreSlim(1, 1));
     }
@@ -78,7 +99,8 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
                 continue;
             }
 
-            peer.Host.Exited += (_, exited) => OnSideExited(peer, exited.ExitCode);
+            IPeerProcessHost host = peer.Host;
+            host.Exited += (_, exited) => OnSideExited(peer, host, exited.ExitCode);
             Track(peer, "startup");
         }
 
@@ -91,6 +113,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         Task[] pending;
         lock (_pendingMutex)
         {
+            EndAllWaits();
             pending = [.. _pending];
         }
 
@@ -119,6 +142,20 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     }
 
     private async Task<Result<string, string>> BringUpAsync(Peer peer, CancellationToken cancellationToken)
+    {
+        Result<string, string> outcome = await PassAsync(peer, cancellationToken);
+        if (outcome.IsSuccess)
+        {
+            lock (_pendingMutex)
+            {
+                EndWait(peer.Side);
+            }
+        }
+
+        return outcome;
+    }
+
+    private async Task<Result<string, string>> PassAsync(Peer peer, CancellationToken cancellationToken)
     {
         if (peer.Host is not IPeerProcessHost host)
         {
@@ -193,19 +230,102 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Only the upgrade exit starts the side again. A crash, a stop the
-    /// operator asked for, or the wrapper finding another follower running is
-    /// left alone, so nothing here can loop.
+    /// The upgrade exit starts the side again at once. Any other exit waits
+    /// for the side's distribution to run, then runs the same pass, which
+    /// leaves alone a follower that already answers on this version. A follower
+    /// that keeps exiting is started at most once per poll interval.
     /// </summary>
-    private void OnSideExited(Peer peer, int exitCode)
+    private void OnSideExited(Peer peer, IPeerProcessHost host, int exitCode)
     {
-        if (exitCode != FollowerUpgrade.ExitCode || Stopping)
+        if (Stopping)
         {
             return;
         }
 
-        LogUpgradeExit(peer.Side.Value);
-        Track(peer, "upgrade");
+        if (exitCode == FollowerUpgrade.ExitCode)
+        {
+            LogUpgradeExit(peer.Side.Value);
+            Track(peer, "upgrade");
+            return;
+        }
+
+        lock (_pendingMutex)
+        {
+            if (Stopping || _waits.ContainsKey(peer.Side))
+            {
+                return;
+            }
+
+            var wait = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+            CancellationToken token = wait.Token;
+            _waits.Add(peer.Side, wait);
+            LogWaitingForDistribution(peer.Side.Value, exitCode, _distributionPoll.TotalSeconds);
+            _pending.RemoveAll(static task => task.IsCompleted);
+            _pending.Add(Task.Run(() => WaitForDistributionAsync(peer, host, token)));
+        }
+    }
+
+    private async Task WaitForDistributionAsync(Peer peer, IPeerProcessHost host, CancellationToken token)
+    {
+        try
+        {
+            do
+            {
+                await Task.Delay(_distributionPoll, token);
+            }
+            while (!await host.IsDistributionRunningAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            EndOwnWait(peer.Side, token);
+            LogNotBroughtUp(peer.Side.Value, "restart", exception.GetType().Name);
+            return;
+        }
+
+        if (EndOwnWait(peer.Side, token))
+        {
+            LogDistributionRunning(peer.Side.Value);
+            Track(peer, "restart");
+        }
+    }
+
+    /// <summary>False when the wait was already ended, by a stop or another pass, and must not act.</summary>
+    private bool EndOwnWait(SideName side, CancellationToken token)
+    {
+        lock (_pendingMutex)
+        {
+            if (token.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            EndWait(side);
+            return true;
+        }
+    }
+
+    /// <summary>Ends <paramref name="side"/>'s wait, if any. Callers hold <see cref="_pendingMutex"/>.</summary>
+    private void EndWait(SideName side)
+    {
+        if (_waits.Remove(side, out CancellationTokenSource? wait))
+        {
+            wait.Cancel();
+            wait.Dispose();
+        }
+    }
+
+    private void EndAllWaits()
+    {
+        foreach (SideName side in _waits.Keys.ToArray())
+        {
+            EndWait(side);
+        }
     }
 
     private void Track(Peer peer, string reason)
@@ -252,6 +372,11 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     public void Dispose()
     {
         _stopped = true;
+        lock (_pendingMutex)
+        {
+            EndAllWaits();
+        }
+
         foreach (SemaphoreSlim gate in _gates.Values)
         {
             gate.Dispose();
@@ -263,6 +388,12 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side stopped to take an installed build; starting it again")]
     private partial void LogUpgradeExit(string side);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side exited with code {ExitCode}; waiting for its distribution to run, checking every {Seconds} s")]
+    private partial void LogWaitingForDistribution(string side, int exitCode, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side's distribution is running again; starting it")]
+    private partial void LogDistributionRunning(string side);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side ({Reason}): {Outcome}")]
     private partial void LogBroughtUp(string side, string reason, string outcome);

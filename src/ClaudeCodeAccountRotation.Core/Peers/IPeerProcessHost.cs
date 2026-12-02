@@ -17,6 +17,12 @@ public interface IPeerProcessHost
     /// <summary>Starts the child if it is not already running. A start that fails answers why.</summary>
     Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether the side's distribution is running now, asked in a way that never
+    /// boots it. A check that cannot answer says false.
+    /// </summary>
+    Task<bool> IsDistributionRunningAsync(CancellationToken cancellationToken);
+
     /// <summary>Raised once when a child this host started exits, with its exit code.</summary>
     event EventHandler<PeerExitedEventArgs>? Exited;
 }

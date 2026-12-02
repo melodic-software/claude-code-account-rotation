@@ -98,13 +98,14 @@ public sealed class SideSupervisorTests
     }
 
     [Fact]
-    public async Task OnlyTheUpgradeExitStartsTheSideAgain()
+    public async Task TheUpgradeExitStartsTheSideAtOnceWhileOtherExitsWaitForTheDistribution()
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
         await supervisor.StartAsync(TestContext.Current.CancellationToken);
         await Eventually(() => side.Host.Starts == 1);
 
+        side.Host.DistributionRunning = false;
         side.Instance.DashboardError = "connection refused";
         side.Host.Exit(0);
         side.Host.Exit(1);
@@ -114,6 +115,105 @@ public sealed class SideSupervisorTests
 
         side.Host.Exit(FollowerUpgrade.ExitCode);
         await Eventually(() => side.Host.Starts == 2);
+    }
+
+    [Fact]
+    public async Task AnExitThatIsNotTheUpgradeStartsTheSideOnceItsDistributionRunsAgain()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(1);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        side.Host.DistributionRunning = true;
+
+        await Eventually(() => side.Host.Starts == 2);
+        side.Instance.Version.ShouldBe(Leader);
+    }
+
+    [Fact]
+    public async Task AnExitThatIsNotTheUpgradeStartsNothingWhileTheDistributionIsDown()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(1);
+
+        await Eventually(() => side.Host.DistributionChecks >= 3);
+        side.Host.Starts.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RepeatedExitsKeepOneWaitPerSideAndLogItOnce()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(0);
+        side.Host.Exit(1);
+        side.Host.Exit(137);
+        await Eventually(() => side.Host.DistributionChecks >= 5);
+        side.Host.DistributionRunning = true;
+        await Eventually(() => side.Host.Starts == 2);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        side.Logger.Lines.Count(static line => line.Contains("waiting for its distribution", StringComparison.Ordinal)).ShouldBe(1);
+        side.Logger.Lines.Count(static line => line.Contains("distribution is running again", StringComparison.Ordinal)).ShouldBe(1);
+        side.Host.Starts.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task TheWaitEndsWhenTheLeaderStops()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(1);
+        await Eventually(() => side.Host.DistributionChecks >= 1);
+
+        await supervisor.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        int checks = side.Host.DistributionChecks;
+        side.Host.DistributionRunning = true;
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        side.Host.Starts.ShouldBe(1);
+        side.Host.DistributionChecks.ShouldBe(checks);
+    }
+
+    [Fact]
+    public async Task TheWaitEndsWhenTheSideIsBroughtUpAnotherWay()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(1);
+        await Eventually(() => side.Host.DistributionChecks >= 1);
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        int checks = side.Host.DistributionChecks;
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        outcome.Value.ShouldBe("started");
+        side.Host.DistributionChecks.ShouldBe(checks);
     }
 
     [Fact]
@@ -154,9 +254,11 @@ public sealed class SideSupervisorTests
         await supervisor.StopAsync(TestContext.Current.CancellationToken);
 
         side.Host.Exit(FollowerUpgrade.ExitCode);
+        side.Host.Exit(1);
         await Task.Delay(100, TestContext.Current.CancellationToken);
 
         side.Host.Starts.ShouldBe(0);
+        side.Host.DistributionChecks.ShouldBe(0);
     }
 
     private static async Task Eventually(Func<bool> condition)
@@ -188,6 +290,8 @@ public sealed class SideSupervisorTests
 
         public FakeHost Host { get; }
 
+        public RecordingLogger<SideSupervisor> Logger { get; } = new();
+
         public static Side Offline(string installed) =>
             new(new FakePeerRotationInstance("mailbox") { DashboardError = "connection refused" }, installed);
 
@@ -207,7 +311,7 @@ public sealed class SideSupervisorTests
             Leader,
             TimeSpan.FromMilliseconds(5),
             TimeSpan.FromMilliseconds(100),
-            new RecordingLogger<SideSupervisor>(),
+            Logger,
             CancellationToken.None);
 
         public void Dispose() => _registry.Dispose();
@@ -216,8 +320,24 @@ public sealed class SideSupervisorTests
     private sealed class FakeHost(FakePeerRotationInstance instance, string installed) : IPeerProcessHost
     {
         private int _starts;
+        private int _distributionChecks;
+        private volatile bool _distributionRunning = true;
 
         public int Starts => Volatile.Read(ref _starts);
+
+        public int DistributionChecks => Volatile.Read(ref _distributionChecks);
+
+        public bool DistributionRunning
+        {
+            get => _distributionRunning;
+            set => _distributionRunning = value;
+        }
+
+        public Task<bool> IsDistributionRunningAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _distributionChecks);
+            return Task.FromResult(_distributionRunning);
+        }
 
         public SideName Side => SideName.Wsl;
 
