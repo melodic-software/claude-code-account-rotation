@@ -136,6 +136,56 @@ public sealed partial class CiTokenRoleEndpointTests
     }
 
     [Fact]
+    public async Task GeneratingATokenThatSetsKeyHalvesStampsTheResetOncePerOrganization()
+    {
+        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        await using AppFactory host = factory;
+        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        reader.Answers[ResetPath] = ResetVariable("private");
+        using HttpClient client = factory.CreateMutatingClient();
+
+        List<string> bodies = await AssignAsync(client, _bothRoles, TestContext.Current.CancellationToken);
+
+        JsonNode.Parse(bodies[^1])!["state"]!.GetValue<string>().ShouldBe("Completed");
+        factory.Variables.Calls.ShouldBe([("octo", KeyCreditReset.Name, "2026-09-07T12:00:00Z", "private")]);
+    }
+
+    [Fact]
+    public async Task GeneratingATokenForATokenOnlyRoleOrStoppedByARateLimitLeavesTheResetAlone()
+    {
+        foreach (bool rateLimited in new[] { false, true })
+        {
+            (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+            await using AppFactory host = factory;
+            reader.Answers[ResetPath] = ResetVariable("all");
+            object body;
+            if (rateLimited)
+            {
+                AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+                factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
+                body = _bothRoles;
+            }
+            else
+            {
+                AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
+                body = new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } };
+            }
+
+            using HttpClient client = factory.CreateMutatingClient();
+
+            await AssignAsync(client, body, TestContext.Current.CancellationToken);
+
+            if (rateLimited)
+            {
+                factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldContain("PR_UNBLOCK_CLAUDE_API_KEY");
+            }
+
+            factory.Variables.Calls.ShouldBeEmpty(rateLimited.ToString());
+            reader.Paths.ShouldNotContain(ResetPath, rateLimited.ToString());
+        }
+    }
+
+    [Fact]
     public async Task AssigningATokenHalfAloneLeavesTheResetAlone()
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);

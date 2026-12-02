@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -275,7 +276,8 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 Clock,
                 provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
                 keys: provider.GetRequiredService<ISecretStore>(),
-                gate: provider.GetRequiredService<CredentialMutationGate>())));
+                gate: provider.GetRequiredService<CredentialMutationGate>(),
+                marks: provider.GetRequiredService<KeyCreditMarks>())));
             Overrides?.Invoke(services);
         });
     }

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -95,6 +96,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     private readonly ICiSecretWriter _secrets;
     private readonly ISecretStore _keys;
     private readonly CredentialMutationGate? _gate;
+    private readonly KeyCreditMarks? _marks;
     private readonly TimeSpan _gateTimeout;
     private readonly RosterFile _roster;
     private readonly TimeProvider _clock;
@@ -113,7 +115,8 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         TimeSpan? replyBudget = null,
         ISecretStore? keys = null,
         CredentialMutationGate? gate = null,
-        TimeSpan? gateTimeout = null)
+        TimeSpan? gateTimeout = null,
+        KeyCreditMarks? marks = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(secrets);
@@ -129,6 +132,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         _keys = keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
         _gate = gate;
         _gateTimeout = gateTimeout ?? TimeSpan.FromSeconds(10);
+        _marks = marks;
     }
 
     public async Task<Result<LoginSession, string>> StartAsync(CiTokenRequest request, CancellationToken cancellationToken)
@@ -575,6 +579,8 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                 stop = "not sent, because an earlier write hit GitHub's rate limit";
             }
         }
+
+        _marks?.Start(set.Where(static half => half.IsKey).Select(static half => half.Role.Key!.Secret), stop is not null);
 
         using IDisposable? permit = kept.IsSuccess ? await TryHoldGateAsync() : null;
         bool stillKept = kept.IsSuccess
