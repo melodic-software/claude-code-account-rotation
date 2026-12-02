@@ -675,14 +675,17 @@ or not sent, with what was set and what was not. A failed row does not stop the 
 rate limit, or a row the roster cannot record, which leaves every later row not sent. Closing the
 panel does not stop the sends, and the panel shows them again when reopened. Leaving the page
 stops the page watching them, not the sends. The Stop button and `/api/shutdown` refuse while a job is
-still sending.
+still sending. Once a stop has passed that check, a new Assign roles request is refused with 409
+`Stopping` and nothing is sent; if the stop is then refused, Assign roles works again.
 
 The route is `POST /api/assign` with
 `{"rows":[{"account":"you@example.com","role":{"prefix":"PR_VERIFY","organization":"octo"},"halves":"both"}],"costSettings":{"you@example.com":{"autoReload":"off","extraUsage":"off"}}}`.
 Each row's `role` and `halves` take the shapes [Assign to role](#assign-to-role)'s route takes,
 and a role named in more than one row is refused with 400. `costSettings` holds one answer per
 account whose row sends a key, keyed by its address. Every refusal answers before anything is
-sent, with the same status and body as that route. A request that passes answers 202, with
+sent, with the same status and body as that route. A role that a job or an Assign to role is still
+sending to refuses this route and Assign to role's with 409 `RoleBusy`, naming the role, before
+anything is sent. A request that passes answers 202, with
 `Location: /api/assign/{id}` and `{"id","rows"}`, every row `pending`.
 `GET /api/assign/{id}` returns `{"id","done","rows":[{"account","role","state","message"}],"failedRows"}`:
 `done` is true once no row is pending or sending; `state` is `pending`, `sending`, `sent`,

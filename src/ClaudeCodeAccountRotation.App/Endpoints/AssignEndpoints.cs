@@ -24,6 +24,8 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// Every row is checked before anything is sent to GitHub, and the first
 /// refusal answers the whole request. The writes then run one at a time, and
 /// a rate limit, or a row the roster cannot record, stops every write after it.
+/// Both routes refuse a role another assign is still sending to, and Assign
+/// roles refuses once a stop has closed admission (<see cref="AssignRefusal"/>).
 /// Assign roles answers 202 once the checks pass and sends in the background
 /// (<see cref="AssignJobs"/>); Assign to role waits for its one row. Neither
 /// waits for the KEY_CREDIT_RESET_AT mark (<see cref="KeyCreditMarks"/>).
@@ -67,7 +69,13 @@ internal static partial class AssignEndpoints
             return row.Error;
         }
 
-        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync([row.Value], _ => ApiKeyEndpoints.CostAnswer(body), services, cancellationToken);
+        Result<IResult, AssignRefusal> answered = await services.Jobs.HoldingAsync(row.Value.Role, () => AssignHeldAsync(row.Value, body, services, cancellationToken));
+        return answered.IsFailure ? Refused(answered.Error.Code, answered.Error.Message) : answered.Value;
+    }
+
+    private static async Task<IResult> AssignHeldAsync(AssignRow row, JsonObject body, Services services, CancellationToken cancellationToken)
+    {
+        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync([row], _ => ApiKeyEndpoints.CostAnswer(body), services, cancellationToken);
         if (prepared.IsFailure)
         {
             return prepared.Error;
@@ -138,10 +146,12 @@ internal static partial class AssignEndpoints
         }
 
         IReadOnlyList<PreparedRow> toSend = prepared.Value;
-        AssignJobView accepted = services.Jobs.Start(
-            [.. toSend.Select(static row => (row.Account.Value, row.Role.ToString()))],
+        Result<AssignJobView, AssignRefusal> accepted = services.Jobs.Start(
+            [.. toSend.Select(static row => (row.Account.Value, row.Role))],
             started => SendJobAsync(started, toSend, services));
-        return Results.Accepted("/api/assign/" + accepted.Id, new AssignAcceptedView(accepted.Id, accepted.Rows));
+        return accepted.IsFailure
+            ? Refused(accepted.Error.Code, accepted.Error.Message)
+            : Results.Accepted("/api/assign/" + accepted.Value.Id, new AssignAcceptedView(accepted.Value.Id, accepted.Value.Rows));
     }
 
     /// <summary>

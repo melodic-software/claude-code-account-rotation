@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -23,6 +25,8 @@ public sealed partial class CiTokenRoleEndpointTests
     private static readonly string _previousToken = SetupTokenScript.FakeToken('Q', 60);
 
     private static readonly Uri _batch = new("/api/assign", UriKind.Relative);
+
+    private static readonly Uri _stopAll = new("/api/stop", UriKind.Relative);
 
     private static object Row(string account, string prefix, string halves) =>
         new { account, role = new { prefix, organization = "octo" }, halves };
@@ -269,6 +273,145 @@ public sealed partial class CiTokenRoleEndpointTests
         }
 
         States(await DoneAsync(client, id)).ShouldBe(["sent", "sent"]);
+    }
+
+    [Fact]
+    public async Task ABatchIsRefusedWhileAStopIsUnderWayAndNothingIsSent()
+    {
+        FakePeerRotationInstance side = new("unused");
+        TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim answer = new();
+        side.OnShutdown = () =>
+        {
+            asked.TrySetResult();
+            answer.Wait(TimeSpan.FromSeconds(30));
+            return Result<string, string>.Failure("a switch or import is in flight");
+        };
+        await using AppFactory factory = await OneAccountBesideAsync(side);
+        using HttpClient client = factory.CreateMutatingClient();
+
+        Task<HttpResponseMessage> stop = client.PostAsync(_stopAll, null, TestContext.Current.CancellationToken);
+        try
+        {
+            await asked.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            using HttpResponseMessage assigned = await AssignBatchAsync(client, new { rows = new[] { Row(Email, "PR_UNBLOCK", "token") } });
+
+            string text = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict, text);
+            JsonNode.Parse(text)!["refusal"]!.GetValue<string>().ShouldBe("Stopping");
+        }
+        finally
+        {
+            answer.Set();
+        }
+
+        using HttpResponseMessage stopped = await stop;
+        stopped.StatusCode.ShouldBe(HttpStatusCode.Conflict, "the side refused, so the leader keeps running");
+        factory.Secrets.Sets.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ABatchIsAcceptedAfterAStopTheSideRefused()
+    {
+        FakePeerRotationInstance side = new("unused")
+        {
+            OnShutdown = static () => Result<string, string>.Failure("a switch or import is in flight"),
+        };
+        await using AppFactory factory = await OneAccountBesideAsync(side);
+        using HttpClient client = factory.CreateMutatingClient();
+        using (HttpResponseMessage stopped = await client.PostAsync(_stopAll, null, TestContext.Current.CancellationToken))
+        {
+            stopped.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        }
+
+        (string id, _) = await AcceptedAsync(client, new { rows = new[] { Row(Email, "PR_UNBLOCK", "token") } });
+
+        States(await DoneAsync(client, id)).ShouldBe(["sent"]);
+        factory.Secrets.Sets.Select(static set => (set.Secret.Name, set.Value)).ShouldBe([("PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", _pastedToken)]);
+    }
+
+    [Fact]
+    public async Task WhileAJobHoldsARoleAnAssignNamingItIsRefusedAndAnotherRoleIsAccepted()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: false, previousHasToken: true);
+        await using AppFactory host = factory;
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim release = new();
+        int held = 0;
+        factory.Secrets.SetErrorFor = secret =>
+        {
+            if (secret.Name == "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN" && Interlocked.Increment(ref held) == 1)
+            {
+                entered.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return null;
+        };
+        using HttpClient client = factory.CreateMutatingClient();
+
+        string holding;
+        string other;
+        try
+        {
+            (holding, _) = await AcceptedAsync(client, new { rows = new[] { Row(Email, "PR_UNBLOCK", "token") } });
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            using (HttpResponseMessage single = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "token"))
+            {
+                string text = await single.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                single.StatusCode.ShouldBe(HttpStatusCode.Conflict, "Assign to role: " + text);
+                JsonNode.Parse(text)!["refusal"]!.GetValue<string>().ShouldBe("RoleBusy");
+            }
+
+            using (HttpResponseMessage batch = await AssignBatchAsync(client, new { rows = new[] { Row(Previous, "PR_VERIFY", "token"), Row(Previous, "PR_UNBLOCK", "token") } }))
+            {
+                string text = await batch.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                batch.StatusCode.ShouldBe(HttpStatusCode.Conflict, "Assign roles: " + text);
+                JsonNode.Parse(text)!["refusal"]!.GetValue<string>().ShouldBe("RoleBusy");
+            }
+
+            (other, _) = await AcceptedAsync(client, new { rows = new[] { Row(Previous, "PR_VERIFY", "token") } });
+            States(await DoneAsync(client, other)).ShouldBe(["sent"], "a role no running job holds is sent while the other job waits");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        States(await DoneAsync(client, holding)).ShouldBe(["sent"]);
+        factory.Secrets.Sets.Select(static set => (set.Secret.Name, set.Value)).Order().ShouldBe(
+        [
+            ("PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", _pastedToken),
+            ("PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", _previousToken),
+        ]);
+    }
+
+    /// <summary>The started account with its token pasted, on a leader whose one side is <paramref name="side"/>.</summary>
+    private static async Task<AppFactory> OneAccountBesideAsync(FakePeerRotationInstance side)
+    {
+        AppFactory factory = new();
+        PathReader reader = new();
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
+            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(side, null, "unused")])));
+        };
+        using HttpClient client = factory.CreateMutatingClient();
+        using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
+        {
+            added.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
+        {
+            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN");
+        return factory;
     }
 
     [Fact]

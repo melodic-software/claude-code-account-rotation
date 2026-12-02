@@ -17,7 +17,9 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// <para>
 /// A switch or import that is in flight, an Assign roles job still sending
 /// (the leader's <see cref="AssignJobs"/>), or any other credential change
-/// holding the mutation gate, is refused with 409 and the process keeps running. The
+/// holding the mutation gate, is refused with 409 and the process keeps running.
+/// Past the job check the leader admits no new Assign roles job, and admits
+/// them again if the stop is then refused (<see cref="AssignJobs.TryCloseAdmission"/>). The
 /// journals are only read. Startup reconciliation finishes or unwinds an open
 /// one; shutdown never rewrites it. A login does not hold the gate for the
 /// session, and this route does not ask whether one is running.
@@ -89,6 +91,7 @@ internal static class ShutdownEndpoints
         }
 
         bool releaseInHandler = true;
+        AssignJobs? closedAdmission = null;
         try
         {
             if (await JournalOpenAsync(configuration, http.RequestServices, cancellationToken))
@@ -96,9 +99,15 @@ internal static class ShutdownEndpoints
                 return Results.Json(new { error = SwitchOrImportInFlight }, statusCode: StatusCodes.Status409Conflict);
             }
 
-            if (configuration.Role != RotationRole.Follower && http.RequestServices.GetRequiredService<AssignJobs>().Running)
+            if (configuration.Role != RotationRole.Follower)
             {
-                return Results.Json(new { error = AssignJobRunning }, statusCode: StatusCodes.Status409Conflict);
+                AssignJobs jobs = http.RequestServices.GetRequiredService<AssignJobs>();
+                if (!jobs.TryCloseAdmission())
+                {
+                    return Results.Json(new { error = AssignJobRunning }, statusCode: StatusCodes.Status409Conflict);
+                }
+
+                closedAdmission = jobs;
             }
 
             if (peers is { Count: > 1 })
@@ -133,6 +142,7 @@ internal static class ShutdownEndpoints
         {
             if (releaseInHandler)
             {
+                closedAdmission?.ReopenAdmission();
                 permit.Dispose();
             }
         }
