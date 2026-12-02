@@ -162,7 +162,7 @@ public sealed partial class CiTokenRoleEndpointTests
             if (rateLimited)
             {
                 AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
-                factory.Secrets.SetError = GhSecretWriter.RateLimitMessage;
+                factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
                 body = _bothRoles;
             }
             else
@@ -174,6 +174,11 @@ public sealed partial class CiTokenRoleEndpointTests
             using HttpClient client = factory.CreateMutatingClient();
 
             await AssignAsync(client, body, TestContext.Current.CancellationToken);
+
+            if (rateLimited)
+            {
+                factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldContain("PR_UNBLOCK_CLAUDE_API_KEY");
+            }
 
             factory.Variables.Calls.ShouldBeEmpty(rateLimited.ToString());
             reader.Paths.ShouldNotContain(ResetPath, rateLimited.ToString());
