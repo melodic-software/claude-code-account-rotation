@@ -1465,7 +1465,7 @@
             syncCost();
             return followAssignJob(result.body, function (job) {
               var view = jobRowView(job.rows[0]);
-              say(view.text, view.tone);
+              say(view.title || view.text, view.tone);
             }).then(function () {
               running = false;
               syncCost();
@@ -2317,7 +2317,8 @@
       notSent: { label: "Not sent", tone: "warn" }
     };
     var state = states[row.state] || { label: row.state, tone: "" };
-    return { text: state.label + (row.message ? ": " + row.message : ""), tone: state.tone };
+    var full = state.label + (row.message ? ": " + row.message : "");
+    return row.state === "sent" ? { text: state.label, tone: state.tone, title: full } : { text: full, tone: state.tone, title: "" };
   }
 
   function jobSummary(job) {
@@ -4050,6 +4051,7 @@
           view.note.textContent = short ? nameOf(row.chosen) + " has " + row.missing.join(" or ").replace(/ stored/g, "").replace(/ or no /g, " or ") + " stored here"
             : result ? result.text
               : row.changed ? "Sends " + sending.label.toLowerCase() : "";
+          view.note.title = !short && result ? result.title : "";
           view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : row.changed ? "info" : "");
         });
         var needed = keyAccounts(rows);

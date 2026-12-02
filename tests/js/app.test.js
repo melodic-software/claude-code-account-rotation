@@ -1870,11 +1870,11 @@ test("each assignable role carries its name and place for the table's Role colum
 
 test("each assign job row shows its state and the server's message in a tone", () => {
   const { jobRowView } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
-  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused" });
-  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "" });
-  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent: Token set.", tone: "ok" });
-  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit" });
-  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn" });
+  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent", tone: "ok", title: "Sent: Token set." });
+  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn", title: "" });
 });
 
 test("a finished assign job toasts the applied count, or how many of the rows failed", () => {
