@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-02
+
 ### Fixed
 
 - **The WSL follower comes back after `wsl --shutdown`.** When the follower exits with any code
