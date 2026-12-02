@@ -24,12 +24,17 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// Every row is checked before anything is sent to GitHub, and the first
 /// refusal answers the whole request. The writes then run one at a time, and
 /// a rate limit, or a row the roster cannot record, stops every write after it.
-/// No value reaches a response or a log.
+/// Assign roles answers 202 once the checks pass and sends in the background
+/// (<see cref="AssignJobs"/>); Assign to role waits for its one row. Neither
+/// waits for the KEY_CREDIT_RESET_AT mark (<see cref="KeyCreditMarks"/>).
+/// No value reaches a response, a job's state or a log.
 /// </para>
 /// </summary>
 internal static partial class AssignEndpoints
 {
     private const string RowShape = "{ account, role, halves }";
+    private const string RateLimitStop = "not sent, because an earlier write hit GitHub's rate limit";
+    private const string UnrecordedStop = "not sent, because the roster could not record an earlier row";
 
     public static void Map(IEndpointRouteBuilder routes)
     {
@@ -37,6 +42,10 @@ internal static partial class AssignEndpoints
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
         api.MapPost("/accounts/{email}/assign", AssignAsync);
         api.MapPost("/assign", AssignBatchAsync);
+        routes.MapGet("/api/assign/{id}", static (string id, AssignJobs jobs) =>
+            jobs.Find(id) is AssignJob job
+                ? Results.Ok(job.View())
+                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" }));
     }
 
     private static async Task<IResult> AssignAsync(
@@ -64,7 +73,9 @@ internal static partial class AssignEndpoints
             return prepared.Error;
         }
 
-        SentRow sent = (await SendAsync(prepared.Value, services))[0];
+        PreparedRow only = prepared.Value[0];
+        SentRow sent = await SendRowAsync(only, services);
+        services.Marks.Start(sent.KeySet ? [only.Role.KeySecret!] : [], sent.RateLimited);
         if (sent.Unrecorded)
         {
             return Results.Json(new { error = sent.Message }, statusCode: StatusCodes.Status500InternalServerError);
@@ -115,10 +126,10 @@ internal static partial class AssignEndpoints
             rows.Add(row.Value);
         }
 
-        var costSettings = body["costSettings"] as JsonObject;
+        Dictionary<AccountEmail, JsonObject> costSettings = CostSettingsByAccount(body["costSettings"] as JsonObject);
         Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync(
             rows,
-            account => ApiKeyEndpoints.CostAnswerFromSettings(costSettings?[account.Value] as JsonObject),
+            account => ApiKeyEndpoints.CostAnswerFromSettings(costSettings.GetValueOrDefault(account)),
             services,
             cancellationToken);
         if (prepared.IsFailure)
@@ -126,10 +137,31 @@ internal static partial class AssignEndpoints
             return prepared.Error;
         }
 
-        IReadOnlyList<SentRow> sent = await SendAsync(prepared.Value, services);
-        return Results.Ok(new AssignBatchView(
-            [.. sent.Select(static row => new AssignRowView(row.Row.Account.Value, row.Row.Role.ToString(), row.Message, row.Failed))],
-            sent.Sum(static row => row.Failed)));
+        IReadOnlyList<PreparedRow> toSend = prepared.Value;
+        AssignJob job = services.Jobs.Start(
+            [.. toSend.Select(static row => (row.Account.Value, row.Role.ToString()))],
+            started => SendJobAsync(started, toSend, services));
+        return Results.Accepted("/api/assign/" + job.Id, new AssignAcceptedView(job.Id, job.View().Rows));
+    }
+
+    /// <summary>
+    /// The <c>costSettings</c> object keyed by account, each key read as an
+    /// account e-mail is, so case and surrounding spaces do not matter. A key
+    /// that is no e-mail, or a value that is no object, answers nothing.
+    /// </summary>
+    private static Dictionary<AccountEmail, JsonObject> CostSettingsByAccount(JsonObject? settings)
+    {
+        Dictionary<AccountEmail, JsonObject> byAccount = [];
+        foreach ((string key, JsonNode? value) in settings ?? [])
+        {
+            Result<AccountEmail, string> account = AccountEmail.Parse(key);
+            if (account.IsSuccess && value is JsonObject answer)
+            {
+                byAccount[account.Value] = answer;
+            }
+        }
+
+        return byAccount;
     }
 
     private static Result<AssignRow, IResult> ParseRow(AccountEmail account, JsonObject body)
@@ -171,7 +203,7 @@ internal static partial class AssignEndpoints
         }
 
         LaneCatalog? catalog = services.LaneCatalog.Source is null ? null : services.LaneCatalog.Snapshot.Catalog;
-        RowChecks checks = new(roster, keying.Value, catalog, [], costAnswer);
+        RowChecks checks = new(roster, keying.Value, catalog, costAnswer);
         List<PreparedRow> prepared = [];
         foreach (AssignRow row in rows)
         {
@@ -256,7 +288,7 @@ internal static partial class AssignEndpoints
 
             keyValue = read.Value;
 
-            if (checks.Gated.Add(account)
+            if (checks.FirstKeyRowOf(account)
                 && await ApiKeyEndpoints.CostGateAsync(account, checks.CostAnswer(account), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gate)
             {
                 return Refuse(gate);
@@ -284,61 +316,78 @@ internal static partial class AssignEndpoints
     }
 
     /// <summary>
-    /// Sends the prepared rows in order, one secret at a time, recording each
-    /// row on the roster as it finishes; a rate limit, or a row the roster
-    /// cannot record, stops every later write. The key-credit reset runs once,
-    /// after the last row, unless a rate limit stopped the writes.
+    /// An Assign roles job's writes: the rows in order, each moved through its
+    /// states on <paramref name="job"/>. A rate limit, or a row the roster
+    /// cannot record, leaves every later row not sent. The KEY_CREDIT_RESET_AT
+    /// mark starts once, after the last row, unless a rate limit stopped the
+    /// writes, and the job is done without waiting for it.
     /// </summary>
-    private static async Task<IReadOnlyList<SentRow>> SendAsync(IReadOnlyList<PreparedRow> rows, Services services)
+    private static async Task SendJobAsync(AssignJob job, IReadOnlyList<PreparedRow> rows, Services services)
     {
-        List<SentRow> results = [];
         List<CiTokenSecret> keysSet = [];
         bool rateLimited = false;
         string? stopped = null;
-        foreach (PreparedRow row in rows)
+        for (int index = 0; index < rows.Count; index++)
         {
-            List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
-            List<string> failed = [];
-            foreach ((bool isKey, SecretTarget secret, string half) in row.Writes)
+            if (stopped is not null)
             {
-                Result<Unit, string> set = stopped is not null
-                    ? Result<Unit, string>.Failure(stopped)
-                    : await services.Writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, half, CancellationToken.None);
-                if (set.IsSuccess)
-                {
-                    LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
-                    sent.Add((isKey, services.Clock.GetUtcNow()));
-                    continue;
-                }
-
-                LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
-                failed.Add(secret.Secret + ": " + set.Error);
-                if (set.Error == GhSecretWriter.RateLimitMessage)
-                {
-                    rateLimited = true;
-                    stopped = "not sent, because an earlier write hit GitHub's rate limit";
-                }
+                job.NotSent(index, "Nothing was set: " + stopped + ".");
+                continue;
             }
 
-            if (sent.Any(static half => half.IsKey))
+            job.Sending(index);
+            SentRow sent = await SendRowAsync(rows[index], services);
+            if (sent.Failed == 0 && !sent.Unrecorded)
             {
-                keysSet.Add(row.Role.KeySecret!);
+                job.Sent(index, sent.Message);
+            }
+            else
+            {
+                job.Failed(index, sent.Message);
             }
 
-            SentRow recorded = await RecordAsync(row, sent, failed, services);
-            if (recorded.Unrecorded)
+            if (sent.KeySet)
             {
-                stopped ??= "not sent, because the roster could not record an earlier row";
+                keysSet.Add(rows[index].Role.KeySecret!);
             }
 
-            results.Add(recorded);
+            rateLimited |= sent.RateLimited;
+            stopped = sent.RateLimited ? RateLimitStop : sent.Unrecorded ? UnrecordedStop : null;
         }
 
-        await ApiKeyEndpoints.ResetKeyCreditAsync(keysSet, rateLimited, services.GitHub, services.Variables, services.Clock, services.Logger);
-        return results;
+        services.Marks.Start(keysSet, rateLimited);
     }
 
-    private static async Task<SentRow> RecordAsync(PreparedRow row, List<(bool IsKey, DateTimeOffset SetAt)> sent, List<string> failed, Services services)
+    /// <summary>
+    /// Sends one prepared row's secrets one at a time, then records the row on
+    /// the roster. A rate limit leaves the row's later secrets not sent.
+    /// </summary>
+    private static async Task<SentRow> SendRowAsync(PreparedRow row, Services services)
+    {
+        List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
+        List<string> failed = [];
+        bool rateLimited = false;
+        foreach ((bool isKey, SecretTarget secret, string half) in row.Writes)
+        {
+            Result<Unit, string> set = rateLimited
+                ? Result<Unit, string>.Failure(RateLimitStop)
+                : await services.Writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, half, CancellationToken.None);
+            if (set.IsSuccess)
+            {
+                LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
+                sent.Add((isKey, services.Clock.GetUtcNow()));
+                continue;
+            }
+
+            LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
+            failed.Add(secret.Secret + ": " + set.Error);
+            rateLimited |= set.Error == GhSecretWriter.RateLimitMessage;
+        }
+
+        return await RecordAsync(row, sent, failed, rateLimited, services);
+    }
+
+    private static async Task<SentRow> RecordAsync(PreparedRow row, List<(bool IsKey, DateTimeOffset SetAt)> sent, List<string> failed, bool rateLimited, Services services)
     {
         (AccountEmail account, CiRole target, DateOnly? storedOn, _) = row;
         var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
@@ -348,6 +397,7 @@ internal static partial class AssignEndpoints
             + (failed.Count == 0 ? string.Empty : " Not set: " + string.Join("; ", failed) + ".");
         RosterEntry? updated = null;
         bool removed = false;
+        bool keySet = sent.Any(static half => half.IsKey);
         try
         {
             await services.RosterFile.UpdateAsync(
@@ -378,11 +428,12 @@ internal static partial class AssignEndpoints
         {
             LogUnrecorded(services.Logger, exception, account.Value, target.ToString());
             return new SentRow(
-                row,
                 message + " The roster could not record it (" + exception.GetType().Name + "), so the card does not show it yet; assign again to record it.",
-                failed.Count + 1,
+                failed.Count,
                 null,
-                Unrecorded: true);
+                Unrecorded: true,
+                rateLimited,
+                keySet);
         }
 
         if (removed)
@@ -390,7 +441,7 @@ internal static partial class AssignEndpoints
             message += " " + account.Value + " was removed while this ran, so no account on the roster backs those halves now.";
         }
 
-        return new SentRow(row, message, failed.Count, updated, Unrecorded: false);
+        return new SentRow(message, failed.Count, updated, Unrecorded: false, rateLimited, keySet);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "stored {Half} of {Account} assigned to secret {Secret}")]
@@ -408,19 +459,45 @@ internal static partial class AssignEndpoints
     /// <summary>A row that passed every check, with the secret targets read back and the values to send.</summary>
     private sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
 
-    /// <summary>A row after its writes: what the page shows, how many secrets were not set, and the roster entry after it.</summary>
-    private sealed record SentRow(PreparedRow Row, string Message, int Failed, RosterEntry? Updated, bool Unrecorded);
+    /// <summary>
+    /// A row after its writes. <c>Message</c>: what was set and what was not,
+    /// as the page shows it. <c>Failed</c>: how many of the row's secrets were
+    /// not set. <c>Updated</c>: the account's roster entry afterwards, null when
+    /// it is gone or was not recorded. <c>Unrecorded</c>: the roster could not
+    /// record the row. <c>RateLimited</c>: one of its writes hit GitHub's rate
+    /// limit. <c>KeySet</c>: its key secret was set.
+    /// </summary>
+    private sealed record SentRow(string Message, int Failed, RosterEntry? Updated, bool Unrecorded, bool RateLimited, bool KeySet);
 
-    /// <summary>What every row's checks share: the roster and lane catalog read once, the accounts already through the cost gate, and each account's cost answer.</summary>
-    private sealed record RowChecks(Roster Roster, Func<CiRole, bool> Keyed, LaneCatalog? Catalog, HashSet<AccountEmail> Gated, Func<AccountEmail, CostSettingsAnswer> CostAnswer);
+    /// <summary>
+    /// What every row's checks in one request share: the roster and lane
+    /// catalog read once, each account's cost answer, and which accounts have
+    /// already been through the cost gate.
+    /// </summary>
+    private sealed class RowChecks(Roster roster, Func<CiRole, bool> keyed, LaneCatalog? catalog, Func<AccountEmail, CostSettingsAnswer> costAnswer)
+    {
+        private readonly HashSet<AccountEmail> _gated = [];
+
+        public Roster Roster => roster;
+
+        public Func<CiRole, bool> Keyed => keyed;
+
+        public LaneCatalog? Catalog => catalog;
+
+        public Func<AccountEmail, CostSettingsAnswer> CostAnswer => costAnswer;
+
+        /// <summary>True the first time a key row of <paramref name="account"/> asks, so the cost gate runs once per account.</summary>
+        public bool FirstKeyRowOf(AccountEmail account) => _gated.Add(account);
+    }
 
     /// <summary>The services both routes take, bound from the container.</summary>
     private sealed record Services(
         RosterFile RosterFile,
         ISecretStore Store,
         ICiSecretWriter Writer,
-        IGhVariableWriter Variables,
         IGhApiReader GitHub,
+        KeyCreditMarks Marks,
+        AssignJobs Jobs,
         TimeProvider Clock,
         ILoggerFactory Loggers,
         LaneCatalogStore LaneCatalog,
@@ -430,11 +507,9 @@ internal static partial class AssignEndpoints
     }
 }
 
-/// <summary>The roster entry after Assign to role, what was set and what was not, and how many secrets were not.</summary>
+/// <summary>
+/// The answer to Assign to role. <c>Roster</c>: the account's roster entry
+/// afterwards. <c>Message</c>: what was set and what was not. <c>Failed</c>:
+/// how many of the role's secrets were not set.
+/// </summary>
 internal sealed record AssignView(RosterEntryView? Roster, string Message, int Failed);
-
-/// <summary>One row of Assign roles: its account, its role, what was set and what was not, and how many secrets were not.</summary>
-internal sealed record AssignRowView(string Account, string Role, string Message, int Failed);
-
-/// <summary>Every row of Assign roles in request order, and how many secrets were not set across them.</summary>
-internal sealed record AssignBatchView(IReadOnlyList<AssignRowView> Rows, int Failed);

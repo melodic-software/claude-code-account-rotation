@@ -29,6 +29,47 @@ public sealed partial class CiTokenRoleEndpointTests
     private static Task<HttpResponseMessage> AssignBatchAsync(HttpClient client, object body) =>
         client.PostAsJsonAsync(_batch, body, TestContext.Current.CancellationToken);
 
+    private static Uri Job(string id) => new("/api/assign/" + Uri.EscapeDataString(id), UriKind.Relative);
+
+    /// <summary>Posts the batch, asserts the 202 with every row pending, and returns the job's id and the raw body.</summary>
+    private static async Task<(string Id, string Body)> AcceptedAsync(HttpClient client, object body)
+    {
+        using HttpResponseMessage assigned = await AssignBatchAsync(client, body);
+        string text = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        assigned.StatusCode.ShouldBe(HttpStatusCode.Accepted, text);
+        JsonNode answer = JsonNode.Parse(text)!;
+        answer["rows"]!.AsArray().ShouldAllBe(static row => row!["state"]!.GetValue<string>() == "pending" && row["message"]!.GetValue<string>() == string.Empty);
+        return (answer["id"]!.GetValue<string>(), text);
+    }
+
+    /// <summary>Reads the job until it says it is done, and returns that answer.</summary>
+    private static async Task<JsonNode> DoneAsync(HttpClient client, string id)
+    {
+        JsonNode job;
+        int polls = 0;
+        do
+        {
+            using HttpResponseMessage polled = await client.GetAsync(Job(id), TestContext.Current.CancellationToken);
+            string text = await polled.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            polled.StatusCode.ShouldBe(HttpStatusCode.OK, text);
+            job = JsonNode.Parse(text)!;
+            if (job["done"]!.GetValue<bool>())
+            {
+                break;
+            }
+
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        while (++polls < 500);
+
+        job["done"]!.GetValue<bool>().ShouldBeTrue("the job did not finish within 10 s");
+        job["id"]!.GetValue<string>().ShouldBe(id);
+        return job;
+    }
+
+    private static string[] States(JsonNode job) =>
+        [.. job["rows"]!.AsArray().Select(static row => row!["state"]!.GetValue<string>())];
+
     /// <summary>The started account with its token pasted, and <see cref="Previous"/> on the roster with its own token, when asked.</summary>
     private static async Task<(AppFactory Factory, PathReader Reader)> TwoAccountsAsync(bool withKey, bool previousHasToken)
     {
@@ -57,26 +98,30 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage assigned = await AssignBatchAsync(client, new
+        (string id, string accepted) = await AcceptedAsync(client, new
         {
             rows = new[] { Row(Email, "PR_UNBLOCK", "both"), Row(Previous, "PR_VERIFY", "token") },
             costSettings = new JsonObject { [Email] = BothOff() },
         });
-        string body = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        JsonNode answer = await DoneAsync(client, id);
+        string body = answer.ToJsonString();
 
-        assigned.StatusCode.ShouldBe(HttpStatusCode.OK, body);
         factory.Secrets.Sets.Select(static set => (set.Secret.Name, set.Value)).ShouldBe(
         [
             ("PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", _pastedToken),
             ("PR_UNBLOCK_CLAUDE_API_KEY", PlantedKey),
             ("PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", _previousToken),
         ]);
-        JsonNode answer = JsonNode.Parse(body)!;
-        answer["failed"]!.GetValue<int>().ShouldBe(0);
-        answer["rows"]!.AsArray().Select(static row => (row!["account"]!.GetValue<string>(), row["failed"]!.GetValue<int>())).ShouldBe([(Email, 0), (Previous, 0)]);
-        body.ShouldNotContain(_pastedToken);
-        body.ShouldNotContain(_previousToken);
-        body.ShouldNotContain(PlantedKey);
+        answer["failedRows"]!.GetValue<int>().ShouldBe(0);
+        answer["rows"]!.AsArray().Select(static row => (row!["account"]!.GetValue<string>(), row["role"]!.GetValue<string>(), row["state"]!.GetValue<string>()))
+            .ShouldBe([(Email, "PR_UNBLOCK in org octo", "sent"), (Previous, "PR_VERIFY in org octo", "sent")]);
+        foreach (string text in new[] { accepted, body, string.Join('\n', factory.Logs.Lines) })
+        {
+            text.ShouldNotContain(_pastedToken);
+            text.ShouldNotContain(_previousToken);
+            text.ShouldNotContain(PlantedKey);
+        }
+
         Roster roster = await RosterAsync(factory);
         roster.Find(Parse(Email))!.CiRoles.Single().ShouldSatisfyAllConditions(
             held => held.Role.ShouldBe(_prUnblock),
@@ -116,18 +161,130 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage assigned = await AssignBatchAsync(client, new
+        (string id, _) = await AcceptedAsync(client, new
         {
             rows = new[] { Row(Email, "PR_UNBLOCK", "token"), Row(Previous, "PR_VERIFY", "token") },
         });
-        string body = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        JsonNode answer = await DoneAsync(client, id);
 
-        assigned.StatusCode.ShouldBe(HttpStatusCode.OK, body);
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN"]);
-        JsonNode answer = JsonNode.Parse(body)!;
-        answer["failed"]!.GetValue<int>().ShouldBe(2);
-        answer["rows"]![1]!["message"]!.GetValue<string>().ShouldContain("not sent");
+        States(answer).ShouldBe(["failed", "notSent"]);
+        answer["failedRows"]!.GetValue<int>().ShouldBe(2);
+        answer["rows"]![1]!["message"]!.GetValue<string>().ShouldContain("not sent, because an earlier write hit GitHub's rate limit");
         (await RosterAsync(factory)).Find(Parse(Previous))!.CiRoles.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ABothRowHitByARateLimitCountsAsOneFailedRowNotTwoSecrets()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: true, previousHasToken: true);
+        await using AppFactory host = factory;
+        factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        (string id, _) = await AcceptedAsync(client, new
+        {
+            rows = new[] { Row(Email, "PR_UNBLOCK", "both"), Row(Previous, "PR_VERIFY", "token") },
+            costSettings = new JsonObject { [Email] = BothOff() },
+        });
+        JsonNode answer = await DoneAsync(client, id);
+
+        factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN"]);
+        States(answer).ShouldBe(["failed", "notSent"]);
+        answer["failedRows"]!.GetValue<int>().ShouldBe(2, "two rows did not land, though three secrets were not set");
+        factory.Variables.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AnUnknownJobIsNotFound()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: false, previousHasToken: false);
+        await using AppFactory host = factory;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage polled = await client.GetAsync(Job("0123456789abcdef0123456789abcdef"), TestContext.Current.CancellationToken);
+
+        polled.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task AFinishedJobIsDroppedTenMinutesAfterItIsDone()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: false, previousHasToken: true);
+        await using AppFactory host = factory;
+        using HttpClient client = factory.CreateMutatingClient();
+        (string id, _) = await AcceptedAsync(client, new { rows = new[] { Row(Email, "PR_UNBLOCK", "token") } });
+        await DoneAsync(client, id);
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(9));
+        using (HttpResponseMessage kept = await client.GetAsync(Job(id), TestContext.Current.CancellationToken))
+        {
+            kept.StatusCode.ShouldBe(HttpStatusCode.OK, "nine minutes after done");
+        }
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        using HttpResponseMessage dropped = await client.GetAsync(Job(id), TestContext.Current.CancellationToken);
+        dropped.StatusCode.ShouldBe(HttpStatusCode.NotFound, "just past ten minutes after done");
+    }
+
+    [Fact]
+    public async Task ShutdownIsRefusedWhileAJobIsSendingAndTheRowsShowItsProgress()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: false, previousHasToken: true);
+        await using AppFactory host = factory;
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using ManualResetEventSlim release = new();
+        factory.Secrets.SetErrorFor = _ =>
+        {
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(30));
+            return null;
+        };
+        using HttpClient client = factory.CreateMutatingClient();
+
+        string id;
+        try
+        {
+            (id, _) = await AcceptedAsync(client, new
+            {
+                rows = new[] { Row(Email, "PR_UNBLOCK", "token"), Row(Previous, "PR_VERIFY", "token") },
+            });
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            using (HttpResponseMessage polled = await client.GetAsync(Job(id), TestContext.Current.CancellationToken))
+            {
+                JsonNode job = JsonNode.Parse(await polled.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+                job["done"]!.GetValue<bool>().ShouldBeFalse();
+                States(job).ShouldBe(["sending", "pending"]);
+            }
+
+            using HttpResponseMessage stopped = await client.PostAsync(new Uri("/api/shutdown", UriKind.Relative), null, TestContext.Current.CancellationToken);
+            stopped.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            (await stopped.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["error"]!.GetValue<string>().ShouldBe("an assign job is running");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        States(await DoneAsync(client, id)).ShouldBe(["sent", "sent"]);
+    }
+
+    [Fact]
+    public async Task ACostSettingsKeyWithSpacesAndCapitalsMatchesItsRowsAccount()
+    {
+        (AppFactory factory, _) = await TwoAccountsAsync(withKey: true, previousHasToken: false);
+        await using AppFactory host = factory;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        (string id, _) = await AcceptedAsync(client, new
+        {
+            rows = new[] { Row(Email, "PR_UNBLOCK", "key") },
+            costSettings = new JsonObject { ["  " + Email.ToUpperInvariant() + " "] = BothOff() },
+        });
+
+        States(await DoneAsync(client, id)).ShouldBe(["sent"]);
+        factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY"]);
     }
 
     [Fact]
@@ -190,15 +347,14 @@ public sealed partial class CiTokenRoleEndpointTests
         };
         using HttpClient client = factory.CreateMutatingClient();
 
-        string body;
+        JsonNode answer;
         try
         {
-            using HttpResponseMessage assigned = await AssignBatchAsync(client, new
+            (string id, _) = await AcceptedAsync(client, new
             {
                 rows = new[] { Row(Email, "PR_UNBLOCK", "token"), Row(Previous, "PR_VERIFY", "token") },
             });
-            assigned.StatusCode.ShouldBe(HttpStatusCode.OK);
-            body = await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            answer = await DoneAsync(client, id);
         }
         finally
         {
@@ -206,9 +362,9 @@ public sealed partial class CiTokenRoleEndpointTests
         }
 
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN"]);
-        JsonNode answer = JsonNode.Parse(body)!;
-        answer["rows"]!.AsArray().Select(static row => row!["failed"]!.GetValue<int>()).ShouldBe([1, 1]);
-        answer["failed"]!.GetValue<int>().ShouldBe(2);
+        States(answer).ShouldBe(["failed", "notSent"]);
+        answer["failedRows"]!.GetValue<int>().ShouldBe(2);
+        answer["rows"]![0]!["message"]!.GetValue<string>().ShouldContain("The roster could not record it");
         answer["rows"]![1]!["message"]!.GetValue<string>().ShouldContain("not sent, because the roster could not record an earlier row");
         (await RosterAsync(factory)).Find(Parse(Previous))!.CiRoles.ShouldBeEmpty();
     }
@@ -246,13 +402,13 @@ public sealed partial class CiTokenRoleEndpointTests
             }
         };
 
-        using HttpResponseMessage assigned = await AssignBatchAsync(client, new
+        (string id, _) = await AcceptedAsync(client, new
         {
             rows = new[] { Row(Email, "PR_UNBLOCK", "key"), Row(Email, "PR_VERIFY", "key") },
             costSettings = new JsonObject { [Email] = BothOff() },
         });
 
-        assigned.StatusCode.ShouldBe(HttpStatusCode.OK, await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        States(await DoneAsync(client, id)).ShouldBe(["sent", "sent"]);
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
         (await RosterAsync(factory)).Find(Parse(Email))!.CostSettingsConfirmedOn.ShouldBeNull("the date cleared after the first row's gate stays cleared only when the second row runs no gate");
     }
@@ -268,9 +424,9 @@ public sealed partial class CiTokenRoleEndpointTests
         reader.Answers["orgs/tako/actions/variables/" + KeyCreditReset.Name] = ResetVariable("private");
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage assigned = await AssignBatchAsync(client, new
+        (string id, _) = await AcceptedAsync(client, new
         {
-            rows = new[]
+            rows = new object[]
             {
                 Row(Email, "PR_UNBLOCK", "key"),
                 Row(Email, "PR_VERIFY", "key"),
@@ -279,7 +435,7 @@ public sealed partial class CiTokenRoleEndpointTests
             costSettings = new JsonObject { [Email] = BothOff() },
         });
 
-        assigned.StatusCode.ShouldBe(HttpStatusCode.OK, await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        States(await DoneAsync(client, id)).ShouldBe(["sent", "sent", "sent"]);
         factory.Secrets.Sets.Count.ShouldBe(3);
         factory.Variables.Calls.ShouldBe(
         [

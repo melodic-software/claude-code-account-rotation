@@ -15,8 +15,9 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// Both roles map it. The follower is started by the leader over <c>wsl.exe</c>
 /// and has no other stop path.
 /// <para>
-/// A switch or import that is in flight, or any other credential change holding
-/// the mutation gate, is refused with 409 and the process keeps running. The
+/// A switch or import that is in flight, an Assign roles job still sending
+/// (the leader's <see cref="AssignJobs"/>), or any other credential change
+/// holding the mutation gate, is refused with 409 and the process keeps running. The
 /// journals are only read. Startup reconciliation finishes or unwinds an open
 /// one; shutdown never rewrites it. A login does not hold the gate for the
 /// session, and this route does not ask whether one is running.
@@ -35,6 +36,7 @@ internal static class ShutdownEndpoints
 {
     private const string SwitchOrImportInFlight = "a switch or import is in flight";
     private const string CredentialChangeInProgress = "another credential change is in progress";
+    private const string AssignJobRunning = "an assign job is running";
     private const string MoreThanOneSide = "more than one side is configured; stop each with its own /api/shutdown";
 
     public static void Map(IEndpointRouteBuilder routes)
@@ -92,6 +94,11 @@ internal static class ShutdownEndpoints
             if (await JournalOpenAsync(configuration, http.RequestServices, cancellationToken))
             {
                 return Results.Json(new { error = SwitchOrImportInFlight }, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (configuration.Role != RotationRole.Follower && http.RequestServices.GetRequiredService<AssignJobs>().Running)
+            {
+                return Results.Json(new { error = AssignJobRunning }, statusCode: StatusCodes.Status409Conflict);
             }
 
             if (peers is { Count: > 1 })

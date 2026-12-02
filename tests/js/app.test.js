@@ -1780,3 +1780,45 @@ test("the batch body sends only changed rows, with cost answers for each account
   assert.ok(batchBody(rows, { "both@x": { autoReload: "off", extraUsage: "" } }).error.startsWith("Answer both"));
   assert.ok(batchBody(rows, {}).error.startsWith("Answer both"));
 });
+
+const FALLBACK_TOKEN = { prefix: "FALLBACK", organization: "octo", tokenSecret: "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, tokenSetOn: "2026-10-01", keySetOn: null };
+const AUTOMATIONS_BOTH = Object.assign({}, AUTOMATIONS_TOKEN, { keySetOn: "2026-10-01" });
+
+test("a chosen account that already holds every half its role reads leaves the row unchanged and unsent", () => {
+  const { assignRows, applyState, batchBody } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const holder = { email: "holder@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_BOTH, FALLBACK_TOKEN] } };
+  const accounts = [holder, TOKEN_HALF];
+  const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
+  const same = assignRows(accounts, roles, ["holder@x", "holder@x"]);
+  assert.deepStrictEqual(same.map((row) => [row.chosen, row.changed]), [["holder@x", false], ["holder@x", false]]);
+  assert.strictEqual(applyState(same).count, 0);
+  assert.deepStrictEqual(batchBody(same, {}).rows, []);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["token@x", "holder@x"]).map((row) => row.changed), [true, false]);
+});
+
+test("a keyed role whose key another account holds is changed when its token holder is chosen", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const tokenSide = { email: "tokenside@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_TOKEN] } };
+  const keySide = { email: "keyside@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_KEY] } };
+  const accounts = [tokenSide, keySide];
+  const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["tokenside@x"]).map((row) => row.changed), [true, false]);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["keyside@x"]).map((row) => row.changed), [true, false]);
+});
+
+test("each assign job row shows its state and the server's message in a tone", () => {
+  const { jobRowView } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused" });
+  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent: Token set.", tone: "ok" });
+  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit" });
+  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn" });
+});
+
+test("a finished assign job toasts the applied count, or how many of the rows failed", () => {
+  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const row = (state) => ({ account: "a@x", role: {}, state, message: "" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent"), row("sent")], failedRows: 0 }), { text: "Applied 2 role changes.", tone: "ok" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent")], failedRows: 0 }), { text: "Applied 1 role change.", tone: "ok" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent"), row("failed"), row("notSent")], failedRows: 2 }), { text: "2 of 3 role changes failed.", tone: "warn" });
+});

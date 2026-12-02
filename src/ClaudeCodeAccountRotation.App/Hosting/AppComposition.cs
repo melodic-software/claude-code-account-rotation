@@ -250,6 +250,8 @@ internal static class AppComposition
             ? new GhApiReader(gh.Value, TimeSpan.FromSeconds(60))
             : new UnavailableGhApiReader(gh.Error));
         services.AddSingleton<LaneCatalogStore>();
+        services.AddSingleton<KeyCreditMarks>();
+        services.AddSingleton<AssignJobs>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
             provider.GetRequiredService<ICiSecretWriter>(),
