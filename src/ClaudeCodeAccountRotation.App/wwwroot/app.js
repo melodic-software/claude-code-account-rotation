@@ -72,6 +72,7 @@
     module.exports.assignHalves = assignHalves;
     module.exports.assignRows = assignRows;
     module.exports.seededChoices = seededChoices;
+    module.exports.seedValue = seedValue;
     module.exports.applyState = applyState;
     module.exports.keyAccounts = keyAccounts;
     module.exports.batchBody = batchBody;
@@ -1365,7 +1366,7 @@
         var summary = jobSummary(done);
         showToast(summary.text, summary.tone);
       }
-      return refresh(true).then(function () { return done; });
+      return refresh(!cards.querySelector("details.assign-role[open]")).then(function () { return done; });
     });
   }
 
@@ -2305,9 +2306,16 @@
 
   function jobSummary(job) {
     var count = (job.rows || []).length;
+    var only = count === 1 ? job.rows[0] : null;
+    if (job.failedRows && only && only.message) { return { text: "Role change failed: " + only.message, tone: "warn" }; }
     return job.failedRows
       ? { text: job.failedRows + " of " + count + " role changes failed.", tone: "warn" }
       : { text: "Applied " + count + (count === 1 ? " role change." : " role changes."), tone: "ok" };
+  }
+
+  function seedValue(accounts, last) {
+    var emails = (accounts || []).map(function (account) { return account.email; });
+    return emails.indexOf(last) >= 0 ? last : emails[0] || "";
   }
 
   function applyState(rows) {
@@ -3784,6 +3792,7 @@
     var choices = [];
     var results = {};
     var said = "";
+    var seeded = null;
     var running = false;
     var resync = null;
     panel.addEventListener("toggle", function () {
@@ -3792,6 +3801,7 @@
         choices = [];
         results = {};
         said = "";
+        seeded = null;
       }
       draw();
     });
@@ -3832,6 +3842,8 @@
       var form = element("form", "roster-form");
       var seedLine = element("div", "assign-seed");
       var seed = accountSelect(null);
+      seed.value = seedValue(lastAccounts, seeded);
+      seed.addEventListener("change", function () { seeded = seed.value; });
       labeled(seedLine, "Point every role at", seed);
       seedLine.appendChild(actionButton("Set all", "secondary", function () {
         choices = seededChoices(roles, seed.value);

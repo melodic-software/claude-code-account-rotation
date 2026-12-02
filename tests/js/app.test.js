@@ -1822,3 +1822,20 @@ test("a finished assign job toasts the applied count, or how many of the rows fa
   assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent")], failedRows: 0 }), { text: "Applied 1 role change.", tone: "ok" });
   assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent"), row("failed"), row("notSent")], failedRows: 2 }), { text: "2 of 3 role changes failed.", tone: "warn" });
 });
+
+test("a one-row assign job that fails toasts the server's reason, so it outlives the panel", () => {
+  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const failed = { account: "a@x", role: {}, state: "failed", message: "gh exited 1." };
+  const notSent = { account: "a@x", role: {}, state: "notSent", message: "Rate limited." };
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [failed], failedRows: 1 }), { text: "Role change failed: gh exited 1.", tone: "warn" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [notSent], failedRows: 1 }), { text: "Role change failed: Rate limited.", tone: "warn" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [Object.assign({}, failed, { message: "" })], failedRows: 1 }), { text: "1 of 1 role changes failed.", tone: "warn" });
+});
+
+test("the Assign roles seed keeps the account last picked, while it still exists", () => {
+  const { seedValue } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, "token@x"), "token@x");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, "gone@x"), "both@x");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, null), "both@x");
+  assert.strictEqual(seedValue([], "token@x"), "");
+});
