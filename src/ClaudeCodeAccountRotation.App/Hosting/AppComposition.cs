@@ -260,7 +260,8 @@ internal static class AppComposition
             provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
             keys: provider.GetRequiredService<ISecretStore>(),
             gate: provider.GetRequiredService<CredentialMutationGate>(),
-            gateTimeout: provider.GetRequiredService<SwitchOptions>().MutationGateTimeout));
+            gateTimeout: provider.GetRequiredService<SwitchOptions>().MutationGateTimeout,
+            marks: provider.GetRequiredService<KeyCreditMarks>()));
         services.AddSingleton<ISecretStore>(
             OperatingSystem.IsWindows() ? new WindowsCredentialStore()
             : OperatingSystem.IsLinux() ? LibsecretStore.ForCurrentProcess()
