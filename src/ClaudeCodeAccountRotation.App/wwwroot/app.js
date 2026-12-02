@@ -70,6 +70,11 @@
     module.exports.limitStopGate = limitStopGate;
     module.exports.ciTokenBadge = ciTokenBadge;
     module.exports.assignHalves = assignHalves;
+    module.exports.assignRows = assignRows;
+    module.exports.seededChoices = seededChoices;
+    module.exports.applyState = applyState;
+    module.exports.keyAccounts = keyAccounts;
+    module.exports.batchBody = batchBody;
     module.exports.ciTokenValueBody = ciTokenValueBody;
     module.exports.stateChip = stateChip;
     module.exports.loginLine = loginLine;
@@ -2208,6 +2213,57 @@
     return { choices: choices, why: missing.length ? missing.join("; ") : null };
   }
 
+  function assignRows(accounts, roles, choices) {
+    return (roles || []).map(function (role, index) {
+      var chosen = (choices || [])[index] || null;
+      var account = chosen ? (accounts || []).filter(function (candidate) { return candidate.email === chosen; })[0] : null;
+      var roster = (account && account.roster) || {};
+      var missing = [];
+      if (chosen && !roster.ciTokenStoredOn) { missing.push("no CI token stored"); }
+      if (chosen && role.keyed && !roster.consoleApiKeySetOn) { missing.push("no API key stored"); }
+      return { role: role, current: role.holder || null, chosen: chosen, changed: !!chosen, halves: role.keyed ? "both" : "token", missing: missing };
+    });
+  }
+
+  function applyState(rows) {
+    var changed = (rows || []).filter(function (row) { return row.changed; });
+    var short = changed.some(function (row) { return row.missing.length > 0; });
+    return {
+      count: changed.length,
+      text: "Apply " + changed.length + (changed.length === 1 ? " change" : " changes"),
+      disabled: !changed.length || short
+    };
+  }
+
+  function keyAccounts(rows) {
+    var emails = [];
+    (rows || []).forEach(function (row) {
+      if (row.changed && row.halves !== "token" && emails.indexOf(row.chosen) < 0) { emails.push(row.chosen); }
+    });
+    return emails;
+  }
+
+  function batchBody(rows, costs) {
+    var costSettings = {};
+    var emails = keyAccounts(rows);
+    for (var i = 0; i < emails.length; i++) {
+      var reading = (costs || {})[emails[i]] || {};
+      var answered = costSettingsBody(reading.autoReload, reading.extraUsage, emails[i]);
+      if (answered.error) { return { error: answered.error }; }
+      costSettings[emails[i]] = answered.costSettings;
+    }
+    return {
+      rows: (rows || []).filter(function (row) { return row.changed; }).map(function (row) {
+        return { account: row.chosen, role: row.role.item, halves: row.halves };
+      }),
+      costSettings: costSettings
+    };
+  }
+
+  function seededChoices(roles, email) {
+    return (roles || []).map(function () { return email || null; });
+  }
+
   function ciTokenValueBody(value) {
     var token = String(value || "").trim();
     return token ? { token: token } : null;
@@ -3629,6 +3685,166 @@
           .then(function () { busy = false; setButtonsDisabled(false); });
       }));
       return item;
+    }
+  })();
+
+  (function () {
+    var panel = element("details", "roster-add");
+    panel.appendChild(element("summary", "btn quiet sm", "Assign roles"));
+    var box = element("div", "popover assign-roles");
+    box.addEventListener("click", function (event) { event.stopPropagation(); });
+    panel.appendChild(box);
+    var anchor = document.querySelector(".tools > .view-theme") || document.getElementById("stop");
+    anchor.parentNode.insertBefore(panel, anchor);
+    var choices = [];
+    var results = {};
+    var said = "";
+    panel.addEventListener("toggle", function () {
+      if (!panel.open) { return; }
+      choices = [];
+      results = {};
+      said = "";
+      draw();
+    });
+
+    function nameOf(email) {
+      var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
+      return account ? uniqueName(account, lastAccounts) : email;
+    }
+
+    function roleKey(item) {
+      return (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
+    }
+
+    function accountSelect(first) {
+      var select = element("select");
+      if (first) {
+        var keep = element("option", null, first);
+        keep.value = "";
+        select.appendChild(keep);
+      }
+      lastAccounts.forEach(function (account) {
+        var option = element("option", null, uniqueName(account, lastAccounts));
+        option.value = account.email;
+        select.appendChild(option);
+      });
+      return select;
+    }
+
+    function draw() {
+      box.replaceChildren(element("p", "popover-title", "Assign roles"));
+      var catalog = lastDashboard && lastDashboard.laneCatalog;
+      if (catalogNotice(catalog)) { box.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
+      var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
+      if (!roles.length) {
+        box.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
+        return;
+      }
+      var form = element("form", "roster-form");
+      var seedLine = element("div", "assign-seed");
+      var seed = accountSelect(null);
+      labeled(seedLine, "Point every role at", seed);
+      seedLine.appendChild(actionButton("Set all", "secondary", function () {
+        choices = seededChoices(roles, seed.value);
+        views.forEach(function (view) { view.select.value = seed.value; });
+        sync();
+      }));
+      form.appendChild(seedLine);
+      var views = roles.map(function (role, index) {
+        var line = element("div", "assign-row");
+        var select = accountSelect("Keep: " + (role.holder ? nameOf(role.holder) : "none"));
+        select.value = choices[index] || "";
+        select.addEventListener("change", function () {
+          choices[index] = select.value || null;
+          sync();
+        });
+        labeled(line, role.label, select);
+        var note = element("p", "assign-note");
+        line.appendChild(note);
+        form.appendChild(line);
+        return { line: line, select: select, note: note };
+      });
+      var costBox = element("div", "assign-costs");
+      form.appendChild(costBox);
+      var gates = {};
+      function gateFor(email) {
+        if (!gates[email]) {
+          var wrap = element("div", "assign-cost");
+          wrap.appendChild(element("p", "popover-title", "API key from " + nameOf(email)));
+          var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
+          gates[email] = { wrap: wrap, questions: costQuestions(wrap, account) };
+          costBox.appendChild(wrap);
+        }
+        return gates[email];
+      }
+      var actions = element("div", "form-actions");
+      var apply = element("button", "primary");
+      apply.type = "submit";
+      actions.appendChild(apply);
+      actions.appendChild(actionButton("Cancel", "quiet", function () {
+        panel.open = false;
+        panel.querySelector("summary").focus();
+      }));
+      form.appendChild(actions);
+      var status = element("p", "muted panel-status", said);
+      box.appendChild(form);
+      box.appendChild(status);
+
+      function sync() {
+        var rows = assignRows(lastAccounts, roles, choices);
+        rows.forEach(function (row, index) {
+          var view = views[index];
+          var short = row.changed && row.missing.length;
+          var result = results[roleKey(row.role.item)];
+          view.line.classList.toggle("changed", row.changed);
+          view.note.textContent = short ? row.missing.join("; ") : result ? result.text : "";
+          view.note.className = "assign-note say " + (short ? "crit" : result ? result.kind : "");
+        });
+        var needed = keyAccounts(rows);
+        needed.forEach(gateFor);
+        Object.keys(gates).forEach(function (email) { gates[email].wrap.hidden = needed.indexOf(email) < 0; });
+        var blocked = needed.some(function (email) { return gates[email].questions.blocked; });
+        var state = applyState(rows);
+        var off = state.disabled || blocked;
+        apply.textContent = state.text;
+        apply.toggleAttribute("data-blocked", off);
+        apply.disabled = off || busy;
+        return rows;
+      }
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var rows = sync();
+        if (apply.disabled) { return; }
+        var readings = {};
+        keyAccounts(rows).forEach(function (email) { readings[email] = gates[email].questions.read(); });
+        var payload = batchBody(rows, readings);
+        if (payload.error) { status.textContent = payload.error; return; }
+        var go = function () {
+          mutate("/api/assign", "POST", payload, function (result) {
+            if (!result.ok) { said = refused(result.body); return null; }
+            results = {};
+            (result.body.rows || []).forEach(function (done, index) {
+              results[roleKey(payload.rows[index].role)] = { text: done.message, kind: done.failed ? "warn" : "ok" };
+            });
+            choices = [];
+            said = result.body.failed
+              ? result.body.failed + " of " + payload.rows.length + " role changes failed."
+              : "Applied " + payload.rows.length + (payload.rows.length === 1 ? " role change." : " role changes.");
+            showToast(said, result.body.failed ? "warn" : "ok");
+            return null;
+          }).then(function () { if (panel.open) { draw(); } });
+        };
+        var sources = [];
+        rows.filter(function (row) { return row.changed; }).forEach(function (row) {
+          limitStopSources([row.role.item], lastAccounts, row.chosen).forEach(function (from) {
+            if (sources.indexOf(from) < 0) { sources.push(from); }
+          });
+        });
+        if (!sources.length) { go(); return; }
+        checkLimitStops(sources, box, status, go);
+      });
+      sync();
     }
   })();
 
