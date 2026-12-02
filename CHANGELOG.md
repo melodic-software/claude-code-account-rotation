@@ -6,15 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-### Added
+## [3.3.1] - 2026-12-02
+
+### Changed
 
 - **Assign roles picks what each row sends.** A keyed role's row has a Send select: Token + key
   (the default), Token only or Key only, so a token can move without a stored key. The Every role
   row's Set all fills Send too, leaving token-only roles alone for Key only. A row is changed, and
   blocks Apply for a missing half, only by the halves its Send includes.
-
-### Changed
-
 - **Assign roles opens as a dialog.** The header's Assign roles button opens a modal with a table
   (Role, Current holder, Account, Send, Status) in place of the popover, so every select lines up;
   the Every role row and the Apply footer stay in view while the rows scroll, and a narrow window
