@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-02
+
 ### Changed
 
 - **Assign roles reads more easily.** Roles are grouped into token and key, and token only, with
@@ -13,6 +15,12 @@ All notable changes to this project are documented in this file. The format foll
   subtitle. A long holder name is cut with its full name on hover. Fill every row sits above the
   table, a row's status shows under its Move to, and the footer counts the changes by what each
   sends. The dialog fades in, unless the system asks for reduced motion.
+
+### Fixed
+
+- **Generate CI token resets the key-credit gate.** When it sets a role's key, it now stamps
+  `KEY_CREDIT_RESET_AT` as Push API key and Assign roles do, so CI tries the new key on the next
+  run instead of waiting out the old key's credit stop.
 
 ## [3.3.1] - 2026-12-02
 

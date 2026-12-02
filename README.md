@@ -762,7 +762,7 @@ switch is read-only, and no repository or environment variable is ever written. 
 `POST /api/kill-switches` with `{"org", "name", "value"}`; any other name, or a value other than
 `true` or `false`, is refused before `gh` runs.
 
-After Push API key, Assign to role with the key half, or an Assign roles job sets at least one
+After Push API key, Generate CI token, Assign to role with the key half, or an Assign roles job sets at least one
 organization key secret, the tool sets the organization variable `KEY_CREDIT_RESET_AT` to the
 current UTC time (`yyyy-MM-ddTHH:mm:ssZ`) the same way: visibility read just before, one PATCH
 per organization, nothing written when that read fails, never created. CI's key-credit gate
