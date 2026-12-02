@@ -35,7 +35,6 @@ the switch on its next request.
 - Every switch is a human click; nothing rotates on its own. [Usage alerts](#usage-alerts) never
   act: they only say that an account backing a CI role is near the end of a usage window. Their
   Assign to best spare button moves a role only when you click it.
-- The tool never calls the model API.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -148,9 +147,8 @@ its terms at any time.
   human-click bullet under [Posture](#posture).
 - [ ] Keep the tool's own User-Agent and never imitate Claude Code's: Anthropic has banned tools
   that spoofed the Claude Code client ([public report](https://x.com/trq212/status/2009689809875591565)).
-- [ ] Read usage inside the existing budget: on request, every 15 minutes only for the
-  accounts that back a CI role, and once per account after each of its windows resets. The usage endpoint is undocumented; see the read-budget bullet
-  under [Posture](#posture).
+- [ ] Read usage only inside the read budget the [Posture](#posture) read bullet sets. The usage
+  endpoint is undocumented.
 - [ ] CI: role secrets are organization secrets visible to all of the organization's repositories,
   on purpose: every lane in the organization reads its role's pair. Each account you own makes one
   `claude setup-token` token, which goes into every role that account backs, and the lane launcher
@@ -823,12 +821,10 @@ has to stop the other side.
    and `SHA256SUMS`. Check each binary and the wrapper against the digest that
    file lists for it. Replace nothing until they match. Place
    `claude-code-account-rotation-follower-log` in the same directory as the Linux binary.
-2. **Windows side.** Stop the leader with `POST /api/shutdown`, replace the `.exe`, and start the
-   leader. Send `Authorization: Bearer` with the token on the second line of the leader's
-   `instance.url`, and the same `X-Claude-Code-Account-Rotation: 1` header as the other
-   dashboard writes. A 409 means a switch or import is in flight, so the leader was left
-   running: try again once it finishes. If a scheduled task starts the leader at logon, disable
-   it before the stop and enable it after the start.
+2. **Windows side.** Stop the leader with `POST /api/shutdown`, sent as in the [Install](#install)
+   example, replace the `.exe`, and start the leader. A 409 means a switch or import is in flight,
+   so the leader was left running: try again once it finishes. If a scheduled task starts the
+   leader at logon, disable it before the stop and enable it after the start.
 3. **WSL side.** Replace the Linux binary and the wrapper while the follower runs. Rename a new
    file over each one, as chezmoi does. Do not copy over the running binary: Linux refuses that
    with "Text file busy". Leave the follower running.
@@ -883,10 +879,9 @@ hand, in this order.
    working lineage: the token endpoint has already invalidated the refresh token in the profile
    folder. Restart that side, or refresh the card, so the file is restored. Do not continue while
    such a file remains, even when no card says `credentials stranded in recovery`.
-5. Stop the leader and the follower with `POST /api/shutdown`. Send
-   `Authorization: Bearer` with the token on the second line of that side's `instance.url`,
-   and the same `X-Claude-Code-Account-Rotation: 1` header as the other dashboard writes.
-   A 409 means a switch or import is still in flight, so the process was left running.
+5. Stop the leader and the follower with `POST /api/shutdown`, each with the token on the second
+   line of its own `instance.url` and the headers in the [Install](#install) example. A 409 means
+   a switch or import is still in flight, so the process was left running.
 6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from
    `config.json`. Read the leader's file, and the follower's when `peers[].launch.configPath`
    names one, and take each side's `appDataDirectory` from its own file.
@@ -894,12 +889,10 @@ hand, in this order.
    `peers[].launch.configPath` put that file outside the app data directory.
 8. Delete the executables you installed.
 
-`config.json` sits in the app data directory unless `--config` pointed somewhere else. That
-directory is `%LOCALAPPDATA%\claude-code-account-rotation` on Windows, and
-`claude-code-account-rotation` under the local application data directory (`~/.local/share`
-unless `XDG_DATA_HOME` is set) on Linux and macOS. Those four keys name the directories: delete
-each `appDataDirectory`, and leave `profilesRoot`, `liveConfigDirectory`, and `stateFilePath`.
-A file that moved them is the authority, not these defaults.
+`config.json` and the app data directory default to the locations in [Install](#install). Those
+four keys name the directories: delete each `appDataDirectory`, and leave `profilesRoot`,
+`liveConfigDirectory`, and `stateFilePath`. A file that moved them is the authority, not these
+defaults.
 
 Leave the profiles root. That tree holds the parked pairs, `holder.json`, `superseded.json`, and
 `.transit`. Leave the live directory and Claude Code's state file. Parked profiles under
