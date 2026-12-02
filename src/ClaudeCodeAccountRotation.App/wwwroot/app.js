@@ -70,6 +70,14 @@
     module.exports.limitStopGate = limitStopGate;
     module.exports.ciTokenBadge = ciTokenBadge;
     module.exports.assignHalves = assignHalves;
+    module.exports.assignRows = assignRows;
+    module.exports.seededChoices = seededChoices;
+    module.exports.seedValue = seedValue;
+    module.exports.applyState = applyState;
+    module.exports.keyAccounts = keyAccounts;
+    module.exports.batchBody = batchBody;
+    module.exports.jobRowView = jobRowView;
+    module.exports.jobSummary = jobSummary;
     module.exports.ciTokenValueBody = ciTokenValueBody;
     module.exports.stateChip = stateChip;
     module.exports.loginLine = loginLine;
@@ -1330,6 +1338,38 @@
     });
   }
 
+  function followAssignJob(job, show) {
+    var gone = false;
+    function leave() { gone = true; }
+    window.addEventListener("pagehide", leave);
+    return new Promise(function (resolve) {
+      function lost(reason) {
+        showToast("Stopped following the role changes: " + reason, "error");
+        resolve(null);
+      }
+      function step(current) {
+        show(current);
+        if (current.done) { resolve(current); return; }
+        setTimeout(function () {
+          if (gone) { resolve(null); return; }
+          send("/api/assign/" + encodeURIComponent(job.id), "GET").then(function (result) {
+            if (!result.ok) { lost(refused(result.body)); return; }
+            step(result.body);
+          }, lost);
+        }, 1000);
+      }
+      step(job);
+    }).then(function (done) {
+      window.removeEventListener("pagehide", leave);
+      if (gone) { return null; }
+      if (done) {
+        var summary = jobSummary(done);
+        showToast(summary.text, summary.tone);
+      }
+      return refresh(!cards.querySelector("details.assign-role[open]")).then(function () { return done; });
+    });
+  }
+
   function openAssignPanel(account) {
     var card = cardFor(account.email);
     if (!card) { return; }
@@ -1358,16 +1398,22 @@
     form.appendChild(note);
     var cost = costQuestions(form, account);
     var actions = element("div", "form-actions");
-    var send = element("button", "primary", "Assign");
-    send.type = "submit";
-    actions.appendChild(send);
+    var assign = element("button", "primary", "Assign");
+    assign.type = "submit";
+    actions.appendChild(assign);
     actions.appendChild(actionButton("Cancel", "quiet", function () { panel.parentNode.removeChild(panel); }));
     form.appendChild(actions);
     var status = element("p", "muted panel-status");
+    var running = false;
     function syncCost() {
       var needsKey = !!halves.value && halves.value !== "token";
       cost.container.hidden = !needsKey;
-      send.disabled = !halves.value || (needsKey && cost.blocked);
+      assign.toggleAttribute("data-blocked", running);
+      assign.disabled = running || !halves.value || (needsKey && cost.blocked);
+    }
+    function say(text, tone) {
+      status.textContent = text;
+      status.className = "panel-status say " + tone;
     }
     function redraw() {
       var role = roles[Number(picker.value)];
@@ -1389,19 +1435,38 @@
       event.preventDefault();
       var role = roles[Number(picker.value)];
       if (!role || !halves.value) { status.textContent = "Pick a role and what to send."; return; }
-      var body = { role: role.item, halves: halves.value };
+      var body = { rows: [{ account: account.email, role: role.item, halves: halves.value }], costSettings: {} };
       if (halves.value !== "token") {
         var reading = cost.read();
         var answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
         if (answered.error) { status.textContent = answered.error; return; }
-        body.costSettings = answered.costSettings;
+        body.costSettings[account.email] = answered.costSettings;
       }
       var go = function () {
-        mutate(accountPath(account.email, "/assign"), "POST", body, function (result) {
-          status.textContent = result.ok ? result.body.message : refused(result.body);
-          if (result.ok) { showToast(result.body.message, result.body.failed ? "warn" : "ok"); }
-          return null;
-        });
+        busy = true;
+        setButtonsDisabled(true);
+        send("/api/assign", "POST", body)
+          .then(function (result) {
+            busy = false;
+            setButtonsDisabled(false);
+            if (!result.ok) { say(refused(result.body), "crit"); return null; }
+            running = true;
+            syncCost();
+            return followAssignJob(result.body, function (job) {
+              var view = jobRowView(job.rows[0]);
+              say(view.text, view.tone);
+            }).then(function () {
+              running = false;
+              syncCost();
+            });
+          })
+          .catch(function (error) {
+            busy = false;
+            running = false;
+            setButtonsDisabled(false);
+            syncCost();
+            say("Request failed: " + error, "crit");
+          });
       };
       var froms = limitStopSources([role.item], lastAccounts, account.email);
       if (!froms.length) { go(); return; }
@@ -2206,6 +2271,90 @@
     if (role && role.keyed && !(roster && roster.consoleApiKeySetOn)) { missing.push("no API key is stored (Set API key)"); }
     if (role && !role.keyed && roster && roster.consoleApiKeySetOn) { missing.push("the key, since this role's lanes read a token only (lane catalog)"); }
     return { choices: choices, why: missing.length ? missing.join("; ") : null };
+  }
+
+  function assignRows(accounts, roles, choices) {
+    function holds(account, item, half) {
+      var key = (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
+      return ((account && account.roster && account.roster.ciRoles) || []).some(function (held) {
+        return !!held[half] && (held.tokenSecret + "@" + (held.repository || held.organization)).toLowerCase() === key;
+      });
+    }
+    return (roles || []).map(function (role, index) {
+      var chosen = (choices || [])[index] || null;
+      var account = chosen ? (accounts || []).filter(function (candidate) { return candidate.email === chosen; })[0] : null;
+      var roster = (account && account.roster) || {};
+      var missing = [];
+      if (chosen && !roster.ciTokenStoredOn) { missing.push("no CI token stored"); }
+      if (chosen && role.keyed && !roster.consoleApiKeySetOn) { missing.push("no API key stored"); }
+      var held = holds(account, role.item, "tokenSetOn") && (!role.keyed || holds(account, role.item, "keySetOn"));
+      return { role: role, current: role.holder || null, chosen: chosen, changed: !!chosen && !held, halves: role.keyed ? "both" : "token", missing: missing };
+    });
+  }
+
+  function jobRowView(row) {
+    var states = {
+      pending: { label: "Pending", tone: "paused" },
+      sending: { label: "Sending", tone: "" },
+      sent: { label: "Sent", tone: "ok" },
+      failed: { label: "Failed", tone: "crit" },
+      notSent: { label: "Not sent", tone: "warn" }
+    };
+    var state = states[row.state] || { label: row.state, tone: "" };
+    return { text: state.label + (row.message ? ": " + row.message : ""), tone: state.tone };
+  }
+
+  function jobSummary(job) {
+    var count = (job.rows || []).length;
+    var only = count === 1 ? job.rows[0] : null;
+    if (job.failedRows && only && only.message) { return { text: "Role change failed: " + only.message, tone: "warn" }; }
+    return job.failedRows
+      ? { text: job.failedRows + " of " + count + " role changes failed.", tone: "warn" }
+      : { text: "Applied " + count + (count === 1 ? " role change." : " role changes."), tone: "ok" };
+  }
+
+  function seedValue(accounts, last) {
+    var emails = (accounts || []).map(function (account) { return account.email; });
+    return emails.indexOf(last) >= 0 ? last : emails[0] || "";
+  }
+
+  function applyState(rows) {
+    var changed = (rows || []).filter(function (row) { return row.changed; });
+    var short = changed.some(function (row) { return row.missing.length > 0; });
+    return {
+      count: changed.length,
+      text: "Apply " + changed.length + (changed.length === 1 ? " change" : " changes"),
+      disabled: !changed.length || short
+    };
+  }
+
+  function keyAccounts(rows) {
+    var emails = [];
+    (rows || []).forEach(function (row) {
+      if (row.changed && row.halves !== "token" && emails.indexOf(row.chosen) < 0) { emails.push(row.chosen); }
+    });
+    return emails;
+  }
+
+  function batchBody(rows, costs) {
+    var costSettings = {};
+    var emails = keyAccounts(rows);
+    for (var i = 0; i < emails.length; i++) {
+      var reading = (costs || {})[emails[i]] || {};
+      var answered = costSettingsBody(reading.autoReload, reading.extraUsage, emails[i]);
+      if (answered.error) { return { error: answered.error }; }
+      costSettings[emails[i]] = answered.costSettings;
+    }
+    return {
+      rows: (rows || []).filter(function (row) { return row.changed; }).map(function (row) {
+        return { account: row.chosen, role: row.role.item, halves: row.halves };
+      }),
+      costSettings: costSettings
+    };
+  }
+
+  function seededChoices(roles, email) {
+    return (roles || []).map(function () { return email || null; });
   }
 
   function ciTokenValueBody(value) {
@@ -3629,6 +3778,180 @@
           .then(function () { busy = false; setButtonsDisabled(false); });
       }));
       return item;
+    }
+  })();
+
+  (function () {
+    var panel = element("details", "roster-add");
+    panel.appendChild(element("summary", "btn quiet sm", "Assign roles"));
+    var box = element("div", "popover assign-roles");
+    box.addEventListener("click", function (event) { event.stopPropagation(); });
+    panel.appendChild(box);
+    var anchor = document.querySelector(".tools > .view-theme") || document.getElementById("stop");
+    anchor.parentNode.insertBefore(panel, anchor);
+    var choices = [];
+    var results = {};
+    var said = "";
+    var seeded = null;
+    var running = false;
+    var resync = null;
+    panel.addEventListener("toggle", function () {
+      if (!panel.open) { return; }
+      if (!running) {
+        choices = [];
+        results = {};
+        said = "";
+        seeded = null;
+      }
+      draw();
+    });
+
+    function nameOf(email) {
+      var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
+      return account ? uniqueName(account, lastAccounts) : email;
+    }
+
+    function roleKey(item) {
+      return (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
+    }
+
+    function accountSelect(first) {
+      var select = element("select");
+      if (first) {
+        var keep = element("option", null, first);
+        keep.value = "";
+        select.appendChild(keep);
+      }
+      lastAccounts.forEach(function (account) {
+        var option = element("option", null, uniqueName(account, lastAccounts));
+        option.value = account.email;
+        select.appendChild(option);
+      });
+      return select;
+    }
+
+    function draw() {
+      box.replaceChildren(element("p", "popover-title", "Assign roles"));
+      var catalog = lastDashboard && lastDashboard.laneCatalog;
+      if (catalogNotice(catalog)) { box.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
+      var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
+      if (!roles.length) {
+        box.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
+        return;
+      }
+      var form = element("form", "roster-form");
+      var seedLine = element("div", "assign-seed");
+      var seed = accountSelect(null);
+      seed.value = seedValue(lastAccounts, seeded);
+      seed.addEventListener("change", function () { seeded = seed.value; });
+      labeled(seedLine, "Point every role at", seed);
+      seedLine.appendChild(actionButton("Set all", "secondary", function () {
+        choices = seededChoices(roles, seed.value);
+        views.forEach(function (view) { view.select.value = seed.value; });
+        sync();
+      }));
+      form.appendChild(seedLine);
+      var views = roles.map(function (role, index) {
+        var line = element("div", "assign-row");
+        var select = accountSelect("Keep: " + (role.holder ? nameOf(role.holder) : "none"));
+        select.value = choices[index] || "";
+        select.addEventListener("change", function () {
+          choices[index] = select.value || null;
+          sync();
+        });
+        labeled(line, role.label, select);
+        var note = element("p", "assign-note");
+        line.appendChild(note);
+        form.appendChild(line);
+        return { line: line, select: select, note: note };
+      });
+      var costBox = element("div", "assign-costs");
+      form.appendChild(costBox);
+      var gates = {};
+      function gateFor(email) {
+        if (!gates[email]) {
+          var wrap = element("div", "assign-cost");
+          wrap.appendChild(element("p", "popover-title", "API key from " + nameOf(email)));
+          var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
+          gates[email] = { wrap: wrap, questions: costQuestions(wrap, account) };
+          costBox.appendChild(wrap);
+        }
+        return gates[email];
+      }
+      var actions = element("div", "form-actions");
+      var apply = element("button", "primary");
+      apply.type = "submit";
+      actions.appendChild(apply);
+      actions.appendChild(actionButton("Cancel", "quiet", function () {
+        panel.open = false;
+        panel.querySelector("summary").focus();
+      }));
+      form.appendChild(actions);
+      var status = element("p", "muted panel-status", said);
+      box.appendChild(form);
+      box.appendChild(status);
+
+      function sync() {
+        var rows = assignRows(lastAccounts, roles, choices);
+        rows.forEach(function (row, index) {
+          var view = views[index];
+          var short = row.changed && row.missing.length;
+          var result = results[roleKey(row.role.item)];
+          view.line.classList.toggle("changed", row.changed);
+          view.note.textContent = short ? row.missing.join("; ") : result ? result.text : "";
+          view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : "");
+        });
+        var needed = keyAccounts(rows);
+        needed.forEach(gateFor);
+        Object.keys(gates).forEach(function (email) { gates[email].wrap.hidden = needed.indexOf(email) < 0; });
+        var blocked = needed.some(function (email) { return gates[email].questions.blocked; });
+        var state = applyState(rows);
+        var off = state.disabled || blocked || running;
+        apply.textContent = state.text;
+        apply.toggleAttribute("data-blocked", off);
+        apply.disabled = off || busy;
+        return rows;
+      }
+      resync = sync;
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var rows = sync();
+        if (apply.disabled) { return; }
+        var readings = {};
+        keyAccounts(rows).forEach(function (email) { readings[email] = gates[email].questions.read(); });
+        var payload = batchBody(rows, readings);
+        if (payload.error) { status.textContent = payload.error; return; }
+        var go = function () {
+          mutate("/api/assign", "POST", payload, function (result) {
+            if (!result.ok) { said = refused(result.body); return null; }
+            running = true;
+            said = "";
+            followAssignJob(result.body, function (job) {
+              results = {};
+              job.rows.forEach(function (row, index) { results[roleKey(payload.rows[index].role)] = jobRowView(row); });
+              if (panel.open && resync) { resync(); }
+            }).then(function (done) {
+              running = false;
+              if (done) {
+                choices = [];
+                said = jobSummary(done).text;
+              }
+              if (panel.open) { draw(); }
+            });
+            return null;
+          }).then(function () { if (panel.open) { draw(); } });
+        };
+        var sources = [];
+        rows.filter(function (row) { return row.changed; }).forEach(function (row) {
+          limitStopSources([row.role.item], lastAccounts, row.chosen).forEach(function (from) {
+            if (sources.indexOf(from) < 0) { sources.push(from); }
+          });
+        });
+        if (!sources.length) { go(); return; }
+        checkLimitStops(sources, box, status, go);
+      });
+      sync();
     }
   })();
 

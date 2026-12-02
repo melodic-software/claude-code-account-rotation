@@ -500,6 +500,16 @@ details.history[open] > summary::before { content: "\25BE\00A0"; }
 .roster-form textarea { height: auto; padding-block: 8px; }
 .roster-form input:is([type="checkbox"], [type="radio"]) { inline-size: 16px; block-size: 16px; margin: 0; flex: none; accent-color: var(--accent-press); }
 .popover-title { font: 500 14px/20px var(--sans); }
+.popover.assign-roles { width: min(40rem, calc(100vw - 2 * var(--gutter))); max-block-size: 75vh; overflow-y: auto; }
+.assign-seed { display: flex; gap: var(--space-2); align-items: flex-end; }
+.assign-seed > .field { flex: 1; }
+.roster-form .assign-seed > button { align-self: flex-end; }
+.assign-row { padding-inline-start: var(--space-2); border-inline-start: 3px solid transparent; }
+.assign-row.changed { border-inline-start-color: var(--info); background: color-mix(in srgb, var(--info) 8%, transparent); }
+.assign-note { font: var(--text-xs); margin-top: var(--space-1); }
+.assign-note:empty { display: none; }
+.assign-costs { display: flex; flex-direction: column; gap: var(--space-2); }
+.assign-cost[hidden] { display: none; }
 .roster-form .popover-actions { justify-content: flex-end; }
 .roster-form .popover-actions button { align-self: auto; }
 .roster-form .field:has(> input:is([type="checkbox"], [type="radio"])) { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: var(--space-2); }

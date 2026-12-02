@@ -6,6 +6,31 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Assign roles moves several CI roles at once.** The header's Assign roles panel lists every
+  role with one account dropdown each, starting at Keep, and Set all points every row at one
+  account. Apply sends only the rows that change who holds a role, asks the cost questions once
+  per account that sends a key, and runs the limit-stop check first. Every row is checked before
+  anything is sent; then one secret at a time is sent in the background, and each row shows
+  pending, sending, sent, failed or not sent as it goes. A rate limit, or a row the roster cannot
+  record, leaves every later row not sent.
+- **`POST /api/assign` and `GET /api/assign/{id}`.** The batch route takes
+  `{"rows":[{"account","role","halves"}],"costSettings":{"<email>":{...}}}`, refuses before
+  anything is sent with the same answers as `POST /api/accounts/{email}/assign`, and otherwise
+  answers 202 with a job id. `GET /api/assign/{id}` returns `done`, each row's `state` and
+  `message`, and `failedRows`; a job is kept 10 minutes after it is done.
+
+### Changed
+
+- **Assign to role shows its progress.** The card's Assign to role panel sends through
+  `POST /api/assign` and shows the row's state while it sends.
+- **The `KEY_CREDIT_RESET_AT` mark runs after the answer.** Push API key, Assign to role and
+  Assign roles start the mark after their writes and answer without waiting for its read and
+  PATCH.
+- **Stop and `/api/shutdown` refuse while an Assign roles job is sending.** On the leader, both
+  answer 409 with `an assign job is running` until the job is done.
+
 ## [3.2.1] - 2026-12-02
 
 ### Fixed

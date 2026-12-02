@@ -56,7 +56,7 @@ the switch on its next request.
   in resets, at most once a minute per account. No other account is read on a timer. It reads
   GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Check roles, Generate CI token, Assign to role (or
-  an alert's Assign to best spare), Push API key, or a kill switch's Stop or Start: those read secret names, dates and visibility, never a secret's value, and the kill
+  an alert's Assign to best spare), Assign roles' Apply, Push API key, or a kill switch's Stop or Start: those read secret names, dates and visibility, never a secret's value, and the kill
   switches' values. Stop or Start reads the variable's visibility first and reads the switch back
   after the write. The limit-stop check before a role moves makes no GitHub call. The first
   rate-limit answer stops what was clicked, and nothing retries it. Writes go one at a time, at least a second
@@ -298,8 +298,9 @@ Start-menu shortcut and the logon task are not affected.
 
 Stop the tool with the Stop button in the dashboard header. It stops the WSL follower first and
 then the leader, and lets a rotation in flight finish. While a switch or import is in progress on
-either side, it refuses, says why, and both keep running. That refusal is the only thing that
-blocks the stop: any other follower answer, or none within 10 s, lets the leader stop, and the
+either side, or an [Assign roles](#assign-roles) job is still sending on the leader, it refuses,
+says why, and both keep running. Those refusals are the only things that block the stop: any
+other follower answer, or none within 10 s, lets the leader stop, and the
 page shows what the follower said. With more than one side in `peers[]` it refuses before
 stopping anything; stop each process with `POST /api/shutdown` instead. The page cannot start
 the tool again: run `claude-code-account-rotation --open`, or on Windows use the Start-menu
@@ -315,7 +316,8 @@ side be installed first.
 Scripts use routes. `POST /api/shutdown` stops only the process it is sent to, on either side,
 which is what an upgrade that replaces one side's binary wants. `POST /api/stop` on the leader
 is the Stop button: send it in place of `/api/shutdown` below to stop both sides. Both answer 409
-while a switch or import is in progress:
+while a switch or import is in progress, and on the leader while an Assign roles job is still
+sending:
 
 ```powershell
 $instance = Get-Content "$env:LOCALAPPDATA\claude-code-account-rotation\instance.url"
@@ -653,6 +655,44 @@ Push is `POST /api/accounts/{email}/api-key/push` with the same `costSettings` a
 `roles` list in the same shape: keyed roles only, and only roles the catalog lists when one is
 configured. With no `roles`, it sends the key to every keyed role the account backs.
 
+### Assign roles
+
+Assign roles, in the header, moves several roles at once from the tokens and keys this machine
+holds (see [Assign to role](#assign-to-role)). It lists the roles the Assign to role panel
+lists, one dropdown per role, each starting at Keep, which names the account that backs the role
+now. Set all points every dropdown at the account picked beside it. A row counts as changed when
+it names an account that does not already hold every half the role reads: the token, and for a
+keyed role the key. Only changed rows are sent, a keyed role's with both halves and any other
+role's with its token. A changed row whose account has no CI token, or no API key for a keyed
+role, stored on this machine says which is missing, and Apply stays off until you pick another
+account or store it. The cost questions are asked once per account that sends a key. The
+limit-stop check below covers every account a changed row takes a role off.
+
+Apply checks every row before anything is sent: the first refusal answers for the whole change,
+shown in the panel, and nothing is sent. Once every row passes, the tool sends one secret at a
+time in the background, and each row shows its state as it goes: pending, sending, sent, failed,
+or not sent, with what was set and what was not. A failed row does not stop the rest, except a
+rate limit, or a row the roster cannot record, which leaves every later row not sent. Closing the
+panel does not stop the sends, and the panel shows them again when reopened. Leaving the page
+stops the page watching them, not the sends. The Stop button and `/api/shutdown` refuse while a job is
+still sending. Once a stop has passed that check, a new Assign roles request is refused with 409
+`Stopping` and nothing is sent; if the stop is then refused, Assign roles works again.
+
+The route is `POST /api/assign` with
+`{"rows":[{"account":"you@example.com","role":{"prefix":"PR_VERIFY","organization":"octo"},"halves":"both"}],"costSettings":{"you@example.com":{"autoReload":"off","extraUsage":"off"}}}`.
+Each row's `role` and `halves` take the shapes [Assign to role](#assign-to-role)'s route takes,
+and a role named in more than one row is refused with 400. `costSettings` holds one answer per
+account whose row sends a key, keyed by its address. Every refusal answers before anything is
+sent, with the same status and body as that route. A role that a job or an Assign to role is still
+sending to refuses this route and Assign to role's with 409 `RoleBusy`, naming the role, before
+anything is sent. A request that passes answers 202, with
+`Location: /api/assign/{id}` and `{"id","rows"}`, every row `pending`.
+`GET /api/assign/{id}` returns `{"id","done","rows":[{"account","role","state","message"}],"failedRows"}`:
+`done` is true once no row is pending or sending; `state` is `pending`, `sending`, `sent`,
+`failed` or `notSent`; `message` is empty until the row finishes; and `failedRows` counts the
+rows that failed or were not sent. Jobs are kept in memory only, and a job is dropped 10 minutes
+after it is done, after which the route answers 404.
+
 ### Assign to role
 
 Each account's token and key are stored once, then sent to any role with one action. The card says
@@ -664,7 +704,8 @@ which halves this machine holds for the account (`CI token`, `API key`) and whic
 - **Assign to role** in the ··· menu sends the stored token, the stored key, or both, to one
   role's secrets, keeping each secret's visibility, and moves those halves to this account. It
   refuses before any write when a half asked for is not stored, when a key is asked for a role
-  whose lanes read none, or when the cost questions are not answered off for a key. The token half
+  whose lanes read none, or when the cost questions are not answered off for a key. The panel
+  sends its one row through Assign roles' route and shows the row's state as it goes. The token half
   is dated by the day the token was stored, so its expiry runs from when it was made; a pasted
   token is dated by the day of the paste.
 - Beyond the catalog's roles, the targets include each secret `extraTokenSecrets` names in the
@@ -676,6 +717,8 @@ The routes are `PUT /api/accounts/{email}/ci-token-value` with `{"token":"..."}`
 same path, and `POST /api/accounts/{email}/assign` with `{"role":{"prefix":"PR_VERIFY",
 "organization":"octo"},"halves":"both","costSettings":{"autoReload":"off","extraUsage":"off"}}`
 (`halves` is `token`, `key` or `both`; `tokenSecret` in place of `prefix` for a token-only role).
+That route waits for its writes and answers with the result; `POST /api/assign`, under
+[Assign roles](#assign-roles), sends the same row in the background.
 
 `claude setup-token` draws its screen only when its input is a terminal, so the tool runs it
 under one: a pseudoconsole (ConPTY, Windows 10 1809 or later) on Windows, and a POSIX
@@ -715,21 +758,23 @@ switch is read-only, and no repository or environment variable is ever written. 
 `POST /api/kill-switches` with `{"org", "name", "value"}`; any other name, or a value other than
 `true` or `false`, is refused before `gh` runs.
 
-After Push API key, or Assign to role with the key half, sets at least one organization key
-secret, the tool sets the organization variable `KEY_CREDIT_RESET_AT` to the current UTC time
-(`yyyy-MM-ddTHH:mm:ssZ`) the same way: visibility read just before, one PATCH per organization,
-nothing written when that read fails, never created. CI's key-credit gate (ci-workflows
-`check-key-credit`, input `reset-at`) then drops the key's earlier credit stops, so the next lane
-run tries the new key. An absent variable, or a failed read or PATCH, is logged and the key push
-still succeeds; nothing is sent after a rate limit stopped the push. A key set by hand with
+After Push API key, Assign to role with the key half, or an Assign roles job sets at least one
+organization key secret, the tool sets the organization variable `KEY_CREDIT_RESET_AT` to the
+current UTC time (`yyyy-MM-ddTHH:mm:ssZ`) the same way: visibility read just before, one PATCH
+per organization, nothing written when that read fails, never created. CI's key-credit gate
+(ci-workflows `check-key-credit`, input `reset-at`) then drops the key's earlier credit stops, so
+the next lane run tries the new key. The mark starts after the writes and runs on its own: the
+answer, or the job's `done`, does not wait for it. An absent variable, or a failed read or PATCH,
+is logged and the key push still succeeds; when a rate limit stopped the writes, nothing is
+marked. A key set by hand with
 `gh secret set` writes no stamp, so the lanes wait out the gate's current backoff step, at most
 24 hours.
 
-Before Start sign-in or Save and send moves a role off other accounts, the page checks those
-accounts' usage from the last dashboard, with no request: the 5-hour and 7-day figures the claude
-binary reads for each account. When one of them is at 90% or more (the meters' red tier), the
-panel names the account, the figure and when it resets, with Move anyway and Cancel;
-it never blocks the move. An account with no usage read yet is named as not checked. A Console
+Before Start sign-in, Save and send, Assign, or Apply moves a role off other accounts, the page
+checks those accounts' usage from the last dashboard, with no request: the 5-hour and 7-day
+figures the claude binary reads for each account. When one of them is at 90% or more (the
+meters' red tier), the panel names the account, the figure and when it resets, with Move anyway
+and Cancel; it never blocks the move. An account with no usage read yet is named as not checked. A Console
 key's credit stop has no such figure, so the panel says credit stops are not checked. Otherwise
 the move starts at once.
 
@@ -823,7 +868,8 @@ has to stop the other side.
    `claude-code-account-rotation-follower-log` in the same directory as the Linux binary.
 2. **Windows side.** Stop the leader with `POST /api/shutdown`, sent as in the [Install](#install)
    example, replace the `.exe`, and start the leader. A 409 means a switch or import is in flight,
-   so the leader was left running: try again once it finishes. If a scheduled task starts the
+   or an Assign roles job is still sending, so the leader was left running: try again once it
+   finishes. If a scheduled task starts the
    leader at logon, disable it before the stop and enable it after the start.
 3. **WSL side.** Replace the Linux binary and the wrapper while the follower runs. Rename a new
    file over each one, as chezmoi does. Do not copy over the running binary: Linux refuses that
@@ -844,7 +890,7 @@ What happens after each order:
   and starts the new build.
 
 Either way, a side is stopped only through its own `/api/shutdown`, which refuses while a switch
-or import is in flight. A refused stop leaves that side running on its old version, and the
+or import is in flight, and on the leader while an Assign roles job is still sending. A refused stop leaves that side running on its old version, and the
 page shows it as incompatible. Start WSL side, or `POST /api/sides/wsl/start` on the leader,
 tries again: it stops and starts a side on another version, and starts one that is not running.
 The leader runs one of these passes at a time per side, so its startup, the button, and a
@@ -881,7 +927,8 @@ hand, in this order.
    such a file remains, even when no card says `credentials stranded in recovery`.
 5. Stop the leader and the follower with `POST /api/shutdown`, each with the token on the second
    line of its own `instance.url` and the headers in the [Install](#install) example. A 409 means
-   a switch or import is still in flight, so the process was left running.
+   a switch or import is still in flight, or an Assign roles job on the leader is still sending,
+   so the process was left running.
 6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from
    `config.json`. Read the leader's file, and the follower's when `peers[].launch.configPath`
    names one, and take each side's `appDataDirectory` from its own file.

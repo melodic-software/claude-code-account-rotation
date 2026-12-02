@@ -1695,3 +1695,147 @@ test("a row's reset names the window nextResetAt belongs to under every order bu
   assert.strictEqual(resetWindowOf("reset7", limited), "7-day");
   assert.strictEqual(resetWindowOf("reset5", model), "5-hour");
 });
+
+const ASSIGN_CATALOG = { configured: true, organization: "octo", roles: [
+  { prefix: "AUTOMATIONS", organization: "octo", tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", keySecret: "AUTOMATIONS_CLAUDE_API_KEY", keyed: true, category: "lane" },
+  { prefix: "FALLBACK", organization: "octo", tokenSecret: "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, keyed: false, category: "extra" }
+] };
+const BOTH_HALVES = { email: "both@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_TOKEN] } };
+const TOKEN_HALF = { email: "token@x", roster: { ciTokenStoredOn: "2026-11-01", ciRoles: [] } };
+const NO_HALVES = { email: "none@x", roster: { ciRoles: [] } };
+const ASSIGN_ACCOUNTS = [BOTH_HALVES, TOKEN_HALF, NO_HALVES];
+
+test("every role row keeps its current backer until the owner picks an account", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const rows = assignRows(ASSIGN_ACCOUNTS, roles, []);
+  assert.deepStrictEqual(rows.map((row) => [row.current, row.chosen, row.changed, row.missing]), [
+    ["both@x", null, false, []],
+    [null, null, false, []]
+  ]);
+  assert.strictEqual(rows[0].role, roles[0]);
+});
+
+test("Set all points every role row at the seed account", () => {
+  const { assignRows, seededChoices } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const choices = seededChoices(roles, "token@x");
+  assert.deepStrictEqual(choices, ["token@x", "token@x"]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, choices).map((row) => [row.chosen, row.changed]), [
+    ["token@x", true],
+    ["token@x", true]
+  ]);
+});
+
+test("one account sends every half a role reads, and a token-only role never gets a key half", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const rows = assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"]);
+  assert.deepStrictEqual(rows.map((row) => row.halves), ["both", "token"]);
+});
+
+test("a changed row names each half its chosen account has not stored", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["token@x", "token@x"]).map((row) => row.missing), [
+    ["no API key stored"],
+    []
+  ]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["none@x", "none@x"]).map((row) => row.missing), [
+    ["no CI token stored", "no API key stored"],
+    ["no CI token stored"]
+  ]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"]).map((row) => row.missing), [[], []]);
+});
+
+test("Apply counts the changed rows and stays off with none, or while a changed row lacks a half", () => {
+  const { assignRows, applyState } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const state = (choices) => applyState(assignRows(ASSIGN_ACCOUNTS, roles, choices));
+  assert.deepStrictEqual(state([]), { count: 0, text: "Apply 0 changes", disabled: true });
+  assert.deepStrictEqual(state([null, "token@x"]), { count: 1, text: "Apply 1 change", disabled: false });
+  assert.deepStrictEqual(state(["both@x", "token@x"]), { count: 2, text: "Apply 2 changes", disabled: false });
+  assert.deepStrictEqual(state(["token@x", "token@x"]), { count: 2, text: "Apply 2 changes", disabled: true });
+});
+
+test("the batch body sends only changed rows, with cost answers for each account that sends a key", () => {
+  const { assignRows, batchBody, keyAccounts } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const off = { autoReload: "off", extraUsage: "off" };
+  const rows = assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "token@x"]);
+  assert.deepStrictEqual(keyAccounts(rows), ["both@x"]);
+  assert.deepStrictEqual(batchBody(rows, { "both@x": off, "token@x": off }), {
+    rows: [
+      { account: "both@x", role: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, halves: "both" },
+      { account: "token@x", role: { tokenSecret: "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, halves: "token" }
+    ],
+    costSettings: { "both@x": { autoReload: "off", extraUsage: "off" } }
+  });
+  const tokenOnly = assignRows(ASSIGN_ACCOUNTS, roles, [null, "both@x"]);
+  assert.deepStrictEqual(keyAccounts(tokenOnly), []);
+  assert.deepStrictEqual(batchBody(tokenOnly, {}), {
+    rows: [{ account: "both@x", role: { tokenSecret: "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, halves: "token" }],
+    costSettings: {}
+  });
+  assert.ok(batchBody(rows, { "both@x": { autoReload: "off", extraUsage: "" } }).error.startsWith("Answer both"));
+  assert.ok(batchBody(rows, {}).error.startsWith("Answer both"));
+});
+
+const FALLBACK_TOKEN = { prefix: "FALLBACK", organization: "octo", tokenSecret: "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, tokenSetOn: "2026-10-01", keySetOn: null };
+const AUTOMATIONS_BOTH = Object.assign({}, AUTOMATIONS_TOKEN, { keySetOn: "2026-10-01" });
+
+test("a chosen account that already holds every half its role reads leaves the row unchanged and unsent", () => {
+  const { assignRows, applyState, batchBody } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const holder = { email: "holder@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_BOTH, FALLBACK_TOKEN] } };
+  const accounts = [holder, TOKEN_HALF];
+  const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
+  const same = assignRows(accounts, roles, ["holder@x", "holder@x"]);
+  assert.deepStrictEqual(same.map((row) => [row.chosen, row.changed]), [["holder@x", false], ["holder@x", false]]);
+  assert.strictEqual(applyState(same).count, 0);
+  assert.deepStrictEqual(batchBody(same, {}).rows, []);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["token@x", "holder@x"]).map((row) => row.changed), [true, false]);
+});
+
+test("a keyed role whose key another account holds is changed when its token holder is chosen", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const tokenSide = { email: "tokenside@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_TOKEN] } };
+  const keySide = { email: "keyside@x", roster: { ciTokenStoredOn: "2026-11-01", consoleApiKeySetOn: "2026-11-01", ciRoles: [AUTOMATIONS_KEY] } };
+  const accounts = [tokenSide, keySide];
+  const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["tokenside@x"]).map((row) => row.changed), [true, false]);
+  assert.deepStrictEqual(assignRows(accounts, roles, ["keyside@x"]).map((row) => row.changed), [true, false]);
+});
+
+test("each assign job row shows its state and the server's message in a tone", () => {
+  const { jobRowView } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused" });
+  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent: Token set.", tone: "ok" });
+  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit" });
+  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn" });
+});
+
+test("a finished assign job toasts the applied count, or how many of the rows failed", () => {
+  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const row = (state) => ({ account: "a@x", role: {}, state, message: "" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent"), row("sent")], failedRows: 0 }), { text: "Applied 2 role changes.", tone: "ok" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent")], failedRows: 0 }), { text: "Applied 1 role change.", tone: "ok" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [row("sent"), row("failed"), row("notSent")], failedRows: 2 }), { text: "2 of 3 role changes failed.", tone: "warn" });
+});
+
+test("a one-row assign job that fails toasts the server's reason, so it outlives the panel", () => {
+  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const failed = { account: "a@x", role: {}, state: "failed", message: "gh exited 1." };
+  const notSent = { account: "a@x", role: {}, state: "notSent", message: "Rate limited." };
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [failed], failedRows: 1 }), { text: "Role change failed: gh exited 1.", tone: "warn" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [notSent], failedRows: 1 }), { text: "Role change failed: Rate limited.", tone: "warn" });
+  assert.deepStrictEqual(jobSummary({ done: true, rows: [Object.assign({}, failed, { message: "" })], failedRows: 1 }), { text: "1 of 1 role changes failed.", tone: "warn" });
+});
+
+test("the Assign roles seed keeps the account last picked, while it still exists", () => {
+  const { seedValue } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, "token@x"), "token@x");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, "gone@x"), "both@x");
+  assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, null), "both@x");
+  assert.strictEqual(seedValue([], "token@x"), "");
+});
