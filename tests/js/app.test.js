@@ -1870,11 +1870,11 @@ test("each assignable role carries its name and place for the table's Role colum
 
 test("each assign job row shows its state and the server's message in a tone", () => {
   const { jobRowView } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
-  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused" });
-  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "" });
-  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent: Token set.", tone: "ok" });
-  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit" });
-  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn" });
+  assert.deepStrictEqual(jobRowView({ state: "pending", message: "" }), { text: "Pending", tone: "paused", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sending", message: "" }), { text: "Sending", tone: "", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "sent", message: "Token set." }), { text: "Sent", tone: "ok", title: "Sent: Token set." });
+  assert.deepStrictEqual(jobRowView({ state: "failed", message: "gh exited 1." }), { text: "Failed: gh exited 1.", tone: "crit", title: "" });
+  assert.deepStrictEqual(jobRowView({ state: "notSent", message: "Rate limited." }), { text: "Not sent: Rate limited.", tone: "warn", title: "" });
 });
 
 test("a finished assign job toasts the applied count, or how many of the rows failed", () => {
@@ -1900,4 +1900,36 @@ test("the Assign roles seed keeps the account last picked, while it still exists
   assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, "gone@x"), "both@x");
   assert.strictEqual(seedValue(ASSIGN_ACCOUNTS, null), "both@x");
   assert.strictEqual(seedValue([], "token@x"), "");
+});
+
+test("a role's title reads as words, keeping PR and dropping the token suffix of an extra secret", () => {
+  const { roleTitle } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(roleTitle("pr_verify"), "PR verify");
+  assert.strictEqual(roleTitle("issue_lane"), "Issue lane");
+  assert.strictEqual(roleTitle("reviews"), "Reviews");
+  assert.strictEqual(roleTitle("FALLBACK_CLAUDE_CODE_OAUTH_TOKEN"), "Fallback");
+  assert.strictEqual(roleTitle("CLAUDE_CODE_OAUTH_TOKEN"), "Default token");
+  assert.strictEqual(roleTitle("legacy (review lanes)"), "Legacy (review lanes)");
+});
+
+test("Assign roles groups keyed roles before token-only ones, naming the place only when there are several", () => {
+  const { assignGroups } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const role = (where, keyed) => ({ where, keyed });
+  assert.deepStrictEqual(assignGroups([role("org octo", false), role("org octo", true), role("org octo", true)]), [
+    { title: "Token and key", indexes: [1, 2] },
+    { title: "Token only", indexes: [0] }
+  ]);
+  assert.deepStrictEqual(assignGroups([role("org octo", true), role("octo/lane", false)]), [
+    { title: "org octo · Token and key", indexes: [0] },
+    { title: "octo/lane · Token only", indexes: [1] }
+  ]);
+  assert.deepStrictEqual(assignGroups([]), []);
+});
+
+test("the Assign roles footer counts the changed rows by what each sends", () => {
+  const { changeSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(changeSummary([{ changed: false, halves: "both" }]), "No changes yet.");
+  assert.strictEqual(changeSummary([
+    { changed: true, halves: "token" }, { changed: true, halves: "both" }, { changed: true, halves: "token" }, { changed: false, halves: "key" }
+  ]), "Sends 1 token + key, 2 token only.");
 });

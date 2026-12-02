@@ -659,17 +659,17 @@ configured. With no `roles`, it sends the key to every keyed role the account ba
 
 Assign roles, in the header, opens a dialog that moves several roles at once from the tokens and
 keys this machine holds (see [Assign to role](#assign-to-role)). Its table lists the roles the
-Assign to role panel lists, one row each, with columns Role, Current holder, Account, Send and
-Status. Account starts at Keep current. Send, on a keyed role only, picks Token + key (the
-default), Token only or Key only; a token-only role always sends its token. The Every role row at
-the top fills every row's Account and Send when you press Set all; with Key only it leaves the
-token-only roles as they are. A row counts as changed when it names an account that does not
+Assign to role panel lists, grouped into roles that take a token and a key and roles that take a
+token only, with columns Role, Current holder, Move to and Send. Move to starts at Keep current.
+Send, on a keyed role only, picks Token + key (the default), Token only or Key only; a token-only
+role always sends its token. Fill every row, above the table, sets every row's Move to and Send
+when you press Fill rows; with Key only it leaves the token-only roles as they are. A row counts as changed when it names an account that does not
 already hold every half its Send includes, and only changed rows are sent, each with the halves
 its Send names. A changed row whose account has not stored a half its Send includes (a CI token,
-or an API key) on this machine says which is missing, and Apply stays off until you pick another
+or an API key) on this machine says which is missing under its Move to, and Apply stays off until you pick another
 account, another Send, or store it. The cost questions are asked once per account that sends a
-key. The limit-stop check below covers every account a changed row takes a role off. Below a
-narrow width each row shows as a card.
+key. The limit-stop check below covers every account a changed row takes a role off. The footer
+counts the changed rows by what each sends. Below a narrow width each row shows as a card.
 
 Apply checks every row before anything is sent: the first refusal answers for the whole change,
 shown in the panel, and nothing is sent. Once every row passes, the tool sends one secret at a

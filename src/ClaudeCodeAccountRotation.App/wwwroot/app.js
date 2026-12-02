@@ -18,6 +18,7 @@
     { value: "token", label: "Token only" },
     { value: "key", label: "Key only" }
   ];
+  var ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
 
   if (typeof document === "undefined") {
     module.exports = {
@@ -77,6 +78,9 @@
     module.exports.assignHalves = assignHalves;
     module.exports.assignRows = assignRows;
     module.exports.SEND_CHOICES = SEND_CHOICES;
+    module.exports.roleTitle = roleTitle;
+    module.exports.assignGroups = assignGroups;
+    module.exports.changeSummary = changeSummary;
     module.exports.seededChoices = seededChoices;
     module.exports.seedValue = seedValue;
     module.exports.applyState = applyState;
@@ -1461,7 +1465,7 @@
             syncCost();
             return followAssignJob(result.body, function (job) {
               var view = jobRowView(job.rows[0]);
-              say(view.text, view.tone);
+              say(view.title || view.text, view.tone);
             }).then(function () {
               running = false;
               syncCost();
@@ -2313,7 +2317,8 @@
       notSent: { label: "Not sent", tone: "warn" }
     };
     var state = states[row.state] || { label: row.state, tone: "" };
-    return { text: state.label + (row.message ? ": " + row.message : ""), tone: state.tone };
+    var full = state.label + (row.message ? ": " + row.message : "");
+    return row.state === "sent" ? { text: state.label, tone: state.tone, title: full } : { text: full, tone: state.tone, title: "" };
   }
 
   function jobSummary(job) {
@@ -2363,6 +2368,39 @@
       }),
       costSettings: costSettings
     };
+  }
+
+  function roleTitle(name) {
+    var base = String(name || "").replace(/_?CLAUDE_CODE_OAUTH_TOKEN$/i, "");
+    if (!base) { return "Default token"; }
+    var text = base.toLowerCase().split(/[_\s]+/).filter(Boolean).map(function (word) { return ROLE_ACRONYMS[word] || word; }).join(" ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function assignGroups(roles) {
+    var places = [];
+    (roles || []).forEach(function (role) { if (places.indexOf(role.where) < 0) { places.push(role.where); } });
+    var groups = [];
+    places.forEach(function (where) {
+      [true, false].forEach(function (keyed) {
+        var indexes = [];
+        roles.forEach(function (role, index) { if (role.where === where && !!role.keyed === keyed) { indexes.push(index); } });
+        if (indexes.length) {
+          groups.push({ title: (places.length > 1 ? where + " · " : "") + (keyed ? "Token and key" : "Token only"), indexes: indexes });
+        }
+      });
+    });
+    return groups;
+  }
+
+  function changeSummary(rows) {
+    var changed = (rows || []).filter(function (row) { return row.changed; });
+    if (!changed.length) { return "No changes yet."; }
+    var counts = {};
+    changed.forEach(function (row) { counts[row.halves] = (counts[row.halves] || 0) + 1; });
+    return "Sends " + SEND_CHOICES.filter(function (choice) { return counts[choice.value]; }).map(function (choice) {
+      return counts[choice.value] + " " + choice.label.toLowerCase();
+    }).join(", ") + ".";
   }
 
   function seededChoices(roles, email, send, prior) {
@@ -3859,27 +3897,32 @@
       return select;
     }
 
-    function cell(row, column, content) {
-      var td = element("td", "assign-" + column.toLowerCase().replace(/ /g, "-"));
+    function cell(row, column, content, className) {
+      var td = element("td", "assign-" + (className || column.toLowerCase().replace(/ /g, "-")));
       td.setAttribute("data-label", column);
       if (content) { td.appendChild(content); }
       row.appendChild(td);
       return td;
     }
 
-    function head(title) {
-      var top = element("div", "assign-head");
-      var heading = element("h2", null, title);
-      heading.id = "assign-title";
-      top.appendChild(heading);
-      var close = actionButton("Close", "quiet sm", function () { dialog.close(); });
-      top.appendChild(close);
-      return top;
+    function clipped(text, className) {
+      var span = element("span", "assign-clip" + (className ? " " + className : ""), text);
+      span.title = text;
+      return span;
     }
 
     function draw() {
       var form = element("form", "assign-form roster-form");
-      form.appendChild(head("Assign roles"));
+      var top = element("div", "assign-head");
+      var titles = element("div", "assign-titles");
+      var heading = element("h2", null, "Assign roles");
+      heading.id = "assign-title";
+      titles.appendChild(heading);
+      var subtitle = element("p", "assign-subtitle");
+      titles.appendChild(subtitle);
+      top.appendChild(titles);
+      top.appendChild(actionButton("Close", "quiet sm", function () { dialog.close(); }));
+      form.appendChild(top);
       var body = element("div", "assign-body");
       form.appendChild(body);
       dialog.replaceChildren(form);
@@ -3890,31 +3933,20 @@
         body.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
         return;
       }
-      body.appendChild(element("p", "muted assign-lede", "Pick an account for each role to move, and what it sends. Set all fills every row from the Every role row; Apply sends only the changed rows, in the background, so closing this keeps them going."));
-      var table = element("table", "assign-table");
-      var thead = element("thead");
-      var names = element("tr", "assign-columns");
-      ["Role", "Current holder", "Account", "Send", "Status"].forEach(function (column) {
-        var th = element("th", null, column);
-        th.scope = "col";
-        names.appendChild(th);
-      });
-      thead.appendChild(names);
-      var seedRow = element("tr", "assign-seed");
-      var seed = accountSelect(null, "Account for every role");
+      var places = roles.map(function (role) { return role.where; }).filter(function (where, index, all) { return all.indexOf(where) === index; });
+      subtitle.textContent = (places.length === 1 ? places[0] + " · " : "") + roles.length + " roles. Only changed rows are sent, and sending goes on if you close this.";
+
+      var fill = element("div", "assign-fill");
+      fill.appendChild(element("span", "assign-fill-label", "Fill every row with"));
+      var seed = accountSelect(null, "Account for every row");
       seed.value = seedValue(lastAccounts, seeded);
       seed.addEventListener("change", function () { seeded = seed.value; });
-      var seedSend = sendSelect("Send for every role");
+      fill.appendChild(seed);
+      var seedSend = sendSelect("Send for every row");
       seedSend.value = seededSend;
       seedSend.addEventListener("change", function () { seededSend = seedSend.value; });
-      var seedName = element("th", null, "Every role");
-      seedName.scope = "row";
-      seedName.setAttribute("data-label", "Role");
-      seedRow.appendChild(seedName);
-      cell(seedRow, "Current holder");
-      cell(seedRow, "Account", seed);
-      cell(seedRow, "Send", seedSend);
-      cell(seedRow, "Status", actionButton("Set all", "secondary", function () {
+      fill.appendChild(seedSend);
+      fill.appendChild(actionButton("Fill rows", "secondary", function () {
         choices = seededChoices(roles, seed.value, seedSend.value, choices);
         sends = roles.map(function () { return seedSend.value; });
         views.forEach(function (view, index) {
@@ -3923,45 +3955,68 @@
         });
         sync();
       }));
-      thead.appendChild(seedRow);
+      body.appendChild(fill);
+
+      var table = element("table", "assign-table");
+      var colgroup = element("colgroup");
+      ["role", "holder", "account", "send"].forEach(function (name) { colgroup.appendChild(element("col", "assign-col-" + name)); });
+      table.appendChild(colgroup);
+      var thead = element("thead");
+      var names = element("tr");
+      ["Role", "Current holder", "Move to", "Send"].forEach(function (column) {
+        var th = element("th", null, column);
+        th.scope = "col";
+        names.appendChild(th);
+      });
+      thead.appendChild(names);
       table.appendChild(thead);
-      var tbody = element("tbody");
-      var views = roles.map(function (role, index) {
-        var line = element("tr", "assign-row");
-        var title = element("div", "assign-role-name", role.name);
-        var where = element("div", "assign-role-where", role.where + " · " + (role.keyed ? "token + key" : "token only"));
-        var naming = element("th");
-        naming.scope = "row";
-        naming.setAttribute("data-label", "Role");
-        naming.appendChild(title);
-        naming.appendChild(where);
-        line.appendChild(naming);
-        cell(line, "Current holder", element("span", role.holder ? null : "muted", role.holder ? nameOf(role.holder) : "none"));
-        var select = accountSelect("Keep current", "Account for " + role.name);
-        select.value = choices[index] || "";
-        select.addEventListener("change", function () {
-          choices[index] = select.value || null;
-          sync();
-        });
-        cell(line, "Account", select);
-        var send = null;
-        if (role.keyed) {
-          send = sendSelect("Send for " + role.name);
-          send.value = sends[index] || "both";
-          send.addEventListener("change", function () {
-            sends[index] = send.value;
+      var views = [];
+      assignGroups(roles).forEach(function (group) {
+        var tbody = element("tbody");
+        var groupRow = element("tr", "assign-group");
+        var groupHead = element("th", null, group.title);
+        groupHead.colSpan = 4;
+        groupHead.scope = "rowgroup";
+        groupHead.appendChild(element("span", "assign-count", String(group.indexes.length)));
+        groupRow.appendChild(groupHead);
+        tbody.appendChild(groupRow);
+        group.indexes.forEach(function (index) {
+          var role = roles[index];
+          var line = element("tr", "assign-row");
+          var naming = element("th", "assign-role");
+          naming.scope = "row";
+          naming.setAttribute("data-label", "Role");
+          naming.appendChild(clipped(roleTitle(role.name), "assign-role-name")).title = role.item.tokenSecret + (role.keyed ? " and its key secret" : "") + " in " + role.where;
+          line.appendChild(naming);
+          cell(line, "Current holder", role.holder ? clipped(nameOf(role.holder)) : element("span", "muted", "None"), "holder");
+          var select = accountSelect("Keep current", "Move " + roleTitle(role.name) + " to");
+          select.value = choices[index] || "";
+          select.addEventListener("change", function () {
+            choices[index] = select.value || null;
             sync();
           });
-          cell(line, "Send", send);
-        } else {
-          cell(line, "Send", element("span", "assign-fixed", "Token only"));
-        }
-        var note = element("span", "assign-note");
-        cell(line, "Status", note);
-        tbody.appendChild(line);
-        return { line: line, select: select, send: send, note: note };
+          var note = element("span", "assign-note");
+          var moving = element("div", "assign-move");
+          moving.appendChild(select);
+          moving.appendChild(note);
+          cell(line, "Move to", moving, "account");
+          var send = null;
+          if (role.keyed) {
+            send = sendSelect("Send for " + roleTitle(role.name));
+            send.value = sends[index] || "both";
+            send.addEventListener("change", function () {
+              sends[index] = send.value;
+              sync();
+            });
+            cell(line, "Send", send);
+          } else {
+            cell(line, "Send", element("span", "assign-fixed", "Token"));
+          }
+          tbody.appendChild(line);
+          views[index] = { line: line, select: select, send: send, note: note };
+        });
+        table.appendChild(tbody);
       });
-      table.appendChild(tbody);
       body.appendChild(table);
       var costBox = element("div", "assign-costs");
       body.appendChild(costBox);
@@ -3977,7 +4032,7 @@
         return gates[email];
       }
       var foot = element("div", "assign-foot");
-      var status = element("p", "muted panel-status", said);
+      var status = element("p", "panel-status", said);
       foot.appendChild(status);
       foot.appendChild(actionButton("Cancel", "quiet", function () { dialog.close(); }));
       var apply = element("button", "primary");
@@ -3993,9 +4048,10 @@
           var result = results[roleKey(row.role.item)];
           var sending = SEND_CHOICES.filter(function (choice) { return choice.value === row.halves; })[0];
           view.line.classList.toggle("changed", row.changed);
-          view.note.textContent = short ? row.missing.join("; ")
+          view.note.textContent = short ? nameOf(row.chosen) + " has " + row.missing.join(" or ").replace(/ stored/g, "").replace(/ or no /g, " or ") + " stored here"
             : result ? result.text
-              : row.changed ? "Will send " + sending.label.toLowerCase() : "";
+              : row.changed ? "Sends " + sending.label.toLowerCase() : "";
+          view.note.title = !short && result ? result.title : "";
           view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : row.changed ? "info" : "");
         });
         var needed = keyAccounts(rows);
@@ -4007,6 +4063,7 @@
         apply.textContent = state.text;
         apply.toggleAttribute("data-blocked", off);
         apply.disabled = off || busy;
+        status.textContent = said || changeSummary(rows);
         return rows;
       }
       resync = sync;
