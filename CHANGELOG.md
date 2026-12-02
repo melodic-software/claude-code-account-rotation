@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-02
+
 ### Added
 
 - **Assign roles moves several CI roles at once.** The header's Assign roles panel lists every
