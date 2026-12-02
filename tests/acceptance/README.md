@@ -1,8 +1,8 @@
 # Acceptance runbook
 
-The Brief's criteria that need the real CLI, real sessions, and a real browser. Run these by hand on
-the desktop with the user present; record each pass in the log at the bottom. Nothing here runs in
-CI.
+The acceptance criteria that need the real CLI, real sessions, and a real browser. Run these by hand
+on the desktop with the user present; record each pass in the log at the bottom. Nothing here runs
+in CI.
 
 `check-single-holder.sh` takes either form. `<profiles-root> <live-dir> [app-data-dir]` is the
 single-side check every step below uses. `--root <dir>`, repeatable, sweeps whole trees instead and
@@ -10,7 +10,7 @@ is the form a machine whose two sides share one store needs: it counts a mailbox
 `.transit/` and a `*.incoming` staging name as holders like any other file, so a hand-off in flight
 is checked rather than passed over.
 
-## The temp-root WSL acceptance (`wsl-switch-acceptance.sh`, issue #69)
+## The temp-root WSL acceptance (`wsl-switch-acceptance.sh`)
 
 The one script here that touches no real root at all, and the only one that can run unattended. It
 drives a real leader on Windows and a real follower inside the distro over the real 9P mount, on
@@ -45,14 +45,13 @@ deterministically.
 
 `--keep` leaves the temp roots and every process log behind, which is what a failed run is for.
 
-## The state-file patch probe (plan item 1.5a, run 2026-09-06)
+## The state-file patch probe
 
 Run once, before the first real switch, with the patch disabled: three sessions open, one switch to a
 parked account, one message in each session, then `claude auth status --json | jq -r .email` and
 `/status` everywhere. Every session billed the incoming account on its next request, but the CLI
 never re-stamped `oauthAccount`, so identity stayed on the outgoing account. The patch is therefore
-unconditional and the `patchStateFile` key no longer exists; the outcome is recorded under 1.5a in
-`PLAN.md` and in the log below. The probe is not repeated.
+unconditional; the outcome is in the log below. The probe is not repeated.
 
 ## AC 1, switch without a browser, and AC 9, refresh lock respected
 
@@ -80,7 +79,7 @@ session. `jq -r .oauthAccount.emailAddress ~/.claude.json` still prints the inco
 `bash tests/acceptance/check-live-identity.sh` prints `billed_email=<incoming account>`. It makes one
 honest-User-Agent read of the OAuth profile with the live access token and prints nothing else.
 
-## Usage cards and Refresh all (issue #52)
+## Usage cards and Refresh all
 
 Run after installing a build that carries the usage cards, with every account logged in.
 
@@ -103,7 +102,7 @@ Run after installing a build that carries the usage cards, with every account lo
 
 | date | machine | criteria | outcome | notes |
 |---|---|---|---|---|
-| 2026-09-06 | desktop, Windows 11, CLI 2.1.263 | 1.5a probe | keep the patch | the pair moved and billing followed on the next request; `oauthAccount` and `claude auth status` kept the outgoing account after nine minutes; the next refresh rotated the token so `live-owner.json` went stale; recovered through journal reconciliation with the patch on; `duplicates=0` before and after |
+| 2026-09-06 | desktop, Windows 11, CLI 2.1.263 | state-file patch probe | keep the patch | the pair moved and billing followed on the next request; `oauthAccount` and `claude auth status` kept the outgoing account after nine minutes; the next refresh rotated the token so `live-owner.json` went stale; recovered through journal reconciliation with the patch on; `duplicates=0` before and after |
 | 2026-09-06 | desktop, Windows 11, CLI 2.1.263 | AC 9 | pass | with `.oauth_refresh.lock` held by hand the switch waited 10 s and refused 409 `RefreshLockPresent`; nothing moved; a second click during the wait got 409 `MutationInProgress` at once (the page could disable the button while a switch is in flight) |
 | 2026-09-06 | desktop, Windows 11, CLI 2.1.263 | AC 2 | pass | three parallel subagents started in one session; the switch ran 3.6 s later (200, CLI verified the incoming account, no mismatch); all three finished their reads and reported without an error; `duplicates=0`; the live refresh token rotated again within seconds of the unpark, so `live-owner.json` was stale at once |
 | 2026-09-06 | desktop, Windows 11, CLI 2.1.263 | AC 1 | pass | three sessions open; switch through the page's API returned the toast payload in 3.6 s; `/status` in every session showed the incoming account without a restart or a browser, even before the next message (it reads the patched state file); `claude auth status --json` and `.oauthAccount.emailAddress` both named the incoming account five minutes later; `duplicates=0` |
