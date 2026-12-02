@@ -13,6 +13,11 @@
   var VIEW_DENSITIES = ["compact", "detailed"];
   var VIEW_THEMES = ["system", "light", "dark"];
   var REFRESH_ERRORS = ["stranded", "lost", "token-refresh-failed", "read-failed", "login-dead", "rate-limited", "budget-refused"];
+  var SEND_CHOICES = [
+    { value: "both", label: "Token + key" },
+    { value: "token", label: "Token only" },
+    { value: "key", label: "Key only" }
+  ];
 
   if (typeof document === "undefined") {
     module.exports = {
@@ -71,6 +76,7 @@
     module.exports.ciTokenBadge = ciTokenBadge;
     module.exports.assignHalves = assignHalves;
     module.exports.assignRows = assignRows;
+    module.exports.SEND_CHOICES = SEND_CHOICES;
     module.exports.seededChoices = seededChoices;
     module.exports.seedValue = seedValue;
     module.exports.applyState = applyState;
@@ -1057,6 +1063,7 @@
         actions.appendChild(actionButton("Cancel", "quiet", function () { close(false); }));
         box.appendChild(actions);
         panel.insertBefore(box, status);
+        box.scrollIntoView({ block: "nearest" });
       });
     };
     return limitStopGate(froms, lastAccounts, ask).then(function (proceed) {
@@ -2077,6 +2084,8 @@
         item: item,
         holder: holder,
         keyed: !!role.keySecret,
+        name: ciRoleLabel(role),
+        where: roleWhere(role),
         label: ciRoleLabel(role) + " in " + roleWhere(role)
           + (role.keySecret ? " · token+key" : " · token only") + " · " + (holder ? "backed by " + holder : "no holder")
       });
@@ -2273,7 +2282,7 @@
     return { choices: choices, why: missing.length ? missing.join("; ") : null };
   }
 
-  function assignRows(accounts, roles, choices) {
+  function assignRows(accounts, roles, choices, sends) {
     function holds(account, item, half) {
       var key = (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
       return ((account && account.roster && account.roster.ciRoles) || []).some(function (held) {
@@ -2284,11 +2293,14 @@
       var chosen = (choices || [])[index] || null;
       var account = chosen ? (accounts || []).filter(function (candidate) { return candidate.email === chosen; })[0] : null;
       var roster = (account && account.roster) || {};
+      var halves = role.keyed ? (sends || [])[index] || "both" : "token";
+      var token = halves !== "key";
+      var key = halves !== "token";
       var missing = [];
-      if (chosen && !roster.ciTokenStoredOn) { missing.push("no CI token stored"); }
-      if (chosen && role.keyed && !roster.consoleApiKeySetOn) { missing.push("no API key stored"); }
-      var held = holds(account, role.item, "tokenSetOn") && (!role.keyed || holds(account, role.item, "keySetOn"));
-      return { role: role, current: role.holder || null, chosen: chosen, changed: !!chosen && !held, halves: role.keyed ? "both" : "token", missing: missing };
+      if (chosen && token && !roster.ciTokenStoredOn) { missing.push("no CI token stored"); }
+      if (chosen && key && !roster.consoleApiKeySetOn) { missing.push("no API key stored"); }
+      var held = (!token || holds(account, role.item, "tokenSetOn")) && (!key || holds(account, role.item, "keySetOn"));
+      return { role: role, current: role.holder || null, chosen: chosen, changed: !!chosen && !held, halves: halves, missing: missing };
     });
   }
 
@@ -2353,8 +2365,8 @@
     };
   }
 
-  function seededChoices(roles, email) {
-    return (roles || []).map(function () { return email || null; });
+  function seededChoices(roles, email, send) {
+    return (roles || []).map(function (role) { return email && (role.keyed || send !== "key") ? email : null; });
   }
 
   function ciTokenValueBody(value) {
@@ -3782,29 +3794,32 @@
   })();
 
   (function () {
-    var panel = element("details", "roster-add");
-    panel.appendChild(element("summary", "btn quiet sm", "Assign roles"));
-    var box = element("div", "popover assign-roles");
-    box.addEventListener("click", function (event) { event.stopPropagation(); });
-    panel.appendChild(box);
+    var opener = actionButton("Assign roles", "quiet sm", openDialog);
     var anchor = document.querySelector(".tools > .view-theme") || document.getElementById("stop");
-    anchor.parentNode.insertBefore(panel, anchor);
+    anchor.parentNode.insertBefore(opener, anchor);
+    var dialog = element("dialog", "assign-dialog");
+    dialog.setAttribute("aria-labelledby", "assign-title");
+    dialog.addEventListener("click", function (event) { if (event.target === dialog) { dialog.close(); } });
+    document.body.appendChild(dialog);
     var choices = [];
+    var sends = [];
     var results = {};
     var said = "";
     var seeded = null;
+    var seededSend = "both";
     var running = false;
     var resync = null;
-    panel.addEventListener("toggle", function () {
-      if (!panel.open) { return; }
+
+    function openDialog() {
       if (!running) {
         choices = [];
+        sends = [];
         results = {};
         said = "";
-        seeded = null;
       }
       draw();
-    });
+      if (!dialog.open) { dialog.showModal(); }
+    }
 
     function nameOf(email) {
       var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
@@ -3815,8 +3830,9 @@
       return (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
     }
 
-    function accountSelect(first) {
+    function accountSelect(first, label) {
       var select = element("select");
+      select.setAttribute("aria-label", label);
       if (first) {
         var keep = element("option", null, first);
         keep.value = "";
@@ -3830,43 +3846,123 @@
       return select;
     }
 
+    function sendSelect(label) {
+      var select = element("select");
+      select.setAttribute("aria-label", label);
+      SEND_CHOICES.forEach(function (choice) {
+        var option = element("option", null, choice.label);
+        option.value = choice.value;
+        select.appendChild(option);
+      });
+      return select;
+    }
+
+    function cell(row, column, content) {
+      var td = element("td", "assign-" + column.toLowerCase().replace(/ /g, "-"));
+      td.setAttribute("data-label", column);
+      if (content) { td.appendChild(content); }
+      row.appendChild(td);
+      return td;
+    }
+
+    function head(title) {
+      var top = element("div", "assign-head");
+      var heading = element("h2", null, title);
+      heading.id = "assign-title";
+      top.appendChild(heading);
+      var close = actionButton("Close", "quiet sm", function () { dialog.close(); });
+      top.appendChild(close);
+      return top;
+    }
+
     function draw() {
-      box.replaceChildren(element("p", "popover-title", "Assign roles"));
+      var form = element("form", "assign-form roster-form");
+      form.appendChild(head("Assign roles"));
+      var body = element("div", "assign-body");
+      form.appendChild(body);
+      dialog.replaceChildren(form);
       var catalog = lastDashboard && lastDashboard.laneCatalog;
-      if (catalogNotice(catalog)) { box.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
+      if (catalogNotice(catalog)) { body.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
       var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
       if (!roles.length) {
-        box.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
+        body.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
         return;
       }
-      var form = element("form", "roster-form");
-      var seedLine = element("div", "assign-seed");
-      var seed = accountSelect(null);
+      body.appendChild(element("p", "muted assign-lede", "Pick an account for each role to move, and what it sends. Set all fills every row from the Every role row; Apply sends only the changed rows, in the background, so closing this keeps them going."));
+      var table = element("table", "assign-table");
+      var thead = element("thead");
+      var names = element("tr", "assign-columns");
+      ["Role", "Current holder", "Account", "Send", "Status"].forEach(function (column) {
+        var th = element("th", null, column);
+        th.scope = "col";
+        names.appendChild(th);
+      });
+      thead.appendChild(names);
+      var seedRow = element("tr", "assign-seed");
+      var seed = accountSelect(null, "Account for every role");
       seed.value = seedValue(lastAccounts, seeded);
       seed.addEventListener("change", function () { seeded = seed.value; });
-      labeled(seedLine, "Point every role at", seed);
-      seedLine.appendChild(actionButton("Set all", "secondary", function () {
-        choices = seededChoices(roles, seed.value);
-        views.forEach(function (view) { view.select.value = seed.value; });
+      var seedSend = sendSelect("Send for every role");
+      seedSend.value = seededSend;
+      seedSend.addEventListener("change", function () { seededSend = seedSend.value; });
+      var seedName = element("th", null, "Every role");
+      seedName.scope = "row";
+      seedName.setAttribute("data-label", "Role");
+      seedRow.appendChild(seedName);
+      cell(seedRow, "Current holder");
+      cell(seedRow, "Account", seed);
+      cell(seedRow, "Send", seedSend);
+      cell(seedRow, "Status", actionButton("Set all", "secondary", function () {
+        choices = seededChoices(roles, seed.value, seedSend.value);
+        sends = roles.map(function () { return seedSend.value; });
+        views.forEach(function (view, index) {
+          view.select.value = choices[index] || "";
+          if (view.send) { view.send.value = sends[index]; }
+        });
         sync();
       }));
-      form.appendChild(seedLine);
+      thead.appendChild(seedRow);
+      table.appendChild(thead);
+      var tbody = element("tbody");
       var views = roles.map(function (role, index) {
-        var line = element("div", "assign-row");
-        var select = accountSelect("Keep: " + (role.holder ? nameOf(role.holder) : "none"));
+        var line = element("tr", "assign-row");
+        var title = element("div", "assign-role-name", role.name);
+        var where = element("div", "assign-role-where", role.where + " · " + (role.keyed ? "token + key" : "token only"));
+        var naming = element("th");
+        naming.scope = "row";
+        naming.setAttribute("data-label", "Role");
+        naming.appendChild(title);
+        naming.appendChild(where);
+        line.appendChild(naming);
+        cell(line, "Current holder", element("span", role.holder ? null : "muted", role.holder ? nameOf(role.holder) : "none"));
+        var select = accountSelect("Keep current", "Account for " + role.name);
         select.value = choices[index] || "";
         select.addEventListener("change", function () {
           choices[index] = select.value || null;
           sync();
         });
-        labeled(line, role.label, select);
-        var note = element("p", "assign-note");
-        line.appendChild(note);
-        form.appendChild(line);
-        return { line: line, select: select, note: note };
+        cell(line, "Account", select);
+        var send = null;
+        if (role.keyed) {
+          send = sendSelect("Send for " + role.name);
+          send.value = sends[index] || "both";
+          send.addEventListener("change", function () {
+            sends[index] = send.value;
+            sync();
+          });
+          cell(line, "Send", send);
+        } else {
+          cell(line, "Send", element("span", "assign-fixed", "Token only"));
+        }
+        var note = element("span", "assign-note");
+        cell(line, "Status", note);
+        tbody.appendChild(line);
+        return { line: line, select: select, send: send, note: note };
       });
+      table.appendChild(tbody);
+      body.appendChild(table);
       var costBox = element("div", "assign-costs");
-      form.appendChild(costBox);
+      body.appendChild(costBox);
       var gates = {};
       function gateFor(email) {
         if (!gates[email]) {
@@ -3878,28 +3974,27 @@
         }
         return gates[email];
       }
-      var actions = element("div", "form-actions");
+      var foot = element("div", "assign-foot");
+      var status = element("p", "muted panel-status", said);
+      foot.appendChild(status);
+      foot.appendChild(actionButton("Cancel", "quiet", function () { dialog.close(); }));
       var apply = element("button", "primary");
       apply.type = "submit";
-      actions.appendChild(apply);
-      actions.appendChild(actionButton("Cancel", "quiet", function () {
-        panel.open = false;
-        panel.querySelector("summary").focus();
-      }));
-      form.appendChild(actions);
-      var status = element("p", "muted panel-status", said);
-      box.appendChild(form);
-      box.appendChild(status);
+      foot.appendChild(apply);
+      form.appendChild(foot);
 
       function sync() {
-        var rows = assignRows(lastAccounts, roles, choices);
+        var rows = assignRows(lastAccounts, roles, choices, sends);
         rows.forEach(function (row, index) {
           var view = views[index];
           var short = row.changed && row.missing.length;
           var result = results[roleKey(row.role.item)];
+          var sending = SEND_CHOICES.filter(function (choice) { return choice.value === row.halves; })[0];
           view.line.classList.toggle("changed", row.changed);
-          view.note.textContent = short ? row.missing.join("; ") : result ? result.text : "";
-          view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : "");
+          view.note.textContent = short ? row.missing.join("; ")
+            : result ? result.text
+              : row.changed ? "Will send " + sending.label.toLowerCase() : "";
+          view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : row.changed ? "info" : "");
         });
         var needed = keyAccounts(rows);
         needed.forEach(gateFor);
@@ -3930,17 +4025,18 @@
             followAssignJob(result.body, function (job) {
               results = {};
               job.rows.forEach(function (row, index) { results[roleKey(payload.rows[index].role)] = jobRowView(row); });
-              if (panel.open && resync) { resync(); }
+              if (dialog.open && resync) { resync(); }
             }).then(function (done) {
               running = false;
               if (done) {
                 choices = [];
+                sends = [];
                 said = jobSummary(done).text;
               }
-              if (panel.open) { draw(); }
+              if (dialog.open) { draw(); }
             });
             return null;
-          }).then(function () { if (panel.open) { draw(); } });
+          }).then(function () { if (dialog.open) { draw(); } });
         };
         var sources = [];
         rows.filter(function (row) { return row.changed; }).forEach(function (row) {
@@ -3949,7 +4045,7 @@
           });
         });
         if (!sources.length) { go(); return; }
-        checkLimitStops(sources, box, status, go);
+        checkLimitStops(sources, body, null, go);
       });
       sync();
     }

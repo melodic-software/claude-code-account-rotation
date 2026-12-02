@@ -731,9 +731,9 @@ test("assignableRoles offers each roster role once, then the unclaimed roles Che
     { name: "ISSUE_LANE", prefix: "ISSUE_LANE", organization: "octo", tokenSecret: "ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", keySecret: "ISSUE_LANE_CLAUDE_API_KEY", holder: null }
   ] };
   assert.deepStrictEqual(assignableRoles(accounts, check), [
-    { item: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: "a@example.com", keyed: true, label: "automations in org octo · token+key · backed by a@example.com" },
-    { item: { tokenSecret: "CLAUDE_CODE_OAUTH_TOKEN", repository: "octo/lane-one" }, holder: "b@example.com", keyed: false, label: "legacy (review lanes) (lane-one) in octo/lane-one · token only · backed by b@example.com" },
-    { item: { tokenSecret: "ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: null, keyed: true, label: "issue_lane in org octo · token+key · no holder" }
+    { item: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: "a@example.com", keyed: true, label: "automations in org octo · token+key · backed by a@example.com", name: "automations", where: "org octo" },
+    { item: { tokenSecret: "CLAUDE_CODE_OAUTH_TOKEN", repository: "octo/lane-one" }, holder: "b@example.com", keyed: false, label: "legacy (review lanes) (lane-one) in octo/lane-one · token only · backed by b@example.com", name: "legacy (review lanes) (lane-one)", where: "octo/lane-one" },
+    { item: { tokenSecret: "ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: null, keyed: true, label: "issue_lane in org octo · token+key · no holder", name: "issue_lane", where: "org octo" }
   ]);
   assert.deepStrictEqual(assignableRoles([], null), []);
 });
@@ -752,9 +752,9 @@ test("with a catalog read, assignableRoles offers the catalog's roles in its ord
     { name: "ISSUE_LANE", prefix: "ISSUE_LANE", organization: "octo", tokenSecret: "ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null, holder: null }
   ] };
   assert.deepStrictEqual(assignableRoles(accounts, check, CATALOG), [
-    { item: { tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: null, keyed: false, label: "reviews in org octo · token only · no holder" },
-    { item: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: "a@example.com", keyed: true, label: "automations in org octo · token+key · backed by a@example.com" },
-    { item: { tokenSecret: "CLAUDE_CODE_OAUTH_TOKEN", repository: "octo/lane-one" }, holder: "b@example.com", keyed: false, label: "legacy (review lanes) (lane-one) in octo/lane-one · token only · backed by b@example.com" }
+    { item: { tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: null, keyed: false, label: "reviews in org octo · token only · no holder", name: "reviews", where: "org octo" },
+    { item: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: "a@example.com", keyed: true, label: "automations in org octo · token+key · backed by a@example.com", name: "automations", where: "org octo" },
+    { item: { tokenSecret: "CLAUDE_CODE_OAUTH_TOKEN", repository: "octo/lane-one" }, holder: "b@example.com", keyed: false, label: "legacy (review lanes) (lane-one) in octo/lane-one · token only · backed by b@example.com", name: "legacy (review lanes) (lane-one)", where: "octo/lane-one" }
   ]);
 });
 
@@ -1804,6 +1804,66 @@ test("a keyed role whose key another account holds is changed when its token hol
   const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
   assert.deepStrictEqual(assignRows(accounts, roles, ["tokenside@x"]).map((row) => row.changed), [true, false]);
   assert.deepStrictEqual(assignRows(accounts, roles, ["keyside@x"]).map((row) => row.changed), [true, false]);
+});
+
+test("a keyed row sends the halves its Send select names, and a token-only row always sends the token", () => {
+  const { assignRows, SEND_CHOICES } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(SEND_CHOICES.map((choice) => [choice.value, choice.label]), [["both", "Token + key"], ["token", "Token only"], ["key", "Key only"]]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"], ["token", "key"]).map((row) => row.halves), ["token", "token"]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"], ["key"]).map((row) => row.halves), ["key", "token"]);
+  assert.deepStrictEqual(assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"], []).map((row) => row.halves), ["both", "token"]);
+});
+
+test("a row blocks Apply only when its account lacks a half the chosen Send includes", () => {
+  const { assignRows, applyState } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const keyHalf = { email: "key@x", roster: { consoleApiKeySetOn: "2026-11-01", ciRoles: [] } };
+  const accounts = ASSIGN_ACCOUNTS.concat([keyHalf]);
+  const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
+  const missing = (email, send) => assignRows(accounts, roles, [email], [send])[0].missing;
+  assert.deepStrictEqual(missing("token@x", "token"), []);
+  assert.deepStrictEqual(missing("token@x", "key"), ["no API key stored"]);
+  assert.deepStrictEqual(missing("key@x", "key"), []);
+  assert.deepStrictEqual(missing("key@x", "both"), ["no CI token stored"]);
+  assert.strictEqual(applyState(assignRows(accounts, roles, ["token@x"], ["token"])).disabled, false);
+  assert.strictEqual(applyState(assignRows(accounts, roles, ["token@x"], ["both"])).disabled, true);
+});
+
+test("a row is changed when its account lacks a half the chosen Send includes", () => {
+  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const changed = (send) => assignRows(ASSIGN_ACCOUNTS, roles, ["both@x"], [send])[0].changed;
+  assert.strictEqual(changed("token"), false);
+  assert.strictEqual(changed("both"), true);
+  assert.strictEqual(changed("key"), true);
+});
+
+test("a Key only row sends the key half with its cost answers, and a Token only row asks none", () => {
+  const { assignRows, batchBody, keyAccounts } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  const off = { autoReload: "off", extraUsage: "off" };
+  const keyOnly = assignRows(ASSIGN_ACCOUNTS, roles, ["both@x"], ["key"]);
+  assert.deepStrictEqual(keyAccounts(keyOnly), ["both@x"]);
+  assert.deepStrictEqual(batchBody(keyOnly, { "both@x": off }), {
+    rows: [{ account: "both@x", role: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, halves: "key" }],
+    costSettings: { "both@x": off }
+  });
+  const tokenOnly = assignRows(ASSIGN_ACCOUNTS, roles, ["token@x"], ["token"]);
+  assert.deepStrictEqual(keyAccounts(tokenOnly), []);
+  assert.deepStrictEqual(batchBody(tokenOnly, {}).rows.map((row) => row.halves), ["token"]);
+});
+
+test("Set all with Key only leaves the token-only roles as they are", () => {
+  const { seededChoices } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(seededChoices(roles, "both@x", "key"), ["both@x", null]);
+  assert.deepStrictEqual(seededChoices(roles, "both@x", "token"), ["both@x", "both@x"]);
+  assert.deepStrictEqual(seededChoices(roles, "", "both"), [null, null]);
+});
+
+test("each assignable role carries its name and place for the table's Role column", () => {
+  const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
+  assert.deepStrictEqual(roles.map((role) => [role.name, role.where, role.keyed]), [["automations", "org octo", true], ["FALLBACK_CLAUDE_CODE_OAUTH_TOKEN", "org octo", false]]);
 });
 
 test("each assign job row shows its state and the server's message in a tone", () => {

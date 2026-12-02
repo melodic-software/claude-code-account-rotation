@@ -500,16 +500,59 @@ details.history[open] > summary::before { content: "\25BE\00A0"; }
 .roster-form textarea { height: auto; padding-block: 8px; }
 .roster-form input:is([type="checkbox"], [type="radio"]) { inline-size: 16px; block-size: 16px; margin: 0; flex: none; accent-color: var(--accent-press); }
 .popover-title { font: 500 14px/20px var(--sans); }
-.popover.assign-roles { width: min(40rem, calc(100vw - 2 * var(--gutter))); max-block-size: 75vh; overflow-y: auto; }
-.assign-seed { display: flex; gap: var(--space-2); align-items: flex-end; }
-.assign-seed > .field { flex: 1; }
-.roster-form .assign-seed > button { align-self: flex-end; }
-.assign-row { padding-inline-start: var(--space-2); border-inline-start: 3px solid transparent; }
-.assign-row.changed { border-inline-start-color: var(--info); background: color-mix(in srgb, var(--info) 8%, transparent); }
-.assign-note { font: var(--text-xs); margin-top: var(--space-1); }
-.assign-note:empty { display: none; }
+.assign-dialog {
+  inline-size: min(64rem, calc(100vw - 2 * var(--gutter))); max-inline-size: none; max-block-size: min(88vh, 56rem); padding: 0;
+  background: var(--surface-overlay); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--elevation-overlay);
+}
+.assign-dialog[open] { display: flex; }
+.assign-dialog::backdrop { background: rgb(20 20 19 / .45); }
+.roster-form.assign-form { flex: 1; min-block-size: 0; display: flex; flex-direction: column; gap: 0; margin: 0; max-width: none; }
+.assign-head, .assign-foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); }
+.assign-head { border-block-end: 1px solid var(--line); }
+.assign-head h2 { flex: 1; margin: 0; font: 500 16px/24px var(--sans); }
+.assign-body { flex: 1; min-block-size: 0; overflow: auto; padding: 0 var(--space-5) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.assign-lede { margin: var(--space-3) 0 0; font: var(--text-sm); }
+.assign-foot { border-block-start: 1px solid var(--line); justify-content: flex-end; }
+.assign-foot > .panel-status { flex: 1; margin: 0; font: var(--text-sm); }
+.assign-table { inline-size: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font: var(--text-sm); }
+.assign-table :is(th, td) { padding: var(--space-2); text-align: start; vertical-align: middle; border-block-end: 1px solid var(--line); }
+.assign-table :is(th, td):first-child { padding-inline-start: var(--space-3); }
+.assign-table thead th { font: 500 12px/16px var(--sans); color: var(--muted); }
+.assign-table thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--surface-overlay); }
+.assign-table th:nth-child(1) { inline-size: 23%; }
+.assign-table th:nth-child(2) { inline-size: 15%; }
+.assign-table th:nth-child(3) { inline-size: 22%; }
+.assign-table th:nth-child(4) { inline-size: 11rem; }
+.assign-seed > :is(th, td) { background: var(--surface-2); border-block-end-color: var(--line-strong); }
+.assign-seed > th { color: var(--text); font: 500 13px/18px var(--sans); }
+.assign-seed .assign-status > button { inline-size: 100%; }
+.assign-table select { display: block; }
+.assign-role-name { font-weight: 500; overflow-wrap: anywhere; }
+.assign-role-where { font: var(--text-xs); color: var(--muted); overflow-wrap: anywhere; }
+.assign-fixed { display: flex; align-items: center; block-size: 36px; padding-inline: 13px; color: var(--muted); }
+.assign-row > th { box-shadow: inset 3px 0 0 transparent; }
+.assign-row.changed > :is(th, td) { background: color-mix(in srgb, var(--info) 8%, transparent); }
+.assign-row.changed > th { box-shadow: inset 3px 0 0 var(--info); }
+.assign-note { display: block; font: var(--text-xs); overflow-wrap: anywhere; }
+.assign-note.info { color: var(--info); }
 .assign-costs { display: flex; flex-direction: column; gap: var(--space-2); }
+.assign-costs:not(:has(.assign-cost:not([hidden]))) { display: none; }
 .assign-cost[hidden] { display: none; }
+@media (max-width: 47.99rem) {
+  .assign-table, .assign-table :is(thead, tbody, tr, th, td) { display: block; inline-size: auto; }
+  .assign-table thead { position: static; }
+  .assign-columns { display: none !important; }
+  .assign-table tr { margin-block-start: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+  .assign-table :is(th, td) { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: center; gap: var(--space-2); border: 0; padding: var(--space-1) var(--space-3); }
+  .assign-table :is(th, td)::before { content: attr(data-label); font: var(--text-xs); color: var(--muted); }
+  .assign-table tr > th:first-child { display: block; inline-size: auto; padding-block: var(--space-2); border-block-end: 1px solid var(--line); }
+  .assign-table tr > th:first-child::before { content: none; }
+  .assign-table tr > :first-child { padding-block-start: var(--space-2); }
+  .assign-table tr > :last-child { padding-block-end: var(--space-2); }
+  .assign-seed > .assign-current-holder { display: none; }
+  .assign-row > th { box-shadow: none; }
+  .assign-row.changed { border-inline-start: 3px solid var(--info); }
+}
 .roster-form .popover-actions { justify-content: flex-end; }
 .roster-form .popover-actions button { align-self: auto; }
 .roster-form .field:has(> input:is([type="checkbox"], [type="radio"])) { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: var(--space-2); }
