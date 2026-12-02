@@ -141,14 +141,27 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         return await BringUpAsync(peer, linked.Token);
     }
 
+    /// <summary>
+    /// A successful pass ends only the wait that was there before it. A child
+    /// that exits during the pass starts a new wait, which must outlive it.
+    /// </summary>
     private async Task<Result<string, string>> BringUpAsync(Peer peer, CancellationToken cancellationToken)
     {
+        CancellationTokenSource? before;
+        lock (_pendingMutex)
+        {
+            before = _waits.GetValueOrDefault(peer.Side);
+        }
+
         Result<string, string> outcome = await PassAsync(peer, cancellationToken);
-        if (outcome.IsSuccess)
+        if (outcome.IsSuccess && before is not null)
         {
             lock (_pendingMutex)
             {
-                EndWait(peer.Side);
+                if (ReferenceEquals(_waits.GetValueOrDefault(peer.Side), before))
+                {
+                    EndWait(peer.Side);
+                }
             }
         }
 

@@ -175,6 +175,25 @@ public sealed class SideSupervisorTests
     }
 
     [Fact]
+    public async Task AFollowerThatExitsRightAfterAStartStillWaitsForItsDistribution()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.Starts == 1);
+        side.Host.DistributionRunning = false;
+        side.Instance.DashboardError = "connection refused";
+        side.Host.ExitOnNextStart = 1;
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        await Eventually(() => side.Host.DistributionChecks >= 3);
+        side.Host.DistributionRunning = true;
+
+        outcome.Value.ShouldBe("started");
+        await Eventually(() => side.Host.Starts == 3);
+    }
+
+    [Fact]
     public async Task TheWaitEndsWhenTheLeaderStops()
     {
         using var side = Side.Offline(installed: Leader);
@@ -345,11 +364,21 @@ public sealed class SideSupervisorTests
 
         public event EventHandler<PeerExitedEventArgs>? Exited;
 
+        /// <summary>When set, the next start's child exits with this code before the start returns.</summary>
+        public int? ExitOnNextStart { get; set; }
+
         public Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken)
         {
             instance.Version = installed;
             instance.DashboardError = null;
             Interlocked.Increment(ref _starts);
+            if (ExitOnNextStart is int code)
+            {
+                ExitOnNextStart = null;
+                instance.DashboardError = "connection refused";
+                Exit(code);
+            }
+
             return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
 
