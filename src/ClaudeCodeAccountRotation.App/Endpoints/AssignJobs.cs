@@ -39,13 +39,16 @@ internal sealed partial class AssignJobs(TimeProvider clock, ILogger<AssignJobs>
     /// names it) and runs <paramref name="send"/> on the thread pool, with no
     /// request's cancellation. Whatever <paramref name="send"/> leaves
     /// unfinished when it returns or throws is closed by <see cref="AssignJob.Finish"/>.
+    /// Returns the job as it stood before <paramref name="send"/> could run,
+    /// every row pending, however fast the job then moves.
     /// </summary>
-    public AssignJob Start(IReadOnlyList<(string Account, string Role)> rows, Func<AssignJob, Task> send)
+    public AssignJobView Start(IReadOnlyList<(string Account, string Role)> rows, Func<AssignJob, Task> send)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(send);
         DropExpired();
         AssignJob job = new(Guid.NewGuid().ToString("N"), rows);
+        AssignJobView accepted = job.View();
         _jobs[job.Id] = job;
         LogStarted(logger, job.Id, rows.Count);
         _ = Task.Run(() => RunAsync(job, send)).ContinueWith(
@@ -54,7 +57,7 @@ internal sealed partial class AssignJobs(TimeProvider clock, ILogger<AssignJobs>
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-        return job;
+        return accepted;
     }
 
     /// <summary>The job under <paramref name="id"/>, or null when there is none or it was dropped.</summary>

@@ -138,10 +138,10 @@ internal static partial class AssignEndpoints
         }
 
         IReadOnlyList<PreparedRow> toSend = prepared.Value;
-        AssignJob job = services.Jobs.Start(
+        AssignJobView accepted = services.Jobs.Start(
             [.. toSend.Select(static row => (row.Account.Value, row.Role.ToString()))],
             started => SendJobAsync(started, toSend, services));
-        return Results.Accepted("/api/assign/" + job.Id, new AssignAcceptedView(job.Id, job.View().Rows));
+        return Results.Accepted("/api/assign/" + accepted.Id, new AssignAcceptedView(accepted.Id, accepted.Rows));
     }
 
     /// <summary>

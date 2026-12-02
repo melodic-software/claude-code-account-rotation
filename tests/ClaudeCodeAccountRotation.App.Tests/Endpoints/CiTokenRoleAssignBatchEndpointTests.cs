@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.Versioning;
@@ -177,7 +178,7 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task ABothRowHitByARateLimitCountsAsOneFailedRowNotTwoSecrets()
     {
-        (AppFactory factory, _) = await TwoAccountsAsync(withKey: true, previousHasToken: true);
+        (AppFactory factory, PathReader reader) = await TwoAccountsAsync(withKey: true, previousHasToken: true);
         await using AppFactory host = factory;
         factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
         using HttpClient client = factory.CreateMutatingClient();
@@ -192,7 +193,7 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN"]);
         States(answer).ShouldBe(["failed", "notSent"]);
         answer["failedRows"]!.GetValue<int>().ShouldBe(2, "two rows did not land, though three secrets were not set");
-        factory.Variables.Calls.ShouldBeEmpty();
+        reader.Paths.ShouldNotContain(ResetPath, "a started mark reads the variable before the job is done, so no read means no mark");
     }
 
     [Fact]
@@ -416,13 +417,31 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task TheKeyCreditResetRunsOnceForTheKeySecretsOfEveryRow()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        AppFactory factory = new();
         await using AppFactory host = factory;
+        PathReader reader = new();
+        AwaitedVariableWriter variables = new(expected: 2);
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
+            services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(variables));
+        };
+        using HttpClient client = factory.CreateMutatingClient();
+        using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
+        {
+            added.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        using (HttpResponseMessage stored = await client.PutAsJsonAsync(Account(Email, "/api-key"), new { key = PlantedKey }, TestContext.Current.CancellationToken))
+        {
+            stored.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY");
         reader.Answers["orgs/tako/actions/secrets/TAKO_LANE_CLAUDE_API_KEY"] = PathReader.Secret("TAKO_LANE_CLAUDE_API_KEY", "all");
         reader.Answers[ResetPath] = ResetVariable("all");
         reader.Answers["orgs/tako/actions/variables/" + KeyCreditReset.Name] = ResetVariable("private");
-        using HttpClient client = factory.CreateMutatingClient();
 
         (string id, _) = await AcceptedAsync(client, new
         {
@@ -437,7 +456,8 @@ public sealed partial class CiTokenRoleEndpointTests
 
         States(await DoneAsync(client, id)).ShouldBe(["sent", "sent", "sent"]);
         factory.Secrets.Sets.Count.ShouldBe(3);
-        factory.Variables.Calls.ShouldBe(
+        await variables.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        variables.Calls.ShouldBe(
         [
             ("octo", KeyCreditReset.Name, "2026-09-07T12:00:00Z", "all"),
             ("tako", KeyCreditReset.Name, "2026-09-07T12:00:00Z", "private"),
@@ -476,6 +496,32 @@ public sealed partial class CiTokenRoleEndpointTests
         {
             OnRead?.Invoke(path);
             return inner.GetAsync(path, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Records each variable PATCH after yielding the thread, as a real write
+    /// would, and completes <see cref="Reached"/> once <c>expected</c> have landed.
+    /// </summary>
+    private sealed class AwaitedVariableWriter(int expected) : IGhVariableWriter
+    {
+        private readonly ConcurrentQueue<(string Organization, string Name, string Value, string Visibility)> _calls = new();
+
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IReadOnlyCollection<(string Organization, string Name, string Value, string Visibility)> Calls => _calls;
+
+        public async Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(visibility);
+            await Task.Yield();
+            _calls.Enqueue((organization, name, value, visibility.Kind));
+            if (_calls.Count >= expected)
+            {
+                Reached.TrySetResult();
+            }
+
+            return Result<Unit, GhApiFailure>.Success(Unit.Value);
         }
     }
 }

@@ -55,29 +55,42 @@ public sealed partial class CiTokenRoleEndpointTests
         reader.Answers[ResetPath] = ResetVariable("all");
         try
         {
-            using HttpResponseMessage answered = await send(client).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            using HttpResponseMessage answered = await send(client).WaitAsync(HeldVariableWriter.HeldFor * 2, TestContext.Current.CancellationToken);
+            bool finishedAtAnswer = held.Finished;
 
             answered.StatusCode.ShouldBe(HttpStatusCode.OK, await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            finishedAtAnswer.ShouldBeFalse("an answer that waited for the PATCH arrives only after the writer lets it finish");
             await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            held.Release.Task.IsCompleted.ShouldBeFalse("the PATCH is still held when the answer arrives");
         }
         finally
         {
-            held.Release.TrySetResult(Result<Unit, GhApiFailure>.Success(Unit.Value));
+            held.Release.TrySetResult();
         }
     }
 
-    /// <summary>A variable writer whose PATCH does not finish until <see cref="Release"/> is set.</summary>
+    /// <summary>
+    /// A variable writer whose PATCH finishes when <see cref="Release"/> is set,
+    /// or by itself after <see cref="HeldFor"/>, so an answer that waits for it
+    /// still arrives, with <see cref="Finished"/> already true.
+    /// </summary>
     private sealed class HeldVariableWriter : IGhVariableWriter
     {
+        public static readonly TimeSpan HeldFor = TimeSpan.FromSeconds(5);
+
+        private volatile bool _finished;
+
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public TaskCompletionSource<Result<Unit, GhApiFailure>> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
+        public bool Finished => _finished;
+
+        public async Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
         {
             Entered.TrySetResult();
-            return Release.Task;
+            await Release.Task.WaitAsync(HeldFor, CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            _finished = true;
+            return Result<Unit, GhApiFailure>.Success(Unit.Value);
         }
     }
 }
