@@ -1857,6 +1857,8 @@ test("Set all with Key only leaves the token-only roles as they are", () => {
   const { seededChoices } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   assert.deepStrictEqual(seededChoices(roles, "both@x", "key"), ["both@x", null]);
+  assert.deepStrictEqual(seededChoices(roles, "both@x", "key", [null, "token@x"]), ["both@x", "token@x"]);
+  assert.deepStrictEqual(seededChoices(roles, "both@x", "token", [null, "token@x"]), ["both@x", "both@x"]);
   assert.deepStrictEqual(seededChoices(roles, "both@x", "token"), ["both@x", "both@x"]);
   assert.deepStrictEqual(seededChoices(roles, "", "both"), [null, null]);
 });

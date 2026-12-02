@@ -2365,8 +2365,10 @@
     };
   }
 
-  function seededChoices(roles, email, send) {
-    return (roles || []).map(function (role) { return email && (role.keyed || send !== "key") ? email : null; });
+  function seededChoices(roles, email, send, prior) {
+    return (roles || []).map(function (role, index) {
+      return role.keyed || send !== "key" ? email || null : (prior || [])[index] || null;
+    });
   }
 
   function ciTokenValueBody(value) {
@@ -3913,7 +3915,7 @@
       cell(seedRow, "Account", seed);
       cell(seedRow, "Send", seedSend);
       cell(seedRow, "Status", actionButton("Set all", "secondary", function () {
-        choices = seededChoices(roles, seed.value, seedSend.value);
+        choices = seededChoices(roles, seed.value, seedSend.value, choices);
         sends = roles.map(function () { return seedSend.value; });
         views.forEach(function (view, index) {
           view.select.value = choices[index] || "";
