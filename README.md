@@ -857,8 +857,13 @@ or import is in flight. A refused stop leaves that side running on its old versi
 page shows it as incompatible. Start WSL side, or `POST /api/sides/wsl/start` on the leader,
 tries again: it stops and starts a side on another version, and starts one that is not running.
 The leader runs one of these passes at a time per side, so its startup, the button, and a
-follower's exit cannot overlap. Only exit code 75 makes the leader start the side again. A
-crash, or a stop you sent, is left for you.
+follower's exit cannot overlap. Exit code 75 makes the leader start the side again at once.
+Any other exit, such as `wsl --shutdown` taking the distribution down, a crash, or a stop you
+sent to the follower's own `/api/shutdown`, makes the leader wait for the side's distribution
+to run again and then start the side. It checks every 30 seconds with
+`wsl.exe --list --running --quiet`, which never boots a distribution, so WSL kept off for
+maintenance stays off. The wait ends when the leader stops or the side is started another way.
+To keep the follower down, stop the leader with the Stop button.
 
 Upgrading onto this release from an earlier one, Windows first: the old follower does not stop
 for a new build by itself, so click Start WSL side once after both installs. Installing WSL

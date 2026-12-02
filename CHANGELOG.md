@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **The WSL follower comes back after `wsl --shutdown`.** When the follower exits with any code
+  other than the upgrade exit, the leader waits for the side's distribution to run again,
+  checking every 30 seconds with `wsl.exe --list --running --quiet`, and then starts it. The
+  check never boots the distribution, so WSL kept off for maintenance stays off. Before, only
+  the upgrade exit started the follower again, and any other exit left it down until the
+  leader restarted or Start WSL side was pressed.
+
 ## [3.2.0] - 2026-11-27
 
 ### Added

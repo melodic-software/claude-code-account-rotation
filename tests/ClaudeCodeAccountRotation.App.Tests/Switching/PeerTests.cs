@@ -92,6 +92,29 @@ public sealed class PeerTests
         start.Environment["WSLENV"].ShouldBe(expected);
     }
 
+    [Fact]
+    public void TheRunningCheckListsWithoutStartingAndAsksForUtf8()
+    {
+        // --list only enumerates the service's distributions; WSL_UTF8=1 switches wsl.exe off UTF-16:
+        // https://learn.microsoft.com/en-us/windows/wsl/basic-commands#list-installed-linux-distributions
+        ProcessStartInfo start = WslDistributionPeerHost.RunningListStartInfo();
+
+        start.FileName.ShouldBe("wsl.exe");
+        start.ArgumentList.ShouldBe(["--list", "--running", "--quiet"]);
+        start.Environment["WSL_UTF8"].ShouldBe("1");
+    }
+
+    [Theory]
+    [InlineData("Ubuntu-26.04\r\ndocker-desktop\r\n", true)]
+    [InlineData("docker-desktop\r\nUbuntu-26.04\r\n", true)]
+    [InlineData("ubuntu-26.04\r\n", true)]
+    [InlineData("U\0b\0u\0n\0t\0u\0-\02\06\0.\00\04\0\r\0\n\0", true)]
+    [InlineData("docker-desktop\r\n", false)]
+    [InlineData("Ubuntu-26.04-old\r\n", false)]
+    [InlineData("", false)]
+    public void TheRunningCheckMatchesTheDistributionByLine(string output, bool listed) =>
+        WslDistributionPeerHost.IsListed(output, "Ubuntu-26.04").ShouldBe(listed);
+
     /// <summary>
     /// The child's exit handler takes the host's lock while the child holds its
     /// own, and disposing the child takes the child's lock. Disposing as the
