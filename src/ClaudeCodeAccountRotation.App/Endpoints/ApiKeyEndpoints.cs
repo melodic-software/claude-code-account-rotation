@@ -403,10 +403,13 @@ internal static partial class ApiKeyEndpoints
     /// The owner's answer to the cost gate from a body's <c>costSettings</c>:
     /// <c>{"autoReload": "off", "extraUsage": "off"}</c>. Anything missing is unknown.
     /// </summary>
-    internal static CostSettingsAnswer CostAnswer(JsonObject? body) =>
-        body?["costSettings"] is JsonObject settings
-            ? new CostSettingsAnswer(CostSettingsAnswer.Setting(Text(settings, "autoReload")), CostSettingsAnswer.Setting(Text(settings, "extraUsage")))
-            : CostSettingsAnswer.None;
+    internal static CostSettingsAnswer CostAnswer(JsonObject? body) => CostAnswerFromSettings(body?["costSettings"] as JsonObject);
+
+    /// <summary>The owner's answer to the cost gate from the <c>costSettings</c> object itself.</summary>
+    internal static CostSettingsAnswer CostAnswerFromSettings(JsonObject? settings) =>
+        settings is null
+            ? CostSettingsAnswer.None
+            : new CostSettingsAnswer(CostSettingsAnswer.Setting(Text(settings, "autoReload")), CostSettingsAnswer.Setting(Text(settings, "extraUsage")));
 
     private static string? Text(JsonObject node, string name) =>
         node[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;

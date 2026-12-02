@@ -18,57 +18,122 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
 /// <summary>
-/// "Assign to role": sends an account's stored CI token, its stored Console
-/// key, or both, to one role's secrets, with no sign-in and no new token.
+/// "Assign to role" and "Assign roles": send stored CI tokens, stored Console
+/// keys, or both, to roles' secrets, with no sign-in and no new token.
 /// <para>
-/// The body names <c>role</c> (as one item of Generate CI token's
-/// <c>roles</c>) and <c>halves</c>: <c>token</c>, <c>key</c> or <c>both</c>.
-/// With a lane catalog configured the role must be one it lists or one of the
-/// configured extra token secrets. Every refusal comes before any write: a half
-/// not stored, a key for a role whose lanes read none, the cost gate for a key,
-/// and a secret whose visibility cannot be read back. The writes then run one
-/// at a time, token first, and a rate limit stops the one after it. The roster
-/// records each half set, taking it off the account that held it, and the lane
-/// history says so. No value reaches a response or a log.
+/// Every row is checked before anything is sent to GitHub, and the first
+/// refusal answers the whole request. The writes then run one at a time, and
+/// a rate limit, or a row the roster cannot record, stops every write after it.
+/// No value reaches a response or a log.
 /// </para>
 /// </summary>
 internal static partial class AssignEndpoints
 {
+    private const string RowShape = "{ account, role, halves }";
+
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>().MapPost("/accounts/{email}/assign", AssignAsync);
+        RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
+        api.MapPost("/accounts/{email}/assign", AssignAsync);
+        api.MapPost("/assign", AssignBatchAsync);
     }
 
     private static async Task<IResult> AssignAsync(
         string email,
         JsonObject body,
-        RosterFile rosterFile,
-        ISecretStore store,
-        ICiSecretWriter writer,
-        IGhVariableWriter variables,
-        IGhApiReader github,
-        TimeProvider clock,
-        ILoggerFactory loggers,
-        LaneCatalogStore laneCatalog,
-        QuotaState quota,
+        [AsParameters] Services services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(variables);
-        ArgumentNullException.ThrowIfNull(github);
-        ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(loggers);
-        ArgumentNullException.ThrowIfNull(laneCatalog);
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
         if (parsed.IsFailure)
         {
             return Results.BadRequest(new { error = parsed.Error });
         }
 
+        Result<AssignRow, IResult> row = ParseRow(parsed.Value, body);
+        if (row.IsFailure)
+        {
+            return row.Error;
+        }
+
+        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync([row.Value], _ => ApiKeyEndpoints.CostAnswer(body), services, cancellationToken);
+        if (prepared.IsFailure)
+        {
+            return prepared.Error;
+        }
+
+        SentRow sent = (await SendAsync(prepared.Value, services))[0];
+        if (sent.Unrecorded)
+        {
+            return Results.Json(new { error = sent.Message }, statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        return Results.Ok(new AssignView(DashboardAssembler.View(sent.Updated, services.LaneCatalog.IsKeyedNow), sent.Message, sent.Failed));
+    }
+
+    private static async Task<IResult> AssignBatchAsync(
+        JsonObject body,
+        [AsParameters] Services services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (body["rows"] is not JsonArray items || items.Count == 0)
+        {
+            return Results.BadRequest(new { error = "rows is a list of one or more " + RowShape });
+        }
+
+        List<AssignRow> rows = [];
+        HashSet<CiRole> roles = [];
+        foreach (JsonNode? item in items)
+        {
+            if (item is not JsonObject rowBody)
+            {
+                return Results.BadRequest(new { error = "each row is " + RowShape });
+            }
+
+            Result<AccountEmail, string> account = rowBody["account"] is JsonValue value && value.TryGetValue(out string? text)
+                ? AccountEmail.Parse(text)
+                : Result<AccountEmail, string>.Failure("each row names its account");
+            if (account.IsFailure)
+            {
+                return Results.BadRequest(new { error = account.Error });
+            }
+
+            Result<AssignRow, IResult> row = ParseRow(account.Value, rowBody);
+            if (row.IsFailure)
+            {
+                return row.Error;
+            }
+
+            if (!roles.Add(row.Value.Role))
+            {
+                return Results.BadRequest(new { error = "role: " + row.Value.Role + " is in more than one row" });
+            }
+
+            rows.Add(row.Value);
+        }
+
+        var costSettings = body["costSettings"] as JsonObject;
+        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync(
+            rows,
+            account => ApiKeyEndpoints.CostAnswerFromSettings(costSettings?[account.Value] as JsonObject),
+            services,
+            cancellationToken);
+        if (prepared.IsFailure)
+        {
+            return prepared.Error;
+        }
+
+        IReadOnlyList<SentRow> sent = await SendAsync(prepared.Value, services);
+        return Results.Ok(new AssignBatchView(
+            [.. sent.Select(static row => new AssignRowView(row.Row.Account.Value, row.Row.Role.ToString(), row.Message, row.Failed))],
+            sent.Sum(static row => row.Failed)));
+    }
+
+    private static Result<AssignRow, IResult> ParseRow(AccountEmail account, JsonObject body)
+    {
         (bool token, bool key)? halves = body["halves"] is JsonValue value && value.TryGetValue(out string? text)
             ? text switch
             {
@@ -80,63 +145,94 @@ internal static partial class AssignEndpoints
             : null;
         if (halves is not (bool wantToken, bool wantKey))
         {
-            return Results.BadRequest(new { error = "halves is token, key, or both" });
+            return Result<AssignRow, IResult>.Failure(Results.BadRequest(new { error = "halves is token, key, or both" }));
         }
 
         Result<IReadOnlyList<CiRole>?, string> named = body["role"] is JsonNode role
             ? CiTokenEndpoints.ParseRoles(new JsonObject { ["roles"] = new JsonArray(role.DeepClone()) })
             : Result<IReadOnlyList<CiRole>?, string>.Failure("role is one role, as Generate CI token names one");
-        if (named.IsFailure)
-        {
-            return Results.BadRequest(new { error = named.Error });
-        }
+        return named.IsFailure
+            ? Result<AssignRow, IResult>.Failure(Results.BadRequest(new { error = named.Error }))
+            : Result<AssignRow, IResult>.Success(new AssignRow(account, named.Value![0], wantToken, wantKey));
+    }
 
-        CiRole target = named.Value![0];
-        AccountEmail account = parsed.Value;
-        RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(account);
-        if (entry is null)
-        {
-            return Results.NotFound(new { error = account.Value + " is not on the roster." });
-        }
-
-        Result<Func<CiRole, bool>, string> keying = await laneCatalog.KeyedForWriteAsync(cancellationToken);
+    /// <summary>Every check for every row, in row order, before any write: the first refusal, else each row's writes with the values read.</summary>
+    private static async Task<Result<IReadOnlyList<PreparedRow>, IResult>> PrepareAsync(
+        IReadOnlyList<AssignRow> rows,
+        Func<AccountEmail, CostSettingsAnswer> costAnswer,
+        Services services,
+        CancellationToken cancellationToken)
+    {
+        Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        Result<Func<CiRole, bool>, string> keying = await services.LaneCatalog.KeyedForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
-            return Refused("CatalogUnreadable", keying.Error);
+            return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(Refused("CatalogUnreadable", keying.Error));
         }
 
-        if (laneCatalog.Source is not null && laneCatalog.Snapshot.Catalog is LaneCatalog catalog)
+        LaneCatalog? catalog = services.LaneCatalog.Source is null ? null : services.LaneCatalog.Snapshot.Catalog;
+        RowChecks checks = new(roster, keying.Value, catalog, [], costAnswer);
+        List<PreparedRow> prepared = [];
+        foreach (AssignRow row in rows)
+        {
+            Result<PreparedRow, IResult> one = await PrepareRowAsync(row, checks, services, cancellationToken);
+            if (one.IsFailure)
+            {
+                return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(one.Error);
+            }
+
+            prepared.Add(one.Value);
+        }
+
+        return Result<IReadOnlyList<PreparedRow>, IResult>.Success(prepared);
+    }
+
+    private static async Task<Result<PreparedRow, IResult>> PrepareRowAsync(
+        AssignRow row,
+        RowChecks checks,
+        Services services,
+        CancellationToken cancellationToken)
+    {
+        static Result<PreparedRow, IResult> Refuse(IResult refusal) => Result<PreparedRow, IResult>.Failure(refusal);
+
+        (AccountEmail account, CiRole target, bool wantToken, bool wantKey) = row;
+        RosterEntry? entry = checks.Roster.Find(account);
+        if (entry is null)
+        {
+            return Refuse(Results.NotFound(new { error = account.Value + " is not on the roster." }));
+        }
+
+        if (checks.Catalog is LaneCatalog catalog)
         {
             bool inOrganization = string.Equals(target.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
             bool listed = inOrganization
-                && (laneCatalog.IsExtra(target)
+                && (services.LaneCatalog.IsExtra(target)
                     || catalog.Roles.Any(listedRole => target.TokenSecretOverride is null && string.Equals(listedRole.Prefix, target.Prefix, StringComparison.OrdinalIgnoreCase)));
             if (!listed)
             {
-                return Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" });
+                return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
             }
         }
 
-        if (wantKey && (!keying.Value(target) || target.KeySecret is null))
+        if (wantKey && (!checks.Keyed(target) || target.KeySecret is null))
         {
-            return Refused("NoKeySecret", target + " takes no API key: its lanes read a token only. Assign its token alone.");
+            return Refuse(Refused("NoKeySecret", target + " takes no API key: its lanes read a token only. Assign its token alone."));
         }
 
         string? tokenValue = null;
-        DateOnly? storedOn = entry.CiTokenStoredOn;
         if (wantToken)
         {
             Result<string?, string> read = entry.CiTokenStoredOn is null
                 ? Result<string?, string>.Success(null)
-                : await store.ReadAsync(SecretKind.CiToken, account, cancellationToken);
+                : await services.Store.ReadAsync(SecretKind.CiToken, account, cancellationToken);
             if (read.IsFailure)
             {
-                return Refused("KeyStoreUnavailable", read.Error);
+                return Refuse(Refused("KeyStoreUnavailable", read.Error));
             }
 
             if (read.Value is null)
             {
-                return Refused("NoStoredToken", "No CI token is stored for " + account.Value + " on this machine. Generate CI token, or paste one with Store CI token.");
+                return Refuse(Refused("NoStoredToken", "No CI token is stored for " + account.Value + " on this machine. Generate CI token, or paste one with Store CI token."));
             }
 
             tokenValue = read.Value;
@@ -147,22 +243,23 @@ internal static partial class AssignEndpoints
         {
             Result<string?, string> read = entry.ConsoleApiKeySetOn is null
                 ? Result<string?, string>.Success(null)
-                : await store.ReadAsync(SecretKind.ConsoleApiKey, account, cancellationToken);
+                : await services.Store.ReadAsync(SecretKind.ConsoleApiKey, account, cancellationToken);
             if (read.IsFailure)
             {
-                return Refused("KeyStoreUnavailable", read.Error);
+                return Refuse(Refused("KeyStoreUnavailable", read.Error));
             }
 
             if (read.Value is null)
             {
-                return Refused("NoConsoleKey", "No Console API key is stored for " + account.Value + " on this machine. Set it first (Set API key).");
+                return Refuse(Refused("NoConsoleKey", "No Console API key is stored for " + account.Value + " on this machine. Set it first (Set API key)."));
             }
 
             keyValue = read.Value;
 
-            if (await ApiKeyEndpoints.CostGateAsync(account, ApiKeyEndpoints.CostAnswer(body), rosterFile, quota, clock, cancellationToken) is IResult gated)
+            if (checks.Gated.Add(account)
+                && await ApiKeyEndpoints.CostGateAsync(account, checks.CostAnswer(account), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gate)
             {
-                return gated;
+                return Refuse(gate);
             }
         }
 
@@ -174,47 +271,86 @@ internal static partial class AssignEndpoints
                 continue;
             }
 
-            Result<SecretTarget, GhApiFailure> access = await github.ReadAccessAsync(secret, cancellationToken);
+            Result<SecretTarget, GhApiFailure> access = await services.GitHub.ReadAccessAsync(secret, cancellationToken);
             if (access.IsFailure)
             {
-                return Refused("SecretUnreadable", CiTokenEndpoints.Describe(access.Error));
+                return Refuse(Refused("SecretUnreadable", CiTokenEndpoints.Describe(access.Error)));
             }
 
             writes.Add((isKey, access.Value, half));
         }
 
-        ILogger logger = loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
-        List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
-        List<string> failed = [];
-        bool stopped = false;
-        foreach ((bool isKey, SecretTarget secret, string half) in writes)
+        return Result<PreparedRow, IResult>.Success(new PreparedRow(account, target, entry.CiTokenStoredOn, writes));
+    }
+
+    /// <summary>
+    /// Sends the prepared rows in order, one secret at a time, recording each
+    /// row on the roster as it finishes; a rate limit, or a row the roster
+    /// cannot record, stops every later write. The key-credit reset runs once,
+    /// after the last row, unless a rate limit stopped the writes.
+    /// </summary>
+    private static async Task<IReadOnlyList<SentRow>> SendAsync(IReadOnlyList<PreparedRow> rows, Services services)
+    {
+        List<SentRow> results = [];
+        List<CiTokenSecret> keysSet = [];
+        bool rateLimited = false;
+        string? stopped = null;
+        foreach (PreparedRow row in rows)
         {
-            Result<Unit, string> set = stopped
-                ? Result<Unit, string>.Failure("not sent, because an earlier write hit GitHub's rate limit")
-                : await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, half, CancellationToken.None);
-            if (set.IsSuccess)
+            List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
+            List<string> failed = [];
+            foreach ((bool isKey, SecretTarget secret, string half) in row.Writes)
             {
-                LogAssigned(logger, isKey ? "key" : "token", account.Value, secret.Secret.Name);
-                sent.Add((isKey, clock.GetUtcNow()));
-                continue;
+                Result<Unit, string> set = stopped is not null
+                    ? Result<Unit, string>.Failure(stopped)
+                    : await services.Writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, half, CancellationToken.None);
+                if (set.IsSuccess)
+                {
+                    LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
+                    sent.Add((isKey, services.Clock.GetUtcNow()));
+                    continue;
+                }
+
+                LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
+                failed.Add(secret.Secret + ": " + set.Error);
+                if (set.Error == GhSecretWriter.RateLimitMessage)
+                {
+                    rateLimited = true;
+                    stopped = "not sent, because an earlier write hit GitHub's rate limit";
+                }
             }
 
-            LogAssignFailed(logger, isKey ? "key" : "token", account.Value, secret.Secret.Name);
-            failed.Add(secret.Secret + ": " + set.Error);
-            stopped |= set.Error == GhSecretWriter.RateLimitMessage;
+            if (sent.Any(static half => half.IsKey))
+            {
+                keysSet.Add(row.Role.KeySecret!);
+            }
+
+            SentRow recorded = await RecordAsync(row, sent, failed, services);
+            if (recorded.Unrecorded)
+            {
+                stopped ??= "not sent, because the roster could not record an earlier row";
+            }
+
+            results.Add(recorded);
         }
 
-        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        await ApiKeyEndpoints.ResetKeyCreditAsync(keysSet, rateLimited, services.GitHub, services.Variables, services.Clock, services.Logger);
+        return results;
+    }
+
+    private static async Task<SentRow> RecordAsync(PreparedRow row, List<(bool IsKey, DateTimeOffset SetAt)> sent, List<string> failed, Services services)
+    {
+        (AccountEmail account, CiRole target, DateOnly? storedOn, _) = row;
+        var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
         string message = (sent.Count == 0
                 ? "Nothing was set."
                 : "Set " + string.Join(", ", sent.Select(half => (half.IsKey ? target.KeySecret! : target.TokenSecret).ToString())) + " from " + account.Value + ".")
             + (failed.Count == 0 ? string.Empty : " Not set: " + string.Join("; ", failed) + ".");
         RosterEntry? updated = null;
         bool removed = false;
-        string? unrecorded = null;
         try
         {
-            await rosterFile.UpdateAsync(
+            await services.RosterFile.UpdateAsync(
                 roster =>
                 {
                     if (sent.Count == 0)
@@ -240,22 +376,13 @@ internal static partial class AssignEndpoints
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            unrecorded = exception.GetType().Name;
-        }
-
-        await ApiKeyEndpoints.ResetKeyCreditAsync(
-            sent.Any(static half => half.IsKey) ? [target.KeySecret!] : [],
-            stopped,
-            github,
-            variables,
-            clock,
-            logger);
-
-        if (unrecorded is not null)
-        {
-            return Results.Json(
-                new { error = message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; assign again to record it." },
-                statusCode: StatusCodes.Status500InternalServerError);
+            LogUnrecorded(services.Logger, exception, account.Value, target.ToString());
+            return new SentRow(
+                row,
+                message + " The roster could not record it (" + exception.GetType().Name + "), so the card does not show it yet; assign again to record it.",
+                failed.Count + 1,
+                null,
+                Unrecorded: true);
         }
 
         if (removed)
@@ -263,7 +390,7 @@ internal static partial class AssignEndpoints
             message += " " + account.Value + " was removed while this ran, so no account on the roster backs those halves now.";
         }
 
-        return Results.Ok(new AssignView(DashboardAssembler.View(updated, laneCatalog.IsKeyedNow), message, failed.Count));
+        return new SentRow(row, message, failed.Count, updated, Unrecorded: false);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "stored {Half} of {Account} assigned to secret {Secret}")]
@@ -271,7 +398,43 @@ internal static partial class AssignEndpoints
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "stored {Half} of {Account} could not be assigned to secret {Secret}")]
     private static partial void LogAssignFailed(ILogger logger, string half, string account, string secret);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the roster could not record {Account} on role {Role} after assigning")]
+    private static partial void LogUnrecorded(ILogger logger, Exception exception, string account, string role);
+
+    /// <summary>One request row: which account's halves go to which role.</summary>
+    private sealed record AssignRow(AccountEmail Account, CiRole Role, bool Token, bool Key);
+
+    /// <summary>A row that passed every check, with the secret targets read back and the values to send.</summary>
+    private sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
+
+    /// <summary>A row after its writes: what the page shows, how many secrets were not set, and the roster entry after it.</summary>
+    private sealed record SentRow(PreparedRow Row, string Message, int Failed, RosterEntry? Updated, bool Unrecorded);
+
+    /// <summary>What every row's checks share: the roster and lane catalog read once, the accounts already through the cost gate, and each account's cost answer.</summary>
+    private sealed record RowChecks(Roster Roster, Func<CiRole, bool> Keyed, LaneCatalog? Catalog, HashSet<AccountEmail> Gated, Func<AccountEmail, CostSettingsAnswer> CostAnswer);
+
+    /// <summary>The services both routes take, bound from the container.</summary>
+    private sealed record Services(
+        RosterFile RosterFile,
+        ISecretStore Store,
+        ICiSecretWriter Writer,
+        IGhVariableWriter Variables,
+        IGhApiReader GitHub,
+        TimeProvider Clock,
+        ILoggerFactory Loggers,
+        LaneCatalogStore LaneCatalog,
+        QuotaState Quota)
+    {
+        public ILogger Logger { get; } = Loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
+    }
 }
 
 /// <summary>The roster entry after Assign to role, what was set and what was not, and how many secrets were not.</summary>
 internal sealed record AssignView(RosterEntryView? Roster, string Message, int Failed);
+
+/// <summary>One row of Assign roles: its account, its role, what was set and what was not, and how many secrets were not.</summary>
+internal sealed record AssignRowView(string Account, string Role, string Message, int Failed);
+
+/// <summary>Every row of Assign roles in request order, and how many secrets were not set across them.</summary>
+internal sealed record AssignBatchView(IReadOnlyList<AssignRowView> Rows, int Failed);
