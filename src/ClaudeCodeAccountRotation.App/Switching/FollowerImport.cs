@@ -396,7 +396,13 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 : live.Fingerprint == expected && named?.Email == email;
             if (!owned)
             {
-                return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side's live pair is not " + email.Value + "'s");
+                return new PeerUsageRead(
+                    PeerUsageOutcome.NotHeld,
+                    null,
+                    null,
+                    await owner.ReleasedAsync(email, cancellationToken)
+                        ? PeerUsageRead.NotOwnedDetail(email)
+                        : "this side's owner record still names " + email.Value);
             }
         }
         finally

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -113,6 +114,52 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
 
         read.Value.Outcome.ShouldBe(PeerUsageOutcome.NotHeld);
         _factory.Usage.Calls.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// The CLI here logged in as another account over the one the leader handed
+    /// it, and the owner record was released for that login (#586). Only this
+    /// answer lets the leader drop its holder record for the account.
+    /// </summary>
+    [Fact]
+    public async Task AnAccountWhoseOwnerRecordWasReleasedForACliLoginIsAnsweredAsNotTheLivePairsOwner()
+    {
+        var owner = new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance);
+        await owner.WriteAsync(RefreshTokenFingerprint.FromRefreshToken("refresh-a"), Account(Email), account: null, Token);
+        _factory.Roots.Clock.Advance(TimeSpan.FromMinutes(5));
+        await CredentialFiles.WriteAsync(_factory.Roots.LiveDirectory, "refresh-b-cli", Token);
+        var login = OAuthAccountBlock.FromJson(AppFactory.AccountJson("b@example.com", _factory.Roots.Clock.GetUtcNow()));
+        (await owner.ResolveAsync(RefreshTokenFingerprint.FromRefreshToken("refresh-b-cli"), login, Token)).ShouldBeNull("the CLI's later login releases the record");
+        await File.WriteAllTextAsync(
+            _factory.Roots.StateFilePath,
+            new JsonObject { ["oauthAccount"] = AppFactory.AccountJson("b@example.com", _factory.Roots.Clock.GetUtcNow()) }.ToJsonString(),
+            Token);
+
+        Result<PeerUsageRead, string> read = await Side().ReadUsageAsync(Account(Email), RefreshTokenFingerprint.FromRefreshToken("refresh-a"), Token);
+
+        read.Value.Outcome.ShouldBe(PeerUsageOutcome.NotHeld);
+        read.Value.Detail.ShouldBe("this side's live pair is not a@example.com's");
+        _factory.Usage.Calls.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// A session wrote an older identity back over the state file, so it names
+    /// another account while the owner record still names this one. That side
+    /// still holds the account, so the answer must not be the release.
+    /// </summary>
+    [Fact]
+    public async Task AnAccountTheOwnerRecordStillNamesIsNeverAnsweredAsReleased()
+    {
+        var handedOver = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
+        await new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance)
+            .WriteAsync(handedOver, Account(Email), account: null, Token);
+        _ = await _factory.Roots.WriteLiveAsync("b@example.com", "refresh-a-rotated", Token);
+
+        Result<PeerUsageRead, string> read = await Side().ReadUsageAsync(Account(Email), handedOver, Token);
+
+        read.Value.Outcome.ShouldBe(PeerUsageOutcome.NotHeld);
+        read.Value.Detail.ShouldNotBe(PeerUsageRead.NotOwnedDetail(Account(Email)));
+        File.Exists(LiveOwnerRecord.PathUnder(_factory.Roots.AppData)).ShouldBeTrue("a read releases nothing");
     }
 
     /// <summary>An expired access token is the session's to renew: nothing is sent and nothing is refreshed.</summary>
