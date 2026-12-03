@@ -121,6 +121,44 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         gateWasHeld.ShouldBeTrue();
     }
 
+    /// <summary>
+    /// A caller that sees a login's outcome switches next, and the app's switch
+    /// waits zero time for the gate, so the gate must already be free when the
+    /// outcome becomes visible. The logger runs on the pump right where the
+    /// outcome is published, so it can look at that moment without timing luck.
+    /// </summary>
+    [Fact]
+    public async Task TheMutationGateIsFreeByTheTimeAFinishedLoginShowsItsOutcome()
+    {
+        ProbingLogger logger = new();
+        using ClaudeCliLoginSessionRunner runner = Runner(logger: logger);
+        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
+        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        bool? gateFreeAtOutcome = null;
+        logger.OnLog = () =>
+        {
+            if (gateFreeAtOutcome is not null || runner.Status(started.Value.Id)?.State != LoginSessionState.Failed)
+            {
+                return;
+            }
+
+            try
+            {
+                using IDisposable permit = _gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
+                gateFreeAtOutcome = true;
+            }
+            catch (TimeoutException)
+            {
+                gateFreeAtOutcome = false;
+            }
+        };
+
+        _script.Last.Exit();
+        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        gateFreeAtOutcome.ShouldBe(true, "the gate was still held when the session first showed Failed");
+    }
+
     [Fact]
     public async Task AStartIsRefusedWhenTheStateFileNamesThatAccountLive()
     {
@@ -359,6 +397,18 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         public void Dispose()
         {
         }
+    }
+
+    private sealed class ProbingLogger : ILogger<ClaudeCliLoginSessionRunner>
+    {
+        public Action? OnLog { get; set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            OnLog?.Invoke();
     }
 
     /// <summary>A read that neither cancellation nor Kill unblocks.</summary>

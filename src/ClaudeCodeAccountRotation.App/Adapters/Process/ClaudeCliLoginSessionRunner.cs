@@ -507,49 +507,58 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// way a login that wrote nothing does; different bytes, or a file where
     /// there was none, are this login's and are judged.
     /// </para>
+    /// <para>
+    /// The outcome is settled only after the gate is released. A caller that
+    /// sees it may switch at once, and a switch waits no time for the gate.
+    /// </para>
     /// </summary>
     private async Task FinishAsync(Session session)
     {
+        (LoginSessionState State, string Message, bool OnlyWhilePending) outcome;
         try
         {
             using IDisposable permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
-            string? digest;
-            try
-            {
-                digest = Digest(await ReadCredentialFileAsync(session.Folder));
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                Settle(session, LoginSessionState.Failed, UnreadablePairMessage);
-                return;
-            }
-
-            if (digest is null)
-            {
-                SettleUnwritten(session, ExpiredMessage, EndedMessage);
-                return;
-            }
-
-            if (digest == session.CredentialFileDigestAtStart)
-            {
-                SettleUnwritten(session, ExpiredKeptMessage, EndedKeptMessage);
-                return;
-            }
-
-            (LoginSessionState state, string message) = await AdmitAsync(session);
-            Settle(session, state, message);
+            outcome = await JudgeFinishedAsync(session);
         }
         catch (TimeoutException)
         {
-            Settle(session, LoginSessionState.Failed, UnjudgedMessage);
+            outcome = (LoginSessionState.Failed, UnjudgedMessage, false);
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
 #pragma warning restore CA1031
         {
             LogFinishFaulted(session.Email.Value, exception.GetType().Name, exception);
-            Settle(session, LoginSessionState.Failed, FaultedMessage);
+            outcome = (LoginSessionState.Failed, FaultedMessage, false);
         }
+
+        Settle(session, outcome.State, outcome.Message, outcome.OnlyWhilePending);
+    }
+
+    private async Task<(LoginSessionState State, string Message, bool OnlyWhilePending)> JudgeFinishedAsync(Session session)
+    {
+        string? digest;
+        try
+        {
+            digest = Digest(await ReadCredentialFileAsync(session.Folder));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return (LoginSessionState.Failed, UnreadablePairMessage, false);
+        }
+
+        if (digest is null)
+        {
+            return Unwritten(session, ExpiredMessage, EndedMessage);
+        }
+
+        if (digest == session.CredentialFileDigestAtStart)
+        {
+            return Unwritten(session, ExpiredKeptMessage, EndedKeptMessage);
+        }
+
+        (LoginSessionState state, string message) = await AdmitAsync(session);
+        return (state, message, false);
     }
 
     /// <summary>
@@ -557,14 +566,13 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// out, failed otherwise, and only if nothing settled it first, since expiry
     /// is usually noticed and recorded by whichever request found it.
     /// </summary>
-    private void SettleUnwritten(Session session, string expiredMessage, string endedMessage)
+    private (LoginSessionState State, string Message, bool OnlyWhilePending) Unwritten(Session session, string expiredMessage, string endedMessage)
     {
         bool expired = _clock.GetUtcNow() >= session.ExpiresAt;
-        Settle(
-            session,
+        return (
             expired ? LoginSessionState.Expired : LoginSessionState.Failed,
             expired ? expiredMessage : endedMessage,
-            onlyWhilePending: true);
+            true);
     }
 
     /// <summary>
