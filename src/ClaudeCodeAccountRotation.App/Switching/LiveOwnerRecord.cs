@@ -127,6 +127,14 @@ internal sealed partial class LiveOwnerRecord
         && record.Email == owner
         && (record.Fingerprint == liveFingerprint || named?.Email == owner);
 
+    /// <summary>
+    /// Whether nothing here still claims <paramref name="owner"/>: no record,
+    /// or a readable one naming another account. A record that cannot be read
+    /// may still name it, so it releases nothing.
+    /// </summary>
+    public async Task<bool> ReleasedAsync(AccountEmail owner, CancellationToken cancellationToken) =>
+        !File.Exists(Path) || (await ReadAsync(cancellationToken) is { } record && record.Email != owner);
+
     private async Task<Recorded?> ReadAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(Path))
