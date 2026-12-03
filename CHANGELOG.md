@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-03
+
 ### Fixed
 
 - **A switch right after a login finishes is no longer refused as "another credential change is
