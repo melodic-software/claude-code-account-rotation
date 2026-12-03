@@ -12,7 +12,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - **A CLI login on the WSL side no longer locks an account out.** When `/login` in a WSL CLI
   replaces the account the leader handed that side, a Refresh now drops the leader's stale
-  "in use by WSL" record for it, so its card offers Log in again here. If the new login is a
+  "in use by WSL" record for it, so its card offers Log in here. If the new login is a
   second family of an account still parked here, the Refresh records it, and a WSL switch is
   refused as a foreign family and quarantines that family when you switch with quarantine,
   instead of refusing every switch as ambiguous. The ambiguous refusal now says to Refresh, or to
