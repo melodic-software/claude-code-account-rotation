@@ -11,6 +11,9 @@ All notable changes to this project are documented in this file. The format foll
 - **A switch right after a login finishes is no longer refused as "another credential change is
   in progress".** A login now shows its result only once it has let go of the lock that switches
   take, so a switch made as soon as the result appears goes ahead.
+- **A second WSL follower no longer starts beside a running one on Ubuntu 26.04.** Its `mkdir`
+  (uutils 0.10) reports success when it loses the race for `follower.lock`, so the lock now
+  counts as taken only once its `pid` file is created under `noclobber`.
 
 ## [3.3.3] - 2026-12-02
 

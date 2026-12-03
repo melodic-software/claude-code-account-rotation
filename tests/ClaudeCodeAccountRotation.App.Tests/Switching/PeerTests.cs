@@ -727,6 +727,47 @@ public sealed class PeerTests
         }
     }
 
+    /// <summary>
+    /// uutils <c>mkdir</c> 0.10 (Ubuntu 26.04) exits 0 when it loses the race to
+    /// create a directory. A second start that sees such a <c>mkdir</c> must still
+    /// find the live follower's lock and leave it alone.
+    /// </summary>
+    [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
+    public async Task AMkdirThatReportsSuccessOnAHeldLockDoesNotTakeIt()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            string lockDirectory = Path.Combine(prepared.AppData, "follower.lock");
+            string lockPid = Path.Combine(lockDirectory, "pid");
+            string holder = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Directory.CreateDirectory(lockDirectory);
+            await File.WriteAllTextAsync(lockPid, holder + "\n", TestContext.Current.CancellationToken);
+            string racyBin = Path.Combine(prepared.Root, "racy-bin");
+            Directory.CreateDirectory(racyBin);
+            string racyMkdir = Path.Combine(racyBin, "mkdir");
+            await File.WriteAllTextAsync(racyMkdir, "#!/bin/sh\n/bin/mkdir \"$@\" 2>/dev/null\nexit 0\n", TestContext.Current.CancellationToken);
+            File.SetUnixFileMode(racyMkdir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await WriteSiblingBinaryAsync(prepared.Binary, "second", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+
+            WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: racyBin);
+
+            second.ExitCode.ShouldNotBe(0);
+            second.Output.ShouldBe("follower-log: a follower is already running\n");
+            (await File.ReadAllTextAsync(lockPid, TestContext.Current.CancellationToken)).Trim().ShouldBe(holder);
+            File.Exists(prepared.WitnessPath).ShouldBeFalse();
+        }
+        finally
+        {
+            Directory.Delete(prepared.Root, recursive: true);
+        }
+    }
+
     private static readonly string[] _logNames = ["follower.log", "follower.log.1", "follower.log.2", "follower.log.3"];
 
     private readonly record struct PreparedWrapper(
@@ -845,7 +886,8 @@ public sealed class PeerTests
         CancellationToken cancellationToken,
         string? follower = null,
         string? home = null,
-        string? xdgDataHome = null)
+        string? xdgDataHome = null,
+        string? pathPrefix = null)
     {
         ProcessStartInfo start = new("/bin/sh")
         {
@@ -854,6 +896,11 @@ public sealed class PeerTests
             RedirectStandardError = true,
             WorkingDirectory = Path.GetDirectoryName(wrapper)!,
         };
+        if (pathPrefix is not null)
+        {
+            start.Environment["PATH"] = pathPrefix + ":" + Environment.GetEnvironmentVariable("PATH");
+        }
+
         if (home is not null)
         {
             start.Environment["HOME"] = home;
