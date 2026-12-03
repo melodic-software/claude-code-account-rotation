@@ -83,8 +83,12 @@ jobs:
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
         run: |
           cp -- "$STANDARDS_PATH/.shellcheckrc" .shellcheckrc
-          git ls-files -z -- '*.sh' | xargs -0 shellcheck
+          git ls-files -z -- '*.sh' '*.bash' | xargs -0 shellcheck
           shellcheck --shell=sh src/ClaudeCodeAccountRotation.App/follower-log
+      - name: markdownlint (zero findings)
+        uses: melodic-software/ci-workflows/.github/actions/markdownlint@main
+        with:
+          standards-ref: ${{ steps.standards.outputs.sha }}
       - name: No machine paths in tracked files
         run: bash eng/check-no-machine-paths.sh
       - name: Page script tests

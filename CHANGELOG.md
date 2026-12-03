@@ -537,7 +537,7 @@ Org usage from an Admin key's Cost Report is not in this release; it is deferred
 
 - **The limit-stop check says how far back it read.** Its answer carries `coverage` per lane
   repository and the `calls` it made, and a check that stopped early names, for each repository
-  it did not finish, "checked in part, covered back to <time>" or "not reached".
+  it did not finish, "checked in part, covered back to `<time>`" or "not reached".
 - **The limit-stop check reads the lane-outcome JSON record.** It reads the record after
   `lane-outcome` and a space in an annotation, and the legacy `class=` and `credential=` tokens from older
   ci-workflows. `credit-stop` counts as a limit stop beside `rate-limit`.
