@@ -836,6 +836,8 @@ When that change reaches `main`, the release workflow tags the merge commit `vx.
 the release in the same run. A push to `main` whose top dated heading already has a published
 release publishes nothing. Only the `melodic-release` App may create `v*` tags, so the
 workflow creates the release with that App's token, and a tag pushed by hand publishes nothing.
+Changes meant for one release go on one branch and one pull request, which dates the heading.
+A separate release pull request costs another full CI run.
 
 ## Upgrading from `account-rotation`
 
