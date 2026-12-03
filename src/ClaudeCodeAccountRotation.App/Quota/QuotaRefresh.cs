@@ -655,7 +655,9 @@ internal sealed partial class QuotaRefresh
             case PeerUsageOutcome.NotHeld:
                 _budget.Release(candidate.Email);
                 LogRemoteNotHeld(candidate.Email.Value, peer.Side.Value, read.Detail);
-                return new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.NotHeldBy(peer.Side)));
+                return read.Detail == PeerUsageRead.NotOwnedDetail(candidate.Email) && await DropReplacedHolderAsync(candidate, peer, stopping)
+                    ? new Turn(Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin))
+                    : new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.NotHeldBy(peer.Side)));
 
             case PeerUsageOutcome.RateLimited:
                 {
@@ -674,6 +676,98 @@ internal sealed partial class QuotaRefresh
                 LogReadFailed(candidate.Email.Value, read.Outcome.ToString(), read.Detail);
                 return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport), SentRead: true);
         }
+    }
+
+    /// <summary>
+    /// The holder record of an account whose pair a login on <paramref name="peer"/>'s
+    /// own CLI overwrote. That side has released the account and reports another
+    /// one live, so no family of the account is left anywhere and the record only
+    /// keeps the slot from being logged in again. Dropped under the gate, and
+    /// only while it is still the record the read was asked about, the slot holds
+    /// no pair, and nothing is in transit or logging in for it.
+    /// <para>
+    /// The login that replaced it is a second family of the account now live
+    /// there whenever that account's first family is still parked here and was
+    /// not refused by the token endpoint. It is recorded as superseded by that
+    /// side before the drop, which is what the switch's foreign-family check
+    /// reads: a hand-off of that side then quarantines it instead of parking it
+    /// over the first. A refused parked pair is left to the switch, which sets
+    /// it aside and keeps the side's login.
+    /// </para>
+    /// </summary>
+    private async Task<bool> DropReplacedHolderAsync(Candidate candidate, Peer peer, CancellationToken stopping)
+    {
+        Result<PeerDashboard, string> side = await peer.Instance.ReadDashboardAsync(stopping);
+        if (candidate.FolderPath is not string folder
+            || side.IsFailure
+            || side.Value.LiveAccount is not AccountEmail replacement
+            || replacement == candidate.Email
+            || side.Value.LiveFingerprint is not RefreshTokenFingerprint replacing)
+        {
+            return false;
+        }
+
+        IDisposable? permit = null;
+        try
+        {
+            try
+            {
+                permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
+            }
+            catch (TimeoutException)
+            {
+                return false;
+            }
+
+            if (await HolderRecordFile.ReadAsync(folder, stopping) is not HolderRecord record
+                || record.Side != peer.Side
+                || record.Fingerprint != candidate.Expected
+                || File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName))
+                || _slots.HasTransitFile(folder)
+                || _logins.IsRunningAgainst(folder))
+            {
+                return false;
+            }
+
+            await RecordSecondFamilyAsync(replacement, replacing, peer.Side, stopping);
+            await _slots.ReleaseAsync(folder, CancellationToken.None);
+            LogReplacedHolderDropped(candidate.Email.Value, peer.Side.Value, replacement.Value);
+            return true;
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
+
+    private async Task RecordSecondFamilyAsync(AccountEmail account, RefreshTokenFingerprint family, SideName side, CancellationToken stopping)
+    {
+        if ((await _profiles.ListAsync(stopping)).FirstOrDefault(profile => profile.Email == account) is not ParkedProfile slot
+            || !slot.HasCredentials
+            || File.Exists(SupersededFamilyFile.PathIn(slot.FolderPath))
+            || _logins.IsRunningAgainst(slot.FolderPath))
+        {
+            return;
+        }
+
+        CredentialPair? parked;
+        try
+        {
+            parked = await _pairs.ReadParkedAsync(slot.FolderPath, stopping);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
+        {
+            LogSecondFamilyNotRecorded(account.Value, side.Value, exception);
+            return;
+        }
+
+        if (parked is null || parked.Fingerprint == family || _state.IsLoginRejected(account, parked.Fingerprint))
+        {
+            return;
+        }
+
+        await _slots.SupersedeAsync(slot.FolderPath, new HolderRecord(side, family, _timeProvider.GetUtcNow()), CancellationToken.None);
+        LogSecondFamilyRecorded(account.Value, side.Value, family.Sha256Hex[..12]);
     }
 
     private async Task<Turn> FailedReadAsync(Candidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
@@ -1084,4 +1178,13 @@ internal sealed partial class QuotaRefresh
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} did not read {Account}: {Reason}")]
     private partial void LogRemoteNotHeld(string account, string side, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "holder record for {Account} dropped: {Side} released it and is live on {Replacement}, so no family of it is left; log it in again")]
+    private partial void LogReplacedHolderDropped(string account, string side, string replacement);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on a second token family of {Account} ({Fingerprint}) made by its own CLI login; a switch of that side quarantines it")]
+    private partial void LogSecondFamilyRecorded(string account, string side, string fingerprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the parked pair of {Account} could not be read, so the login on {Side} was not recorded as a second family")]
+    private partial void LogSecondFamilyNotRecorded(string account, string side, Exception exception);
 }

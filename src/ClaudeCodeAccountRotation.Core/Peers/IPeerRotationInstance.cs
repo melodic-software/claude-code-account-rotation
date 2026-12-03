@@ -173,7 +173,17 @@ public enum PeerUsageOutcome
 /// holds percentages and reset instants and no token. <paramref name="Detail"/>
 /// is a sentence the leader logs, never a token or a path.
 /// </summary>
-public sealed record PeerUsageRead(PeerUsageOutcome Outcome, JsonObject? Body, TimeSpan? RetryAfter, string Detail);
+public sealed record PeerUsageRead(PeerUsageOutcome Outcome, JsonObject? Body, TimeSpan? RetryAfter, string Detail)
+{
+    /// <summary>
+    /// The <see cref="PeerUsageOutcome.NotHeld"/> detail a side gives only when
+    /// its live pair is another account's and no owner record there still names
+    /// <paramref name="email"/>: that side released the account, so the leader
+    /// may drop its holder record for it. Every other <c>NotHeld</c> detail
+    /// leaves the record standing.
+    /// </summary>
+    public static string NotOwnedDetail(AccountEmail email) => "this side's live pair is not " + email.Value + "'s and this side released it";
+}
 
 /// <summary>
 /// The other side of this machine, as the leader's coordinator talks to it:

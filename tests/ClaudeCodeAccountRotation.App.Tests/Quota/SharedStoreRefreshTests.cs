@@ -209,6 +209,92 @@ public sealed class SharedStoreRefreshTests
         harness.Budget.GapRemaining(RefreshHarness.Email("a@example.com")).ShouldBeNull();
     }
 
+    /// <summary>
+    /// The #586 reproduction as the leader sees it: a@example.com was handed to
+    /// wsl, so its slot holds only the holder record; b@example.com's first
+    /// family is parked here; and wsl's CLI has since logged in as b over a, so
+    /// that side is live on a second family of b and answers the read of a with
+    /// <paramref name="detail"/>.
+    /// </summary>
+    private static FakePeerRotationInstance CliLoggedInAsB(string detail, string liveEmail = "b@example.com")
+    {
+        FakePeerRotationInstance side = new(mailbox: Path.GetTempPath()) { OutgoingEmail = liveEmail, OutgoingRefreshToken = "refresh-b-cli" };
+        side.UsageAnswers.Enqueue(Result<PeerUsageRead, string>.Success(new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, detail)));
+        return side;
+    }
+
+    private static string NotA => PeerUsageRead.NotOwnedDetail(RefreshHarness.Email("a@example.com"));
+
+    [Fact]
+    public async Task ASideWhoseCliLoggedInOverTheHandedAccountLosesItsHolderRecordAndItsLoginIsRecordedAsASecondFamily()
+    {
+        FakePeerRotationInstance side = CliLoggedInAsB(NotA);
+        using RefreshHarness harness = new(sharedStore: true, side);
+        await HeldByWslAsync(harness, "a@example.com", Token);
+        string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
+
+        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeFalse();
+        harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.NeedsLogin);
+        HolderRecord superseded = (await SupersededFamilyFile.ReadAsync(b, Token)).ShouldNotBeNull();
+        superseded.Side.ShouldBe(SideName.Wsl);
+        superseded.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-b-cli").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(b, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint, "b's parked family stays where it is");
+    }
+
+    [Theory]
+    [InlineData("a hand-off is in flight on this side")]
+    [InlineData("this side holds no live pair")]
+    [InlineData("this side's owner record still names a@example.com")]
+    [InlineData("this side's live pair is not a@example.com's")]
+    public async Task ANotHeldAnswerThatIsNotTheReleaseLeavesTheHolderRecord(string detail)
+    {
+        FakePeerRotationInstance side = CliLoggedInAsB(detail);
+        using RefreshHarness harness = new(sharedStore: true, side);
+        await HeldByWslAsync(harness, "a@example.com", Token);
+        string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
+
+        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeTrue();
+        harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.HeldElsewhere);
+        File.Exists(Path.Combine(b, SupersededFamilyFile.FileName)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ASideThatStillReportsTheAccountAsItsLiveOneKeepsTheHolderRecord()
+    {
+        FakePeerRotationInstance side = CliLoggedInAsB(NotA, liveEmail: "a@example.com");
+        using RefreshHarness harness = new(sharedStore: true, side);
+        await HeldByWslAsync(harness, "a@example.com", Token);
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
+
+        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeTrue();
+        harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.HeldElsewhere);
+    }
+
+    /// <summary>
+    /// A parked pair the token endpoint refused is the dead login the switch
+    /// already sets aside, keeping the side's login: recording that login as a
+    /// second family would quarantine the only live one instead.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedParkedPairIsLeftForTheSwitchToSetAsideRatherThanRecordingASecondFamily()
+    {
+        FakePeerRotationInstance side = CliLoggedInAsB(NotA);
+        using RefreshHarness harness = new(sharedStore: true, side);
+        await HeldByWslAsync(harness, "a@example.com", Token);
+        string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
+        harness.State.RecordLoginDead(RefreshHarness.Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint);
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
+
+        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeFalse();
+        File.Exists(Path.Combine(b, SupersededFamilyFile.FileName)).ShouldBeFalse();
+    }
+
     /// <summary>A pair in transit has no holder to ask; the card says a hand-off is in flight.</summary>
     [Fact]
     public async Task AHandOffInFlightSaysSoAndAsksNoSide()

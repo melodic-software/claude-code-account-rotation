@@ -1374,7 +1374,9 @@ internal sealed partial class WslSwitch : IDisposable
     /// account: the slot carries a superseded record naming that side, and the
     /// files still bear it out. The single derivation, used by L1 to refuse and
     /// by L4 to decide where the export goes, so the refusal and the quarantine
-    /// can never disagree about what is foreign.
+    /// can never disagree about what is foreign. A login on the side's own CLI
+    /// reaches it through the same record, which the refresh writes when that
+    /// side releases an account it was handed.
     /// </summary>
     private async Task<bool> ForeignFamilyAsync(
         AccountEmail account,
