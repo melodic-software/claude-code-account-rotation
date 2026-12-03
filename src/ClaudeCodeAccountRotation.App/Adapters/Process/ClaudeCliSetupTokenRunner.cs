@@ -576,7 +576,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             failed.Add((role, isKey, written.Error));
             if (stop is null && written.Error == GhSecretWriter.RateLimitMessage)
             {
-                stop = "not sent, because an earlier write hit GitHub's rate limit";
+                stop = SecretWrites.RateLimitStop;
             }
         }
 
