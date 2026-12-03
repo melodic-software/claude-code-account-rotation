@@ -364,8 +364,7 @@ claim_follower_lock() {
       printf '%s\n' "follower-log: follower.lock is not a directory" >&2
       exit 1
     fi
-    if mkdir -- "$lock" 2>/dev/null; then
-      printf '%s\n' "$$" > "$lock/pid" || exit 1
+    if mkdir -- "$lock" 2>/dev/null && (set -C && printf '%s\n' "$$" > "$lock/pid") 2>/dev/null; then
       return
     fi
 
