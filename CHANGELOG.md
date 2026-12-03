@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **A switch right after a login finishes is no longer refused as "another credential change is
+  in progress".** A login now shows its result only once it has let go of the lock that switches
+  take, so a switch made as soon as the result appears goes ahead.
+
 ## [3.3.3] - 2026-12-02
 
 ### Fixed
