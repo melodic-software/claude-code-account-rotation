@@ -8,7 +8,7 @@ check-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx --verify-no-
 fix-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx"
 code-fix-cmd: null
 opt-in: ".editorconfig at the repository root"
-install-hint: "the .NET SDK global.json names (11.0.100, rollForward disable): https://dot.net; the tests also need node and a claude CLI on PATH (CI installs @anthropic-ai/claude-code 2.1.310 on its throwaway runner; a local CLI of another version runs the same tests)"
+install-hint: "the .NET SDK global.json names (11.0.100, rollForward latestPatch): https://dot.net; the tests also need node and a claude CLI on PATH (CI installs @anthropic-ai/claude-code 2.1.310 on its throwaway runner; a local CLI of another version runs the same tests)"
 tool-pin:
   dotnet-sdk: "11.0.100"
   claude-code: "2.1.310"
