@@ -182,7 +182,7 @@ public sealed record PeerUsageRead(PeerUsageOutcome Outcome, JsonObject? Body, T
     /// may drop its holder record for it. Every other <c>NotHeld</c> detail
     /// leaves the record standing.
     /// </summary>
-    public static string NotOwnedDetail(AccountEmail email) => "this side's live pair is not " + email.Value + "'s";
+    public static string NotOwnedDetail(AccountEmail email) => "this side's live pair is not " + email.Value + "'s and this side released it";
 }
 
 /// <summary>

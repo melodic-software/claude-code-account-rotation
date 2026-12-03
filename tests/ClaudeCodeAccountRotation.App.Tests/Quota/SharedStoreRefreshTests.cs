@@ -247,6 +247,7 @@ public sealed class SharedStoreRefreshTests
     [InlineData("a hand-off is in flight on this side")]
     [InlineData("this side holds no live pair")]
     [InlineData("this side's owner record still names a@example.com")]
+    [InlineData("this side's live pair is not a@example.com's")]
     public async Task ANotHeldAnswerThatIsNotTheReleaseLeavesTheHolderRecord(string detail)
     {
         FakePeerRotationInstance side = CliLoggedInAsB(detail);

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-02
+
 ### Fixed
 
 - **A CLI login on the WSL side no longer locks an account out.** When `/login` in a WSL CLI

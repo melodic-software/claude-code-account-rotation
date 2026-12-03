@@ -48,7 +48,7 @@ public sealed class CliLoginOnTheOtherSideTests
             OutgoingRefreshToken = "refresh-b-cli",
         };
         side.UsageAnswers.Enqueue(Result<PeerUsageRead, string>.Success(
-            new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side's live pair is not " + Handed + "'s")));
+            new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side's live pair is not " + Handed + "'s and this side released it")));
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(
             new PeerRegistry([new Peer(side, null, factory.ProfilesRoot)])));
 

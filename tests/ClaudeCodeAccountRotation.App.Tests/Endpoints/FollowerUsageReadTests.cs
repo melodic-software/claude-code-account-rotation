@@ -138,7 +138,7 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         Result<PeerUsageRead, string> read = await Side().ReadUsageAsync(Account(Email), RefreshTokenFingerprint.FromRefreshToken("refresh-a"), Token);
 
         read.Value.Outcome.ShouldBe(PeerUsageOutcome.NotHeld);
-        read.Value.Detail.ShouldBe("this side's live pair is not a@example.com's");
+        read.Value.Detail.ShouldBe("this side's live pair is not a@example.com's and this side released it");
         _factory.Usage.Calls.ShouldBe(0);
     }
 
