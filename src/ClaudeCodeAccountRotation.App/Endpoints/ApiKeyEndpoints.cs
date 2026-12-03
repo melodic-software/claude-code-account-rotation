@@ -325,29 +325,15 @@ internal static partial class ApiKeyEndpoints
         }
 
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        List<(CiRole Role, DateTimeOffset SetAt)> sent = [];
-        List<string> failed = [];
-        bool stopped = false;
-        foreach ((CiRole role, SecretTarget secret) in targets)
-        {
-            Result<Unit, string> set = stopped
-                ? Result<Unit, string>.Failure("not sent, because an earlier write hit GitHub's rate limit")
-                : await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None);
-            if (set.IsSuccess)
-            {
-                LogKeyPushed(logger, target.Value, secret.Secret.Name);
-                sent.Add((role, clock.GetUtcNow()));
-                continue;
-            }
-
-            LogKeyPushFailed(logger, target.Value, secret.Secret.Name);
-            failed.Add(secret.Secret + ": " + set.Error);
-            stopped |= set.Error == GhSecretWriter.RateLimitMessage;
-        }
+        SecretWriteBatch<CiRole> batch = await SecretWrites.SendAsync(
+            targets.Select(item => (item.Role, item.Secret, value)),
+            writer,
+            clock,
+            (_, secret) => LogKeyPushed(logger, target.Value, secret.Secret.Name),
+            (_, secret) => LogKeyPushFailed(logger, target.Value, secret.Secret.Name));
 
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-        string message = (sent.Count == 0 ? "No key secret was set." : "Set " + string.Join(", ", sent.Select(static half => half.Role.KeySecret!.ToString())) + " from " + target.Value + ".")
-            + (failed.Count == 0 ? string.Empty : " Not set: " + string.Join("; ", failed) + ".");
+        string message = SecretWrites.Describe(batch, target, "No key secret was set.");
         RosterEntry? updated = null;
         string? unrecorded = null;
         try
@@ -356,7 +342,7 @@ internal static partial class ApiKeyEndpoints
                 roster =>
                 {
                     updated = roster.Find(target);
-                    foreach ((CiRole role, DateTimeOffset setAt) in sent)
+                    foreach ((CiRole role, _, DateTimeOffset setAt) in batch.Sent)
                     {
                         updated = updated?.ClaimingKey(role, today, setAt);
                     }
@@ -371,10 +357,10 @@ internal static partial class ApiKeyEndpoints
             unrecorded = exception.GetType().Name;
         }
 
-        marks.Start(sent.Select(static half => half.Role.KeySecret!), stopped);
+        marks.Start(batch.Sent.Select(static half => half.Secret.Secret), batch.RateLimited);
 
         return unrecorded is null
-            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keying.Value), message, failed.Count))
+            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keying.Value), message, batch.Failed.Count))
             : Failed(message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; push again to record it.");
     }
 

@@ -35,7 +35,6 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 internal static partial class AssignEndpoints
 {
     private const string RowShape = "{ account, role, halves }";
-    private const string RateLimitStop = "not sent, because an earlier write hit GitHub's rate limit";
     private const string UnrecordedStop = "not sent, because the roster could not record an earlier row";
 
     public static void Map(IEndpointRouteBuilder routes)
@@ -362,7 +361,7 @@ internal static partial class AssignEndpoints
             }
 
             rateLimited |= sent.RateLimited;
-            stopped = sent.RateLimited ? RateLimitStop : sent.Unrecorded ? UnrecordedStop : null;
+            stopped = sent.RateLimited ? SecretWrites.RateLimitStop : sent.Unrecorded ? UnrecordedStop : null;
         }
 
         services.Marks.Start(keysSet, rateLimited);
@@ -374,46 +373,30 @@ internal static partial class AssignEndpoints
     /// </summary>
     private static async Task<SentRow> SendRowAsync(PreparedRow row, Services services)
     {
-        List<(bool IsKey, DateTimeOffset SetAt)> sent = [];
-        List<string> failed = [];
-        bool rateLimited = false;
-        foreach ((bool isKey, SecretTarget secret, string half) in row.Writes)
-        {
-            Result<Unit, string> set = rateLimited
-                ? Result<Unit, string>.Failure(RateLimitStop)
-                : await services.Writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, half, CancellationToken.None);
-            if (set.IsSuccess)
-            {
-                LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
-                sent.Add((isKey, services.Clock.GetUtcNow()));
-                continue;
-            }
+        SecretWriteBatch<bool> batch = await SecretWrites.SendAsync(
+            row.Writes,
+            services.Writer,
+            services.Clock,
+            (isKey, secret) => LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name),
+            (isKey, secret) => LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name));
 
-            LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name);
-            failed.Add(secret.Secret + ": " + set.Error);
-            rateLimited |= set.Error == GhSecretWriter.RateLimitMessage;
-        }
-
-        return await RecordAsync(row, sent, failed, rateLimited, services);
+        return await RecordAsync(row, batch, services);
     }
 
-    private static async Task<SentRow> RecordAsync(PreparedRow row, List<(bool IsKey, DateTimeOffset SetAt)> sent, List<string> failed, bool rateLimited, Services services)
+    private static async Task<SentRow> RecordAsync(PreparedRow row, SecretWriteBatch<bool> batch, Services services)
     {
         (AccountEmail account, CiRole target, DateOnly? storedOn, _) = row;
         var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
-        string message = (sent.Count == 0
-                ? "Nothing was set."
-                : "Set " + string.Join(", ", sent.Select(half => (half.IsKey ? target.KeySecret! : target.TokenSecret).ToString())) + " from " + account.Value + ".")
-            + (failed.Count == 0 ? string.Empty : " Not set: " + string.Join("; ", failed) + ".");
+        string message = SecretWrites.Describe(batch, account, "Nothing was set.");
         RosterEntry? updated = null;
         bool removed = false;
-        bool keySet = sent.Any(static half => half.IsKey);
+        bool keySet = batch.Sent.Any(static half => half.Item);
         try
         {
             await services.RosterFile.UpdateAsync(
                 roster =>
                 {
-                    if (sent.Count == 0)
+                    if (batch.Sent.Count == 0)
                     {
                         updated = roster.Find(account);
                         return roster;
@@ -423,7 +406,7 @@ internal static partial class AssignEndpoints
                     removed = found is null;
                     RosterEntry entry = found ?? new RosterEntry(account);
                     DateOnly tokenDay = entry.CiTokenStoredOn ?? storedOn ?? today;
-                    foreach ((bool isKey, DateTimeOffset setAt) in sent)
+                    foreach ((bool isKey, _, DateTimeOffset setAt) in batch.Sent)
                     {
                         entry = isKey ? entry.ClaimingKey(target, today, setAt) : entry.ClaimingToken(target, tokenDay, setAt);
                     }
@@ -439,10 +422,10 @@ internal static partial class AssignEndpoints
             LogUnrecorded(services.Logger, exception, account.Value, target.ToString());
             return new SentRow(
                 message + " The roster could not record it (" + exception.GetType().Name + "), so the card does not show it yet; assign again to record it.",
-                failed.Count,
+                batch.Failed.Count,
                 null,
                 Unrecorded: true,
-                rateLimited,
+                batch.RateLimited,
                 keySet);
         }
 
@@ -451,7 +434,7 @@ internal static partial class AssignEndpoints
             message += " " + account.Value + " was removed while this ran, so no account on the roster backs those halves now.";
         }
 
-        return new SentRow(message, failed.Count, updated, Unrecorded: false, rateLimited, keySet);
+        return new SentRow(message, batch.Failed.Count, updated, Unrecorded: false, batch.RateLimited, keySet);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "stored {Half} of {Account} assigned to secret {Secret}")]
