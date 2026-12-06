@@ -141,7 +141,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             bool apiKeysDisabled = string.Equals(variableRead.Value, "true", StringComparison.Ordinal);
             if (!apiKeysDisabled && stateFile.Snapshot.IsAutoDisabled(organization))
             {
-                await SetAutoDisabledAsync(organization, disabled: false);
+                _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
             }
 
             if (!apiKeysDisabled)
@@ -185,15 +185,24 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
                     if (!anyUnexhaustedHolder)
                     {
+                        bool persistedIntent = await TrySetAutoDisabledAsync(organization, disabled: true, errors);
+                        if (!persistedIntent)
+                        {
+                            continue;
+                        }
+
                         (bool toggled, bool toggleRateLimited) = await ToggleApiKeysDisabledAsync(organization, disable: true, errors, cancellationToken);
                         if (toggled)
                         {
                             orgsDisabled++;
-                            await SetAutoDisabledAsync(organization, disabled: true);
                             string note = $"All eligible promo API keys exhausted; {KillSwitches.ApiKeysDisabled} set to true in {organization}.";
                             notes.Add(note);
                             LogDisabledAllExhausted(logger, organization);
                             await NotifyBestEffortAsync("API keys disabled", note);
+                        }
+                        else
+                        {
+                            _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
                         }
 
                         if (toggleRateLimited)
@@ -233,7 +242,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 }
                 else
                 {
-                    await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
+                    bool markRateLimited = await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
+                    if (markRateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
                 }
 
                 if (readyToReenable)
@@ -242,7 +256,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     if (toggled)
                     {
                         orgsReenabled++;
-                        await SetAutoDisabledAsync(organization, disabled: false);
+                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
                         string note = $"Promo API credit available on {freshAccount.Email.Value}; {KillSwitches.ApiKeysDisabled} set to false in {organization}.";
                         notes.Add(note);
                         LogReenabled(logger, organization, freshAccount.Email.Value);
@@ -536,17 +550,20 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     CancellationToken.None,
                     via: LaneVia.AutoRotate);
 
+                bool markRateLimited = false;
                 if (stampSynchronously)
                 {
                     if (!batch.RateLimited)
                     {
-                        await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
+                        markRateLimited = await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
                     }
                 }
                 else
                 {
                     marks.Start(batch.Sent.Select(static item => item.Secret.Secret), batch.RateLimited);
                 }
+
+                return (batch.Sent.Count, batch.RateLimited || markRateLimited);
             }
 
             return (batch.Sent.Count, batch.RateLimited);
@@ -592,7 +609,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return (true, false);
     }
 
-    private async Task SetAutoDisabledAsync(string organization, bool disabled)
+    private async Task<bool> TrySetAutoDisabledAsync(string organization, bool disabled, List<string> errors)
     {
         try
         {
@@ -604,10 +621,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         : snapshot.DisabledOrganizations.Remove(organization),
                 },
                 CancellationToken.None);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             LogStateWriteFailed(logger, exception.GetType().Name);
+            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {KillSwitches.ApiKeysDisabled} was not changed.");
+            return false;
         }
     }
 
