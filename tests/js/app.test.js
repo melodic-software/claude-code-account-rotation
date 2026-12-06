@@ -1933,3 +1933,21 @@ test("the Assign roles footer counts the changed rows by what each sends", () =>
     { changed: true, halves: "token" }, { changed: true, halves: "both" }, { changed: true, halves: "token" }, { changed: false, halves: "key" }
   ]), "Sends 1 token + key, 2 token only.");
 });
+
+test("changedApiCreditResetDay validates 1-31, detects changes, and allows clearing", () => {
+  const { changedApiCreditResetDay } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.deepStrictEqual(changedApiCreditResetDay({ apiCreditResetDay: 14 }, "14"), { changed: false });
+  assert.deepStrictEqual(changedApiCreditResetDay({ apiCreditResetDay: 14 }, "20"), { changed: true, value: 20 });
+  assert.deepStrictEqual(changedApiCreditResetDay({ apiCreditResetDay: 14 }, ""), { changed: true, value: null });
+  assert.deepStrictEqual(changedApiCreditResetDay({ apiCreditResetDay: null }, ""), { changed: false });
+  assert.ok(changedApiCreditResetDay({}, "0").error);
+  assert.ok(changedApiCreditResetDay({}, "32").error);
+  assert.ok(changedApiCreditResetDay({}, "abc").error);
+});
+
+test("apiCreditNotice formats exhausted accounts with their UTC reset date", () => {
+  const { apiCreditNotice } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(apiCreditNotice({ apiCreditExhausted: false }), null);
+  assert.strictEqual(apiCreditNotice({ apiCreditExhausted: true, apiCreditResetsAt: "2026-12-15T00:00:00Z" }), "API credit spent · resets 2026-12-15 UTC");
+  assert.strictEqual(apiCreditNotice({ apiCreditExhausted: true, apiCreditResetsAt: null }), "API credit spent");
+});

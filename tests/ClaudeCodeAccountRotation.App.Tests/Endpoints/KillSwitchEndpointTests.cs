@@ -97,6 +97,7 @@ public sealed class KillSwitchEndpointTests
         await HoldAsync(factory);
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SecretsPage()));
         reader.Answers.Enqueue(Variable("CLAUDE_LANES_DISABLED", "false"));
+        reader.Answers.Enqueue(Variable("CLAUDE_API_KEYS_DISABLED", "false"));
         reader.Answers.Enqueue(Variable("CLAUDE_REVIEW_DISABLED", "true"));
         reader.Answers.Enqueue(NotFound());
         reader.Answers.Enqueue(Variable("CLAUDE_LANES_REPO_DISABLED", "false"));
@@ -108,6 +109,7 @@ public sealed class KillSwitchEndpointTests
         reader.Paths.ShouldBe([
             "orgs/octo/actions/secrets?per_page=100&page=1",
             "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED",
+            "orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED",
             "orgs/octo/actions/variables/CLAUDE_REVIEW_DISABLED",
             "orgs/octo/actions/variables/CLAUDE_SECURITY_REVIEW_DISABLED",
             "repos/octo/lanes/actions/variables/CLAUDE_LANES_REPO_DISABLED",
@@ -115,6 +117,7 @@ public sealed class KillSwitchEndpointTests
         ]);
         Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!).ShouldBe([
             ("CLAUDE_LANES_DISABLED", "octo", "running", true),
+            ("CLAUDE_API_KEYS_DISABLED", "octo", "running", true),
             ("CLAUDE_REVIEW_DISABLED", "octo", "stopped", true),
             ("CLAUDE_SECURITY_REVIEW_DISABLED", "octo", "running", true),
             ("CLAUDE_LANES_REPO_DISABLED", "octo/lanes", "running", false),
@@ -132,6 +135,7 @@ public sealed class KillSwitchEndpointTests
         await HoldAsync(factory);
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SecretsPage()));
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403)));
+        reader.Answers.Enqueue(Variable("CLAUDE_API_KEYS_DISABLED", "false"));
         reader.Answers.Enqueue(Variable("CLAUDE_REVIEW_DISABLED", "false"));
         reader.Answers.Enqueue(Variable("CLAUDE_SECURITY_REVIEW_DISABLED", "false"));
 
@@ -166,6 +170,9 @@ public sealed class KillSwitchEndpointTests
     [InlineData("CLAUDE_LANES_DISABLED", " false", false)]
     [InlineData("CLAUDE_LANES_DISABLED", "true", false)]
     [InlineData("CLAUDE_LANES_DISABLED", null, false)]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", "false", true)]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", "true", false)]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", null, true)]
     [InlineData("CLAUDE_REVIEW_DISABLED", "false", true)]
     [InlineData("CLAUDE_REVIEW_DISABLED", "False", true)]
     [InlineData("CLAUDE_REVIEW_DISABLED", " false", true)]

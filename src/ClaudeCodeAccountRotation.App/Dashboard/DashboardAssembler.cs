@@ -44,7 +44,8 @@ internal sealed partial class DashboardAssembler(
     IClaudeCliAuthStatus authStatus,
     CliLogoutMonitor cliLogout,
     LaneCatalogStore laneCatalog,
-    ILogger<DashboardAssembler> logger)
+    ILogger<DashboardAssembler> logger,
+    ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null)
 {
     /// <summary>
     /// The live e-mail whose adopt-live seat was already judged, and whether
@@ -84,9 +85,16 @@ internal sealed partial class DashboardAssembler(
     /// <paramref name="keyed"/>: <see cref="LaneCatalogStore.IsKeyedNow"/> at
     /// every caller, so no card view keys a role differently from the dashboard.
     /// </summary>
-    public static RosterEntryView? View(RosterEntry? entry, Func<CiRole, bool> keyed) => entry is null
-        ? null
-        : new RosterEntryView(
+    public static RosterEntryView? View(RosterEntry? entry, Func<CiRole, bool> keyed, DateTimeOffset? now = null)
+    {
+        if (entry is null)
+        {
+            return null;
+        }
+
+        DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
+        DateTimeOffset? resetsAt = ApiCreditPool.NextResetIfExhausted(entry, reference);
+        return new RosterEntryView(
             entry.Email.Value,
             entry.Alias,
             entry.Browser?.ToString().ToLowerInvariant(),
@@ -117,7 +125,12 @@ internal sealed partial class DashboardAssembler(
             entry.AdminKeySetOn,
             entry.BacksCiRole,
             entry.CostSettingsConfirmedOn,
-            entry.CiTokenStoredOn);
+            entry.CiTokenStoredOn,
+            entry.ApiCreditResetDay,
+            entry.ApiCreditExhaustedAt,
+            resetsAt is not null,
+            resetsAt);
+    }
 
     public async Task<DashboardView> AssembleAsync(CancellationToken cancellationToken)
     {
@@ -251,6 +264,33 @@ internal sealed partial class DashboardAssembler(
 
         warnings.AddRange(quota.RecoveryWarnings);
 
+        ApiKeyAutoRotationView? autoRotationView = null;
+        if (apiKeyAutoRotation is not null)
+        {
+            ApiKeyAutoRotationSnapshot autoState = apiKeyAutoRotation.State;
+            List<string> disabledOrgs = [.. autoState.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase)];
+            if (disabledOrgs.Count > 0)
+            {
+                DateTimeOffset? soonestReset = roster.Entries
+                    .Select(entry => ApiCreditPool.NextResetIfExhausted(entry, capturedAt))
+                    .Where(static reset => reset is not null)
+                    .Min();
+                string resetPhrase = soonestReset is DateTimeOffset next
+                    ? $" Next credit reset: {next.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
+                    : string.Empty;
+                warnings.Add($"All eligible promo API keys are exhausted; CLAUDE_API_KEYS_DISABLED was set to true in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
+            }
+
+            autoRotationView = new ApiKeyAutoRotationView(
+                apiKeyAutoRotation.IsEnabled,
+                (int)apiKeyAutoRotation.PollInterval.TotalMinutes,
+                apiKeyAutoRotation.InProgress,
+                disabledOrgs,
+                autoState.LastCheckedAt,
+                autoState.LastSummary,
+                autoState.LastError);
+        }
+
         UsageAlertSnapshot? alerts = quota.Alerts;
 
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
@@ -274,7 +314,8 @@ internal sealed partial class DashboardAssembler(
             alerts?.ComputedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
-            LaneCatalogView.Of(laneCatalog));
+            LaneCatalogView.Of(laneCatalog),
+            autoRotationView);
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
@@ -454,7 +495,7 @@ internal sealed partial class DashboardAssembler(
                 Usage(merged, capturedAt),
                 note,
                 refresh,
-                View(entry, laneCatalog.IsKeyedNow),
+                View(entry, laneCatalog.IsKeyedNow, capturedAt),
                 LoginExpiresAt: loginExpiresAt,
                 LoggedInAt: loggedInAt,
                 LoginDead: loginDead && !stranded,

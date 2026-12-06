@@ -77,6 +77,12 @@ internal static class ConfigurationValidator
             }
         }
 
+        if (configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
+            && autoRotation.PollIntervalMinutes is < ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes or > ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes)
+        {
+            return Failure($"apiKeyAutoRotation.pollIntervalMinutes must be between {ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes} and {ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes}");
+        }
+
         if (configuration.Role == RotationRole.Follower)
         {
             return ValidateFollower(configuration, volumeOf);

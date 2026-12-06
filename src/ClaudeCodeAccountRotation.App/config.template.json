@@ -17,5 +17,6 @@
   "remoteControlTask": "claude-remote-control",
   "laneRepositories": null,
   "laneCatalog": null,
-  "extraTokenSecrets": null
+  "extraTokenSecrets": null,
+  "apiKeyAutoRotation": null
 }

@@ -441,4 +441,73 @@ internal static class GhApiReads
             "the repository list for " + path + " ran past " + MaxPages.ToString(CultureInfo.InvariantCulture) + " pages, so nothing was written",
             RateLimited: false));
     }
+
+    /// <summary>
+    /// Lists non-expired, non-fork <c>key-credit-stop-&lt;secretName&gt;</c> artifacts
+    /// in <paramref name="repository"/>, matching <c>ci-workflows</c>'s <c>check-key-credit</c>
+    /// contract. Sorted oldest first.
+    /// Basis: https://docs.github.com/en/rest/actions/artifacts#list-artifacts-for-a-repository.
+    /// </summary>
+    public static async Task<Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>> ListRepositoryCreditStopArtifactsAsync(
+        this IGhApiReader reader,
+        string repository,
+        string secretName,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentException.ThrowIfNullOrWhiteSpace(repository);
+        ArgumentException.ThrowIfNullOrWhiteSpace(secretName);
+        string markerName = "key-credit-stop-" + secretName;
+        string path = "repos/" + repository + "/actions/artifacts?name=" + Uri.EscapeDataString(markerName) + "&per_page=" + PageSize.ToString(CultureInfo.InvariantCulture);
+        Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
+        if (read.IsFailure)
+        {
+            return Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>.Failure(read.Error);
+        }
+
+        if (read.Value["artifacts"] is not JsonArray items)
+        {
+            return Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>.Failure(
+                new GhApiFailure("GitHub's artifact list for " + repository + " was not in the shape its documentation gives", RateLimited: false));
+        }
+
+        List<CreditStopArtifact> found = [];
+        foreach (JsonNode? item in items)
+        {
+            if (item is not JsonObject artifact
+                || artifact["name"] is not JsonValue nameNode || !nameNode.TryGetValue(out string? name) || !string.Equals(name, markerName, StringComparison.Ordinal)
+                || artifact["expired"] is not JsonValue expiredNode || !expiredNode.TryGetValue(out bool expired) || expired
+                || artifact["created_at"] is not JsonValue createdNode || !createdNode.TryGetValue(out string? createdText)
+                || !DateTimeOffset.TryParse(createdText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset createdAt)
+                || artifact["workflow_run"] is not JsonObject run
+                || !TryReadPositiveLong(run["id"], out long runId)
+                || !TryReadPositiveLong(run["repository_id"], out long repositoryId)
+                || !TryReadPositiveLong(run["head_repository_id"], out long headRepositoryId)
+                || headRepositoryId != repositoryId)
+            {
+                continue;
+            }
+
+            found.Add(new CreditStopArtifact(createdAt, runId, repository));
+        }
+
+        found.Sort(static (left, right) => left.CreatedAt.CompareTo(right.CreatedAt));
+        return Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>.Success(found);
+    }
+
+    private static bool TryReadPositiveLong(JsonNode? node, out long value)
+    {
+        if (node is JsonValue number && number.GetValueKind() == JsonValueKind.Number
+            && long.TryParse(number.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out value)
+            && value > 0)
+        {
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
 }
+
+/// <summary>One non-fork <c>key-credit-stop-*</c> artifact observed in a lane repository.</summary>
+internal sealed record CreditStopArtifact(DateTimeOffset CreatedAt, long RunId, string Repository);

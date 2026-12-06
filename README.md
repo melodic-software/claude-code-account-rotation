@@ -32,9 +32,17 @@ the switch on its next request.
   (`cmdkey /delete:<target>` on Windows; on Linux, unlock the keyring first, since `secret-tool
   clear` removes only unlocked items).
 - The tool identifies itself honestly on every request it makes.
-- Every switch is a human click; nothing rotates on its own. [Usage alerts](#usage-alerts) never
-  act: they only say that an account backing a CI role is near the end of a usage window. Their
-  Assign to best spare button moves a role only when you click it.
+- Every subscription switch and OAuth token rotation is a human click; no subscription credential
+  rotates on its own. [Usage alerts](#usage-alerts) never act: they only say that an account backing
+  a CI role is near the end of a usage window. Their Assign to best spare button moves a role only
+  when you click it. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
+  applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `CLAUDE_API_KEYS_DISABLED`
+  organization variable: when enabled, the leader polls non-fork `key-credit-stop-<SECRET>` artifacts
+  across `laneRepositories` on a timer (default 15 minutes), rotates exhausted accounts' keyed roles
+  to the soonest-expiring eligible spare whose Console API key is stored and verified zero-billing
+  (`extraUsage: false` on a usage read and `costSettingsConfirmedOn` recorded), sets
+  `CLAUDE_API_KEYS_DISABLED=true` when zero eligible spares remain, and re-enables it on reset only
+  when auto-rotation itself disabled it. Local CLI switches and OAuth tokens remain human-click-only.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -177,7 +185,7 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Reads only: every 15 minutes, of the accounts that back a CI role, and once per roster account after each of its usage windows resets; either can refresh a parked one's token as below. No timer refreshes or switches anything else | [Posture](#posture), switch and read bullets; [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs) |
+| Background timer for reads, refreshes or switches | Reads: every 15 minutes for CI-role accounts, and once per roster account after each usage window resets. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `CLAUDE_API_KEYS_DISABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs), [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
 | Refreshes a parked token | Only during a read (requested, the CI-role accounts' 15-minute one, or a reset read): when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
 | Usage reads | Bounded: at most once a minute per account; on request, every 15 minutes for CI-role accounts, and once per account after each window reset. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
 | Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
@@ -745,12 +753,12 @@ secret is gone. A role whose secrets exist but that no account backs is `unclaim
 that click, and the first rate-limit answer ends the check with no retry.
 
 The same click reads the lane kill switches: the organization variables `CLAUDE_LANES_DISABLED`,
-`CLAUDE_REVIEW_DISABLED` and `CLAUDE_SECURITY_REVIEW_DISABLED` of each organization it read, and
-`CLAUDE_LANES_REPO_DISABLED` of each repository listed in `laneRepositories` in `config.json`
-(`["owner/name", ...]`; absent means none). `CLAUDE_LANES_DISABLED` and
-`CLAUDE_LANES_REPO_DISABLED` show running only when exactly `false`, and stopped on any other
-value or when the variable does not exist. The two review switches show stopped only when exactly
-`true`. Values compare exactly, so `False`, or `false` with a leading space, is not `false`. Each organization switch
+`CLAUDE_API_KEYS_DISABLED`, `CLAUDE_REVIEW_DISABLED` and `CLAUDE_SECURITY_REVIEW_DISABLED` of each
+organization it read, and `CLAUDE_LANES_REPO_DISABLED` of each repository listed in
+`laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
+`CLAUDE_LANES_DISABLED` and `CLAUDE_LANES_REPO_DISABLED` show running only when exactly `false`,
+and stopped on any other value or when the variable does not exist. `CLAUDE_API_KEYS_DISABLED` and
+the two review switches show stopped only when exactly `true`. Values compare exactly, so `False`, or `false` with a leading space, is not `false`. Each organization switch
 has a Stop or Start button that asks first. It then reads the variable's visibility (and, when it
 is `selected`, the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus
@@ -818,6 +826,33 @@ and dates only, never a secret value, and a line that does not parse is skipped.
 `GET /api/lane-history?since=<date or ISO time>` returns the entries, and the page's History
 disclosure reads the last 30 days when you open it, one line per entry naming the role and its
 organization or repository.
+
+### Opt-in CI API key auto-rotation
+
+To avoid repeated CI `credit-stop` runs when a subscriber account exhausts its monthly Console API
+credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 }` in `config.json`
+(disabled by default; `pollIntervalMinutes` accepts `5`–`1440`) alongside `laneRepositories`.
+
+- **Per-account reset tracking:** Set each account's monthly billing reset day (`1`–`31`,
+  `apiCreditResetDay`) in its **Edit** panel. Exhaustion clears on the next occurrence of that day
+  plus a 1-day UTC settlement buffer (month-end days clamp to shorter months), or after 31 days when
+  unset. The row `···` menu also offers **Mark API credit spent** and **Clear API credit stop**.
+- **Detection and promotion:** Every poll interval (or on demand via `POST /api/key-credit/check`),
+  the leader clears accounts past their reset instant, checks non-fork `key-credit-stop-<SECRET>`
+  artifacts across `laneRepositories` for active keyed roles, marks any hit account exhausted, and
+  rotates every keyed role backed by that account to the next eligible spare, recording `auto-rotate`
+  in `lane-history.jsonl` and stamping `KEY_CREDIT_RESET_AT`.
+- **Fail-closed zero-billing guard and order:** An account is eligible only when it is not paused,
+  has a Console API key stored in the OS store, is not exhausted, has `costSettingsConfirmedOn`
+  recorded (also stampable on `PUT /api/accounts/{email}/api-key` when `costSettings` are both off),
+  and has a usage read confirming `extraUsage.isEnabled == false`. Eligible accounts rank by soonest
+  upcoming credit reset (dated before undated), then fewest held keyed roles, then email.
+- **Zero-pool disable and auto-re-enable:** When zero eligible spares remain and no keyed role still
+  has an unexhausted holder, the leader sets `CLAUDE_API_KEYS_DISABLED=true` (preserving visibility)
+  and records that organization in `state/api-key-auto-rotation.json`. Once an exhausted account
+  resets and becomes eligible again, the leader promotes its key, stamps `KEY_CREDIT_RESET_AT`, and
+  sets `CLAUDE_API_KEYS_DISABLED=false`. A `CLAUDE_API_KEYS_DISABLED=true` set manually outside
+  auto-rotation (or toggled in **Check roles**) is never overridden.
 
 ## Build
 

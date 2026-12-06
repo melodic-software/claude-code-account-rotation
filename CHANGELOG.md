@@ -6,6 +6,30 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-06
+
+### Added
+
+- **Opt-in CI Console API key auto-rotation and per-account credit exhaustion tracking (#598).**
+  Behind `apiKeyAutoRotation` (`enabled: false` by default, `pollIntervalMinutes`: `15`, range
+  `5`–`1440`) in `config.json`, the leader clears accounts whose monthly promo API credit reset has
+  passed, polls non-fork `key-credit-stop-<SECRET>` artifacts across `laneRepositories`, rotates
+  exhausted accounts' keyed roles to the soonest-expiring eligible spare, stamps
+  `KEY_CREDIT_RESET_AT`, sets `CLAUDE_API_KEYS_DISABLED=true` when zero eligible spares remain, and
+  promotes + re-enables `CLAUDE_API_KEYS_DISABLED=false` on reset when auto-rotation itself disabled
+  it (never overriding a manual disable). Unattended promotion enforces fail-closed zero-billing
+  checks (stored Console key, not paused, not exhausted, `costSettingsConfirmedOn` recorded, and a
+  usage read confirming `extraUsage` is off). Subscription switches and OAuth tokens remain
+  human-click-only.
+- **Per-account API credit reset day (`1`–`31`), manual mark/clear controls, and on-demand trigger.**
+  Edit panels accept `apiCreditResetDay` (with a 1-day UTC settlement buffer and a 31-day automatic
+  fallback when unset), row menus offer **Mark API credit spent** / **Clear API credit stop**,
+  exhausted cards display their reset date, `PUT /api/accounts/{email}/api-key` accepts optional
+  `costSettings` confirmation when saving a key, and `POST /api/key-credit/check` runs one pass on
+  demand.
+- **`CLAUDE_API_KEYS_DISABLED` in Check roles / Kill switches.** Check roles now reads and lets the
+  operator toggle `CLAUDE_API_KEYS_DISABLED` alongside the other organization kill switches.
+
 ## [3.3.4] - 2026-12-03
 
 ### Fixed

@@ -123,6 +123,7 @@ internal static partial class RoleEndpoints
             JsonObject? body,
             IGhVariableWriter writer,
             IGhApiReader reader,
+            ApiKeyAutoRotationStateFile autoRotationState,
             ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
         {
@@ -168,6 +169,14 @@ internal static partial class RoleEndpoints
             }
 
             LogKillSwitchSet(log, kill.Name, organization, value);
+            if (string.Equals(kill.Name, KillSwitches.ApiKeysDisabled, StringComparison.Ordinal))
+            {
+                await autoRotationState.UpdateAsync(
+                    snapshot => snapshot.IsAutoDisabled(organization)
+                        ? snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Remove(organization) }
+                        : snapshot,
+                    CancellationToken.None);
+            }
 
             return Results.Ok(KillSwitchView.Of(kill, organization, await reader.GetVariableAsync(kill.PathIn(organization), cancellationToken)));
         });
@@ -286,9 +295,12 @@ internal sealed record KillSwitch(string Name, KillSwitchScope Scope, Func<strin
 /// </summary>
 internal static class KillSwitches
 {
+    public const string ApiKeysDisabled = "CLAUDE_API_KEYS_DISABLED";
+
     public static readonly IReadOnlyList<KillSwitch> All =
     [
         new("CLAUDE_LANES_DISABLED", KillSwitchScope.Organization, static value => value == "false", Writable: true),
+        new(ApiKeysDisabled, KillSwitchScope.Organization, static value => value != "true", Writable: true),
         new("CLAUDE_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true),
         new("CLAUDE_SECURITY_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true),
         new("CLAUDE_LANES_REPO_DISABLED", KillSwitchScope.Repository, static value => value == "false", Writable: false),

@@ -93,6 +93,8 @@
     module.exports.loginLine = loginLine;
     module.exports.loginOffered = loginOffered;
     module.exports.countdown = countdown;
+    module.exports.apiCreditNotice = apiCreditNotice;
+    module.exports.changedApiCreditResetDay = changedApiCreditResetDay;
     module.exports.resetWindowOf = resetWindowOf;
     module.exports.resetTitle = resetTitle;
     module.exports.parseView = parseView;
@@ -1161,14 +1163,14 @@
       labeled(form, choice.label, box);
       return box;
     });
-    var cost = choices.length ? costQuestions(form, account) : null;
+    var cost = !admin ? costQuestions(form, account) : null;
     var actions = element("div", "form-actions");
     var save = element("button", "primary", choices.length ? "Save and send" : "Save");
     save.type = "submit";
     actions.appendChild(save);
     function syncCost() {
       var anyPicked = boxes.some(function (box) { return box.checked; });
-      if (cost) { cost.container.hidden = !anyPicked; }
+      if (cost) { cost.container.hidden = !anyPicked && !(lastDashboard && lastDashboard.apiKeyAutoRotation && lastDashboard.apiKeyAutoRotation.enabled); }
       save.textContent = anyPicked ? "Save and send" : "Save";
       save.disabled = anyPicked && !!cost && cost.blocked;
     }
@@ -1193,10 +1195,11 @@
     form.addEventListener("submit", function (event) {
       event.preventDefault();
       var picked = choices.filter(function (_, index) { return boxes[index].checked; });
-      var reading = picked.length && cost ? cost.read() : null;
+      var reading = cost && !cost.container.hidden ? cost.read() : null;
       var answered = reading ? costSettingsBody(reading.autoReload, reading.extraUsage, account.email) : null;
-      if (answered && answered.error) { status.textContent = answered.error; return; }
+      if (picked.length && answered && answered.error) { status.textContent = answered.error; return; }
       var body = apiKeyBody(field.value);
+      if (body && answered && answered.costSettings) { body.costSettings = answered.costSettings; }
       if (!body && !stored) { status.textContent = "Paste the key first."; return; }
       if (!body && !picked.length) { status.textContent = "Paste a new key, or pick a role to send the stored one to."; return; }
       var go = function () {
@@ -1633,6 +1636,14 @@
     ciToken.type = "date";
     ciToken.value = (account.roster && account.roster.ciTokenGeneratedOn) || "";
     labeled(right, "CI token generated on", ciToken);
+    var resetDay = element("input");
+    resetDay.type = "number";
+    resetDay.min = "1";
+    resetDay.max = "31";
+    resetDay.step = "1";
+    resetDay.placeholder = "billing day of month (1-31)";
+    resetDay.value = account.roster && account.roster.apiCreditResetDay ? String(account.roster.apiCreditResetDay) : "";
+    labeled(right, "API credit reset day", resetDay);
     var ciRoles = (account.roster && account.roster.ciRoles) || [];
     var places = ciRoles.map(roleWhere).filter(function (place, index, all) { return all.indexOf(place) === index; });
     var roleBox = ciRoles.length ? form.insertBefore(element("div", "edit-col"), right.nextSibling).appendChild(element("div", "fields role-list")) : null;
@@ -1692,6 +1703,9 @@
       body.notes = notes.value.trim() || null;
       var date = changedCiTokenDate(account.roster, ciToken.value);
       if (date !== undefined) { body.ciTokenGeneratedOn = date; }
+      var dayChange = changedApiCreditResetDay(account.roster, resetDay.value);
+      if (dayChange && dayChange.error) { showToast(dayChange.error, "error"); return; }
+      if (dayChange && dayChange.changed) { body.apiCreditResetDay = dayChange.value; }
       var removed = removedCiRoles(ciRoles, ciKeep.map(function (box) { return box.checked; }));
       if (removed) { body.removeCiRoles = removed; }
       var ticked = offerBoxes.filter(function (offer) { return offer.box.checked; }).map(function (offer) { return offer.secret; });
@@ -1988,6 +2002,30 @@
 
   function changedCiTokenDate(roster, value) {
     return value === ((roster && roster.ciTokenGeneratedOn) || "") ? undefined : value || null;
+  }
+
+  function changedApiCreditResetDay(roster, raw) {
+    var trimmed = String(raw == null ? "" : raw).trim();
+    var current = roster && roster.apiCreditResetDay != null ? roster.apiCreditResetDay : null;
+    if (!trimmed) {
+      return current === null ? { changed: false } : { changed: true, value: null };
+    }
+    if (!/^\d+$/.test(trimmed)) {
+      return { error: "API credit reset day must be a whole number between 1 and 31." };
+    }
+    var parsed = Number(trimmed);
+    if (parsed < 1 || parsed > 31) {
+      return { error: "API credit reset day must be a whole number between 1 and 31." };
+    }
+    return parsed === current ? { changed: false } : { changed: true, value: parsed };
+  }
+
+  function apiCreditNotice(roster) {
+    if (!roster || !roster.apiCreditExhausted) { return null; }
+    if (roster.apiCreditResetsAt) {
+      return "API credit spent · resets " + roster.apiCreditResetsAt.slice(0, 10) + " UTC";
+    }
+    return "API credit spent";
   }
 
   function ciSecretBody(name, where) {
@@ -2622,6 +2660,7 @@
     var near = account.standing === "usable" ? nearestLimit(account.usage.limits) : null;
     return !!account.cliLoggedOut
       || !!account.browserProfileWarning
+      || !!(account.roster && account.roster.apiCreditExhausted)
       || (!!near && meterTone(near) === "crit")
       || ["error", "needs login", "login expired", "login paused"].indexOf(chip) !== -1
       || loginSoon(account, at)
@@ -2844,6 +2883,8 @@
     if (REFRESH_ERRORS.indexOf(account.refresh && account.refresh.state) !== -1) { notices.push(refreshState(account, dashboard)); }
     if (loginSoon(account, at) && loginLine(account, at)) { notices.push(loginLine(account, at)); }
     if (account.browserProfileWarning) { notices.push(account.browserProfileWarning); }
+    var creditNotice = apiCreditNotice(account.roster);
+    if (creditNotice) { notices.push(creditNotice); }
     ciTokenExpiries(account.roster, at, accounts, account.email).forEach(function (expiry) { notices.push(ciExpirySentence(expiry)); });
     return notices;
   }
@@ -2904,6 +2945,8 @@
       lines.appendChild(element("p", "muted browser", browser)).title = browser;
     }
     if (account.browserProfileWarning) { lines.appendChild(element("p", "browser-profile-warning warn", account.browserProfileWarning)); }
+    var detailCredit = apiCreditNotice(roster);
+    if (detailCredit) { lines.appendChild(element("p", "warn", detailCredit)); }
     Array.prototype.forEach.call(lines.children, function (line) {
       if (!line.children.length) { line.textContent = unbroken(line.textContent); }
     });
@@ -3271,6 +3314,20 @@
       menu.appendChild(menuItem(more, "Generate CI token", "quiet sm", function () { openCiTokenPanel(account); }));
       menu.appendChild(menuItem(more, roster.ciTokenStoredOn ? "Replace CI token" : "Store CI token", "quiet sm", function () { openCiTokenValuePanel(account); }));
       menu.appendChild(menuItem(more, roster.consoleApiKeySetOn ? "API key & roles" : "Set API key", "quiet sm", function () { openApiKeyPanel(account); }));
+      if (roster.consoleApiKeySetOn) {
+        menu.appendChild(menuItem(
+          more,
+          roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
+          "quiet sm",
+          function () {
+            var next = !roster.apiCreditExhausted;
+            mutate(accountPath(account.email), "PATCH", { apiCreditExhausted: next }, function (result) {
+              showToast(
+                result.ok ? (next ? "Marked API credit spent for " : "Cleared API credit stop for ") + account.email : refused(result.body),
+                result.ok ? "ok" : "error");
+            });
+          }));
+      }
       if (roster.adminKeySetOn) {
         menu.appendChild(menuItem(more, "Replace Admin key", "quiet sm", function () { openApiKeyPanel(account, true); }));
         if (roster.consoleApiKeySetOn) {

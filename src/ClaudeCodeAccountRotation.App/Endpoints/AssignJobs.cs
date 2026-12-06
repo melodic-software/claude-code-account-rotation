@@ -40,17 +40,18 @@ internal sealed partial class AssignJobs(TimeProvider clock, ILogger<AssignJobs>
     private readonly ConcurrentDictionary<string, AssignJob> _jobs = new(StringComparer.Ordinal);
     private readonly Lock _admission = new();
     private readonly Dictionary<CiRole, string> _holders = [];
+    private int _activeHolds;
     private bool _closed;
 
     /// <summary>
     /// Closes admission and answers true, or answers false and leaves it open
-    /// while any job has a row still pending or sending.
+    /// while any job or role hold is still active.
     /// </summary>
     public bool TryCloseAdmission()
     {
         lock (_admission)
         {
-            if (_jobs.Values.Any(static job => !job.IsDone))
+            if (_activeHolds > 0 || _jobs.Values.Any(static job => !job.IsDone))
             {
                 return false;
             }
@@ -154,6 +155,58 @@ internal sealed partial class AssignJobs(TimeProvider clock, ILogger<AssignJobs>
         finally
         {
             Release(holder, role);
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="assign"/> while holding every role in <paramref name="roles"/>
+    /// and blocking shutdown admission until it ends; refuses when admission is closed
+    /// or any role is already held.
+    /// </summary>
+    public async Task<Result<T, AssignRefusal>> HoldingAllAsync<T>(IReadOnlyList<CiRole> roles, Func<Task<T>> assign)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        ArgumentNullException.ThrowIfNull(assign);
+        string holder = Guid.NewGuid().ToString("N");
+        AssignRefusal? refusal;
+        lock (_admission)
+        {
+            refusal = _closed ? AssignRefusal.Stopping : Busy(roles);
+            if (refusal is null)
+            {
+                foreach (CiRole role in roles)
+                {
+                    _holders[role] = holder;
+                }
+
+                _activeHolds++;
+            }
+        }
+
+        if (refusal is not null)
+        {
+            LogRefused(logger, refusal.Code);
+            return Result<T, AssignRefusal>.Failure(refusal);
+        }
+
+        try
+        {
+            return Result<T, AssignRefusal>.Success(await assign());
+        }
+        finally
+        {
+            lock (_admission)
+            {
+                foreach (CiRole role in roles)
+                {
+                    if (_holders.TryGetValue(role, out string? current) && current == holder)
+                    {
+                        _holders.Remove(role);
+                    }
+                }
+
+                _activeHolds--;
+            }
         }
     }
 

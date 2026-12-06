@@ -252,6 +252,8 @@ internal static class AppComposition
         services.AddSingleton<LaneCatalogStore>();
         services.AddSingleton<KeyCreditMarks>();
         services.AddSingleton<AssignJobs>();
+        services.AddSingleton<ApiKeyAutoRotationStateFile>();
+        services.AddSingleton<ApiKeyAutoRotationCoordinator>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
             provider.GetRequiredService<ICiSecretWriter>(),
@@ -303,6 +305,8 @@ internal static class AppComposition
         services.AddHostedService<CiUsageSchedule>();
         services.AddSingleton<UsageResetDelay>(static (wait, cancellationToken) => Task.Delay(wait, cancellationToken));
         services.AddHostedService<UsageResetSchedule>();
+        services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
+        services.AddHostedService<ApiKeyAutoRotationSchedule>();
         services.AddHealthChecks();
 
         ListenOn(builder, bindPort);
@@ -391,6 +395,7 @@ internal static class AppComposition
         AssignEndpoints.Map(app);
         ConsolePageEndpoints.Map(app);
         RoleEndpoints.Map(app);
+        KeyCreditEndpoints.Map(app);
         ShutdownEndpoints.Map(app);
         ShutdownEndpoints.MapStop(app);
     }
