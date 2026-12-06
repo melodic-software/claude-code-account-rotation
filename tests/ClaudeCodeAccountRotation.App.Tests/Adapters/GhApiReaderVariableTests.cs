@@ -10,7 +10,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 /// </summary>
 public sealed class GhApiReaderVariableTests
 {
-    private const string Path404 = "orgs/zz-no-such-org/actions/variables/CLAUDE_LANES_DISABLED";
+    private const string Path404 = "orgs/zz-no-such-org/actions/variables/FACTORY_LANES_ENABLED";
 
     /// <summary>
     /// The <c>gh api -i --method GET</c> answer for this path, recorded against

@@ -137,7 +137,7 @@ public sealed class RoleEndpointTests
                 ("AUTOMATIONS", HolderEmail, "changed", null),
                 ("INTAKE", null, "unclaimed", "unclaimed"),
             ]);
-        reader.Paths.ShouldBe(["orgs/octo/actions/secrets?per_page=100&page=1", "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", "orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED", "orgs/octo/actions/variables/CLAUDE_REVIEW_DISABLED", "orgs/octo/actions/variables/CLAUDE_SECURITY_REVIEW_DISABLED"]);
+        reader.Paths.ShouldBe(["orgs/octo/actions/secrets?per_page=100&page=1", "orgs/octo/actions/variables/FACTORY_LANES_ENABLED", "orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED", "orgs/octo/actions/variables/FACTORY_REVIEW_DISABLED", "orgs/octo/actions/variables/FACTORY_SECURITY_REVIEW_DISABLED"]);
     }
 
     [Fact]

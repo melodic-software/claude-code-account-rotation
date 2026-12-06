@@ -32,7 +32,7 @@ namespace ClaudeCodeAccountRotation.Core.Configuration;
 /// <para>
 /// <paramref name="LaneRepositories"/> is <c>laneRepositories</c>: the
 /// repositories (<c>owner/name</c>) where CI lanes run, whose
-/// <c>CLAUDE_LANES_REPO_DISABLED</c> variable Check roles reads. Null, as in
+/// <c>FACTORY_LANES_REPO_ENABLED</c> variable Check roles reads. Null, as in
 /// a file written before the key, means none.
 /// </para>
 /// <para>

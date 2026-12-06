@@ -2514,13 +2514,13 @@
       var said = item.error ? "could not be read: " + item.error
         : item.state + " (" + (item.exists ? item.value : "not set") + ")";
       var toggle = null;
-      if (item.writable && item.scope === "organization" && item.exists && item.state) {
+      if (item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue) {
         var stopping = item.state === "running";
         toggle = {
           label: stopping ? "Stop" : "Start",
           question: (stopping ? "Stop" : "Start") + " every lane " + item.name + " governs in org " + item.owner + "?\n\n"
-            + "This sets the organization variable " + item.name + " to " + (stopping ? "true" : "false") + " on GitHub, sending back the visibility it has now.",
-          body: { org: item.owner, name: item.name, value: stopping ? "true" : "false" }
+            + "This sets the organization variable " + item.name + " to " + item.toggleValue + " on GitHub, sending back the visibility it has now.",
+          body: { org: item.owner, name: item.name, value: item.toggleValue }
         };
       }
       return {
