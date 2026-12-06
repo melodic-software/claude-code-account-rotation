@@ -21,7 +21,7 @@ while IFS= read -r -d '' file; do
   if ((${#name_args[@]} > 0)) && grep -InF "${name_args[@]}" -- "$file"; then
     findings=1
   fi
-done < <(git ls-files -z)
+done < <(git ls-files -z --cached --others --exclude-standard)
 
 if [[ "$findings" -ne 0 ]]; then
   echo "check-no-machine-paths: machine-specific path or name found in the files above." >&2
