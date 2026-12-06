@@ -39,6 +39,7 @@ internal static partial class ApiKeyEndpoints
             string email,
             JsonObject body,
             RosterFile rosterFile,
+            QuotaState quota,
             ISecretStore store,
             CredentialMutationGate gate,
             SwitchOptions options,
@@ -46,7 +47,7 @@ internal static partial class ApiKeyEndpoints
             ILoggerFactory loggers,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.ConsoleApiKey, email, body, rosterFile, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
+            PutKeyAsync(SecretKind.ConsoleApiKey, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
 
         mutations.MapDelete("/accounts/{email}/api-key", static (
             string email,
@@ -66,6 +67,7 @@ internal static partial class ApiKeyEndpoints
             string email,
             JsonObject body,
             RosterFile rosterFile,
+            QuotaState quota,
             ISecretStore store,
             CredentialMutationGate gate,
             SwitchOptions options,
@@ -73,7 +75,7 @@ internal static partial class ApiKeyEndpoints
             ILoggerFactory loggers,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.CiToken, email, body, rosterFile, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
+            PutKeyAsync(SecretKind.CiToken, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
 
         mutations.MapDelete("/accounts/{email}/ci-token-value", static (
             string email,
@@ -101,6 +103,7 @@ internal static partial class ApiKeyEndpoints
             string email,
             JsonObject body,
             RosterFile rosterFile,
+            QuotaState quota,
             ISecretStore store,
             CredentialMutationGate gate,
             SwitchOptions options,
@@ -108,7 +111,7 @@ internal static partial class ApiKeyEndpoints
             ILoggerFactory loggers,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.AdminKey, email, body, rosterFile, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
+            PutKeyAsync(SecretKind.AdminKey, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
 
         mutations.MapDelete("/accounts/{email}/admin-key", static (
             string email,
@@ -455,6 +458,7 @@ internal static partial class ApiKeyEndpoints
         string email,
         JsonObject body,
         RosterFile rosterFile,
+        QuotaState quota,
         ISecretStore store,
         CredentialMutationGate gate,
         SwitchOptions options,
@@ -464,6 +468,7 @@ internal static partial class ApiKeyEndpoints
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(quota);
         ArgumentNullException.ThrowIfNull(laneCatalog);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(loggers);
@@ -486,6 +491,21 @@ internal static partial class ApiKeyEndpoints
         }
 
         AccountEmail target = parsed.Value;
+        bool confirmCostSettings = false;
+        if (kind == SecretKind.ConsoleApiKey && body["costSettings"] is JsonObject)
+        {
+            CostGateRefusal? refusal = CostGate.Check(target, CostAnswer(body), quota.MergedFor(target)?.Merged.ExtraUsage);
+            if (refusal is { Code: CostGate.SettingOn or CostGate.ExtraUsageRead })
+            {
+                await rosterFile.UpdateAsync(
+                    roster => roster.Find(target) is RosterEntry entry ? roster.With(entry with { CostSettingsConfirmedOn = null }) : roster,
+                    cancellationToken);
+                return Refused(refusal.Code, refusal.Message);
+            }
+
+            confirmCostSettings = refusal is null;
+        }
+
         string label = Label(kind);
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
         using IDisposable? permit = await TryAcquireAsync(gate, options, cancellationToken);
@@ -511,13 +531,13 @@ internal static partial class ApiKeyEndpoints
 
         LogKeyStored(logger, label, target.Value);
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-        Result<RosterEntry, string> recorded = await TryRecordAsync(rosterFile, kind, target, today);
+        Result<RosterEntry, string> recorded = await TryRecordAsync(rosterFile, kind, target, today, confirmCostSettings ? today : null);
         if (recorded.IsSuccess)
         {
             IReadOnlyList<string> pushesTo = kind == SecretKind.ConsoleApiKey
                 ? [.. PushTargets(recorded.Value, laneCatalog.IsKeyedNow).Select(static role => role.KeySecret!.ToString())]
                 : [];
-            return Results.Ok(new ApiKeyStoredView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow)!, store.DisplayName, pushesTo));
+            return Results.Ok(new ApiKeyStoredView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow, clock.GetUtcNow())!, store.DisplayName, pushesTo));
         }
 
         Result<Unit, string> undone = await store.DeleteAsync(kind, target, CancellationToken.None);
@@ -649,11 +669,16 @@ internal static partial class ApiKeyEndpoints
     /// Records the date with no cancellation, since the store has already
     /// changed. A failure is the reason; a vanished entry is one too.
     /// </summary>
-    private static async Task<Result<RosterEntry, string>> TryRecordAsync(RosterFile rosterFile, SecretKind kind, AccountEmail target, DateOnly? setOn)
+    private static async Task<Result<RosterEntry, string>> TryRecordAsync(
+        RosterFile rosterFile,
+        SecretKind kind,
+        AccountEmail target,
+        DateOnly? setOn,
+        DateOnly? costSettingsConfirmedOn = null)
     {
         try
         {
-            RosterEntry? updated = await RecordAsync(rosterFile, kind, target, setOn, CancellationToken.None);
+            RosterEntry? updated = await RecordAsync(rosterFile, kind, target, setOn, costSettingsConfirmedOn, CancellationToken.None);
             return updated is null
                 ? Result<RosterEntry, string>.Failure(target.Value + " is no longer on the roster")
                 : Result<RosterEntry, string>.Success(updated);
@@ -730,7 +755,13 @@ internal static partial class ApiKeyEndpoints
     /// Sets the date on the entry as the roster holds it at write time, so an
     /// edit that landed since the read above is kept. Null when the entry is gone.
     /// </summary>
-    private static async Task<RosterEntry?> RecordAsync(RosterFile rosterFile, SecretKind kind, AccountEmail target, DateOnly? setOn, CancellationToken cancellationToken)
+    private static async Task<RosterEntry?> RecordAsync(
+        RosterFile rosterFile,
+        SecretKind kind,
+        AccountEmail target,
+        DateOnly? setOn,
+        DateOnly? costSettingsConfirmedOn,
+        CancellationToken cancellationToken)
     {
         RosterEntry? updated = null;
         await rosterFile.UpdateAsync(
@@ -739,7 +770,11 @@ internal static partial class ApiKeyEndpoints
                 updated = roster.Find(target) is not RosterEntry entry ? null
                     : kind == SecretKind.AdminKey ? entry with { AdminKeySetOn = setOn }
                     : kind == SecretKind.CiToken ? entry with { CiTokenStoredOn = setOn }
-                    : entry with { ConsoleApiKeySetOn = setOn };
+                    : entry with
+                    {
+                        ConsoleApiKeySetOn = setOn,
+                        CostSettingsConfirmedOn = costSettingsConfirmedOn ?? entry.CostSettingsConfirmedOn,
+                    };
                 return updated is null ? roster : roster.With(updated);
             },
             cancellationToken);

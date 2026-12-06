@@ -1,0 +1,744 @@
+using System.Globalization;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.Extensions.Logging;
+
+namespace ClaudeCodeAccountRotation.App.Accounts;
+
+/// <summary>Outcome of one API key auto-rotation pass.</summary>
+internal sealed record ApiKeyAutoRotationPassResult(
+    bool Skipped,
+    bool RateLimited,
+    int AccountsCleared,
+    int AccountsExhausted,
+    int RolesRotated,
+    int OrganizationsDisabled,
+    int OrganizationsReenabled,
+    string Summary,
+    string? Error);
+
+/// <summary>
+/// Single-pass coordinator for unattended CI Console API key rotation:
+/// clears accounts whose monthly reset window has passed, detects non-fork
+/// <c>key-credit-stop-*</c> artifacts across configured lane repositories,
+/// rotates exhausted accounts' keyed roles to the next eligible zero-billing
+/// spare, disables <c>CLAUDE_API_KEYS_DISABLED</c> when zero eligible spares
+/// remain, and re-enables it once a reset account becomes eligible again.
+/// </summary>
+internal sealed partial class ApiKeyAutoRotationCoordinator(
+    ClaudeCodeAccountRotationConfiguration configuration,
+    RosterFile rosterFile,
+    QuotaState quota,
+    LaneCatalogStore laneCatalog,
+    ISecretStore secretStore,
+    IGhApiReader reader,
+    ICiSecretWriter secretWriter,
+    IGhVariableWriter variableWriter,
+    AssignJobs assignJobs,
+    KeyCreditMarks marks,
+    ApiKeyAutoRotationStateFile stateFile,
+    IDesktopNotifier notifier,
+    TimeProvider clock,
+    ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
+{
+    private readonly SemaphoreSlim _passGate = new(1, 1);
+
+    public bool IsEnabled => configuration.ApiKeyAutoRotation?.Enabled == true;
+
+    public TimeSpan PollInterval => TimeSpan.FromMinutes(
+        configuration.ApiKeyAutoRotation?.PollIntervalMinutes ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes);
+
+    public bool InProgress => _passGate.CurrentCount == 0;
+
+    public ApiKeyAutoRotationSnapshot State => stateFile.Snapshot;
+
+    public async Task<ApiKeyAutoRotationPassResult> RunPassAsync(CancellationToken cancellationToken)
+    {
+        if (!await _passGate.WaitAsync(0, cancellationToken))
+        {
+            return new ApiKeyAutoRotationPassResult(
+                Skipped: true,
+                RateLimited: false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                "An API key credit check is already running.",
+                Error: null);
+        }
+
+        try
+        {
+            return await ExecutePassAsync(cancellationToken);
+        }
+        finally
+        {
+            _passGate.Release();
+        }
+    }
+
+    public void Dispose() => _passGate.Dispose();
+
+    private async Task<ApiKeyAutoRotationPassResult> ExecutePassAsync(CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        int accountsCleared = await ClearResetAccountsAsync(now, cancellationToken);
+
+        Result<Func<CiRole, bool>, string> keyedRead = await laneCatalog.KeyedForWriteAsync(cancellationToken);
+        if (keyedRead.IsFailure)
+        {
+            LogCatalogUnavailable(logger, keyedRead.Error);
+            await RecordOutcomeAsync(now, "Skipped: lane catalog unreadable.", keyedRead.Error);
+            return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, "Skipped: lane catalog unreadable.", keyedRead.Error);
+        }
+
+        Func<CiRole, bool> isKeyed = keyedRead.Value;
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Dictionary<string, List<CiRole>> rolesByOrg = KeyedRolesByOrganization(roster, isKeyed);
+        if (rolesByOrg.Count == 0)
+        {
+            string emptySummary = accountsCleared > 0
+                ? $"Cleared {accountsCleared} reset account(s); no keyed organization roles configured."
+                : "No keyed organization roles to check.";
+            await RecordOutcomeAsync(now, emptySummary, error: null);
+            return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, emptySummary, Error: null);
+        }
+
+        int accountsExhausted = 0;
+        int rolesRotated = 0;
+        int orgsDisabled = 0;
+        int orgsReenabled = 0;
+        bool rateLimited = false;
+        List<string> notes = [];
+        List<string> errors = [];
+
+        foreach ((string organization, List<CiRole> orgRoles) in rolesByOrg.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            Result<string?, GhApiFailure> variableRead = await reader.GetVariableAsync(
+                "orgs/" + organization + "/actions/variables/" + KillSwitches.ApiKeysDisabled,
+                cancellationToken);
+            if (variableRead.IsFailure)
+            {
+                errors.Add($"{organization}: could not read {KillSwitches.ApiKeysDisabled}: {variableRead.Error.Message}");
+                if (variableRead.Error.RateLimited)
+                {
+                    rateLimited = true;
+                    break;
+                }
+
+                continue;
+            }
+
+            bool apiKeysDisabled = string.Equals(variableRead.Value, "true", StringComparison.Ordinal);
+            if (!apiKeysDisabled && stateFile.Snapshot.IsAutoDisabled(organization))
+            {
+                _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+            }
+
+            if (!apiKeysDisabled)
+            {
+                (int detected, bool detectRateLimited) = await DetectCreditStopsAsync(organization, isKeyed, now, errors, cancellationToken);
+                accountsExhausted += detected;
+                if (detectRateLimited)
+                {
+                    rateLimited = true;
+                    break;
+                }
+
+                roster = await rosterFile.ReadAsync(cancellationToken);
+                List<CiRole> exhaustedRoles = [.. orgRoles.Where(role => KeyHolder(roster, role) is RosterEntry holder && ApiCreditPool.IsExhausted(holder, now))];
+                if (exhaustedRoles.Count == 0)
+                {
+                    continue;
+                }
+
+                (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
+                if (spare is (RosterEntry nextAccount, string nextKey))
+                {
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, errors, cancellationToken);
+                    rolesRotated += sent;
+                    if (sent > 0)
+                    {
+                        string note = $"Rotated {sent} keyed role(s) in {organization} to {nextAccount.Email.Value}.";
+                        notes.Add(note);
+                        LogRotated(logger, sent, organization, nextAccount.Email.Value);
+                        await NotifyBestEffortAsync("API key rotated", note);
+                    }
+
+                    if (writeRateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
+                    if (!anyUnexhaustedHolder)
+                    {
+                        bool persistedIntent = await TrySetAutoDisabledAsync(organization, disabled: true, errors);
+                        if (!persistedIntent)
+                        {
+                            continue;
+                        }
+
+                        (bool toggled, bool toggleRateLimited) = await ToggleApiKeysDisabledAsync(organization, disable: true, errors, cancellationToken);
+                        if (toggled)
+                        {
+                            orgsDisabled++;
+                            string note = $"All eligible promo API keys exhausted; {KillSwitches.ApiKeysDisabled} set to true in {organization}.";
+                            notes.Add(note);
+                            LogDisabledAllExhausted(logger, organization);
+                            await NotifyBestEffortAsync("API keys disabled", note);
+                        }
+                        else
+                        {
+                            _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+                        }
+
+                        if (toggleRateLimited)
+                        {
+                            rateLimited = true;
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        string note = $"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.";
+                        notes.Add(note);
+                    }
+                }
+            }
+            else if (stateFile.Snapshot.IsAutoDisabled(organization))
+            {
+                roster = await rosterFile.ReadAsync(cancellationToken);
+                (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
+                if (spare is not (RosterEntry freshAccount, string freshKey))
+                {
+                    continue;
+                }
+
+                List<CiRole> rolesToPush = [.. orgRoles.Where(role => KeyHolder(roster, role)?.Email != freshAccount.Email)];
+                bool readyToReenable = true;
+                if (rolesToPush.Count > 0)
+                {
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, rolesToPush, freshAccount, freshKey, stampSynchronously: true, errors, cancellationToken);
+                    rolesRotated += sent;
+                    readyToReenable = !writeRateLimited && sent == rolesToPush.Count;
+                    if (writeRateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    bool markRateLimited = await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
+                    if (markRateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+                }
+
+                if (readyToReenable)
+                {
+                    (bool toggled, bool toggleRateLimited) = await ToggleApiKeysDisabledAsync(organization, disable: false, errors, cancellationToken);
+                    if (toggled)
+                    {
+                        orgsReenabled++;
+                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+                        string note = $"Promo API credit available on {freshAccount.Email.Value}; {KillSwitches.ApiKeysDisabled} set to false in {organization}.";
+                        notes.Add(note);
+                        LogReenabled(logger, organization, freshAccount.Email.Value);
+                        await NotifyBestEffortAsync("API keys re-enabled", note);
+                    }
+
+                    if (toggleRateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        string summary = BuildSummary(accountsCleared, accountsExhausted, rolesRotated, orgsDisabled, orgsReenabled, rateLimited, notes);
+        string? error = errors.Count == 0 ? null : string.Join(" ", errors);
+        await RecordOutcomeAsync(now, summary, error);
+        return new ApiKeyAutoRotationPassResult(false, rateLimited, accountsCleared, accountsExhausted, rolesRotated, orgsDisabled, orgsReenabled, summary, error);
+    }
+
+    private async Task<int> ClearResetAccountsAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        List<AccountEmail> cleared = [];
+        await rosterFile.UpdateAsync(
+            roster =>
+            {
+                cleared.Clear();
+                Roster current = roster;
+                foreach (RosterEntry entry in roster.Entries)
+                {
+                    if (ApiCreditPool.HasReset(entry, now))
+                    {
+                        cleared.Add(entry.Email);
+                        current = current.With(entry with { ApiCreditExhaustedAt = null });
+                    }
+                }
+
+                return cleared.Count == 0 ? roster : current;
+            },
+            cancellationToken,
+            via: LaneVia.AutoRotate);
+
+        foreach (AccountEmail email in cleared)
+        {
+            LogCreditResetCleared(logger, email.Value);
+        }
+
+        return cleared.Count;
+    }
+
+    private Dictionary<string, List<CiRole>> KeyedRolesByOrganization(Roster roster, Func<CiRole, bool> isKeyed)
+    {
+        HashSet<CiRole> roles = [];
+        foreach (CiRoleAssignment assignment in roster.Entries.SelectMany(static entry => entry.CiRoles))
+        {
+            if (assignment.Role.Scope == CiSecretScope.Organization && isKeyed(assignment.Role) && assignment.Role.KeySecretName is not null)
+            {
+                roles.Add(assignment.Role);
+            }
+        }
+
+        if (laneCatalog.Snapshot.Catalog is LaneCatalog catalog)
+        {
+            foreach (LaneCatalogRole catalogRole in catalog.Roles)
+            {
+                CiRole role = new(catalogRole.Prefix, CiSecretScope.Organization, catalog.Organization);
+                if (isKeyed(role) && role.KeySecretName is not null)
+                {
+                    roles.Add(role);
+                }
+            }
+        }
+
+        Dictionary<string, List<CiRole>> byOrg = new(StringComparer.OrdinalIgnoreCase);
+        foreach (CiRole role in roles)
+        {
+            if (!byOrg.TryGetValue(role.Owner, out List<CiRole>? list))
+            {
+                list = [];
+                byOrg[role.Owner] = list;
+            }
+
+            list.Add(role);
+        }
+
+        foreach (List<CiRole> list in byOrg.Values)
+        {
+            list.Sort(static (left, right) => string.Compare(left.Prefix, right.Prefix, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return byOrg;
+    }
+
+    private async Task<(int Detected, bool RateLimited)> DetectCreditStopsAsync(
+        string organization,
+        Func<CiRole, bool> isKeyed,
+        DateTimeOffset now,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> repositories = configuration.LaneRepositories ?? [];
+        if (repositories.Count == 0)
+        {
+            return (0, false);
+        }
+
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        int detected = 0;
+
+        foreach (RosterEntry entry in roster.Entries)
+        {
+            if (ApiCreditPool.IsExhausted(entry, now))
+            {
+                continue;
+            }
+
+            List<CiRoleAssignment> heldKeyed =
+            [
+                .. entry.CiRoles.Where(assignment =>
+                    assignment.HasKey
+                    && assignment.Role.Scope == CiSecretScope.Organization
+                    && string.Equals(assignment.Role.Owner, organization, StringComparison.OrdinalIgnoreCase)
+                    && isKeyed(assignment.Role)
+                    && assignment.Role.KeySecretName is not null),
+            ];
+            if (heldKeyed.Count == 0)
+            {
+                continue;
+            }
+
+            DateTimeOffset? hitAt = null;
+            string? hitSecret = null;
+            foreach (CiRoleAssignment assignment in heldKeyed)
+            {
+                DateTimeOffset cutoff = KeySetCutoff(assignment);
+                foreach (string repository in repositories)
+                {
+                    Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure> artifacts =
+                        await reader.ListRepositoryCreditStopArtifactsAsync(repository, assignment.Role.KeySecretName!, cancellationToken);
+                    if (artifacts.IsFailure)
+                    {
+                        errors.Add($"{repository} ({assignment.Role.KeySecretName}): {artifacts.Error.Message}");
+                        if (artifacts.Error.RateLimited)
+                        {
+                            return (detected, true);
+                        }
+
+                        continue;
+                    }
+
+                    CreditStopArtifact? newest = artifacts.Value.LastOrDefault(artifact => artifact.CreatedAt > cutoff);
+                    if (newest is not null)
+                    {
+                        hitAt = newest.CreatedAt;
+                        hitSecret = assignment.Role.KeySecretName;
+                        break;
+                    }
+                }
+
+                if (hitAt is not null)
+                {
+                    break;
+                }
+            }
+
+            if (hitAt is DateTimeOffset exhaustedAt)
+            {
+                await rosterFile.UpdateAsync(
+                    current => current.Find(entry.Email) is RosterEntry existing
+                        ? current.With(existing with { ApiCreditExhaustedAt = exhaustedAt })
+                        : current,
+                    CancellationToken.None,
+                    via: LaneVia.AutoRotate);
+                detected++;
+                LogCreditStopDetected(logger, entry.Email.Value, hitSecret ?? string.Empty, exhaustedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return (detected, false);
+    }
+
+    private async Task<(RosterEntry Account, string ApiKey)?> SelectTopSpareAsync(
+        Roster roster,
+        Func<CiRole, bool> isKeyed,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<AccountEmail, string> storedKeys = [];
+        foreach (RosterEntry entry in roster.Entries)
+        {
+            ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
+            if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now).Eligible)
+            {
+                continue;
+            }
+
+            Result<string?, string> read = await secretStore.ReadAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
+            if (read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value))
+            {
+                storedKeys[entry.Email] = read.Value;
+            }
+        }
+
+        IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
+            roster,
+            email => quota.MergedFor(email)?.Merged.ExtraUsage,
+            storedKeys.ContainsKey,
+            isKeyed,
+            now);
+
+        if (ranked.Count == 0)
+        {
+            return null;
+        }
+
+        RosterEntry chosen = ranked[0];
+        return (chosen, storedKeys[chosen.Email]);
+    }
+
+    private async Task<(int Sent, bool RateLimited)> RotateRolesAsync(
+        string organization,
+        IReadOnlyList<CiRole> roles,
+        RosterEntry targetAccount,
+        string apiKey,
+        bool stampSynchronously,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        Result<(int Sent, bool RateLimited), AssignRefusal> held = await assignJobs.HoldingAllAsync(roles, async () =>
+        {
+            List<(CiRole Role, SecretTarget Secret, string Value)> writes = [];
+            foreach (CiRole role in roles)
+            {
+                if (role.KeySecret is not CiTokenSecret keySecret)
+                {
+                    continue;
+                }
+
+                Result<SecretTarget, GhApiFailure> access = await reader.ReadAccessAsync(keySecret, cancellationToken);
+                if (access.IsFailure)
+                {
+                    errors.Add($"{keySecret}: {access.Error.Message}");
+                    if (access.Error.RateLimited)
+                    {
+                        return (0, true);
+                    }
+
+                    continue;
+                }
+
+                writes.Add((role, access.Value, apiKey));
+            }
+
+            if (writes.Count == 0)
+            {
+                return (0, false);
+            }
+
+            SecretWriteBatch<CiRole> batch = await SecretWrites.SendAsync(
+                writes,
+                secretWriter,
+                clock,
+                onSet: static (_, _) => { },
+                onFailed: static (_, _) => { });
+
+            foreach (string failure in batch.Failed)
+            {
+                errors.Add(failure);
+            }
+
+            if (batch.Sent.Count > 0)
+            {
+                var setOn = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+                await rosterFile.UpdateAsync(
+                    current =>
+                    {
+                        if (current.Find(targetAccount.Email) is not RosterEntry existing)
+                        {
+                            return current;
+                        }
+
+                        RosterEntry updated = existing;
+                        foreach ((CiRole role, _, DateTimeOffset setAt) in batch.Sent)
+                        {
+                            updated = updated.ClaimingKey(role, setOn, setAt);
+                        }
+
+                        return current.With(updated);
+                    },
+                    CancellationToken.None,
+                    via: LaneVia.AutoRotate);
+
+                bool markRateLimited = false;
+                if (stampSynchronously)
+                {
+                    if (!batch.RateLimited)
+                    {
+                        markRateLimited = await KeyCreditReset.MarkAsync([organization], reader, variableWriter, clock, logger);
+                    }
+                }
+                else
+                {
+                    marks.Start(batch.Sent.Select(static item => item.Secret.Secret), batch.RateLimited);
+                }
+
+                return (batch.Sent.Count, batch.RateLimited || markRateLimited);
+            }
+
+            return (batch.Sent.Count, batch.RateLimited);
+        });
+
+        if (held.IsFailure)
+        {
+            errors.Add(held.Error.Message);
+            return (0, false);
+        }
+
+        return held.Value;
+    }
+
+    private async Task<(bool Toggled, bool RateLimited)> ToggleApiKeysDisabledAsync(
+        string organization,
+        bool disable,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(
+            organization,
+            KillSwitches.ApiKeysDisabled,
+            cancellationToken);
+        if (visibility.IsFailure)
+        {
+            errors.Add($"{organization}: could not read {KillSwitches.ApiKeysDisabled} visibility: {visibility.Error.Message}");
+            return (false, visibility.Error.RateLimited);
+        }
+
+        Result<Unit, GhApiFailure> written = await variableWriter.SetOrganizationVariableAsync(
+            organization,
+            KillSwitches.ApiKeysDisabled,
+            disable,
+            visibility.Value,
+            CancellationToken.None);
+        if (written.IsFailure)
+        {
+            errors.Add($"{organization}: could not set {KillSwitches.ApiKeysDisabled}={GhVariableWriter.Flag(disable)}: {written.Error.Message}");
+            return (false, written.Error.RateLimited);
+        }
+
+        return (true, false);
+    }
+
+    private async Task<bool> TrySetAutoDisabledAsync(string organization, bool disabled, List<string> errors)
+    {
+        try
+        {
+            await stateFile.UpdateAsync(
+                snapshot => snapshot with
+                {
+                    DisabledOrganizations = disabled
+                        ? snapshot.DisabledOrganizations.Add(organization)
+                        : snapshot.DisabledOrganizations.Remove(organization),
+                },
+                CancellationToken.None);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogStateWriteFailed(logger, exception.GetType().Name);
+            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {KillSwitches.ApiKeysDisabled} was not changed.");
+            return false;
+        }
+    }
+
+    private async Task RecordOutcomeAsync(DateTimeOffset checkedAt, string summary, string? error)
+    {
+        try
+        {
+            await stateFile.UpdateAsync(
+                snapshot => snapshot with
+                {
+                    LastCheckedAt = checkedAt,
+                    LastSummary = summary,
+                    LastError = error,
+                },
+                CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogStateWriteFailed(logger, exception.GetType().Name);
+        }
+    }
+
+    private async Task NotifyBestEffortAsync(string title, string body)
+    {
+        Result<Unit, string> shown = await notifier.ShowAsync(title, body, CancellationToken.None);
+        if (shown.IsFailure)
+        {
+            LogNotificationFailed(logger, shown.Error);
+        }
+    }
+
+    private static RosterEntry? KeyHolder(Roster roster, CiRole role) =>
+        roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(assignment => assignment.Role.Equals(role) && assignment.HasKey));
+
+    private static DateTimeOffset KeySetCutoff(CiRoleAssignment assignment) =>
+        assignment.KeySetAt
+        ?? (assignment.KeySetOn is DateOnly on
+            ? new DateTimeOffset(on.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+            : DateTimeOffset.MinValue);
+
+    private static string BuildSummary(
+        int cleared,
+        int exhausted,
+        int rotated,
+        int disabled,
+        int reenabled,
+        bool rateLimited,
+        List<string> notes)
+    {
+        if (rateLimited)
+        {
+            return "Stopped early on GitHub API rate limit.";
+        }
+
+        if (notes.Count > 0)
+        {
+            return string.Join(" ", notes);
+        }
+
+        List<string> parts = [];
+        if (cleared > 0)
+        {
+            parts.Add($"cleared {cleared} reset account(s)");
+        }
+
+        if (exhausted > 0)
+        {
+            parts.Add($"marked {exhausted} exhausted account(s)");
+        }
+
+        if (rotated > 0)
+        {
+            parts.Add($"rotated {rotated} role(s)");
+        }
+
+        if (disabled > 0)
+        {
+            parts.Add($"disabled API keys in {disabled} org(s)");
+        }
+
+        if (reenabled > 0)
+        {
+            parts.Add($"re-enabled API keys in {reenabled} org(s)");
+        }
+
+        return parts.Count == 0
+            ? "Checked API key credits; no rotation needed."
+            : char.ToUpperInvariant(parts[0][0]) + parts[0][1..] + (parts.Count > 1 ? "; " + string.Join("; ", parts.Skip(1)) : string.Empty) + ".";
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Cleared expired API credit exhaustion on {Account}")]
+    private static partial void LogCreditResetCleared(ILogger logger, string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Detected credit-stop on {Account} via {Secret} at {At}; marked API credit exhausted")]
+    private static partial void LogCreditStopDetected(ILogger logger, string account, string secret, string at);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Auto-rotated {Roles} keyed role(s) in {Organization} to {Account}")]
+    private static partial void LogRotated(ILogger logger, int roles, string organization, string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "All eligible promo API keys exhausted in {Organization}; CLAUDE_API_KEYS_DISABLED set to true")]
+    private static partial void LogDisabledAllExhausted(ILogger logger, string organization);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Promo API credit reset in {Organization}; promoted {Account} and set CLAUDE_API_KEYS_DISABLED to false")]
+    private static partial void LogReenabled(ILogger logger, string organization, string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "API key auto-rotation skipped: {Reason}")]
+    private static partial void LogCatalogUnavailable(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist api-key-auto-rotation.json: {ExceptionType}")]
+    private static partial void LogStateWriteFailed(ILogger logger, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Desktop notification for API key auto-rotation failed: {Reason}")]
+    private static partial void LogNotificationFailed(ILogger logger, string reason);
+}

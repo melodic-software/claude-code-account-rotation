@@ -71,6 +71,11 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has laneCatalog that is not an object with repository and path strings (and an optional ref string)");
         }
 
+        if (raw["apiKeyAutoRotation"] is JsonNode autoRotation && ApiKeyAutoRotation(autoRotation) is null)
+        {
+            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
+        }
+
         return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(Merge(defaults, raw));
     }
 
@@ -112,6 +117,13 @@ internal static class ConfigurationFile
             ? new JsonObject { ["repository"] = source.Repository, ["path"] = source.Path, ["ref"] = source.Ref }
             : null,
         ["extraTokenSecrets"] = configuration.ExtraTokenSecrets is null ? null : new JsonArray([.. configuration.ExtraTokenSecrets.Select(static name => (JsonNode)name)]),
+        ["apiKeyAutoRotation"] = configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
+            ? new JsonObject
+            {
+                ["enabled"] = autoRotation.Enabled,
+                ["pollIntervalMinutes"] = autoRotation.PollIntervalMinutes,
+            }
+            : null,
     };
 
     private static JsonArray PeersToJson(IReadOnlyList<PeerConfiguration>? peers)
@@ -182,7 +194,40 @@ internal static class ConfigurationFile
             raw["laneCatalog"] is JsonNode catalog ? LaneCatalog(catalog) : defaults.LaneCatalog,
             raw["extraTokenSecrets"] is JsonArray extras
                 ? [.. extras.Select(static name => name!.GetValue<string>().Trim()).Where(static name => name.Length > 0)]
-                : defaults.ExtraTokenSecrets);
+                : defaults.ExtraTokenSecrets,
+            raw["apiKeyAutoRotation"] is JsonNode autoRotation ? ApiKeyAutoRotation(autoRotation) : defaults.ApiKeyAutoRotation);
+    }
+
+    private static ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation(JsonNode node)
+    {
+        if (node is not JsonObject settings)
+        {
+            return null;
+        }
+
+        bool enabled = false;
+        if (settings.TryGetPropertyValue("enabled", out JsonNode? enabledNode) && enabledNode is not null)
+        {
+            if (enabledNode is not JsonValue enabledValue || !enabledValue.TryGetValue(out bool parsedEnabled))
+            {
+                return null;
+            }
+
+            enabled = parsedEnabled;
+        }
+
+        int pollMinutes = ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes;
+        if (settings.TryGetPropertyValue("pollIntervalMinutes", out JsonNode? pollNode) && pollNode is not null)
+        {
+            if (pollNode is not JsonValue pollValue || !pollValue.TryGetValue(out int parsedMinutes))
+            {
+                return null;
+            }
+
+            pollMinutes = parsedMinutes;
+        }
+
+        return new ApiKeyAutoRotationConfiguration(enabled, pollMinutes);
     }
 
     /// <summary>

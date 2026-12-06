@@ -25,9 +25,10 @@ internal static partial class KeyCreditReset
 
     /// <summary>
     /// One PATCH per organization in <paramref name="organizations"/>, read
-    /// and written one at a time; a rate limit stops the rest.
+    /// and written one at a time; returns true when a GitHub rate limit stopped
+    /// the loop early.
     /// </summary>
-    public static async Task MarkAsync(
+    public static async Task<bool> MarkAsync(
         IEnumerable<string> organizations,
         IGhApiReader reader,
         IGhVariableWriter writer,
@@ -54,7 +55,7 @@ internal static partial class KeyCreditReset
 
                 if (visibility.Error.RateLimited)
                 {
-                    return;
+                    return true;
                 }
 
                 continue;
@@ -67,7 +68,7 @@ internal static partial class KeyCreditReset
                 LogNotSet(logger, Name, organization, set.Error.Message);
                 if (set.Error.RateLimited)
                 {
-                    return;
+                    return true;
                 }
 
                 continue;
@@ -75,6 +76,8 @@ internal static partial class KeyCreditReset
 
             LogSet(logger, Name, organization, stamp);
         }
+
+        return false;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Name} in org {Organization} set to {Stamp}")]

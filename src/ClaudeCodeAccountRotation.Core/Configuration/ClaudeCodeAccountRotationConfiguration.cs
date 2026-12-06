@@ -66,7 +66,23 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     string? RemoteControlTask = null,
     IReadOnlyList<string>? LaneRepositories = null,
     LaneCatalogSource? LaneCatalog = null,
-    IReadOnlyList<string>? ExtraTokenSecrets = null);
+    IReadOnlyList<string>? ExtraTokenSecrets = null,
+    ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation = null);
+
+/// <summary>
+/// Opt-in configuration for unattended CI Console API key rotation and
+/// <c>CLAUDE_API_KEYS_DISABLED</c> lifecycle management. Disabled by default.
+/// </summary>
+public sealed record ApiKeyAutoRotationConfiguration(
+    bool Enabled = false,
+    int PollIntervalMinutes = ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes)
+{
+    public const int DefaultPollIntervalMinutes = 15;
+
+    public const int MinPollIntervalMinutes = 5;
+
+    public const int MaxPollIntervalMinutes = 1440;
+}
 
 /// <summary>
 /// A lane-funding catalog's file: its repository (<c>owner/name</c>), its path

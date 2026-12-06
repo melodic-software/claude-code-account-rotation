@@ -116,6 +116,8 @@ internal sealed partial class RosterFile : IDisposable
                 ["adminKeySetOn"] = DateText(entry.AdminKeySetOn),
                 ["ciTokenStoredOn"] = DateText(entry.CiTokenStoredOn),
                 ["costSettingsConfirmedOn"] = DateText(entry.CostSettingsConfirmedOn),
+                ["apiCreditResetDay"] = entry.ApiCreditResetDay,
+                ["apiCreditExhaustedAt"] = InstantText(entry.ApiCreditExhaustedAt),
                 ["ciRoles"] = new JsonArray([.. entry.CiRoles.Select(RoleToJson)]),
             });
         }
@@ -183,8 +185,15 @@ internal sealed partial class RosterFile : IDisposable
             AdminKeySetOn = ParseCiTokenDate(Text(entry, "adminKeySetOn")),
             CiTokenStoredOn = ParseCiTokenDate(Text(entry, "ciTokenStoredOn")),
             CostSettingsConfirmedOn = ParseCiTokenDate(Text(entry, "costSettingsConfirmedOn")),
+            ApiCreditResetDay = ParseResetDay(entry["apiCreditResetDay"]),
+            ApiCreditExhaustedAt = ParseInstant(Text(entry, "apiCreditExhaustedAt")),
         };
     }
+
+    private static int? ParseResetDay(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out int day) && ApiCreditPool.IsValidResetDay(day)
+            ? day
+            : null;
 
     /// <summary>
     /// The one role an earlier release's <c>ciTokenSecret</c> names, with its

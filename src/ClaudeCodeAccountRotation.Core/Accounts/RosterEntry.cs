@@ -57,6 +57,18 @@ public sealed record RosterEntry(
     /// </summary>
     public DateOnly? CostSettingsConfirmedOn { get; init; }
 
+    /// <summary>
+    /// Day of the month (1–31) when this account's monthly subscriber API credits
+    /// renew, or null when unset (auto-rotation falls back to 31 days after exhaustion).
+    /// </summary>
+    public int? ApiCreditResetDay { get; init; }
+
+    /// <summary>
+    /// UTC instant when this account's Console API key was observed exhausted by
+    /// a CI credit-stop or marked exhausted by the operator, or null when not exhausted.
+    /// </summary>
+    public DateTimeOffset? ApiCreditExhaustedAt { get; init; }
+
     /// <summary>The token secret of the role whose token half was set last, or null when no role has one.</summary>
     public CiTokenSecret? CiTokenSecret => CiRoles
         .Where(static assignment => assignment.HasToken)
@@ -122,6 +134,8 @@ public sealed record RosterEntry(
             && AdminKeySetOn == other.AdminKeySetOn
             && CiTokenStoredOn == other.CiTokenStoredOn
             && CostSettingsConfirmedOn == other.CostSettingsConfirmedOn
+            && ApiCreditResetDay == other.ApiCreditResetDay
+            && ApiCreditExhaustedAt == other.ApiCreditExhaustedAt
             && CiRoles.SequenceEqual(other.CiRoles));
 
     public override int GetHashCode() =>

@@ -63,7 +63,10 @@ internal static class LaneVia
     /// <summary>The account left the roster.</summary>
     public const string Delete = "delete";
 
-    public static bool IsKnown(string? via) => via is Assign or Push or Edit or Delete;
+    /// <summary>Unattended API key auto-rotation moved a key half.</summary>
+    public const string AutoRotate = "auto-rotate";
+
+    public static bool IsKnown(string? via) => via is Assign or Push or Edit or Delete or AutoRotate;
 }
 
 /// <summary>

@@ -150,6 +150,7 @@ internal static partial class RosterEndpoints
             JsonObject body,
             RosterFile rosterFile,
             LaneCatalogStore laneCatalog,
+            TimeProvider clock,
             CancellationToken cancellationToken) =>
         {
             ArgumentNullException.ThrowIfNull(body);
@@ -196,8 +197,21 @@ internal static partial class RosterEndpoints
                 return Results.BadRequest(new { error = removeCiRoles.Error });
             }
 
+            Result<int?, string> apiCreditResetDay = ParseApiCreditResetDay(body);
+            if (apiCreditResetDay.IsFailure)
+            {
+                return Results.BadRequest(new { error = apiCreditResetDay.Error });
+            }
+
+            Result<bool?, string> apiCreditExhausted = ParseOptionalBool(body, "apiCreditExhausted");
+            if (apiCreditExhausted.IsFailure)
+            {
+                return Results.BadRequest(new { error = apiCreditExhausted.Error });
+            }
+
             IResult? refusal = null;
             RosterEntry? updated = null;
+            DateTimeOffset now = clock.GetUtcNow();
             await rosterFile.UpdateAsync(
                 roster =>
                 {
@@ -207,12 +221,12 @@ internal static partial class RosterEndpoints
                         return roster;
                     }
 
-                    (updated, refusal) = Edited(roster, existing, body, browser.Value, directory.Value, ciTokenGeneratedOn.Value, ciTokenSecrets.Value, ciRoles.Value, removeCiRoles.Value);
+                    (updated, refusal) = Edited(roster, existing, body, browser.Value, directory.Value, ciTokenGeneratedOn.Value, ciTokenSecrets.Value, ciRoles.Value, removeCiRoles.Value, apiCreditResetDay.Value, apiCreditExhausted.Value, now);
                     return updated is null ? roster : roster.With(updated);
                 },
                 cancellationToken,
                 via: LaneVia.Edit);
-            return refusal ?? Results.Ok(DashboardAssembler.View(updated, laneCatalog.IsKeyedNow));
+            return refusal ?? Results.Ok(DashboardAssembler.View(updated, laneCatalog.IsKeyedNow, now));
         });
 
         mutations.MapDelete("/accounts/{email}", static async (
@@ -463,7 +477,10 @@ internal static partial class RosterEndpoints
         DateOnly? ciTokenGeneratedOn,
         IReadOnlyList<CiTokenSecret> ciTokenSecrets,
         IReadOnlyList<CiRoleAssignment>? ciRoles,
-        IReadOnlyList<CiRole> removeCiRoles)
+        IReadOnlyList<CiRole> removeCiRoles,
+        int? apiCreditResetDay,
+        bool? apiCreditExhausted,
+        DateTimeOffset now)
     {
         if (ciRoles?.FirstOrDefault(named => !Holds(existing, named)) is CiRoleAssignment notHeld)
         {
@@ -473,6 +490,12 @@ internal static partial class RosterEndpoints
         }
 
         DateOnly? date = body.ContainsKey("ciTokenGeneratedOn") ? ciTokenGeneratedOn : existing.CiTokenGeneratedOn;
+        DateTimeOffset? exhaustedAt = apiCreditExhausted switch
+        {
+            true => existing.ApiCreditExhaustedAt is DateTimeOffset prior && ApiCreditPool.IsExhausted(existing, now) ? prior : now,
+            false => null,
+            null => existing.ApiCreditExhaustedAt,
+        };
         RosterEntry edited = existing with
         {
             Alias = body.ContainsKey("alias") ? Text(body, "alias") : existing.Alias,
@@ -481,6 +504,8 @@ internal static partial class RosterEndpoints
             Paused = Flag(body, "paused") ?? existing.Paused,
             Notes = body.ContainsKey("notes") ? Text(body, "notes") : existing.Notes,
             CiTokenGeneratedOn = date,
+            ApiCreditResetDay = body.ContainsKey("apiCreditResetDay") ? apiCreditResetDay : existing.ApiCreditResetDay,
+            ApiCreditExhaustedAt = exhaustedAt,
         };
 
         IEnumerable<CiRoleAssignment> roles = (ciRoles ?? existing.CiRoles).Where(assignment => !removeCiRoles.Contains(assignment.Role));
@@ -793,6 +818,30 @@ internal static partial class RosterEndpoints
     /// as "not sent" would silently wipe the field instead of rejecting the
     /// request.
     /// </summary>
+    private static Result<int?, string> ParseApiCreditResetDay(JsonObject body)
+    {
+        if (!body.TryGetPropertyValue("apiCreditResetDay", out JsonNode? node) || node is null)
+        {
+            return Result<int?, string>.Success(null);
+        }
+
+        return node is JsonValue value && value.TryGetValue(out int day) && ApiCreditPool.IsValidResetDay(day)
+            ? Result<int?, string>.Success(day)
+            : Result<int?, string>.Failure("apiCreditResetDay must be an integer between 1 and 31");
+    }
+
+    private static Result<bool?, string> ParseOptionalBool(JsonObject body, string key)
+    {
+        if (!body.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return Result<bool?, string>.Success(null);
+        }
+
+        return node is JsonValue value && value.TryGetValue(out bool flag)
+            ? Result<bool?, string>.Success(flag)
+            : Result<bool?, string>.Failure(key + " must be true or false");
+    }
+
     private static Result<string?, string> RequiredString(JsonObject body, string key, string errorMessage)
     {
         if (!body.TryGetPropertyValue(key, out JsonNode? node) || node is null)

@@ -1,0 +1,469 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
+
+public sealed class ApiKeyAutoRotationTests
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static readonly CiRole _prVerify = new("PR_VERIFY", CiSecretScope.Organization, "octo");
+    private static readonly CiRole _automations = new("AUTOMATIONS", CiSecretScope.Organization, "octo");
+    private static readonly ExtraUsageState _extraOff = new(IsEnabled: false, "disabled_by_user", SpendLimitReached: false);
+    private static readonly ExtraUsageState _extraOn = new(IsEnabled: true, null, SpendLimitReached: false);
+
+    private static AccountEmail Email(string address) => AccountEmail.Parse(address).Value;
+
+    private static JsonObject VariableJson(string name, string value, string visibility = "all") => new()
+    {
+        ["name"] = name,
+        ["value"] = value,
+        ["visibility"] = visibility,
+    };
+
+    private static JsonObject SecretAccessJson(string visibility = "all") => new()
+    {
+        ["visibility"] = visibility,
+    };
+
+    private static JsonObject ArtifactsJson(params (string Name, string CreatedAt, long RunId, long RepoId, long HeadRepoId, bool Expired)[] items)
+    {
+        JsonArray list = [];
+        foreach ((string name, string createdAt, long runId, long repoId, long headRepoId, bool expired) in items)
+        {
+            list.Add(new JsonObject
+            {
+                ["name"] = name,
+                ["expired"] = expired,
+                ["created_at"] = createdAt,
+                ["workflow_run"] = new JsonObject
+                {
+                    ["id"] = runId,
+                    ["repository_id"] = repoId,
+                    ["head_repository_id"] = headRepoId,
+                },
+            });
+        }
+
+        return new JsonObject { ["artifacts"] = list };
+    }
+
+    private static async Task<(AppFactory Factory, ScriptedReader Reader, ScriptedSecretWriter SecretWriter, ScriptedVariableWriter VariableWriter, MemorySecretStore SecretStore, RecordingDesktopNotifier Notifier, TestClock Clock)> StartAsync(
+        bool enabled = true,
+        int pollMinutes = 15,
+        string[]? laneRepositories = null)
+    {
+        AppFactory factory = new();
+        JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
+        config["laneRepositories"] = new JsonArray([.. (laneRepositories ?? ["octo/lanes"]).Select(static repo => (JsonNode)repo)]);
+        config["apiKeyAutoRotation"] = new JsonObject
+        {
+            ["enabled"] = enabled,
+            ["pollIntervalMinutes"] = pollMinutes,
+        };
+        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), Token);
+
+        ScriptedReader reader = new();
+        ScriptedSecretWriter secretWriter = new();
+        ScriptedVariableWriter variableWriter = new();
+        MemorySecretStore secretStore = new();
+        RecordingDesktopNotifier notifier = new();
+        TestClock clock = new(new DateTimeOffset(2026, 12, 6, 15, 0, 0, TimeSpan.Zero));
+
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(secretWriter));
+            services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(variableWriter));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(secretStore));
+            services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(notifier));
+            services.Replace(ServiceDescriptor.Singleton<ApiKeyAutoRotationDelay>(static (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)));
+        };
+
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", Token);
+        await factory.WriteStateFileAsync("live@example.com", Token);
+        factory.Cli.Email = "live@example.com";
+        return (factory, reader, secretWriter, variableWriter, secretStore, notifier, clock);
+    }
+
+    private static void RecordExtraUsage(AppFactory factory, string email, ExtraUsageState extra, DateTimeOffset at)
+    {
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordObservation(new UsageSnapshot(Email(email), at, QuotaSource.OnDemandRefresh, [], extra));
+    }
+
+    [Fact]
+    public async Task ListRepositoryCreditStopArtifactsFiltersExpiredAndForkRuns()
+    {
+        ScriptedReader reader = new();
+        reader.OnGet["repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100"] =
+            () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:00:00Z", 101, 55, 99, false),
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T13:00:00Z", 102, 55, 55, true),
+                ("key-credit-stop-OTHER", "2026-12-06T14:30:00Z", 103, 55, 55, false),
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:20:00Z", 104, 55, 55, false),
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T13:45:00Z", 105, 55, 55, false)));
+
+        Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure> found =
+            await reader.ListRepositoryCreditStopArtifactsAsync("octo/lanes", "AUTOMATIONS_CLAUDE_API_KEY", Token);
+
+        found.IsSuccess.ShouldBeTrue();
+        found.Value.Select(static artifact => artifact.RunId).ShouldBe([105, 104]);
+    }
+
+    [Fact]
+    public async Task FullLifecycleRotatesExhaustedAccountDisablesOnZeroPoolAndReenablesOnReset()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, RecordingDesktopNotifier notifier, TestClock clock) = await StartAsync();
+        await using AppFactory _ = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        AccountEmail spare = Email("spare@example.com");
+        AccountEmail unsafeAccount = Email("unsafe@example.com");
+
+        DateTimeOffset keySetAt = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(holder)
+                {
+                    ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                    CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                    ApiCreditResetDay = 8,
+                }.ClaimingKey(_automations, new DateOnly(2026, 12, 4), keySetAt)
+                 .ClaimingKey(_prVerify, new DateOnly(2026, 12, 4), keySetAt))
+                .With(new RosterEntry(spare)
+                {
+                    ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                    CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                    ApiCreditResetDay = 12,
+                })
+                .With(new RosterEntry(unsafeAccount)
+                {
+                    ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                    CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                    ApiCreditResetDay = 7,
+                }),
+            Token);
+
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        secretStore.Set(SecretKind.ConsoleApiKey, spare, "sk-ant-spare");
+        secretStore.Set(SecretKind.ConsoleApiKey, unsafeAccount, "sk-ant-unsafe");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+        RecordExtraUsage(factory, spare.Value, _extraOff, clock.GetUtcNow());
+        RecordExtraUsage(factory, unsafeAccount.Value, _extraOn, clock.GetUtcNow());
+
+        string apiKeysDisabledValue = "false";
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", apiKeysDisabledValue));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z"));
+        reader.OnGet["orgs/octo/actions/secrets/AUTOMATIONS_CLAUDE_API_KEY"] = () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        reader.OnGet["orgs/octo/actions/secrets/PR_VERIFY_CLAUDE_API_KEY"] = () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        reader.OnGet["repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100"] =
+            () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 501, 42, 42, false)));
+        variableWriter.OnSet = (_, name, value, _) =>
+        {
+            if (name == KillSwitches.ApiKeysDisabled)
+            {
+                apiKeysDisabledValue = value;
+            }
+        };
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+
+        ApiKeyAutoRotationPassResult pass1 = await coordinator.RunPassAsync(Token);
+        pass1.AccountsExhausted.ShouldBe(1);
+        pass1.RolesRotated.ShouldBe(2);
+        secretWriter.Writes.Count.ShouldBe(2);
+        secretWriter.Writes.Select(static write => write.Secret.Name).ShouldBe(["AUTOMATIONS_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
+        secretWriter.Writes.ShouldAllBe(static write => write.Value == "sk-ant-spare");
+        apiKeysDisabledValue.ShouldBe("false");
+
+        Roster afterPass1 = await rosterFile.ReadAsync(Token);
+        afterPass1.Find(holder)!.ApiCreditExhaustedAt.ShouldBe(new DateTimeOffset(2026, 12, 6, 14, 30, 0, TimeSpan.Zero));
+        afterPass1.Find(spare)!.CiRoles.Any(r => r.Role.Equals(_automations) && r.HasKey).ShouldBeTrue();
+        afterPass1.Find(spare)!.CiRoles.Any(r => r.Role.Equals(_prVerify) && r.HasKey).ShouldBeTrue();
+        (await rosterFile.History.ReadAsync(since: null, Token)).ShouldContain(entry => entry.Via == LaneVia.AutoRotate && entry.Account == spare.Value);
+
+        clock.Advance(TimeSpan.FromHours(1));
+        reader.OnGet["repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100"] =
+            () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(
+                ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T15:45:00Z", 502, 42, 42, false)));
+
+        ApiKeyAutoRotationPassResult pass2 = await coordinator.RunPassAsync(Token);
+        pass2.AccountsExhausted.ShouldBe(1);
+        pass2.RolesRotated.ShouldBe(0);
+        pass2.OrganizationsDisabled.ShouldBe(1);
+        apiKeysDisabledValue.ShouldBe("true");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeTrue();
+
+        clock.Advance(new DateTimeOffset(2026, 12, 9, 0, 1, 0, TimeSpan.Zero) - clock.GetUtcNow());
+        ApiKeyAutoRotationPassResult pass3 = await coordinator.RunPassAsync(Token);
+        pass3.AccountsCleared.ShouldBe(1);
+        pass3.RolesRotated.ShouldBe(2);
+        pass3.OrganizationsReenabled.ShouldBe(1);
+        apiKeysDisabledValue.ShouldBe("false");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        secretWriter.Writes[^1].Value.ShouldBe("sk-ant-holder");
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("KEY_CREDIT_RESET_AT", "2026-12-09T00:01:00Z"));
+        notifier.Shown.Count.ShouldBeGreaterThanOrEqualTo(3);
+    }
+
+    [Fact]
+    public async Task ManualDisableIsNeverOverriddenByAutoRotation()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail spare = Email("spare@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(spare)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 10,
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, spare, "sk-ant-spare");
+        RecordExtraUsage(factory, spare.Value, _extraOff, clock.GetUtcNow());
+
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", "true"));
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.OrganizationsReenabled.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckEndpointRefusesWhenDisabledAndRosterPatchUpdatesResetDayAndExhaustion()
+    {
+        (AppFactory factory, _, _, _, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync(enabled: false);
+        await using AppFactory app = factory;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        AccountEmail account = Email("a@example.com");
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster.With(new RosterEntry(account)),
+            Token);
+        RecordExtraUsage(factory, account.Value, _extraOff, clock.GetUtcNow());
+
+        using HttpResponseMessage check = await client.PostAsync(new Uri("/api/key-credit/check", UriKind.Relative), content: null, Token);
+        check.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        using HttpResponseMessage badDay = await client.PatchAsJsonAsync(new Uri("/api/accounts/a@example.com", UriKind.Relative), new { apiCreditResetDay = 32 }, Token);
+        badDay.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        using HttpResponseMessage patched = await client.PatchAsJsonAsync(
+            new Uri("/api/accounts/a@example.com", UriKind.Relative),
+            new { apiCreditResetDay = 14, apiCreditExhausted = true },
+            Token);
+        patched.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject view = (await patched.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        view["apiCreditResetDay"]!.GetValue<int>().ShouldBe(14);
+        view["apiCreditExhausted"]!.GetValue<bool>().ShouldBeTrue();
+
+        using HttpResponseMessage savedKey = await client.PutAsJsonAsync(
+            new Uri("/api/accounts/a@example.com/api-key", UriKind.Relative),
+            new { key = "sk-ant-api03-test", costSettings = new { autoReload = "off", extraUsage = "off" } },
+            Token);
+        savedKey.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject stored = (await savedKey.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        stored["roster"]!["costSettingsConfirmedOn"]!.GetValue<string>().ShouldNotBeNullOrEmpty();
+        secretStore.Stored.ContainsKey((SecretKind.ConsoleApiKey, account)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void ConfigurationValidatorRejectsOutOfRangePollInterval()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ccar-val-" + Guid.NewGuid().ToString("N"));
+        ClaudeCodeAccountRotationConfiguration bad = new(
+            Path.Combine(root, "live"),
+            Path.Combine(root, "state.json"),
+            Path.Combine(root, "profiles"),
+            Path.Combine(root, "appdata"),
+            Path.Combine(root, "tee.json"),
+            48211,
+            TimeSpan.FromSeconds(10),
+            ClaudeExecutable: null,
+            "claude-code-account-rotation",
+            new Dictionary<string, string>(),
+            ApiKeyAutoRotation: new ApiKeyAutoRotationConfiguration(Enabled: true, PollIntervalMinutes: 2));
+
+        Result<Unit, string> result = ConfigurationValidator.Validate(bad, root, static _ => "/", static _ => null);
+
+        result.IsFailure.ShouldBeTrue();
+        result.Error.ShouldContain("pollIntervalMinutes");
+    }
+
+    [Fact]
+    public async Task ReenableStopsImmediatelyWhenKeyCreditResetStampHitsRateLimit()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 5,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        await stateFile.UpdateAsync(
+            snapshot => snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Add("octo") },
+            Token);
+
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", "true"));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] =
+            () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, 403));
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.RateLimited.ShouldBeTrue();
+        pass.OrganizationsReenabled.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+        coordinator.State.IsAutoDisabled("octo").ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DisablePersistsOwnershipBeforeRemoteWriteAndRollsBackOnFailure()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 20,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        bool persistedBeforeRemoteWrite = false;
+        variableWriter.NextResult = Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500));
+        variableWriter.OnSet = (_, _, _, _) => persistedBeforeRemoteWrite = coordinator.State.IsAutoDisabled("octo");
+
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", "false"));
+
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        persistedBeforeRemoteWrite.ShouldBeTrue();
+        pass.OrganizationsDisabled.ShouldBe(0);
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+    }
+
+    private sealed class ScriptedReader : IGhApiReader
+    {
+        public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
+
+        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken) =>
+            Task.FromResult(OnGet.TryGetValue(path, out Func<Result<JsonNode, GhApiFailure>>? handler)
+                ? handler()
+                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("unexpected path " + path, RateLimited: false, 404)));
+    }
+
+    private sealed class ScriptedSecretWriter : ICiSecretWriter
+    {
+        public List<(CiTokenSecret Secret, OrgSecretVisibility? Visibility, string Value)> Writes { get; } = [];
+
+        public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        public Task<Result<Unit, string>> SetAsync(
+            CiTokenSecret secret,
+            OrgSecretVisibility? visibility,
+            IReadOnlyList<string> repositories,
+            string value,
+            CancellationToken cancellationToken)
+        {
+            Writes.Add((secret, visibility, value));
+            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        }
+    }
+
+    private sealed class ScriptedVariableWriter : IGhVariableWriter
+    {
+        public List<(string Organization, string Name, string Value, VariableVisibility Visibility)> Writes { get; } = [];
+
+        public Action<string, string, string, VariableVisibility>? OnSet { get; set; }
+
+        public Result<Unit, GhApiFailure>? NextResult { get; set; }
+
+        public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(
+            string organization,
+            string name,
+            string value,
+            VariableVisibility visibility,
+            CancellationToken cancellationToken)
+        {
+            Writes.Add((organization, name, value, visibility));
+            OnSet?.Invoke(organization, name, value, visibility);
+            return Task.FromResult(NextResult ?? Result<Unit, GhApiFailure>.Success(Unit.Value));
+        }
+    }
+
+    private sealed class MemorySecretStore : ISecretStore
+    {
+        public Dictionary<(SecretKind Kind, AccountEmail Email), string> Stored { get; } = [];
+
+        public void Set(SecretKind kind, AccountEmail email, string value) => Stored[(kind, email)] = value;
+
+        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
+        {
+            Stored[(kind, email)] = value;
+            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        }
+
+        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<string?, string>.Success(Stored.GetValueOrDefault((kind, email))));
+
+        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+        {
+            Stored.Remove((kind, email));
+            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        }
+    }
+}

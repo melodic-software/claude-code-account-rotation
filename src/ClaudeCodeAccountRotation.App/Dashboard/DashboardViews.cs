@@ -30,7 +30,18 @@ internal sealed record DashboardView(
     DateTimeOffset? AlertsComputedAt,
     IReadOnlyList<decimal> AlertThresholds,
     IReadOnlyList<string> TokenOnlyRolePrefixes,
-    LaneCatalogView LaneCatalog);
+    LaneCatalogView LaneCatalog,
+    ApiKeyAutoRotationView? ApiKeyAutoRotation = null);
+
+/// <summary>Opt-in CI Console API key auto-rotation status as the page reads it.</summary>
+internal sealed record ApiKeyAutoRotationView(
+    bool Enabled,
+    int PollIntervalMinutes,
+    bool InProgress,
+    IReadOnlyList<string> DisabledOrganizations,
+    DateTimeOffset? LastCheckedAt,
+    string? LastSummary,
+    string? LastError);
 
 /// <summary>
 /// The lane catalog as the store holds it, never read for this view: whether
@@ -224,7 +235,11 @@ internal sealed record RosterEntryView(
     DateOnly? AdminKeySetOn = null,
     bool BacksCiRole = false,
     DateOnly? CostSettingsConfirmedOn = null,
-    DateOnly? CiTokenStoredOn = null);
+    DateOnly? CiTokenStoredOn = null,
+    int? ApiCreditResetDay = null,
+    DateTimeOffset? ApiCreditExhaustedAt = null,
+    bool ApiCreditExhausted = false,
+    DateTimeOffset? ApiCreditResetsAt = null);
 
 /// <summary>A CI secret as the page reads it: its name, and exactly one of a repository or an organization.</summary>
 internal sealed record CiTokenSecretView(string Name, string? Repository, string? Organization);
