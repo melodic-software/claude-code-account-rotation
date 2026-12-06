@@ -4,11 +4,13 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -192,6 +194,171 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         JsonNode.Parse(await File.ReadAllTextAsync(stateFilePath, cancellationToken))!["oauthAccount"]!["emailAddress"]!.GetValue<string>().ShouldBe(OwnerEmail);
         (await File.ReadAllBytesAsync(ownerPath, cancellationToken)).ShouldBe(ownerBytes);
         (await File.ReadAllBytesAsync(configPath, cancellationToken)).ShouldBe(configBytes);
+    }
+
+    [Fact]
+    public async Task PriorReleasePersistedFilesLoadWithoutMigrationOrRewriting()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        string appData = Path.Combine(_root, "v2-appdata");
+        string stateDir = Path.Combine(appData, "state");
+        string profilesRoot = Path.Combine(_root, "v2-profiles");
+        string slotDir = Path.Combine(profilesRoot, ProfileFolderName.FromEmail(AccountEmail.Parse(OwnerEmail).Value));
+        Directory.CreateDirectory(stateDir);
+        Directory.CreateDirectory(slotDir);
+
+        DateTimeOffset recordedAt = new(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset resetsAt = recordedAt.AddHours(4);
+        RefreshTokenFingerprint fingerprint = CredentialFiles.Pair("refresh-legacy").Fingerprint;
+
+        string rosterPath = Path.Combine(appData, RosterFile.FileName);
+        JsonObject legacyRoster = new()
+        {
+            ["accounts"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["email"] = OwnerEmail,
+                    ["alias"] = "Legacy",
+                    ["paused"] = false,
+                    ["ciTokenGeneratedOn"] = "2026-09-15",
+                    ["ciTokenSecret"] = new JsonObject
+                    {
+                        ["name"] = "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN",
+                        ["organization"] = "octo",
+                    },
+                },
+            },
+        };
+        await File.WriteAllTextAsync(rosterPath, legacyRoster.ToJsonString(), cancellationToken);
+        byte[] rosterBytes = await File.ReadAllBytesAsync(rosterPath, cancellationToken);
+
+        string cachePath = Path.Combine(stateDir, UsageSnapshotCache.FileName);
+        JsonObject legacyCache = new()
+        {
+            [OwnerEmail] = new JsonObject
+            {
+                ["capturedAt"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
+                ["source"] = "Refresh",
+                ["limits"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["rawKind"] = "five_hour",
+                        ["kind"] = "Session",
+                        ["percent"] = 42.0,
+                        ["resetsAt"] = resetsAt.ToString("O", CultureInfo.InvariantCulture),
+                        ["isActive"] = true,
+                    },
+                },
+            },
+        };
+        await File.WriteAllTextAsync(cachePath, legacyCache.ToJsonString(), cancellationToken);
+        byte[] cacheBytes = await File.ReadAllBytesAsync(cachePath, cancellationToken);
+
+        string latchPath = Path.Combine(appData, UsageAlertNotifier.FileName);
+        JsonArray legacyLatch =
+        [
+            new JsonObject
+            {
+                ["account"] = OwnerEmail,
+                ["window"] = "5-hour",
+                ["level"] = "warning",
+                ["resetsAt"] = resetsAt.ToString("O", CultureInfo.InvariantCulture),
+            },
+        ];
+        await File.WriteAllTextAsync(latchPath, legacyLatch.ToJsonString(), cancellationToken);
+        byte[] latchBytes = await File.ReadAllBytesAsync(latchPath, cancellationToken);
+
+        string historyPath = Path.Combine(appData, LaneHistoryFile.FileName);
+        string validHistoryLine = new JsonObject
+        {
+            ["at"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
+            ["role"] = new JsonObject
+            {
+                ["prefix"] = "AUTOMATIONS",
+                ["organization"] = "octo",
+            },
+            ["half"] = "token",
+            ["account"] = OwnerEmail,
+            ["previous"] = null,
+            ["via"] = "assign",
+        }.ToJsonString();
+        await File.WriteAllTextAsync(historyPath, validHistoryLine + "\n{truncated-json\n", cancellationToken);
+        byte[] historyBytes = await File.ReadAllBytesAsync(historyPath, cancellationToken);
+
+        string holderPath = HolderRecordFile.PathIn(slotDir);
+        JsonObject legacyHolder = new()
+        {
+            ["side"] = "wsl",
+            ["fingerprint"] = fingerprint.Sha256Hex,
+            ["since"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
+        };
+        await File.WriteAllTextAsync(holderPath, legacyHolder.ToJsonString(), cancellationToken);
+        byte[] holderBytes = await File.ReadAllBytesAsync(holderPath, cancellationToken);
+
+        string switchJournalPath = Path.Combine(stateDir, "switch-journal.json");
+        JsonObject legacySwitchJournal = new()
+        {
+            ["Outgoing"] = LiveEmail,
+            ["OutgoingFingerprint"] = CredentialFiles.Pair("refresh-out").Fingerprint.Sha256Hex,
+            ["OutgoingFolderPath"] = Path.Combine(profilesRoot, "out"),
+            ["Incoming"] = OwnerEmail,
+            ["IncomingFingerprint"] = fingerprint.Sha256Hex,
+            ["IncomingFolderPath"] = slotDir,
+            ["StepReached"] = "Parked",
+            ["StartedAt"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
+        };
+        await File.WriteAllTextAsync(switchJournalPath, legacySwitchJournal.ToJsonString(), cancellationToken);
+        byte[] switchJournalBytes = await File.ReadAllBytesAsync(switchJournalPath, cancellationToken);
+
+        using RosterFile rosterFile = new(appData);
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        RosterEntry entry = roster.Entries.ShouldHaveSingleItem();
+        entry.Email.Value.ShouldBe(OwnerEmail);
+        CiRoleAssignment role = entry.CiRoles.ShouldHaveSingleItem();
+        role.Role.Prefix.ShouldBe("AUTOMATIONS");
+        role.Role.Owner.ShouldBe("octo");
+        role.TokenSetOn.ShouldBe(new DateOnly(2026, 9, 15));
+        (await File.ReadAllBytesAsync(rosterPath, cancellationToken)).ShouldBe(rosterBytes);
+
+        SwitchOptions options = new(Path.Combine(_root, "live"), Path.Combine(_root, ".claude.json"), profilesRoot, appData, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        using UsageSnapshotCache cache = new(options);
+        UsageSnapshot snapshot = (await cache.LoadAsync(cancellationToken)).ShouldHaveSingleItem();
+        snapshot.Account.Value.ShouldBe(OwnerEmail);
+        snapshot.Source.ShouldBe(QuotaSource.Cached);
+        snapshot.ExtraUsage.ShouldBeNull();
+        snapshot.Limits.ShouldHaveSingleItem().Percent.ShouldBe(42.0);
+        (await File.ReadAllBytesAsync(cachePath, cancellationToken)).ShouldBe(cacheBytes);
+
+        RecordingDesktopNotifier desktop = new();
+        UsageAlertNotifier notifier = new(appData, desktop, NullLogger<UsageAlertNotifier>.Instance);
+        await notifier.NotifyAsync(
+            [new UsageAlert(AccountEmail.Parse(OwnerEmail).Value, AlertLevel.Warning, 55m, "5-hour", resetsAt, LimitKind.Session)],
+            roster,
+            static _ => [],
+            recordedAt.AddMinutes(5),
+            cancellationToken);
+        desktop.Shown.ShouldBeEmpty();
+        (await File.ReadAllBytesAsync(latchPath, cancellationToken)).ShouldBe(latchBytes);
+
+        IReadOnlyList<LaneHistoryEntry> history = await new LaneHistoryFile(appData).ReadAsync(null, cancellationToken);
+        LaneHistoryEntry historyEntry = history.ShouldHaveSingleItem();
+        historyEntry.Account.ShouldBe(OwnerEmail);
+        historyEntry.Role.Prefix.ShouldBe("AUTOMATIONS");
+        (await File.ReadAllBytesAsync(historyPath, cancellationToken)).ShouldBe(historyBytes);
+
+        HolderRecord? holder = await HolderRecordFile.ReadAsync(slotDir, cancellationToken);
+        holder.ShouldNotBeNull();
+        holder.Side.Value.ShouldBe("wsl");
+        holder.Fingerprint.ShouldBe(fingerprint);
+        (await File.ReadAllBytesAsync(holderPath, cancellationToken)).ShouldBe(holderBytes);
+
+        SwitchJournalEntry? switchJournal = await new SwitchJournal(appData).ReadOpenAsync(cancellationToken);
+        switchJournal.ShouldNotBeNull();
+        switchJournal.Incoming.Value.ShouldBe(OwnerEmail);
+        switchJournal.StepReached.ShouldBe(SwitchStep.Parked);
+        (await File.ReadAllBytesAsync(switchJournalPath, cancellationToken)).ShouldBe(switchJournalBytes);
     }
 
     private sealed class NoLoginRunning : ILoginSessionRunner
