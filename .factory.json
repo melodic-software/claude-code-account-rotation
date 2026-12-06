@@ -11,7 +11,13 @@
       "shell",
       "markdown",
       "yaml"
-    ]
+    ],
+    "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
+    "ratchets": {
+      "contextBudgetsKb": {
+        "AGENTS.md": 1
+      }
+    }
   },
   "stages": {
     "code-review": {

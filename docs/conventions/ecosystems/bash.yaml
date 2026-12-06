@@ -9,4 +9,3 @@ code-fix-cmd: null
 opt-in: "shellcheck always applies to shell files"
 install-hint: "winget install koalaman.shellcheck mvdan.shfmt | brew install shellcheck shfmt"
 gates: []
-notes: "check-cmd lints every tracked shell file whatever shell file changed, as CI does (pr-require-checks.yml:86-87). The standards .shellcheckrc sets shell=bash, which overrides a shebang, so the POSIX sh src/ClaudeCodeAccountRotation.App/follower-log gets its own --shell=sh run. CI uses the shellcheck preinstalled on the ubuntu-24.04 image, so no version is pinned. eng/check-no-machine-paths.sh runs in cross-cutting, eng/smoke-linux-publish.sh as dotnet's gate. No CI lane or hook runs shfmt; fix-cmd follows the shfmt style .editorconfig declares for shell files and can reformat lines beyond the change. tests/acceptance/*.sh drive a live rotation install by hand (tests/acceptance/README.md) and no record runs them."
