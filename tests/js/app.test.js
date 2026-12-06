@@ -901,34 +901,46 @@ test("bestSpareActions offers nothing without a spare, or for a spare with no st
 
 const { killSwitchRows, toggleKillSwitch } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
-const LANES = { name: "CLAUDE_LANES_DISABLED", scope: "organization", owner: "octo", exists: true, value: "false", state: "running", writable: true, error: null };
+const LANES = { name: "FACTORY_LANES_ENABLED", scope: "organization", owner: "octo", exists: true, value: "true", state: "running", writable: true, error: null, toggleValue: "false" };
 function repoSwitch(owner, value, state) {
-  return { name: "CLAUDE_LANES_REPO_DISABLED", scope: "repository", owner: owner, exists: value !== null, value: value, state: state, writable: false, error: null };
+  return { name: "FACTORY_LANES_REPO_ENABLED", scope: "repository", owner: owner, exists: value !== null, value: value, state: state, writable: false, error: null, toggleValue: null };
 }
 
 test("each lane repository shows its switch, read-only and with no toggle", () => {
-  const rows = killSwitchRows({ killSwitches: [LANES, repoSwitch("octo/lanes", "false", "running"), repoSwitch("octo/other", null, "stopped")] });
+  const rows = killSwitchRows({ killSwitches: [LANES, repoSwitch("octo/lanes", "true", "running"), repoSwitch("octo/other", null, "stopped")] });
   assert.strictEqual(rows.length, 3);
-  assert.strictEqual(rows[1].text, "CLAUDE_LANES_REPO_DISABLED in octo/lanes · running (false) · read-only");
-  assert.strictEqual(rows[2].text, "CLAUDE_LANES_REPO_DISABLED in octo/other · stopped (not set) · read-only");
+  assert.strictEqual(rows[1].text, "FACTORY_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only");
+  assert.strictEqual(rows[2].text, "FACTORY_LANES_REPO_ENABLED in octo/other · stopped (not set) · read-only");
   assert.strictEqual(rows[1].toggle, null);
   assert.strictEqual(rows[2].toggle, null);
 });
 
-test("a running organization switch offers Stop, which sends true; a stopped one offers Start, which sends false", () => {
-  const [running] = killSwitchRows({ killSwitches: [LANES] });
-  assert.strictEqual(running.text, "CLAUDE_LANES_DISABLED in org octo · running (false)");
-  assert.strictEqual(running.toggle.label, "Stop");
-  assert.deepStrictEqual(running.toggle.body, { org: "octo", name: "CLAUDE_LANES_DISABLED", value: "true" });
-  const [stopped] = killSwitchRows({ killSwitches: [Object.assign({}, LANES, { name: "CLAUDE_REVIEW_DISABLED", value: "true", state: "stopped" })] });
-  assert.strictEqual(stopped.toggle.label, "Start");
-  assert.deepStrictEqual(stopped.toggle.body, { org: "octo", name: "CLAUDE_REVIEW_DISABLED", value: "false" });
+test("each writable organization switch sends its polarity-aware toggleValue on Stop and Start", () => {
+  const [runningLanes] = killSwitchRows({ killSwitches: [LANES] });
+  assert.strictEqual(runningLanes.text, "FACTORY_LANES_ENABLED in org octo · running (true)");
+  assert.strictEqual(runningLanes.toggle.label, "Stop");
+  assert.match(runningLanes.toggle.question, /to false on GitHub/);
+  assert.deepStrictEqual(runningLanes.toggle.body, { org: "octo", name: "FACTORY_LANES_ENABLED", value: "false" });
+
+  const [stoppedLanes] = killSwitchRows({ killSwitches: [Object.assign({}, LANES, { value: "false", state: "stopped", toggleValue: "true" })] });
+  assert.strictEqual(stoppedLanes.text, "FACTORY_LANES_ENABLED in org octo · stopped (false)");
+  assert.strictEqual(stoppedLanes.toggle.label, "Start");
+  assert.match(stoppedLanes.toggle.question, /to true on GitHub/);
+  assert.deepStrictEqual(stoppedLanes.toggle.body, { org: "octo", name: "FACTORY_LANES_ENABLED", value: "true" });
+
+  const [runningReview] = killSwitchRows({ killSwitches: [Object.assign({}, LANES, { name: "FACTORY_REVIEW_DISABLED", value: "false", state: "running", toggleValue: "true" })] });
+  assert.strictEqual(runningReview.toggle.label, "Stop");
+  assert.deepStrictEqual(runningReview.toggle.body, { org: "octo", name: "FACTORY_REVIEW_DISABLED", value: "true" });
+
+  const [stoppedReview] = killSwitchRows({ killSwitches: [Object.assign({}, LANES, { name: "FACTORY_REVIEW_DISABLED", value: "true", state: "stopped", toggleValue: "false" })] });
+  assert.strictEqual(stoppedReview.toggle.label, "Start");
+  assert.deepStrictEqual(stoppedReview.toggle.body, { org: "octo", name: "FACTORY_REVIEW_DISABLED", value: "false" });
 });
 
 test("a switch that is missing or could not be read has no toggle", () => {
   const rows = killSwitchRows({ killSwitches: [
-    Object.assign({}, LANES, { exists: false, value: null, state: "stopped" }),
-    Object.assign({}, LANES, { exists: false, value: null, state: null, error: "GitHub answered HTTP 403" })
+    Object.assign({}, LANES, { exists: false, value: null, state: "stopped", toggleValue: null }),
+    Object.assign({}, LANES, { exists: false, value: null, state: null, error: "GitHub answered HTTP 403", toggleValue: null })
   ] });
   assert.strictEqual(rows[0].toggle, null);
   assert.strictEqual(rows[1].toggle, null);
@@ -947,7 +959,7 @@ test("a toggle sends nothing until the page's confirmation is accepted", async (
   assert.deepStrictEqual(sent, []);
 
   await toggleKillSwitch(row.toggle, () => true, post);
-  assert.deepStrictEqual(sent, [["/api/kill-switches", "POST", { org: "octo", name: "CLAUDE_LANES_DISABLED", value: "true" }]]);
+  assert.deepStrictEqual(sent, [["/api/kill-switches", "POST", { org: "octo", name: "FACTORY_LANES_ENABLED", value: "false" }]]);
 });
 
 const { limitStopSources, limitStopNotice, limitStopGate } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");

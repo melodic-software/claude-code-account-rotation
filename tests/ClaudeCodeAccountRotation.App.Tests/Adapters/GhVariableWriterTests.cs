@@ -41,18 +41,18 @@ public sealed class GhVariableWriterTests : IDisposable
     public static bool OnUnix => !OperatingSystem.IsWindows();
 
     [Theory]
-    [InlineData("CLAUDE_LANES_DISABLED", true, "all", "value=true", "visibility=all")]
-    [InlineData("CLAUDE_REVIEW_DISABLED", false, "private", "value=false", "visibility=private")]
-    [InlineData("CLAUDE_SECURITY_REVIEW_DISABLED", true, "all", "value=true", "visibility=all")]
+    [InlineData("FACTORY_LANES_ENABLED", true, "all", "value=true", "visibility=all")]
+    [InlineData("FACTORY_REVIEW_DISABLED", false, "private", "value=false", "visibility=private")]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", true, "all", "value=true", "visibility=all")]
     public void TheArgumentsAreExactlyAPatchOfTheValueWithTheReadBackVisibility(string name, bool value, string kind, string valueField, string visibilityField) =>
         GhVariableWriter.Arguments("octo", name, value, new VariableVisibility(kind, []))
             .ShouldBe(["api", "--method", "PATCH", "orgs/octo/actions/variables/" + name, "-f", valueField, "-f", visibilityField]);
 
     [Fact]
     public void ASelectedVariableSendsEachRepositoryIdAsAnInteger() =>
-        GhVariableWriter.Arguments("octo", "CLAUDE_LANES_DISABLED", true, new VariableVisibility("selected", [1296269, 1296270]))
+        GhVariableWriter.Arguments("octo", "FACTORY_LANES_ENABLED", true, new VariableVisibility("selected", [1296269, 1296270]))
             .ShouldBe([
-                "api", "--method", "PATCH", "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED",
+                "api", "--method", "PATCH", "orgs/octo/actions/variables/FACTORY_LANES_ENABLED",
                 "-f", "value=true", "-f", "visibility=selected",
                 "-F", "selected_repository_ids[]=1296269", "-F", "selected_repository_ids[]=1296270",
             ]);
@@ -60,8 +60,8 @@ public sealed class GhVariableWriterTests : IDisposable
     // gh api sends an empty array as `key[]` without a value: https://cli.github.com/manual/gh_api
     [Fact]
     public void ASelectedVariableWithNoRepositoriesSendsAnEmptyArray() =>
-        GhVariableWriter.Arguments("octo", "CLAUDE_LANES_DISABLED", false, new VariableVisibility("selected", []))
-            .ShouldBe(["api", "--method", "PATCH", "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", "-f", "value=false", "-f", "visibility=selected", "-F", "selected_repository_ids[]"]);
+        GhVariableWriter.Arguments("octo", "FACTORY_LANES_ENABLED", false, new VariableVisibility("selected", []))
+            .ShouldBe(["api", "--method", "PATCH", "orgs/octo/actions/variables/FACTORY_LANES_ENABLED", "-f", "value=false", "-f", "visibility=selected", "-F", "selected_repository_ids[]"]);
 
     [Fact]
     public void NoWritableSwitchEverPutsARepositoryOrAnEnvironmentPathInTheArguments()
@@ -80,12 +80,12 @@ public sealed class GhVariableWriterTests : IDisposable
 
     [Fact]
     public void ExitZeroIsDone() =>
-        GhVariableWriter.Read("orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", new GhExit(0, string.Empty, string.Empty)).IsSuccess.ShouldBeTrue();
+        GhVariableWriter.Read("orgs/octo/actions/variables/FACTORY_LANES_ENABLED", new GhExit(0, string.Empty, string.Empty)).IsSuccess.ShouldBeTrue();
 
     [Fact]
     public void ANotFoundIsReportedWithItsStatusAndNotAsARateLimit()
     {
-        Result<Unit, GhApiFailure> read = GhVariableWriter.Read("orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", new GhExit(1, Recorded404Body, Recorded404Error));
+        Result<Unit, GhApiFailure> read = GhVariableWriter.Read("orgs/octo/actions/variables/FACTORY_LANES_ENABLED", new GhExit(1, Recorded404Body, Recorded404Error));
 
         read.Error.Status.ShouldBe(404);
         read.Error.RateLimited.ShouldBeFalse();
@@ -102,7 +102,7 @@ public sealed class GhVariableWriterTests : IDisposable
     [InlineData("{\"message\":\"x\"}", "gh: x (HTTP 429)\n")]
     public void ARateLimitIsToldApart(string body, string error)
     {
-        Result<Unit, GhApiFailure> read = GhVariableWriter.Read("orgs/octo/actions/variables/CLAUDE_LANES_DISABLED", new GhExit(1, body, error));
+        Result<Unit, GhApiFailure> read = GhVariableWriter.Read("orgs/octo/actions/variables/FACTORY_LANES_ENABLED", new GhExit(1, body, error));
 
         read.Error.RateLimited.ShouldBeTrue();
         read.Error.Message.ShouldBe(GhApiReader.RateLimitMessage);
@@ -112,7 +112,7 @@ public sealed class GhVariableWriterTests : IDisposable
     public void AForbiddenThatIsNoRateLimitIsAnOrdinaryFailure()
     {
         Result<Unit, GhApiFailure> read = GhVariableWriter.Read(
-            "orgs/octo/actions/variables/CLAUDE_LANES_DISABLED",
+            "orgs/octo/actions/variables/FACTORY_LANES_ENABLED",
             new GhExit(1, "{\"message\":\"Must have admin rights to Repository.\"}", "gh: Must have admin rights to Repository. (HTTP 403)\n"));
 
         read.Error.RateLimited.ShouldBeFalse();
@@ -127,11 +127,11 @@ public sealed class GhVariableWriterTests : IDisposable
         string gh = await StandInAsync(calls, "printf '%s' '" + Recorded404Body + "'\nprintf 'gh: Not Found (HTTP 404)\\n' >&2\nexit 1\n");
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
-        Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync("octo", "CLAUDE_LANES_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken);
+        Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync("octo", "FACTORY_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken);
 
         set.Error.Status.ShouldBe(404);
         (await File.ReadAllLinesAsync(calls, TestContext.Current.CancellationToken))
-            .ShouldBe(["api --method PATCH orgs/octo/actions/variables/CLAUDE_LANES_DISABLED -f value=true -f visibility=all"]);
+            .ShouldBe(["api --method PATCH orgs/octo/actions/variables/FACTORY_LANES_ENABLED -f value=true -f visibility=all"]);
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "The stand-in gh is a shell script")]
@@ -144,8 +144,8 @@ public sealed class GhVariableWriterTests : IDisposable
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
         Result<Unit, GhApiFailure>[] both = await Task.WhenAll(
-            writer.SetOrganizationVariableAsync("octo", "CLAUDE_LANES_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken),
-            writer.SetOrganizationVariableAsync("octo", "CLAUDE_REVIEW_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken));
+            writer.SetOrganizationVariableAsync("octo", "FACTORY_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken),
+            writer.SetOrganizationVariableAsync("octo", "FACTORY_REVIEW_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken));
 
         both.ShouldAllBe(static set => set.IsSuccess);
         long[] at = [.. (await File.ReadAllLinesAsync(stamps, TestContext.Current.CancellationToken)).Select(static line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];
@@ -178,7 +178,7 @@ public sealed class GhVariableWriterTests : IDisposable
 
         (await secrets.SetAsync(ClaudeCodeAccountRotation.Core.Accounts.CiTokenSecret.Parse("A_CLAUDE_API_KEY", null, "octo").Value, OrgSecretVisibility.All, [], "value", TestContext.Current.CancellationToken))
             .IsSuccess.ShouldBeTrue();
-        (await variables.SetOrganizationVariableAsync("octo", "CLAUDE_LANES_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken))
+        (await variables.SetOrganizationVariableAsync("octo", "FACTORY_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken))
             .IsSuccess.ShouldBeTrue();
 
         long[] at = [.. (await File.ReadAllLinesAsync(stamps, TestContext.Current.CancellationToken)).Select(static line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];

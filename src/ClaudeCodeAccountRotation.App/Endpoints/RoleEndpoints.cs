@@ -278,9 +278,11 @@ internal enum KillSwitchScope
 /// <summary>
 /// One kill switch variable: where it lives, the values that read as running
 /// (<paramref name="Running"/> gets null for a variable GitHub answers 404 for),
-/// and whether the page may flip it.
+/// whether the page may flip it, and the boolean value that means running
+/// (<paramref name="RunningValue"/> is true for an enabled-polarity switch and
+/// false for a disabled-polarity switch).
 /// </summary>
-internal sealed record KillSwitch(string Name, KillSwitchScope Scope, Func<string?, bool> Running, bool Writable)
+internal sealed record KillSwitch(string Name, KillSwitchScope Scope, Func<string?, bool> Running, bool Writable, bool RunningValue)
 {
     /// <summary>The variable's REST path under an organization or an <c>owner/name</c> repository already held to GitHub's rules.</summary>
     public string PathIn(string owner) =>
@@ -290,8 +292,8 @@ internal sealed record KillSwitch(string Name, KillSwitchScope Scope, Func<strin
 /// <summary>
 /// The one table of kill switches, read by Check roles and the only names
 /// the toggle accepts. Values compare exactly: no trim, no case. The lanes
-/// switches run only on exactly <c>false</c>; the review switches stop only
-/// on exactly <c>true</c>.
+/// switches run only on exactly <c>true</c>; the API-key and review switches
+/// stop only on exactly <c>true</c>.
 /// </summary>
 internal static class KillSwitches
 {
@@ -299,11 +301,11 @@ internal static class KillSwitches
 
     public static readonly IReadOnlyList<KillSwitch> All =
     [
-        new("CLAUDE_LANES_DISABLED", KillSwitchScope.Organization, static value => value == "false", Writable: true),
-        new(ApiKeysDisabled, KillSwitchScope.Organization, static value => value != "true", Writable: true),
-        new("CLAUDE_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true),
-        new("CLAUDE_SECURITY_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true),
-        new("CLAUDE_LANES_REPO_DISABLED", KillSwitchScope.Repository, static value => value == "false", Writable: false),
+        new("FACTORY_LANES_ENABLED", KillSwitchScope.Organization, static value => value == "true", Writable: true, RunningValue: true),
+        new(ApiKeysDisabled, KillSwitchScope.Organization, static value => value != "true", Writable: true, RunningValue: false),
+        new("FACTORY_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true, RunningValue: false),
+        new("FACTORY_SECURITY_REVIEW_DISABLED", KillSwitchScope.Organization, static value => value != "true", Writable: true, RunningValue: false),
+        new("FACTORY_LANES_REPO_ENABLED", KillSwitchScope.Repository, static value => value == "true", Writable: false, RunningValue: true),
     ];
 
     /// <summary>The writable organization switch named exactly <paramref name="name"/>, or null.</summary>
@@ -313,7 +315,8 @@ internal static class KillSwitches
 
 /// <summary>
 /// One switch as read: its value (null when the variable does not exist),
-/// running or stopped, or the reason it could not be read, when
+/// running or stopped, the value a toggle sends (null when read-only, missing,
+/// or unreadable), or the reason it could not be read, when
 /// <paramref name="State"/> is null.
 /// </summary>
 internal sealed record KillSwitchView(
@@ -324,15 +327,23 @@ internal sealed record KillSwitchView(
     string? Value,
     string? State,
     bool Writable,
-    string? Error)
+    string? Error,
+    string? ToggleValue = null)
 {
     public static KillSwitchView Of(KillSwitch kill, string owner, Result<string?, GhApiFailure> read)
     {
         ArgumentNullException.ThrowIfNull(kill);
         string scope = kill.Scope == KillSwitchScope.Organization ? "organization" : "repository";
-        return read.IsFailure
-            ? new KillSwitchView(kill.Name, scope, owner, false, null, null, kill.Writable, read.Error.Message)
-            : new KillSwitchView(kill.Name, scope, owner, read.Value is not null, read.Value, kill.Running(read.Value) ? "running" : "stopped", kill.Writable, null);
+        if (read.IsFailure)
+        {
+            return new KillSwitchView(kill.Name, scope, owner, false, null, null, kill.Writable, read.Error.Message);
+        }
+
+        bool running = kill.Running(read.Value);
+        string? toggleValue = kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null
+            ? (running ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
+            : null;
+        return new KillSwitchView(kill.Name, scope, owner, read.Value is not null, read.Value, running ? "running" : "stopped", kill.Writable, null, toggleValue);
     }
 }
 

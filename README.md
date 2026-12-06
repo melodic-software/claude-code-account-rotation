@@ -752,13 +752,13 @@ secret is gone. A role whose secrets exist but that no account backs is `unclaim
 "Repair a role record" then offers each unclaimed token to record on a card. It reads only on
 that click, and the first rate-limit answer ends the check with no retry.
 
-The same click reads the lane kill switches: the organization variables `CLAUDE_LANES_DISABLED`,
-`CLAUDE_API_KEYS_DISABLED`, `CLAUDE_REVIEW_DISABLED` and `CLAUDE_SECURITY_REVIEW_DISABLED` of each
-organization it read, and `CLAUDE_LANES_REPO_DISABLED` of each repository listed in
+The same click reads the lane kill switches: the organization variables `FACTORY_LANES_ENABLED`,
+`CLAUDE_API_KEYS_DISABLED`, `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` of each
+organization it read, and `FACTORY_LANES_REPO_ENABLED` of each repository listed in
 `laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
-`CLAUDE_LANES_DISABLED` and `CLAUDE_LANES_REPO_DISABLED` show running only when exactly `false`,
+`FACTORY_LANES_ENABLED` and `FACTORY_LANES_REPO_ENABLED` show running only when exactly `true`,
 and stopped on any other value or when the variable does not exist. `CLAUDE_API_KEYS_DISABLED` and
-the two review switches show stopped only when exactly `true`. Values compare exactly, so `False`, or `false` with a leading space, is not `false`. Each organization switch
+the two review switches show stopped only when exactly `true`. Values compare exactly, so `True`, or `true` with a leading space, is not `true`. Each organization switch
 has a Stop or Start button that asks first. It then reads the variable's visibility (and, when it
 is `selected`, the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus
