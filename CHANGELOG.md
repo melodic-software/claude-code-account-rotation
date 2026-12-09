@@ -6,6 +6,23 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-09
+
+### Changed
+
+- **Kill switches read and toggle the `FACTORY_*` variables (#603).** Check roles and
+  `/api/kill-switches` now use `FACTORY_LANES_ENABLED`, `FACTORY_LANES_REPO_ENABLED`,
+  `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` in place of the `CLAUDE_*`
+  switches, beside `CLAUDE_API_KEYS_DISABLED`. The two `*_ENABLED` switches run on `true`, so the
+  server now tells the page which value stops and which starts each switch.
+
+### Fixed
+
+- **Assign roles no longer offers roles the lane catalog has dropped (#607).** A role still held
+  on the roster but gone from the catalog was listed as a row, and the server refused the whole
+  batch over it, so no row was saved. Both assign surfaces now offer only the catalog's roles and
+  the `extraTokenSecrets`.
+
 ## [3.4.0] - 2026-12-06
 
 ### Added
