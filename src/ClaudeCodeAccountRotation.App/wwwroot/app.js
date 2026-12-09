@@ -924,7 +924,7 @@
 
     var catalog = lastDashboard && lastDashboard.laneCatalog;
     var cataloged = !!(catalog && (catalog.roles || []).length);
-    var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
+    var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
     if (catalogNotice(catalog)) { panel.appendChild(catalogLoader(account, catalogNotice(catalog))); }
     else if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
     var form = element("form", "roster-form");
