@@ -9,12 +9,19 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 internal sealed record LaneCatalogSnapshot(LaneCatalog? Catalog, DateTimeOffset? ReadAt, string? Error);
 
 /// <summary>
+/// The keyed test a write uses, and the refusal for any API key half when the
+/// catalog's last read failed and an older catalog answered in its place.
+/// </summary>
+internal sealed record WriteKeying(Func<CiRole, bool> IsKeyed, string? KeyHalfRefusal);
+
+/// <summary>
 /// The lane catalog <c>laneCatalog</c> names, read through <c>gh api</c> on
-/// a refresh or the first write that needs it, and held in memory from then
-/// on. It decides which roles are keyed: the catalog when one is configured,
-/// <see cref="CiRole.Keyed"/> when none is, and never one of the configured
-/// <c>extraTokenSecrets</c>, which take a token only. A write never guesses
-/// past a catalog it could not read.
+/// a refresh or by a write that needs it once the held one is older than
+/// <see cref="Freshness"/>. It decides which roles are keyed: the catalog when
+/// one is configured, <see cref="CiRole.Keyed"/> when none is, and never one
+/// of the configured <c>extraTokenSecrets</c>, which take a token only. A write
+/// that sends an API key half never guesses past a catalog it could not read;
+/// a token alone may go by the last catalog that was read.
 /// </summary>
 internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration configuration, IGhApiReader reader, TimeProvider clock) : IDisposable
 {
@@ -48,33 +55,66 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
             .Distinct()];
     }
 
+    /// <summary>How old a held catalog may be before a write that needs it reads it again.</summary>
+    public static readonly TimeSpan Freshness = TimeSpan.FromMinutes(10);
+
     /// <summary>
-    /// The keyed test a write uses: the catalog, read first when it has not
-    /// been, or <see cref="CiRole.Keyed"/> when none is configured. A catalog
-    /// that cannot be read is the failure.
+    /// The keyed test a write that sends an API key half uses: the catalog,
+    /// read again first when none is held or it is older than
+    /// <see cref="Freshness"/>, or <see cref="CiRole.Keyed"/> when none is
+    /// configured. A catalog whose last read failed is the failure.
     /// </summary>
     public async Task<Result<Func<CiRole, bool>, string>> KeyedForWriteAsync(CancellationToken cancellationToken)
     {
-        if (Source is null)
+        Result<WriteKeying, string> keying = await KeyingForWriteAsync(cancellationToken);
+        return keying.IsFailure
+            ? Result<Func<CiRole, bool>, string>.Failure(keying.Error)
+            : keying.Value.KeyHalfRefusal is string refused
+                ? Result<Func<CiRole, bool>, string>.Failure(refused)
+                : Result<Func<CiRole, bool>, string>.Success(keying.Value.IsKeyed);
+    }
+
+    /// <summary>
+    /// The keyed test for a write that may send a token alone: like
+    /// <see cref="KeyedForWriteAsync"/>, except that a failed read with an
+    /// older catalog held answers from that catalog and carries the refusal
+    /// for any API key half. With no catalog ever read, a failed read is the failure.
+    /// </summary>
+    public async Task<Result<WriteKeying, string>> KeyingForWriteAsync(CancellationToken cancellationToken)
+    {
+        if (Source is not LaneCatalogSource source)
         {
-            return Result<Func<CiRole, bool>, string>.Success(KeyedBy(null));
+            return Result<WriteKeying, string>.Success(new WriteKeying(KeyedBy(null), null));
         }
 
         LaneCatalogSnapshot held = Snapshot;
-        if (held.Error is string failed)
+        if (!IsFresh(held))
         {
-            return Result<Func<CiRole, bool>, string>.Failure("the lane catalog says which roles are keyed, and its last read failed: " + failed + ". Load it again once that is fixed.");
+            await _read.WaitAsync(cancellationToken);
+            try
+            {
+                held = Snapshot;
+                if (!IsFresh(held))
+                {
+                    await ReadHeldAsync(source, cancellationToken);
+                    held = Snapshot;
+                }
+            }
+            finally
+            {
+                _read.Release();
+            }
         }
 
-        if (held.Catalog is LaneCatalog catalog)
+        if (held.Catalog is not LaneCatalog catalog)
         {
-            return Result<Func<CiRole, bool>, string>.Success(KeyedBy(catalog));
+            return Result<WriteKeying, string>.Failure("the lane catalog says which roles are keyed, and it could not be read: " + held.Error);
         }
 
-        Result<LaneCatalog, string> read = await RefreshAsync(cancellationToken);
-        return read.IsSuccess
-            ? Result<Func<CiRole, bool>, string>.Success(KeyedBy(read.Value))
-            : Result<Func<CiRole, bool>, string>.Failure("the lane catalog says which roles are keyed, and it could not be read: " + read.Error);
+        string? refusal = held.Error is string failed
+            ? "the lane catalog says which roles are keyed, and its last read failed: " + failed + ". Load it again once that is fixed."
+            : null;
+        return Result<WriteKeying, string>.Success(new WriteKeying(KeyedBy(catalog), refusal));
     }
 
     /// <summary>Reads the catalog again, one read at a time, and holds what it got.</summary>
@@ -88,14 +128,7 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
         await _read.WaitAsync(cancellationToken);
         try
         {
-            Result<LaneCatalog, GhApiFailure> read = await reader.ReadLaneCatalogAsync(source, cancellationToken);
-            LaneCatalogSnapshot held = Snapshot;
-            Volatile.Write(ref _snapshot, read.IsSuccess
-                ? new LaneCatalogSnapshot(read.Value, clock.GetUtcNow(), null)
-                : held with { Error = read.Error.Message });
-            return read.IsSuccess
-                ? Result<LaneCatalog, string>.Success(read.Value)
-                : Result<LaneCatalog, string>.Failure(read.Error.Message);
+            return await ReadHeldAsync(source, cancellationToken);
         }
         finally
         {
@@ -104,6 +137,23 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
     }
 
     public void Dispose() => _read.Dispose();
+
+    /// <summary>Whether a held catalog was read successfully less than <see cref="Freshness"/> ago; its last read failing does not make it stale.</summary>
+    private bool IsFresh(LaneCatalogSnapshot held) =>
+        held is { Catalog: not null, ReadAt: DateTimeOffset readAt } && clock.GetUtcNow() - readAt < Freshness;
+
+    /// <summary>One read, under <see cref="_read"/>: a success replaces what is held, a failure keeps it and records why.</summary>
+    private async Task<Result<LaneCatalog, string>> ReadHeldAsync(LaneCatalogSource source, CancellationToken cancellationToken)
+    {
+        Result<LaneCatalog, GhApiFailure> read = await reader.ReadLaneCatalogAsync(source, cancellationToken);
+        LaneCatalogSnapshot held = Snapshot;
+        Volatile.Write(ref _snapshot, read.IsSuccess
+            ? new LaneCatalogSnapshot(read.Value, clock.GetUtcNow(), null)
+            : held with { Error = read.Error.Message });
+        return read.IsSuccess
+            ? Result<LaneCatalog, string>.Success(read.Value)
+            : Result<LaneCatalog, string>.Failure(read.Error.Message);
+    }
 
     /// <summary>The catalog's answer for a role it speaks for, else <see cref="CiRole.Keyed"/>; never an extra token secret.</summary>
     private Func<CiRole, bool> KeyedBy(LaneCatalog? catalog) => role => !IsExtra(role) && (catalog?.IsKeyed(role) ?? role.Keyed);

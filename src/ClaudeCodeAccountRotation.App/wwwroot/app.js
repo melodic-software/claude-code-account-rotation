@@ -925,7 +925,8 @@
     var catalog = lastDashboard && lastDashboard.laneCatalog;
     var cataloged = !!(catalog && (catalog.roles || []).length);
     var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
-    if (catalogNotice(catalog)) { panel.appendChild(catalogLoader(account, catalogNotice(catalog))); }
+    var notice = catalogNotice(catalog, Date.now());
+    if (notice) { panel.appendChild(catalogLoader(account, notice)); }
     else if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
     var form = element("form", "roster-form");
     var checked = ciPanelChecked(roles, account.email);
@@ -1147,8 +1148,9 @@
         ? "Used only when you click Check API key. Kept only in this machine's OS store and never shown again."
         : "Name the key " + CONSOLE_KEY_NAME + " in Console. Kept only in this machine's OS store and never shown again.")));
     var catalog = lastDashboard && lastDashboard.laneCatalog;
-    if (!admin && catalogNotice(catalog)) {
-      panel.appendChild(catalogLoader(account, catalogNotice(catalog), function (again) { openApiKeyPanel(again); }));
+    var notice = catalogNotice(catalog, Date.now());
+    if (!admin && notice) {
+      panel.appendChild(catalogLoader(account, notice, function (again) { openApiKeyPanel(again); }));
     }
     var form = element("form", "roster-form");
     var field = element("input");
@@ -1395,7 +1397,8 @@
     panel.open = true;
     panel.appendChild(element("summary", null, "Assign " + account.email + " to a role"));
     var catalog = lastDashboard && lastDashboard.laneCatalog;
-    if (catalogNotice(catalog)) { panel.appendChild(catalogLoader(account, catalogNotice(catalog), function (again) { openAssignPanel(again); })); }
+    var notice = catalogNotice(catalog, Date.now());
+    if (notice) { panel.appendChild(catalogLoader(account, notice, function (again) { openAssignPanel(again); })); }
     var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
     if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
     var form = element("form", "roster-form");
@@ -2166,8 +2169,13 @@
     });
   }
 
-  function catalogNotice(catalog) {
-    if (!catalog || !catalog.configured || (catalog.roles || []).length) { return null; }
+  function catalogNotice(catalog, at) {
+    if (!catalog || !catalog.configured) { return null; }
+    if ((catalog.roles || []).length) {
+      return catalog.error && catalog.readAt
+        ? "Using the lane catalog read " + ago(catalog.readAt, at) + "; the last re-read failed (" + catalog.error + "), so writes that send an API key are refused until a re-read works."
+        : null;
+    }
     return catalog.error
       ? "The lane catalog could not be read (" + catalog.error + "), so Generate CI token and Push API key are refused until it is."
       : "The lane catalog has not been read yet; load it to see the roles and which of them take a key.";
@@ -3999,7 +4007,8 @@
       form.appendChild(body);
       dialog.replaceChildren(form);
       var catalog = lastDashboard && lastDashboard.laneCatalog;
-      if (catalogNotice(catalog)) { body.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
+      var notice = catalogNotice(catalog, Date.now());
+      if (notice) { body.appendChild(catalogLoader(null, notice, draw)); }
       var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
       if (!roles.length) {
         body.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));

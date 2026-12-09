@@ -794,6 +794,13 @@ test("catalogNotice says when a configured catalog is unread or unreadable, and 
     "The lane catalog could not be read (no lane catalog at lane-funding.json in octo/lanes), so Generate CI token and Push API key are refused until it is.");
 });
 
+test("catalogNotice says a held catalog is in use when its last re-read failed, and that key writes are refused", () => {
+  const at = new Date("2026-12-09T15:30:00Z").getTime();
+  assert.strictEqual(catalogNotice({ configured: true, readAt: "2026-12-09T15:05:00Z", error: "GitHub answered HTTP 502", roles: CATALOG.roles }, at),
+    "Using the lane catalog read 25 min ago; the last re-read failed (GitHub answered HTTP 502), so writes that send an API key are refused until a re-read works.");
+  assert.strictEqual(catalogNotice({ configured: true, readAt: "2026-12-09T15:05:00Z", error: null, roles: CATALOG.roles }, at), null);
+});
+
 test("newRoleItem says creates only for the secrets the last Check roles did not list, and is null with no prefix", () => {
   assert.deepStrictEqual(newRoleItem(" reviews ", "octo", null), {
     item: { prefix: "REVIEWS", organization: "octo" },
