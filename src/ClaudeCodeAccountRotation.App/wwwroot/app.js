@@ -3928,32 +3928,6 @@
       }
       draw();
       if (!dialog.open) { dialog.showModal(); }
-      if (!running) { rereadCatalog(); }
-    }
-
-    function targetKeys() {
-      return assignTargets(lastAccounts, lastRoleCheck, lastDashboard && lastDashboard.laneCatalog).map(function (role) { return roleKey(role.item); }).join("|");
-    }
-
-    function rereadCatalog() {
-      var catalog = lastDashboard && lastDashboard.laneCatalog;
-      if (!catalog || !catalog.configured) { return; }
-      var before = targetKeys();
-      send("/api/lane-catalog/refresh", "POST").then(function (result) {
-        if (running || !lastDashboard) { return; }
-        if (!result.ok) {
-          said = "The lane catalog could not be read again: " + refused(result.body);
-        } else {
-          lastDashboard.laneCatalog = result.body;
-          if (targetKeys() === before) { return; }
-          choices = [];
-          sends = [];
-        }
-        if (dialog.open) { draw(); }
-      }).catch(function (error) {
-        said = "The lane catalog could not be read again: " + error;
-        if (!running && dialog.open) { draw(); }
-      });
     }
 
     function nameOf(email) {
