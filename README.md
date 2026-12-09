@@ -752,6 +752,11 @@ secret is gone. A role whose secrets exist but that no account backs is `unclaim
 "Repair a role record" then offers each unclaimed token to record on a card. It reads only on
 that click, and the first rate-limit answer ends the check with no retry.
 
+With a lane catalog read, the same click releases a retired role from the roster: one in the
+catalog's organization that the catalog no longer lists, is not in `extraTokenSecrets`, and has
+neither its token nor its key secret left in the organization's listing. Both sources must agree,
+so a catalog read alone never releases a role, and the check names each role it released.
+
 The same click reads the lane kill switches: the organization variables `FACTORY_LANES_ENABLED`,
 `CLAUDE_API_KEYS_DISABLED`, `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` of each
 organization it read, and `FACTORY_LANES_REPO_ENABLED` of each repository listed in

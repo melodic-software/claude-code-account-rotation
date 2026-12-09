@@ -2517,6 +2517,9 @@
     (view.failures || []).forEach(function (failure) {
       lines.push({ kind: "crit", text: "org " + failure.organization + " could not be read: " + failure.error, title: "" });
     });
+    (view.released || []).forEach(function (role) {
+      lines.push({ kind: "ok", text: "Released " + role + " from the roster: the lane catalog no longer lists it and neither of its secrets is left.", title: "" });
+    });
     return lines;
   }
 

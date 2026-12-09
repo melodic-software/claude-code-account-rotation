@@ -115,8 +115,17 @@ internal static partial class RoleEndpoints
                 switches.Add(KillSwitchView.Of(kill, owner, answer));
             }
 
+            IReadOnlyList<CiRole> retired = laneCatalog.Snapshot is { Catalog: LaneCatalog laneRoles, Error: null }
+                ? RetiredRoles.Find(roster, laneRoles, laneCatalog.IsExtra, read)
+                : [];
+            if (retired.Count > 0)
+            {
+                roster = await rosterFile.UpdateAsync(current => RetiredRoles.Release(current, retired), cancellationToken);
+            }
+
             var catalog = RoleCatalog.From(read);
-            return Results.Ok(View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, clock.GetUtcNow(), clock.LocalTimeZone), failures, switches, laneCatalog.IsKeyedNow));
+            RoleCheckView view = View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, clock.GetUtcNow(), clock.LocalTimeZone), failures, switches, laneCatalog.IsKeyedNow);
+            return Results.Ok(view with { Released = [.. retired.Select(static role => role.Name + " in org " + role.Owner)] });
         });
 
         mutations.MapPost("/kill-switches", static async (
@@ -261,12 +270,18 @@ internal static partial class RoleEndpoints
     };
 }
 
-/// <summary>What Check roles found.</summary>
+/// <summary>
+/// What Check roles found, and the retired roles it released from the roster
+/// (<see cref="RetiredRoles"/>).
+/// </summary>
 internal sealed record RoleCheckView(
     DateTimeOffset CheckedAt,
     IReadOnlyList<RoleCheckRowView> Roles,
     IReadOnlyList<RoleCheckFailureView> Failures,
-    IReadOnlyList<KillSwitchView> KillSwitches);
+    IReadOnlyList<KillSwitchView> KillSwitches)
+{
+    public IReadOnlyList<string> Released { get; init; } = [];
+}
 
 /// <summary>Where a kill switch variable lives.</summary>
 internal enum KillSwitchScope

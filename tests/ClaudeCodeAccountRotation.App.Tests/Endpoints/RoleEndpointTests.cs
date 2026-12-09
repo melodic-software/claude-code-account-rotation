@@ -141,6 +141,43 @@ public sealed class RoleEndpointTests
     }
 
     [Fact]
+    public async Task ARoleTheCatalogDroppedWithNoSecretLeftIsReleasedFromTheRoster()
+    {
+        (AppFactory factory, SpyReader reader) = await StartAsync(TestContext.Current.CancellationToken);
+        await using AppFactory _ = factory;
+        JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
+        configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
+        await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        CiRole maintenance = new("MAINTENANCE", CiSecretScope.Organization, "octo");
+        await HoldAsync(factory, new CiRoleAssignment(reviews, new DateOnly(2026, 10, 1)), new CiRoleAssignment(maintenance, new DateOnly(2026, 10, 1)));
+        const string catalog = """
+            { "version": 1, "org": "octo", "roles": [
+              { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
+                "keyed": true, "category": "review", "lanes": [] } ] }
+            """;
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(new JsonObject
+        {
+            ["type"] = "file",
+            ["encoding"] = "base64",
+            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(catalog)),
+        }));
+        using HttpResponseMessage loaded = await client.PostAsync(new Uri("/api/lane-catalog/refresh", UriKind.Relative), null, TestContext.Current.CancellationToken);
+        loaded.StatusCode.ShouldBe(HttpStatusCode.OK, await loaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(1, ("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))));
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["released"]!.AsArray().Select(static name => name!.GetValue<string>()).ShouldBe(["MAINTENANCE in org octo"]);
+        body["roles"]!.AsArray().Select(static role => role!["name"]!.GetValue<string>()).ShouldBe(["REVIEWS"]);
+        Roster roster = await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+        roster.Find(AccountEmail.Parse(HolderEmail).Value)!.CiRoles.Select(static held => held.Role).ShouldBe([reviews]);
+    }
+
+    [Fact]
     public async Task ATokenOnlyRoleHasNoKeyHalfToJudge()
     {
         (AppFactory factory, SpyReader reader) = await StartAsync(TestContext.Current.CancellationToken);
