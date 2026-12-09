@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.4.2] - 2026-12-09
+
+### Fixed
+
+- **Generate CI token no longer offers roles the lane catalog has dropped.** Its role list now
+  matches the assign surfaces, so a token is never written to a role secret no lane reads.
+
 ## [3.4.1] - 2026-12-09
 
 ### Changed
