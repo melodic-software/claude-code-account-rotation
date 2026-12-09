@@ -59,6 +59,7 @@
     module.exports.keptKeyToast = keptKeyToast;
     module.exports.roleCheckLines = roleCheckLines;
     module.exports.assignableRoles = assignableRoles;
+    module.exports.assignTargets = assignTargets;
     module.exports.catalogNotice = catalogNotice;
     module.exports.newRoleItem = newRoleItem;
     module.exports.ciPanelWords = ciPanelWords;
@@ -1395,7 +1396,7 @@
     panel.appendChild(element("summary", null, "Assign " + account.email + " to a role"));
     var catalog = lastDashboard && lastDashboard.laneCatalog;
     if (catalogNotice(catalog)) { panel.appendChild(catalogLoader(account, catalogNotice(catalog), function (again) { openAssignPanel(again); })); }
-    var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
+    var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
     if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
     var form = element("form", "roster-form");
     var picker = element("select");
@@ -2152,6 +2153,17 @@
       ((check && check.roles) || []).forEach(function (role) { add(role, role.holder || null); });
     }
     return roles;
+  }
+
+  function assignTargets(accounts, check, catalog) {
+    var roles = assignableRoles(accounts, check, catalog);
+    var cataloged = catalog && (catalog.roles || []).length ? catalog.roles : null;
+    if (!cataloged) { return roles; }
+    var listed = {};
+    cataloged.forEach(function (role) { listed[(role.tokenSecret + "@" + role.organization).toLowerCase()] = true; });
+    return roles.filter(function (role) {
+      return !role.item.repository && listed[(role.item.tokenSecret + "@" + role.item.organization).toLowerCase()];
+    });
   }
 
   function catalogNotice(catalog) {
@@ -3916,6 +3928,32 @@
       }
       draw();
       if (!dialog.open) { dialog.showModal(); }
+      if (!running) { rereadCatalog(); }
+    }
+
+    function targetKeys() {
+      return assignTargets(lastAccounts, lastRoleCheck, lastDashboard && lastDashboard.laneCatalog).map(function (role) { return roleKey(role.item); }).join("|");
+    }
+
+    function rereadCatalog() {
+      var catalog = lastDashboard && lastDashboard.laneCatalog;
+      if (!catalog || !catalog.configured) { return; }
+      var before = targetKeys();
+      send("/api/lane-catalog/refresh", "POST").then(function (result) {
+        if (running || !lastDashboard) { return; }
+        if (!result.ok) {
+          said = "The lane catalog could not be read again: " + refused(result.body);
+        } else {
+          lastDashboard.laneCatalog = result.body;
+          if (targetKeys() === before) { return; }
+          choices = [];
+          sends = [];
+        }
+        if (dialog.open) { draw(); }
+      }).catch(function (error) {
+        said = "The lane catalog could not be read again: " + error;
+        if (!running && dialog.open) { draw(); }
+      });
     }
 
     function nameOf(email) {
@@ -3985,7 +4023,7 @@
       dialog.replaceChildren(form);
       var catalog = lastDashboard && lastDashboard.laneCatalog;
       if (catalogNotice(catalog)) { body.appendChild(catalogLoader(null, catalogNotice(catalog), draw)); }
-      var roles = assignableRoles(lastAccounts, lastRoleCheck, catalog);
+      var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
       if (!roles.length) {
         body.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
         return;

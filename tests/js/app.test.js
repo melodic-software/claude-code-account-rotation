@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert");
-const { stateChip, loginLine, loginOffered, takeTokenFromHash, switchBlocked, headroom, recommended, switchPrompts, promptWording, uniqueName, renameLabel, nearestLimit, tier, asOf, usageAge, sentence, ciRoleBadges, removedCiRoles, changedCiTokenDate, ciTag, ciSecretBody, repairOffers, repairSecrets, remoteControlQuestion, switchedToast, historyLines, historyReadLines, assignableRoles, newRoleItem, ciPanelWords, catalogNotice } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const { stateChip, loginLine, loginOffered, takeTokenFromHash, switchBlocked, headroom, recommended, switchPrompts, promptWording, uniqueName, renameLabel, nearestLimit, tier, asOf, usageAge, sentence, ciRoleBadges, removedCiRoles, changedCiTokenDate, ciTag, ciSecretBody, repairOffers, repairSecrets, remoteControlQuestion, switchedToast, historyLines, historyReadLines, assignableRoles, assignTargets, newRoleItem, ciPanelWords, catalogNotice } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 function limit(kind, percent, fields) {
   return Object.assign({ kind, percent, known: true, windowReset: false }, fields);
@@ -756,6 +756,17 @@ test("with a catalog read, assignableRoles offers the catalog's roles in its ord
     { item: { tokenSecret: "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", organization: "octo" }, holder: "a@example.com", keyed: true, label: "automations in org octo · token+key · backed by a@example.com", name: "automations", where: "org octo" },
     { item: { tokenSecret: "CLAUDE_CODE_OAUTH_TOKEN", repository: "octo/lane-one" }, holder: "b@example.com", keyed: false, label: "legacy (review lanes) (lane-one) in octo/lane-one · token only · backed by b@example.com", name: "legacy (review lanes) (lane-one)", where: "octo/lane-one" }
   ]);
+});
+
+test("with a catalog read, assignTargets drops roster roles the catalog no longer lists, so one retired role cannot refuse an assign batch", () => {
+  const retired = { name: "MAINTENANCE", prefix: "MAINTENANCE", organization: "octo", repository: null, tokenSecret: "MAINTENANCE_CLAUDE_CODE_OAUTH_TOKEN", keySecret: null };
+  const accounts = [
+    { email: "a@example.com", roster: { ciRoles: [AUTOMATIONS, retired] } },
+    { email: "b@example.com", roster: { ciRoles: [LEGACY_LANE_ONE] } }
+  ];
+  assert.deepStrictEqual(assignTargets(accounts, null, CATALOG).map((role) => role.item.tokenSecret),
+    ["REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"]);
+  assert.deepStrictEqual(assignTargets(accounts, null), assignableRoles(accounts, null));
 });
 
 test("a catalog configured but not read leaves assignableRoles as it was", () => {
