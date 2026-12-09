@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-09
+
+### Added
+
+- **Check roles releases retired roles from the roster.** A role the lane catalog no longer lists,
+  that is not an extra token secret, and has neither of its secrets left in the organization is
+  dropped from every account that held it, and the check names each one. A catalog read alone
+  never releases a role. Retired roles no longer show as `missing` on the status page.
+
 ## [3.4.2] - 2026-12-09
 
 ### Fixed

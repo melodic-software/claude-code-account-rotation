@@ -570,6 +570,15 @@ test("roleCheckLines marks a missing secret critical", () => {
   assert.strictEqual(line.text, "reviews in org octo · no secrets · a@example.com · token: missing");
 });
 
+test("roleCheckLines says which retired roles Check roles released from the roster", () => {
+  const lines = roleCheckLines({ roles: [], failures: [], released: ["MAINTENANCE in org octo"] });
+  assert.deepStrictEqual(lines, [{
+    kind: "ok",
+    text: "Released MAINTENANCE in org octo from the roster: the lane catalog no longer lists it and neither of its secrets is left.",
+    title: ""
+  }]);
+});
+
 test("history lines run newest first and name the role half and where, both accounts and the route", () => {
   const entries = [
     { at: "2026-10-01T11:00:00.0000000Z", role: { prefix: "AUTOMATIONS", organization: "octo" }, half: "token", account: "b@example.com", previous: "a@example.com", via: "push" },
