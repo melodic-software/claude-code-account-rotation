@@ -577,11 +577,14 @@ catalog). It lists the organization and each role's `secretPrefix`, `tokenSecret
 the catalog says `"keyed": true`, or when any lane in the catalog still lists its key secret in
 `currentSecrets`, so a key a lane reads keeps being refreshed until that lane moves off it. The
 tool reads the catalog with one `gh api` call, through the contents API, on Load lane catalog in
-the Generate CI token panel or on the first Generate CI token or Push API key that needs it, and
-holds it until the next load. With a catalog read, the panel lists its roles and hides the
-free-text row. A configured catalog that cannot be read refuses Generate CI token and Push API
-key with the reason rather than guessing which roles are keyed. `GET /api/lane-catalog` returns
-what is held, with no read; `POST /api/lane-catalog/refresh` reads it again.
+the Generate CI token panel, or when a write that needs it (Generate CI token, Assign, Push API
+key, unattended key rotation) finds none held or the held one read more than 10 minutes ago. With
+a catalog read, the panel lists its roles and hides the free-text row. When such a re-read fails,
+the last catalog read stays in charge of writes that send a token alone, and every write that
+sends an API key half refuses with the reason until a read succeeds; the page says which catalog
+it is using and why the re-read failed. With no catalog ever read, a failed read refuses every
+write rather than guessing which roles are keyed. `GET /api/lane-catalog` returns what is held,
+with no read; `POST /api/lane-catalog/refresh` reads it again.
 
 One account backs each role half, and an account can back several roles. Both halves normally
 come from the same account: the token from that account's `claude setup-token`, the key from that

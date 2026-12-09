@@ -121,14 +121,19 @@ internal static partial class CiTokenEndpoints
 
             if (roles.Value is IReadOnlyList<CiRole> named)
             {
-                Result<Func<CiRole, bool>, string> keying = await laneCatalog.KeyedForWriteAsync(cancellationToken);
+                Result<WriteKeying, string> keying = await laneCatalog.KeyingForWriteAsync(cancellationToken);
                 if (keying.IsFailure)
                 {
                     return Refused("CatalogUnreadable", keying.Error);
                 }
 
-                if (named.FirstOrDefault(keying.Value) is CiRole keyed)
+                if (named.FirstOrDefault(keying.Value.IsKeyed) is CiRole keyed)
                 {
+                    if (keying.Value.KeyHalfRefusal is string unreadable)
+                    {
+                        return Refused("CatalogUnreadable", unreadable);
+                    }
+
                     Result<string?, string> stored = entry.ConsoleApiKeySetOn is null
                         ? Result<string?, string>.Success(null)
                         : await store.ReadAsync(SecretKind.ConsoleApiKey, parsed.Value, cancellationToken);
@@ -148,7 +153,7 @@ internal static partial class CiTokenEndpoints
                     }
                 }
 
-                Result<CiTokenRequest, string> resolved = await ResolveAsync(parsed.Value, named, keying.Value, github, cancellationToken);
+                Result<CiTokenRequest, string> resolved = await ResolveAsync(parsed.Value, named, keying.Value.IsKeyed, github, cancellationToken);
                 if (resolved.IsFailure)
                 {
                     return Refused("SecretUnreadable", resolved.Error);

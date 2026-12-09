@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-09
+
+### Changed
+
+- **The lane catalog re-reads itself and keeps token writes moving when a re-read fails.** A write
+  that needs the catalog reads it again once the held one is more than 10 minutes old. If that
+  read fails, Generate CI token and Assign still send a token alone by the last catalog read,
+  while any write that sends an API key half, Push API key and unattended key rotation refuse as
+  before. The page names the catalog in use and the failed re-read. Load lane catalog is no
+  longer needed after a transient failure.
+
 ## [3.5.0] - 2026-12-09
 
 ### Added

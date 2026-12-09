@@ -67,7 +67,8 @@ public sealed class ApiKeyAutoRotationTests
     private static async Task<(AppFactory Factory, ScriptedReader Reader, ScriptedSecretWriter SecretWriter, ScriptedVariableWriter VariableWriter, MemorySecretStore SecretStore, RecordingDesktopNotifier Notifier, TestClock Clock)> StartAsync(
         bool enabled = true,
         int pollMinutes = 15,
-        string[]? laneRepositories = null)
+        string[]? laneRepositories = null,
+        bool withCatalog = false)
     {
         AppFactory factory = new();
         JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
@@ -77,6 +78,11 @@ public sealed class ApiKeyAutoRotationTests
             ["enabled"] = enabled,
             ["pollIntervalMinutes"] = pollMinutes,
         };
+        if (withCatalog)
+        {
+            config["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
+        }
+
         await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), Token);
 
         ScriptedReader reader = new();
@@ -390,6 +396,51 @@ public sealed class ApiKeyAutoRotationTests
         persistedBeforeRemoteWrite.ShouldBeTrue();
         pass.OrganizationsDisabled.ShouldBe(0);
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task APassSkipsWhenAStaleCatalogCannotBeReReadEvenThoughAnOlderOneIsHeld()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync(withCatalog: true);
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 20,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", "false"));
+        const string catalogPath = "repos/octo/lanes/contents/lane-funding.json";
+        reader.OnGet[catalogPath] = () => Result<JsonNode, GhApiFailure>.Success(new JsonObject
+        {
+            ["type"] = "file",
+            ["encoding"] = "base64",
+            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""
+                { "version": 1, "org": "octo", "roles": [
+                  { "id": "automations", "secretPrefix": "AUTOMATIONS", "tokenSecret": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "AUTOMATIONS_CLAUDE_API_KEY",
+                    "keyed": true, "category": "maintenance", "lanes": [ { "id": "judge", "workflow": "j.yml", "launcher": "run-claude-cli", "currentSecrets": [] } ] } ] }
+                """)),
+        });
+        LaneCatalogStore catalog = factory.Services.GetRequiredService<LaneCatalogStore>();
+        (await catalog.RefreshAsync(Token)).IsSuccess.ShouldBeTrue();
+        clock.Advance(TimeSpan.FromMinutes(11));
+        reader.OnGet[catalogPath] = () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 502", RateLimited: false, 502));
+
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+
+        pass.Summary.ShouldBe("Skipped: lane catalog unreadable.");
+        pass.Error.ShouldNotBeNull().ShouldContain("HTTP 502");
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
     }
 
     private sealed class ScriptedReader : IGhApiReader

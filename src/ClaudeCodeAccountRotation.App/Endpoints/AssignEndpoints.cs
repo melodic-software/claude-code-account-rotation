@@ -205,7 +205,7 @@ internal static partial class AssignEndpoints
         CancellationToken cancellationToken)
     {
         Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
-        Result<Func<CiRole, bool>, string> keying = await services.LaneCatalog.KeyedForWriteAsync(cancellationToken);
+        Result<WriteKeying, string> keying = await services.LaneCatalog.KeyingForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
             return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(Refused("CatalogUnreadable", keying.Error));
@@ -253,6 +253,11 @@ internal static partial class AssignEndpoints
             {
                 return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
             }
+        }
+
+        if (wantKey && checks.Keying.KeyHalfRefusal is string unreadable)
+        {
+            return Refuse(Refused("CatalogUnreadable", unreadable));
         }
 
         if (wantKey && (!checks.Keyed(target) || target.KeySecret is null))
@@ -467,13 +472,15 @@ internal static partial class AssignEndpoints
     /// catalog read once, each account's cost answer, and which accounts have
     /// already been through the cost gate.
     /// </summary>
-    private sealed class RowChecks(Roster roster, Func<CiRole, bool> keyed, LaneCatalog? catalog, Func<AccountEmail, CostSettingsAnswer> costAnswer)
+    private sealed class RowChecks(Roster roster, WriteKeying keying, LaneCatalog? catalog, Func<AccountEmail, CostSettingsAnswer> costAnswer)
     {
         private readonly HashSet<AccountEmail> _gated = [];
 
         public Roster Roster => roster;
 
-        public Func<CiRole, bool> Keyed => keyed;
+        public WriteKeying Keying => keying;
+
+        public Func<CiRole, bool> Keyed => keying.IsKeyed;
 
         public LaneCatalog? Catalog => catalog;
 
