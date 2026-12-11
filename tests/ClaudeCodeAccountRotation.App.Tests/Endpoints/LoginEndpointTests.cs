@@ -513,6 +513,7 @@ public sealed class LoginEndpointTests
 
         expired["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Expired));
         after["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Expired));
+        after["message"]!.GetValue<string>().ShouldContain("left as it was");
         factory.Cli.LogoutCalls.ShouldBeEmpty();
         (await File.ReadAllBytesAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken)).ShouldBe(before);
     }
