@@ -1,0 +1,52 @@
+# Features and Live Contracts
+
+Concise feature map and runtime invariants for `claude-code-account-rotation`, anchored by the Layer 6 verification script at [verify-live.mjs](eng/verify-live.mjs).
+
+## CLI Entrypoints
+
+Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArguments.cs](src/ClaudeCodeAccountRotation.App/Configuration/StartupArguments.cs)
+
+| Invocation | Behavior |
+|---|---|
+| `claude-code-account-rotation [--config <path>] [--port <n>] [--open]` | Starts leader or follower dashboard server (`--port 0` binds an ephemeral loopback port) |
+| `claude-code-account-rotation --read-ci-usage [--emails] [--all-accounts]` | Triggers CI usage read against a running leader or launches headless |
+| `claude-code-account-rotation --version` | Prints informational version and exits `0` |
+| `claude-code-account-rotation --help` | Prints CLI usage and exits `0` |
+
+## HTTP Endpoints
+
+Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppComposition.cs) and `Endpoints/*`.
+
+| Method & Path | Mode | Auth | Contract |
+|---|---|---|---|
+| `GET /healthz` | Both | Open (loopback Host only) | `200 text/plain` body `Healthy`, `Cache-Control: no-store` |
+| `GET /` | Leader | Open (loopback Host only) | `200 text/html` dashboard shell; `<meta name="ccar-instance-token">` populated only when authenticated (returns `401` unauthenticated in follower mode) |
+| `GET /app.js`, `/app.css`, `/favicon.svg` | Leader | Open (loopback Host only) | `200` same-origin static assets (not mapped in follower mode) |
+| `GET /api/dashboard` | Leader | Bearer or cookie | `DashboardView` JSON (`liveAccount`, `accounts`, `warnings`, `capturedAt`, `refresh`, `alerts`, `alertThresholds`, `laneCatalog`) |
+| `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | WSL/Windows peer side state summaries |
+| `GET /api/lane-catalog`, `/api/lane-history` | Leader | Bearer or cookie | Configured CI role catalog and lane assignment history |
+| `GET /api/browser-profiles`, `/api/remote-control` | Leader | Bearer or cookie | Local browser profiles and Remote Control task status |
+| `GET /api/dashboard` | Follower | Bearer or cookie | `FollowerDashboardView` JSON (`role: "follower"`, `side`, `liveAccount`, `liveLoginDead`) |
+| `GET /api/import-status` | Follower | Bearer or cookie | `ImportStatusView` JSON (`imported`, `journalStep`, `detail`) |
+| `POST`/`PATCH`/`DELETE /api/*` | Mode-specific | Bearer or cookie + Same-Origin | Mutations guarded by `SameOriginMutationFilter` |
+
+## Security and Runtime Invariants
+
+1. **Loopback Host Guard** ([LoopbackHostMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackHostMiddleware.cs) & `HostFilteringOptions`): Only `localhost`, `127.0.0.1`, `[::1]`, and `::1` `Host` headers are permitted; any other `Host` fails closed with `400`.
+2. **Loopback Token Auth** ([LoopbackTokenMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackTokenMiddleware.cs)): Unauthenticated requests to `/api/*` (and `/` in follower mode) fail closed with `401` `{"error":"unauthorized"}`. Unauthenticated `GET /` in leader mode renders an empty `ccar-instance-token` meta tag.
+3. **Security Headers** ([SecurityHeadersMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/SecurityHeadersMiddleware.cs)): Responses include `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'`.
+4. **No Token Exposure on Dashboard Views** ([DashboardViews.cs](src/ClaudeCodeAccountRotation.App/Dashboard/DashboardViews.cs)): Dashboard payloads carry account metadata and refresh telemetry without raw secret tokens.
+5. **Bounded Loopback Latency**: Loopback `/healthz` and read API probes complete within `--max-latency-ms` (default `2000` ms).
+
+## Live Verification Gate
+
+```bash
+# Against a running instance with its instance.url file
+node eng/verify-live.mjs --instance-file <path-to-instance.url>
+
+# Full linux-x64 publish + follower boot + Layer 6 probe suite
+bash eng/smoke-linux-publish.sh
+
+# Pure validator and argument unit tests
+node --test tests/js/*.test.js
+```
