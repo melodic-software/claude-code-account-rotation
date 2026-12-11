@@ -514,7 +514,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// </summary>
     private async Task FinishAsync(Session session)
     {
-        (LoginSessionState State, string Message, bool OnlyWhilePending) outcome;
+        (LoginSessionState State, string Message, bool OnlyWhilePending, bool RefineExpired) outcome;
         try
         {
             using IDisposable permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
@@ -522,20 +522,20 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         catch (TimeoutException)
         {
-            outcome = (LoginSessionState.Failed, UnjudgedMessage, false);
+            outcome = (LoginSessionState.Failed, UnjudgedMessage, false, false);
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
 #pragma warning restore CA1031
         {
             LogFinishFaulted(session.Email.Value, exception.GetType().Name, exception);
-            outcome = (LoginSessionState.Failed, FaultedMessage, false);
+            outcome = (LoginSessionState.Failed, FaultedMessage, false, false);
         }
 
-        Settle(session, outcome.State, outcome.Message, outcome.OnlyWhilePending);
+        Settle(session, outcome.State, outcome.Message, outcome.OnlyWhilePending, outcome.RefineExpired);
     }
 
-    private async Task<(LoginSessionState State, string Message, bool OnlyWhilePending)> JudgeFinishedAsync(Session session)
+    private async Task<(LoginSessionState State, string Message, bool OnlyWhilePending, bool RefineExpired)> JudgeFinishedAsync(Session session)
     {
         string? digest;
         try
@@ -544,35 +544,43 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return (LoginSessionState.Failed, UnreadablePairMessage, false);
+            return (LoginSessionState.Failed, UnreadablePairMessage, false, false);
         }
 
         if (digest is null)
         {
-            return Unwritten(session, ExpiredMessage, EndedMessage);
+            return Unwritten(session, ExpiredMessage, EndedMessage, refineExpired: false);
         }
 
         if (digest == session.CredentialFileDigestAtStart)
         {
-            return Unwritten(session, ExpiredKeptMessage, EndedKeptMessage);
+            return Unwritten(session, ExpiredKeptMessage, EndedKeptMessage, refineExpired: true);
         }
 
         (LoginSessionState state, string message) = await AdmitAsync(session);
-        return (state, message, false);
+        return (state, message, false, false);
     }
 
     /// <summary>
     /// The end of a login that wrote no pair of its own: expired if its time ran
     /// out, failed otherwise, and only if nothing settled it first, since expiry
-    /// is usually noticed and recorded by whichever request found it.
+    /// is usually noticed and recorded by whichever request found it. When an
+    /// earlier pair was left untouched, <paramref name="refineExpired"/> lets the
+    /// post-exit check replace the provisional expiry message with the kept-pair
+    /// message once the folder has actually been inspected.
     /// </summary>
-    private (LoginSessionState State, string Message, bool OnlyWhilePending) Unwritten(Session session, string expiredMessage, string endedMessage)
+    private (LoginSessionState State, string Message, bool OnlyWhilePending, bool RefineExpired) Unwritten(
+        Session session,
+        string expiredMessage,
+        string endedMessage,
+        bool refineExpired)
     {
         bool expired = _clock.GetUtcNow() >= session.ExpiresAt;
         return (
             expired ? LoginSessionState.Expired : LoginSessionState.Failed,
             expired ? expiredMessage : endedMessage,
-            true);
+            true,
+            expired && refineExpired);
     }
 
     /// <summary>
@@ -823,7 +831,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         session.Lifetime.Cancel();
     }
 
-    private void Settle(Session session, LoginSessionState state, string? message, bool onlyWhilePending = false)
+    private void Settle(
+        Session session,
+        LoginSessionState state,
+        string? message,
+        bool onlyWhilePending = false,
+        bool refineExpired = false)
     {
         TaskCompletionSource? echo;
         bool scheduleEviction = false;
@@ -831,7 +844,10 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         lock (session.Sync)
         {
             LoginSessionState previous = session.State;
-            if (onlyWhilePending && previous != LoginSessionState.Pending)
+            bool refiningExpired = refineExpired
+                && previous == LoginSessionState.Expired
+                && state == LoginSessionState.Expired;
+            if (onlyWhilePending && previous != LoginSessionState.Pending && !refiningExpired)
             {
                 return;
             }
