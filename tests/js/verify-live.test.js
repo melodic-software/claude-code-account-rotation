@@ -349,6 +349,51 @@ test("verifyLiveInstance reads instance.url file for follower mode and surfaces 
   assert.equal(leakyResult.failedCount, 2);
 });
 
+test("buildInvalidHostRequestOptions strips IPv6 brackets cleanly", async () => {
+  const mod = await loadVerifyLive();
+  const ipv6 = mod.buildInvalidHostRequestOptions("http://[::1]:48299", 5000);
+  assert.equal(ipv6.hostname, "::1");
+  assert.equal(ipv6.port, 48299);
+  assert.equal(ipv6.headers.Host, "untrusted.invalid");
+
+  const ipv4 = mod.buildInvalidHostRequestOptions("http://127.0.0.1:48211");
+  assert.equal(ipv4.hostname, "127.0.0.1");
+  assert.equal(ipv4.port, 48211);
+});
+
+test("verifyLiveInstance enforces maxLatencyMs on follower and leader read APIs", async () => {
+  const mod = await loadVerifyLive();
+  const delayedFetch = async (url, options = {}) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === "/api/import-status") {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return makeResponse(200, { imported: false, journalStep: null, detail: "idle" });
+    }
+    if (pathname === "/healthz") {
+      return makeResponse(200, "Healthy", { "cache-control": "no-store" });
+    }
+    if (pathname === "/") {
+      return makeResponse(401, { error: "unauthorized" });
+    }
+    if (!options.headers?.Authorization) {
+      return makeResponse(401, { error: "unauthorized" });
+    }
+    return makeResponse(200, makeFollowerDashboard());
+  };
+
+  const result = await mod.verifyLiveInstance({
+    explicitUrl: "http://127.0.0.1:48299",
+    token: "follower-secret",
+    maxLatencyMs: 15,
+    fetchImpl: delayedFetch,
+    hostProbeImpl: async () => ({ status: 400, json: null }),
+  });
+  assert.equal(result.ok, false);
+  const slowCheck = result.checks.find((c) => c.name === "api-import-status");
+  assert.equal(slowCheck?.ok, false);
+  assert.match(slowCheck?.detail ?? "", /exceeded 15ms/);
+});
+
 test("verify-live CLI prints usage on --help", () => {
   const scriptPath = path.resolve(__dirname, "../../eng/verify-live.mjs");
   const out = execFileSync(process.execPath, [scriptPath, "--help"], {

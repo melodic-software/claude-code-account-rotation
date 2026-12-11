@@ -410,39 +410,44 @@ export function validateImportStatusPayload(payload) {
   return null;
 }
 
+export function buildInvalidHostRequestOptions(baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  const parsed = new URL(baseUrl);
+  const rawHost = parsed.hostname;
+  const hostname =
+    rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  return {
+    hostname,
+    port: Number(parsed.port || 80),
+    path: "/healthz",
+    method: "GET",
+    timeout: timeoutMs,
+    headers: {
+      Host: "untrusted.invalid",
+      Connection: "close",
+    },
+  };
+}
+
 export function probeInvalidHost(baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const parsed = new URL(baseUrl);
   if (parsed.protocol !== "http:") {
     return Promise.resolve({ skipped: true, status: 0, json: null });
   }
   return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        hostname: parsed.hostname,
-        port: Number(parsed.port || 80),
-        path: "/healthz",
-        method: "GET",
-        timeout: timeoutMs,
-        headers: {
-          Host: "untrusted.invalid",
-          Connection: "close",
-        },
-      },
-      (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          let json = null;
-          try {
-            json = JSON.parse(text);
-          } catch {
-            json = null;
-          }
-          resolve({ status: res.statusCode ?? 0, json, text });
-        });
-      },
-    );
+    const req = http.request(buildInvalidHostRequestOptions(baseUrl, timeoutMs), (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
+        resolve({ status: res.statusCode ?? 0, json, text });
+      });
+    });
     req.on("timeout", () => {
       req.destroy(new Error(`Host guard probe timed out after ${timeoutMs}ms`));
     });
@@ -509,6 +514,46 @@ function parseJsonSafe(text) {
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+function runAuthenticatedJsonCheck({
+  name,
+  route,
+  baseUrl,
+  authHeaders,
+  timeoutMs,
+  maxLatencyMs,
+  fetchImpl,
+  validator,
+}) {
+  return runCheck(name, async () => {
+    const res = await timedFetch(
+      fetchImpl,
+      `${baseUrl}${route}`,
+      { headers: authHeaders },
+      timeoutMs,
+    );
+    if (res.status !== 200) {
+      return {
+        latencyMs: res.latencyMs,
+        error: `Expected ${route} status 200, got ${res.status}`,
+      };
+    }
+    if (res.latencyMs > maxLatencyMs) {
+      return {
+        latencyMs: res.latencyMs,
+        error: `${route} latency ${res.latencyMs}ms exceeded ${maxLatencyMs}ms`,
+      };
+    }
+    const parsed = parseJsonSafe(res.text);
+    if (parsed.error) {
+      return {
+        latencyMs: res.latencyMs,
+        error: `${route} returned invalid JSON: ${parsed.error}`,
+      };
+    }
+    return { latencyMs: res.latencyMs, error: validator(parsed.value) };
+  });
 }
 
 export async function verifyLiveInstance({
@@ -673,27 +718,15 @@ export async function verifyLiveInstance({
     ];
     for (const [name, route, validator] of leaderChecks) {
       checks.push(
-        await runCheck(name, async () => {
-          const res = await timedFetch(
-            fetchImpl,
-            `${baseUrl}${route}`,
-            { headers: authHeaders },
-            timeoutMs,
-          );
-          if (res.status !== 200) {
-            return {
-              latencyMs: res.latencyMs,
-              error: `Expected ${route} status 200, got ${res.status}`,
-            };
-          }
-          const parsed = parseJsonSafe(res.text);
-          if (parsed.error) {
-            return {
-              latencyMs: res.latencyMs,
-              error: `${route} returned invalid JSON: ${parsed.error}`,
-            };
-          }
-          return { latencyMs: res.latencyMs, error: validator(parsed.value) };
+        await runAuthenticatedJsonCheck({
+          name,
+          route,
+          baseUrl,
+          authHeaders,
+          timeoutMs,
+          maxLatencyMs,
+          fetchImpl,
+          validator,
         }),
       );
     }
@@ -713,30 +746,15 @@ export async function verifyLiveInstance({
     );
 
     checks.push(
-      await runCheck("api-import-status", async () => {
-        const res = await timedFetch(
-          fetchImpl,
-          `${baseUrl}/api/import-status`,
-          { headers: authHeaders },
-          timeoutMs,
-        );
-        if (res.status !== 200) {
-          return {
-            latencyMs: res.latencyMs,
-            error: `Expected /api/import-status status 200, got ${res.status}`,
-          };
-        }
-        const parsed = parseJsonSafe(res.text);
-        if (parsed.error) {
-          return {
-            latencyMs: res.latencyMs,
-            error: `/api/import-status returned invalid JSON: ${parsed.error}`,
-          };
-        }
-        return {
-          latencyMs: res.latencyMs,
-          error: validateImportStatusPayload(parsed.value),
-        };
+      await runAuthenticatedJsonCheck({
+        name: "api-import-status",
+        route: "/api/import-status",
+        baseUrl,
+        authHeaders,
+        timeoutMs,
+        maxLatencyMs,
+        fetchImpl,
+        validator: validateImportStatusPayload,
       }),
     );
   }
