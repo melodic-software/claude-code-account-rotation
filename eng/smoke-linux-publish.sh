@@ -60,4 +60,6 @@ if ! grep -q '"role":"follower"' "$work/dashboard.json"; then
   exit 1
 fi
 
-echo "smoke-linux-publish: the linux-x64 publish answered /api/dashboard with 200."
+node eng/verify-live.mjs --instance-file "$work/appdata/instance.url" --role follower
+
+echo "smoke-linux-publish: the linux-x64 publish passed follower live verification."
