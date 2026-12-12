@@ -8,9 +8,9 @@ check-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx --verify-no-
 fix-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx"
 code-fix-cmd: null
 opt-in: ".editorconfig at the repository root"
-install-hint: "the .NET SDK global.json names (11.0.100, rollForward latestPatch): https://dot.net; real-CLI tests also need node and claude on PATH (eng/claude-cli/package.json)"
+install-hint: "the .NET SDK global.json names (11.0.101, rollForward latestPatch): https://dot.net; real-CLI tests also need node and claude on PATH (eng/claude-cli/package.json)"
 tool-pin:
-  dotnet-sdk: "11.0.100"
+  dotnet-sdk: "11.0.101"
 gates:
   - name: linux-publish-smoke
     cmd: "if [ \"$(uname -s)\" = Linux ]; then bash eng/smoke-linux-publish.sh; else echo 'linux-publish-smoke: skipped, Linux only as in CI'; fi"
