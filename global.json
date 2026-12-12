@@ -1,10 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/global.json",
   "sdk": {
-    "version": "11.0.100",
+    "version": "11.0.101",
     "rollForward": "latestPatch",
     "allowPrerelease": false,
-    "errorMessage": "Required .NET SDK 11.0.100 (or a newer 11.0.1xx patch) not found. Install it with `dotnet-install.ps1 -Channel 11.0.1xx` (Windows) or `curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0.1xx` (macOS/Linux). The 11.0.100 floor with `rollForward: latestPatch` stays on the 11.0.1xx feature band while allowing security patches."
+    "errorMessage": "Required .NET SDK 11.0.101 (or a newer 11.0.1xx patch) not found. Install it with `dotnet-install.ps1 -Channel 11.0.1xx` (Windows) or `curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0.1xx` (macOS/Linux). The 11.0.101 floor with `rollForward: latestPatch` stays on the 11.0.1xx feature band while allowing security patches."
   },
   "test": {
     "runner": "Microsoft.Testing.Platform"
