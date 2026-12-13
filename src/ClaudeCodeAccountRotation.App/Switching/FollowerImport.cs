@@ -119,16 +119,20 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     /// that request wait its turn instead.
     /// </para>
     /// </summary>
-    public async Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken)
+    public Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken) =>
+        RepairStaleIdentityAsync(TimeSpan.Zero, cancellationToken);
+
+    /// <inheritdoc cref="RepairStaleIdentityAsync(CancellationToken)"/>
+    public async Task<IdentityRepair> RepairStaleIdentityAsync(TimeSpan gateWait, CancellationToken cancellationToken)
     {
-        if (!await _sync.WaitAsync(TimeSpan.Zero, cancellationToken))
+        if (!await _sync.WaitAsync(gateWait, cancellationToken))
         {
             return IdentityRepair.Busy;
         }
 
         try
         {
-            return await _repair.RepairAsync(TimeSpan.Zero, cancellationToken);
+            return await _repair.RepairAsync(gateWait, cancellationToken);
         }
         finally
         {

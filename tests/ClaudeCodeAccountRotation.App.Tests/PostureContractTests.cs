@@ -166,7 +166,6 @@ public sealed partial class PostureContractTests
         (Type From, Type To)[] edgesThatOnlyRepairStaleIdentity =
         [
             (typeof(IStaleIdentityRepair), typeof(LiveDirectorySwitch)),
-            (typeof(QuotaRefresh), typeof(LiveDirectorySwitch)),
         ];
 
         List<string> violations = [];
