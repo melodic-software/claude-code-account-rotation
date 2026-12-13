@@ -63,13 +63,18 @@ the switch on its next request.
   a CI role, and once for any roster account just after a usage window its last read was captured
   in resets, at most once a minute per account. No other account is read on a timer. It reads
   GitHub only through `gh api`, with gh's
-  own User-Agent and sign-in, and only when you click Check roles, Generate CI token, Assign to role (or
-  an alert's Assign to best spare), Assign roles' Apply, Push API key, or a kill switch's Stop or Start: those read secret names, dates and visibility, never a secret's value, and the kill
-  switches' values. Stop or Start reads the variable's visibility first and reads the switch back
+  own User-Agent and sign-in, and only when you click Load lane catalog, Check roles, Generate CI
+  token, Assign to role (or an alert's Assign to best spare), Assign roles' Apply, Push API key, or a
+  kill switch's Stop or Start, or when the opt-in `apiKeyAutoRotation` described above runs a check.
+  Those read the lane catalog, secret names, dates and visibility, never a secret's value, and
+  the kill switches' values; an `apiKeyAutoRotation` check also lists `key-credit-stop-*` artifacts.
+  Stop or Start reads the variable's visibility first and reads the switch back
   after the write. The limit-stop check before a role moves makes no GitHub call. The first
-  rate-limit answer stops what was clicked, and nothing retries it. Writes go one at a time, at least a second
-  apart. It changes a lane kill switch's value only when you confirm its toggle, and never creates
-  one.
+  rate-limit answer stops what was clicked, and nothing retries it; it also ends an
+  `apiKeyAutoRotation` check, and the next check starts afresh. Writes go one at a time, at least a second
+  apart. It changes a lane kill switch's value only when you confirm its toggle, except that
+  `apiKeyAutoRotation` may set `CLAUDE_API_KEYS_DISABLED`, the only switch it changes. It never
+  creates one.
 - The parked-pair refresh presents Claude Code's public OAuth `client_id`.
 - An optional Admin key, stored per account like the Console key, lets Check API key read the
   organization's key list from the Admin API (`GET /v1/organizations/api_keys`) and say whether
@@ -194,7 +199,7 @@ its terms at any time.
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
 | CI tokens | Only on a click: the unmodified `claude setup-token` makes the token, you sign in on Anthropic's page and paste the code, and the token goes from the CLI's output to `gh secret set` in memory, never to disk, a log, or the page | [Assigning accounts to CI roles](#assigning-accounts-to-ci-roles); [`ClaudeCliSetupTokenRunner.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliSetupTokenRunner.cs) |
 | Console API keys | Kept only in the OS store, per machine; read only to hand to `gh secret set` on its standard input | [Posture](#posture); [`ApiKeyEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Endpoints/ApiKeyEndpoints.cs) |
-| GitHub reads | Only on a click, through `gh api`: secret names, dates and visibility, never a secret's value, and the kill switches' values; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
+| GitHub reads | On a click, or on the timer of the opt-in `apiKeyAutoRotation` (off by default), through `gh api`: the lane catalog, secret names, dates and visibility, never a secret's value, the kill switches' values, and, for `apiKeyAutoRotation`, `key-credit-stop-*` artifacts; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
 
 Two points are gray:
 
@@ -901,8 +906,9 @@ Releases from v1.0.0 on read the files the previous release wrote. There is no m
 schema bump. Do not edit `config.json`, `roster.json`, or `state/live-owner.json`, and do not
 copy a template over an existing config.
 
-The app calls the GitHub API only through `gh`, for Check roles, CI secret writes, kill-switch
-toggles, the key-credit reset after a key push, and the secret metadata it reads on those clicks, and never
+The app calls the GitHub API only through `gh`, for the lane catalog, Check roles, CI secret writes,
+kill-switch toggles, the key-credit reset after a key push, the secret metadata those need, and the
+opt-in `apiKeyAutoRotation` checks, and never
 to look for releases; the dashboard has no "update available" line. Compare
 `claude-code-account-rotation --version` with
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.

@@ -537,8 +537,9 @@ internal static class AppComposition
     }
 
     /// <summary>
-    /// The outbound calls the tool ever makes, all on demand and never on a
-    /// timer, each through the factory so no captive HttpClient outlives DNS.
+    /// The outbound calls the tool ever makes, on demand or from the scheduled
+    /// usage reads (<see cref="CiUsageSchedule"/>, <see cref="UsageResetSchedule"/>),
+    /// each through the factory so no captive HttpClient outlives DNS.
     /// The factory's logging handler names every header at Trace and redacts
     /// every value unless told otherwise, which is what keeps a bearer token out
     /// of a log file. Naming headers to redact would *narrow* that default, so

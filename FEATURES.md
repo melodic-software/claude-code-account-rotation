@@ -9,7 +9,7 @@ Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArgu
 | Invocation | Behavior |
 |---|---|
 | `claude-code-account-rotation [--config <path>] [--port <n>] [--open]` | Starts leader or follower dashboard server (`--port 0` binds an ephemeral loopback port) |
-| `claude-code-account-rotation --read-ci-usage [--emails] [--all-accounts]` | Triggers CI usage read against a running leader or launches headless |
+| `claude-code-account-rotation --read-ci-usage [--emails] [--all-accounts]` | Asks the running leader for a CI usage read, waits for it, prints the result and exits; starts nothing itself, and exits non-zero with the reason when no instance is running or when run on the follower |
 | `claude-code-account-rotation --version` | Prints informational version and exits `0` |
 | `claude-code-account-rotation --help` | Prints CLI usage and exits `0` |
 
@@ -28,7 +28,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 | `GET /api/browser-profiles`, `/api/remote-control` | Leader | Bearer or cookie | Local browser profiles and Remote Control task status |
 | `GET /api/dashboard` | Follower | Bearer or cookie | `FollowerDashboardView` JSON (`role: "follower"`, `side`, `liveAccount`, `liveLoginDead`) |
 | `GET /api/import-status` | Follower | Bearer or cookie | `ImportStatusView` JSON (`imported`, `journalStep`, `detail`) |
-| `POST`/`PATCH`/`DELETE /api/*` | Mode-specific | Bearer or cookie + Same-Origin | Mutations guarded by `SameOriginMutationFilter` |
+| `POST`/`PUT`/`PATCH`/`DELETE /api/*` | Mode-specific | Bearer or cookie + Same-Origin | Mutations guarded by `SameOriginMutationFilter` |
 
 ## Security and Runtime Invariants
 
