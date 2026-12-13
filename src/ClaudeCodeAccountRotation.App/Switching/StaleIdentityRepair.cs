@@ -4,10 +4,13 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>What the state file watcher runs on every change to the state file.</summary>
+/// <summary>What the state file watcher runs on every change to the state file, and a refresh pass before it reads.</summary>
 internal interface IStaleIdentityRepair
 {
     Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken);
+
+    /// <summary>The repair with a mutation-gate wait; a gate held longer than <paramref name="gateWait"/> is <see cref="IdentityRepair.Busy"/>.</summary>
+    Task<IdentityRepair> RepairStaleIdentityAsync(TimeSpan gateWait, CancellationToken cancellationToken);
 }
 
 /// <summary>

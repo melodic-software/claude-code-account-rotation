@@ -89,7 +89,7 @@ internal sealed partial class QuotaRefresh
     private readonly ProfileFolderStore _profiles;
     private readonly RosterFile _rosterFile;
     private readonly ClaudeStateFile _stateFile;
-    private readonly LiveDirectorySwitch _executor;
+    private readonly IStaleIdentityRepair _executor;
     private readonly Func<IUsageEndpointClient> _usage;
     private readonly Func<ITokenRefreshClient> _tokens;
     private readonly RefreshBudget _budget;
@@ -112,7 +112,7 @@ internal sealed partial class QuotaRefresh
         ProfileFolderStore profiles,
         RosterFile rosterFile,
         ClaudeStateFile stateFile,
-        LiveDirectorySwitch executor,
+        IStaleIdentityRepair executor,
         Func<IUsageEndpointClient> usage,
         Func<ITokenRefreshClient> tokens,
         RefreshBudget budget,

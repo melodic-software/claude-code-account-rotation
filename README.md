@@ -88,8 +88,10 @@ the switch on its next request.
   browser: it reads nothing from GitHub or Anthropic, and it opens only the three fixed pages the
   tool holds (`AnthropicEndpoints.AccountPages`). An account not on the roster, no mapped browser, or a failed
   launch is a 409 with the reason; a bad page name or email is a 400.
-- Running the loop lanes (`work-loop`, `babysit-loop`, `attend-queue`) while rotating accounts is
-  outside V1 because reader-side invalidation of a latched window is still an open problem.
+- The loop lanes (`work-loop`, `babysit-loop`, `attend-queue`) follow a switch: a lane paused on a
+  usage window reads the live account from `.claude.json`, and when it differs from the account the
+  pause latched, re-evaluates against the new account's windows and drops the pause when they are
+  below the threshold.
 
 ### Terms of service and compliance
 

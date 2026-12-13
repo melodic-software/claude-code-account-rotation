@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
@@ -12,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
@@ -148,8 +151,9 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
-    public void BackgroundHostedServicesNeverDependOnSwitchingOrSecretMutationServices()
+    public void BackgroundHostedServicesNeverReachSwitchingOrSecretMutationServices()
     {
+        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
         Type[] hostedServices = typeof(AppComposition).Assembly
             .GetTypes()
             .Where(static type => !type.IsAbstract && !type.IsInterface && typeof(IHostedService).IsAssignableFrom(type))
@@ -159,28 +163,59 @@ public sealed partial class PostureContractTests
 
         typeof(StartupReconciliation).IsAssignableTo(typeof(BackgroundService)).ShouldBeFalse();
 
+        (Type From, Type To)[] edgesThatOnlyRepairStaleIdentity =
+        [
+            (typeof(IStaleIdentityRepair), typeof(LiveDirectorySwitch)),
+        ];
+
         List<string> violations = [];
         foreach (Type hostedService in hostedServices)
         {
-            bool allowStartupRecoverySwitch = hostedService == typeof(StartupReconciliation);
-            foreach (ConstructorInfo constructor in hostedService.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
-            {
-                foreach (ParameterInfo parameter in constructor.GetParameters())
-                {
-                    if (_secretMutationServices.Any(disallowed => disallowed.IsAssignableFrom(parameter.ParameterType)))
-                    {
-                        violations.Add($"{hostedService.Name} depends on {parameter.ParameterType.Name}");
-                    }
-
-                    if (!allowStartupRecoverySwitch && _switchingServices.Any(disallowed => disallowed.IsAssignableFrom(parameter.ParameterType)))
-                    {
-                        violations.Add($"{hostedService.Name} depends on {parameter.ParameterType.Name}");
-                    }
-                }
-            }
+            Type[] allowedByReadmePosture = hostedService == typeof(StartupReconciliation) ? _switchingServices
+                : hostedService == typeof(ApiKeyAutoRotationSchedule) ? [typeof(ICiSecretWriter), typeof(AssignJobs)]
+                : [];
+            Type[] forbidden = [.. _switchingServices.Concat(_secretMutationServices).Except(allowedByReadmePosture)];
+            violations.AddRange(FindReachableServices(hostedService, forbidden, production, edgesThatOnlyRepairStaleIdentity));
         }
 
         violations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void DependencyWalkFindsServiceReachedOnlyThroughIntermediatesAndInterfaces()
+    {
+        Assembly[] fixtures = [typeof(PostureContractTests).Assembly];
+
+        string[] reached = FindReachableServices(typeof(IndirectHostedServiceFixture), [typeof(ICiSecretWriter)], fixtures);
+
+        reached.ShouldBe(
+            ["IndirectHostedServiceFixture -> IntermediateFixture -> IPortFixture -> PortFixture -> Lazy`1 -> ICiSecretWriter"],
+            "a forbidden service reached through a class, an interface implementation and a Lazy<T> wrapper must be reported with its path");
+        FindReachableServices(typeof(IndirectHostedServiceFixture), [typeof(WslSwitch)], fixtures)
+            .ShouldBeEmpty("a service absent from the graph must not be reported");
+    }
+
+    [Fact]
+    public void DependencyWalkExcusesOnlyTheNamedEdgeIntoAForbiddenService()
+    {
+        Assembly[] fixtures = [typeof(PostureContractTests).Assembly];
+
+        FindReachableServices(typeof(IndirectHostedServiceFixture), [typeof(ICiSecretWriter)], fixtures, [(typeof(Lazy<ICiSecretWriter>), typeof(ICiSecretWriter))])
+            .ShouldBeEmpty("the one edge into the forbidden service is the allowed one");
+        FindReachableServices(typeof(IndirectHostedServiceFixture), [typeof(ICiSecretWriter)], fixtures, [(typeof(IntermediateFixture), typeof(ICiSecretWriter))])
+            .ShouldBe(
+                ["IndirectHostedServiceFixture -> IntermediateFixture -> IPortFixture -> PortFixture -> Lazy`1 -> ICiSecretWriter"],
+                "an allowance for a different consumer must not excuse the edge actually taken");
+    }
+
+    [Fact]
+    public void DependencyWalkReportsServiceLocatorAsUnfollowable()
+    {
+        string[] reached = FindReachableServices(typeof(ServiceLocatorFixture), [typeof(ICiSecretWriter)], [typeof(PostureContractTests).Assembly]);
+
+        reached.ShouldBe(
+            ["ServiceLocatorFixture -> IServiceProvider resolves services the walk cannot follow"],
+            "a constructor taking IServiceProvider hides its dependencies, so the walk must fail closed on it");
     }
 
     [Fact]
@@ -219,6 +254,92 @@ public sealed partial class PostureContractTests
         followerServices.Any(static d => d.ServiceType == typeof(IAdminApiKeysClient)).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// Walks constructor parameters breadth first from <paramref name="root"/>, expanding an
+    /// interface or abstract type to every concrete implementation in <paramref name="assemblies"/>
+    /// and a generic wrapper such as <see cref="Lazy{T}"/> to its type arguments. Delegates and
+    /// factory registrations are not followed. Every edge into a forbidden service is reported
+    /// unless <paramref name="allowedEdges"/> names that exact edge.
+    /// </summary>
+    private static string[] FindReachableServices(
+        Type root,
+        Type[] forbidden,
+        Assembly[] assemblies,
+        (Type From, Type To)[]? allowedEdges = null)
+    {
+        Type[] implementations = [.. assemblies
+            .SelectMany(static assembly => assembly.GetTypes())
+            .Where(static type => type is { IsAbstract: false, IsInterface: false, ContainsGenericParameters: false })];
+
+        Dictionary<Type, Type?> parents = new() { [root] = null };
+        Queue<Type> pending = new([root]);
+        List<string> found = [];
+        while (pending.TryDequeue(out Type? current))
+        {
+            foreach (Type next in DirectDependencies(current, implementations, assemblies))
+            {
+                if (next == typeof(IServiceProvider) || next == typeof(IServiceScopeFactory))
+                {
+                    found.Add($"{DescribePath(current, parents)} -> {next.Name} resolves services the walk cannot follow");
+                    continue;
+                }
+
+                if (forbidden.Any(service => service.IsAssignableFrom(next))
+                    && allowedEdges?.Contains((current, next)) != true)
+                {
+                    found.Add($"{DescribePath(current, parents)} -> {next.Name}");
+                    continue;
+                }
+
+                if (parents.TryAdd(next, current))
+                {
+                    pending.Enqueue(next);
+                }
+            }
+        }
+
+        return [.. found];
+    }
+
+    private static IEnumerable<Type> DirectDependencies(Type type, Type[] implementations, Assembly[] assemblies)
+    {
+        if (type.IsArray)
+        {
+            return [type.GetElementType()!];
+        }
+
+        IEnumerable<Type> typeArguments = type.IsGenericType && type.GetGenericTypeDefinition() != typeof(ILogger<>)
+            ? type.GetGenericArguments()
+            : [];
+
+        if (!assemblies.Contains(type.Assembly) || typeof(Delegate).IsAssignableFrom(type))
+        {
+            return typeArguments;
+        }
+
+        if (type.IsInterface || type.IsAbstract)
+        {
+            return typeArguments.Concat(implementations.Where(implementation => implementation != type && type.IsAssignableFrom(implementation)));
+        }
+
+        return typeArguments.Concat(type
+            .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .SelectMany(static constructor => constructor.GetParameters())
+            .Select(static parameter => parameter.ParameterType.IsByRef ? parameter.ParameterType.GetElementType()! : parameter.ParameterType));
+    }
+
+    private static string DescribePath(Type reached, Dictionary<Type, Type?> parents)
+    {
+        List<string> names = [];
+        for (Type? step = reached; step is not null; step = parents[step])
+        {
+            names.Add(step.Name);
+        }
+
+        names.Reverse();
+        return string.Join(" -> ", names);
+    }
+
     private static string LocateRepositoryRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
@@ -240,4 +361,36 @@ public sealed partial class PostureContractTests
 
     [GeneratedRegex(@"\bFile\.Copy\s*\(")]
     private static partial Regex FileCopyCallPattern();
+
+    private interface IPortFixture;
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Dependency-graph fixture read by reflection, never constructed.")]
+    private sealed class PortFixture(Lazy<ICiSecretWriter> writer) : IPortFixture
+    {
+        public Lazy<ICiSecretWriter> Writer { get; } = writer;
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Dependency-graph fixture read by reflection, never constructed.")]
+    private sealed class IntermediateFixture(IPortFixture port, TimeProvider clock)
+    {
+        public IPortFixture Port { get; } = port;
+
+        public TimeProvider Clock { get; } = clock;
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Dependency-graph fixture read by reflection, never constructed.")]
+    private sealed class IndirectHostedServiceFixture(IntermediateFixture intermediate) : BackgroundService
+    {
+        public IntermediateFixture Intermediate { get; } = intermediate;
+
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.CompletedTask;
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Dependency-graph fixture read by reflection, never constructed.")]
+    private sealed class ServiceLocatorFixture(IServiceProvider services) : BackgroundService
+    {
+        public IServiceProvider Services { get; } = services;
+
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.CompletedTask;
+    }
 }
