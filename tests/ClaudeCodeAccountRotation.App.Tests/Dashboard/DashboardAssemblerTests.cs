@@ -1617,6 +1617,23 @@ public sealed class DashboardAssemblerTests
             ["account"] = new JsonObject { ["email"] = email },
         }.ToJsonString();
 
+    [Fact]
+    public async Task AutoDisabledOrganizationSurfacesCanonicalCostGateWarning()
+    {
+        await using AppFactory factory = new();
+        ApiKeyAutoRotationStateFile state = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        await state.UpdateAsync(
+            snapshot => snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Add("octo") },
+            TestContext.Current.CancellationToken);
+
+        Payload dashboard = await DashboardAsync(factory);
+
+        dashboard.Element.GetProperty("warnings")
+            .EnumerateArray()
+            .Select(static warning => warning.GetString())
+            .ShouldContain(warning => warning != null && warning.Contains("METERED_API_KEYS_ENABLED was set to false in octo.", StringComparison.Ordinal));
+    }
+
     private static async Task WriteTeeAsync(AppFactory factory, string content)
     {
         string path = Path.Combine(factory.LiveDirectory, "rate-limits", "rate-limits.json");

@@ -8,7 +8,8 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
 /// <summary>
 /// Persisted state for unattended CI Console API key rotation: which
-/// organizations had <c>CLAUDE_API_KEYS_DISABLED</c> set to <c>true</c> by
+/// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>
+/// / legacy <c>CLAUDE_API_KEYS_DISABLED=true</c>) by
 /// auto-rotation (so manual operator disables are never overridden), plus the
 /// last check timestamp, summary, and error.
 /// </summary>

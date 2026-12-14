@@ -4,7 +4,14 @@ using System.Text.Json.Nodes;
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
 /// <summary>One lane a catalog role funds, and the secrets it reads today.</summary>
-public sealed record LaneCatalogLane(string Id, string Workflow, string Launcher, IReadOnlyList<string> CurrentSecrets);
+public sealed record LaneCatalogLane(string Id, string Workflow, string Launcher, IReadOnlyList<string> CurrentSecrets)
+{
+    public string WorkflowFile => LaneCatalog.WorkflowFileName(Workflow);
+
+    public bool IsCanonicalCapability => LaneCatalog.IsCanonicalCapabilityWorkflow(Workflow);
+
+    public bool IsLegacyWorkflow => LaneCatalog.IsLegacyWorkflowName(Workflow);
+}
 
 /// <summary>One role a lane catalog names, by its secret prefix in the catalog's organization.</summary>
 public sealed record LaneCatalogRole(string Id, string Prefix, bool Keyed, string Category, IReadOnlyList<LaneCatalogLane> Lanes);
@@ -19,6 +26,51 @@ public sealed record LaneCatalogRole(string Id, string Prefix, bool Keyed, strin
 public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogRole> Roles)
 {
     public const int Version = 1;
+
+    /// <summary>Phase 1 Wave 1A/1B/1C capability workflows in <c>ci-workflows</c>.</summary>
+    public static IReadOnlySet<string> CanonicalCapabilityWorkflows { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "implement-work-item.yml",
+        "review-pull-request.yml",
+        "run-checks.yml",
+        "triage-work-item.yml",
+        "unblock-pull-request.yml",
+        "merge-pull-request.yml",
+        "explore.yml",
+        "research.yml",
+        "admit-work-items.yml",
+        "analyze-telemetry.yml",
+        "simplify-code.yml",
+        "tidy-code.yml",
+        "scan-architecture.yml",
+        "run-mutation-tests.yml",
+        "verify-trigger.yml",
+        "run-agent-stage.yml",
+    };
+
+    public static string WorkflowFileName(string? workflow)
+    {
+        if (string.IsNullOrWhiteSpace(workflow))
+        {
+            return string.Empty;
+        }
+
+        string withoutRef = workflow.Trim();
+        int atIndex = withoutRef.IndexOf('@', StringComparison.Ordinal);
+        if (atIndex >= 0)
+        {
+            withoutRef = withoutRef[..atIndex];
+        }
+
+        int slashIndex = withoutRef.LastIndexOf('/');
+        return slashIndex >= 0 ? withoutRef[(slashIndex + 1)..] : withoutRef;
+    }
+
+    public static bool IsCanonicalCapabilityWorkflow(string? workflow) =>
+        CanonicalCapabilityWorkflows.Contains(WorkflowFileName(workflow));
+
+    public static bool IsLegacyWorkflowName(string? workflow) =>
+        WorkflowFileName(workflow).StartsWith("factory-", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether <paramref name="role"/> is keyed: the catalog marks it keyed, or

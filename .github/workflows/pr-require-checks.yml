@@ -70,9 +70,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Lint the comments the change adds
-        timeout-minutes: 8
-        uses: melodic-software/ci-workflows/.github/actions/check-comment-lint@main
       - name: Download standards
         id: standards
         uses: melodic-software/ci-workflows/.github/actions/download-standards@main
@@ -137,7 +134,6 @@ jobs:
       exec-bit: false
       machine-specific-paths: false
       comment-hygiene: false
-      comment-lint: false
       lychee-offline: false
       filters: |
         all:

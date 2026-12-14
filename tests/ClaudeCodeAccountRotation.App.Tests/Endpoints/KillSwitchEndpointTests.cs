@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -81,13 +82,15 @@ public sealed class KillSwitchEndpointTests
                 [new CiRoleAssignment(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1))])),
             Token);
 
-    private static List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> Switches(JsonObject body) =>
+    private static List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue, string? LegacyAliasFor, bool Inverted)> Switches(JsonObject body) =>
         [.. body["killSwitches"]!.AsArray().Select(static item => (
             item!["name"]!.GetValue<string>(),
             item["owner"]!.GetValue<string>(),
             item["state"]?.GetValue<string>(),
             item["writable"]!.GetValue<bool>(),
-            item["toggleValue"]?.GetValue<string>()))];
+            item["toggleValue"]?.GetValue<string>(),
+            item["legacyAliasFor"]?.GetValue<string>(),
+            item["inverted"]?.GetValue<bool>() ?? false))];
 
     [Fact]
     public async Task TheCheckReadsTheOrganizationSwitchesAndEachLaneRepositorySwitch()
@@ -96,33 +99,48 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await HoldAsync(factory);
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SecretsPage()));
-        reader.Answers.Enqueue(Variable("FACTORY_LANES_ENABLED", "true"));
-        reader.Answers.Enqueue(Variable("CLAUDE_API_KEYS_DISABLED", "false"));
-        reader.Answers.Enqueue(Variable("FACTORY_REVIEW_DISABLED", "true"));
-        reader.Answers.Enqueue(NotFound());
-        reader.Answers.Enqueue(Variable("FACTORY_LANES_REPO_ENABLED", "true"));
-        reader.Answers.Enqueue(NotFound());
+        reader.FallbackToNotFound = true;
+        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
+        reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = Variable("AUTOMATION_LANES_ENABLED", "true");
+        reader.ByPath["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = Variable("METERED_API_KEYS_ENABLED", "false");
+        reader.ByPath["orgs/octo/actions/variables/PR_REVIEW_DISABLED"] = Variable("PR_REVIEW_DISABLED", "true");
+        reader.ByPath["orgs/octo/actions/variables/ANTHROPIC_PROVIDER_DISABLED"] = Variable("ANTHROPIC_PROVIDER_DISABLED", "false");
+        reader.ByPath["orgs/octo/actions/variables/FACTORY_LANES_ENABLED"] = Variable("FACTORY_LANES_ENABLED", "true");
+        reader.ByPath["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = Variable("CLAUDE_API_KEYS_DISABLED", "true");
+        reader.ByPath["repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED"] = Variable("AUTOMATION_LANES_REPO_ENABLED", "true");
+        reader.ByPath["repos/octo/lanes/actions/variables/LOCAL_CODEX_RUNNER_ENABLED"] = Variable("LOCAL_CODEX_RUNNER_ENABLED", "true");
+        reader.ByPath["repos/octo/lanes/actions/variables/FACTORY_LANES_REPO_ENABLED"] = Variable("FACTORY_LANES_REPO_ENABLED", "true");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         reader.Paths.ShouldBe([
             "orgs/octo/actions/secrets?per_page=100&page=1",
-            "orgs/octo/actions/variables/FACTORY_LANES_ENABLED",
-            "orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED",
-            "orgs/octo/actions/variables/FACTORY_REVIEW_DISABLED",
-            "orgs/octo/actions/variables/FACTORY_SECURITY_REVIEW_DISABLED",
-            "repos/octo/lanes/actions/variables/FACTORY_LANES_REPO_ENABLED",
-            "repos/octo/other/actions/variables/FACTORY_LANES_REPO_ENABLED",
+            .. KillSwitches.ForScope(KillSwitchScope.Organization).Select(static kill => kill.PathIn("octo")),
+            .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/lanes")),
+            .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/other")),
         ]);
         Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!).ShouldBe([
-            ("FACTORY_LANES_ENABLED", "octo", "running", true, "false"),
-            ("CLAUDE_API_KEYS_DISABLED", "octo", "running", true, "true"),
-            ("FACTORY_REVIEW_DISABLED", "octo", "stopped", true, "false"),
-            ("FACTORY_SECURITY_REVIEW_DISABLED", "octo", "running", true, null),
-            ("FACTORY_LANES_REPO_ENABLED", "octo/lanes", "running", false, null),
-            ("FACTORY_LANES_REPO_ENABLED", "octo/other", "stopped", false, null),
+            ("AUTOMATION_LANES_ENABLED", "octo", "running", true, "false", null, false),
+            ("METERED_API_KEYS_ENABLED", "octo", "stopped", true, "true", null, false),
+            ("PR_REVIEW_DISABLED", "octo", "stopped", true, "false", null, false),
+            ("SECURITY_REVIEW_DISABLED", "octo", "running", true, null, null, false),
+            ("ANTHROPIC_PROVIDER_DISABLED", "octo", "running", true, "true", null, false),
+            ("OPENAI_PROVIDER_DISABLED", "octo", "running", true, null, null, false),
+            ("GOOGLE_PROVIDER_DISABLED", "octo", "running", true, null, null, false),
+            ("FACTORY_LANES_ENABLED", "octo", "running", true, "false", "AUTOMATION_LANES_ENABLED", false),
+            ("CLAUDE_API_KEYS_DISABLED", "octo", "stopped", true, "false", "METERED_API_KEYS_ENABLED", true),
+            ("AUTOMATION_LANES_REPO_ENABLED", "octo/lanes", "running", false, null, null, false),
+            ("LOCAL_CODEX_RUNNER_ENABLED", "octo/lanes", "running", false, null, null, false),
+            ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/lanes", "stopped", false, null, null, false),
+            ("PR_REVIEW_DISABLED", "octo/lanes", "running", false, null, null, false),
+            ("SECURITY_REVIEW_DISABLED", "octo/lanes", "running", false, null, null, false),
+            ("FACTORY_LANES_REPO_ENABLED", "octo/lanes", "running", false, null, "AUTOMATION_LANES_REPO_ENABLED", false),
+            ("AUTOMATION_LANES_REPO_ENABLED", "octo/other", "stopped", false, null, null, false),
+            ("LOCAL_CODEX_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
+            ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
+            ("PR_REVIEW_DISABLED", "octo/other", "running", false, null, null, false),
+            ("SECURITY_REVIEW_DISABLED", "octo/other", "running", false, null, null, false),
         ]);
         writer.Calls.ShouldBeEmpty();
     }
@@ -134,15 +152,14 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await HoldAsync(factory);
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SecretsPage()));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403)));
-        reader.Answers.Enqueue(Variable("CLAUDE_API_KEYS_DISABLED", "false"));
-        reader.Answers.Enqueue(Variable("FACTORY_REVIEW_DISABLED", "false"));
-        reader.Answers.Enqueue(Variable("FACTORY_SECURITY_REVIEW_DISABLED", "false"));
+        reader.FallbackToNotFound = true;
+        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
+        reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403));
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
 
         JsonObject lanes = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!["killSwitches"]![0]!.AsObject();
+        lanes["name"]!.GetValue<string>().ShouldBe("AUTOMATION_LANES_ENABLED");
         lanes["state"].ShouldBeNull();
         lanes["error"]!.GetValue<string>().ShouldBe("GitHub answered HTTP 403");
         writer.Calls.ShouldBeEmpty();
@@ -166,36 +183,56 @@ public sealed class KillSwitchEndpointTests
     }
 
     [Theory]
-    [InlineData("FACTORY_LANES_ENABLED", "true", true, "false")]
-    [InlineData("FACTORY_LANES_ENABLED", "True", false, "true")]
-    [InlineData("FACTORY_LANES_ENABLED", " true", false, "true")]
-    [InlineData("FACTORY_LANES_ENABLED", "false", false, "true")]
-    [InlineData("FACTORY_LANES_ENABLED", null, false, null)]
-    [InlineData("CLAUDE_API_KEYS_DISABLED", "false", true, "true")]
-    [InlineData("CLAUDE_API_KEYS_DISABLED", "true", false, "false")]
-    [InlineData("CLAUDE_API_KEYS_DISABLED", null, true, null)]
-    [InlineData("FACTORY_REVIEW_DISABLED", "false", true, "true")]
-    [InlineData("FACTORY_REVIEW_DISABLED", "False", true, "true")]
-    [InlineData("FACTORY_REVIEW_DISABLED", " false", true, "true")]
-    [InlineData("FACTORY_REVIEW_DISABLED", "true", false, "false")]
-    [InlineData("FACTORY_REVIEW_DISABLED", null, true, null)]
-    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", "false", true, "true")]
-    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", "False", true, "true")]
-    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", " false", true, "true")]
-    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", "true", false, "false")]
-    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", null, true, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", "true", true, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", "True", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", " true", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", "false", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", null, false, null)]
-    public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, string? value, bool running, string? expectedToggleValue)
+    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
+    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, "True", false, "true")]
+    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, "false", false, "true")]
+    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, null, false, null)]
+    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
+    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, "false", false, "true")]
+    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, null, false, null)]
+    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
+    [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
+    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
+    [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
+    [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, "True", false, "true")]
+    [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, " true", false, "true")]
+    [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, "false", false, "true")]
+    [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, null, false, null)]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("CLAUDE_API_KEYS_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
+    [InlineData("FACTORY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("FACTORY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "False", true, "true")]
+    [InlineData("FACTORY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, " false", true, "true")]
+    [InlineData("FACTORY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("FACTORY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "False", true, "true")]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, " false", true, "true")]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "True", false, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, " true", false, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
+    public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, ConfigurationSwitchScope scope, string? value, bool running, string? expectedToggleValue)
     {
-        KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name);
+        KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
+        KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name && candidate.Scope == internalScope);
         SpyReader reader = new();
         reader.Answers.Enqueue(value is null ? NotFound() : Variable(name, value));
+        string owner = internalScope == KillSwitchScope.Organization ? "octo" : "octo/lanes";
 
-        var view = KillSwitchView.Of(kill, "octo", await reader.GetVariableAsync(kill.PathIn("octo"), Token));
+        var view = KillSwitchView.Of(kill, owner, await reader.GetVariableAsync(kill.PathIn(owner), Token));
 
         view.State.ShouldBe(running ? "running" : "stopped");
         view.Exists.ShouldBe(value is not null);
@@ -203,6 +240,9 @@ public sealed class KillSwitchEndpointTests
     }
 
     [Theory]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED")]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED")]
+    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED")]
     [InlineData("FACTORY_LANES_REPO_ENABLED")]
     [InlineData("factory_lanes_enabled")]
     [InlineData(" FACTORY_LANES_ENABLED")]
@@ -413,18 +453,54 @@ public sealed class KillSwitchEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    /// <summary>Records every path it is asked for and answers from a queue; an empty queue fails the read.</summary>
+    [Fact]
+    public async Task TogglingCanonicalMeteredApiKeysClearsAutoDisabledState()
+    {
+        (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
+        await using AppFactory _ = factory;
+        ApiKeyAutoRotationStateFile autoState = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        await autoState.UpdateAsync(snapshot => snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Add("octo") }, Token);
+
+        using HttpClient client = factory.CreateMutatingClient();
+        reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "false", "private"));
+        reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "true", "private"));
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "METERED_API_KEYS_ENABLED", value = "true" }, Token);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        writer.Calls.ShouldBe([("octo", "METERED_API_KEYS_ENABLED", "true", "private", "")]);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        body["state"]!.GetValue<string>().ShouldBe("running");
+        body["toggleValue"]!.GetValue<string>().ShouldBe("false");
+        autoState.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
+    }
+
+    /// <summary>Records every path it is asked for and answers by path or from a queue.</summary>
     private sealed class SpyReader : IGhApiReader
     {
         public List<string> Paths { get; } = [];
 
+        public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = new(StringComparer.Ordinal);
+
         public Queue<Result<JsonNode, GhApiFailure>> Answers { get; } = new();
+
+        public bool FallbackToNotFound { get; set; }
 
         public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
         {
             Paths.Add(path);
-            return Task.FromResult(Answers.TryDequeue(out Result<JsonNode, GhApiFailure> answer)
-                ? answer
+            if (ByPath.TryGetValue(path, out Result<JsonNode, GhApiFailure> mapped))
+            {
+                return Task.FromResult(mapped);
+            }
+
+            if (Answers.TryDequeue(out Result<JsonNode, GhApiFailure> answer))
+            {
+                return Task.FromResult(answer);
+            }
+
+            return Task.FromResult(FallbackToNotFound
+                ? NotFound()
                 : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("no answer scripted", RateLimited: false)));
         }
     }

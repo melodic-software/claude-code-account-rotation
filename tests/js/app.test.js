@@ -989,6 +989,31 @@ test("a toggle sends nothing until the page's confirmation is accepted", async (
   assert.deepStrictEqual(sent, [["/api/kill-switches", "POST", { org: "octo", name: "FACTORY_LANES_ENABLED", value: "false" }]]);
 });
 
+test("canonical and legacy cutover switches render with clear polarity and legacy labels", () => {
+  const canonicalSwitches = [
+    { name: "AUTOMATION_LANES_ENABLED", scope: "organization", owner: "octo", exists: true, value: "true", state: "running", writable: true, error: null, toggleValue: "false", kind: "safety-brake", legacyAliasFor: null, inverted: false },
+    { name: "METERED_API_KEYS_ENABLED", scope: "organization", owner: "octo", exists: false, value: null, state: "stopped", writable: true, error: null, toggleValue: null, kind: "cost-gate", legacyAliasFor: null, inverted: false },
+    { name: "PR_REVIEW_DISABLED", scope: "organization", owner: "octo", exists: false, value: null, state: "running", writable: true, error: null, toggleValue: null, kind: "stage-opt-out", legacyAliasFor: null, inverted: false },
+    { name: "ANTHROPIC_PROVIDER_DISABLED", scope: "organization", owner: "octo", exists: true, value: "false", state: "running", writable: true, error: null, toggleValue: "true", kind: "circuit-breaker", legacyAliasFor: null, inverted: false },
+    { name: "CLAUDE_API_KEYS_DISABLED", scope: "organization", owner: "octo", exists: true, value: "false", state: "running", writable: true, error: null, toggleValue: "true", kind: "cost-gate", legacyAliasFor: "METERED_API_KEYS_ENABLED", inverted: true },
+    { name: "LOCAL_CODEX_RUNNER_ENABLED", scope: "repository", owner: "octo/lanes", exists: true, value: "true", state: "running", writable: false, error: null, toggleValue: null, kind: "capability-opt-in", legacyAliasFor: null, inverted: false }
+  ];
+  const rows = killSwitchRows({ killSwitches: canonicalSwitches });
+  assert.strictEqual(rows.length, 6);
+  assert.strictEqual(rows[0].kind, "ok");
+  assert.strictEqual(rows[0].toggle.label, "Stop");
+  assert.strictEqual(rows[1].kind, "warn");
+  assert.strictEqual(rows[1].text, "METERED_API_KEYS_ENABLED in org octo · stopped (not set)");
+  assert.strictEqual(rows[1].toggle, null);
+  assert.strictEqual(rows[2].kind, "ok");
+  assert.strictEqual(rows[2].text, "PR_REVIEW_DISABLED in org octo · running (not set)");
+  assert.deepStrictEqual(rows[3].toggle.body, { org: "octo", name: "ANTHROPIC_PROVIDER_DISABLED", value: "true" });
+  assert.strictEqual(rows[4].text, "CLAUDE_API_KEYS_DISABLED in org octo · running (false) · legacy alias for METERED_API_KEYS_ENABLED (inverted)");
+  assert.deepStrictEqual(rows[4].toggle.body, { org: "octo", name: "CLAUDE_API_KEYS_DISABLED", value: "true" });
+  assert.strictEqual(rows[5].text, "LOCAL_CODEX_RUNNER_ENABLED in octo/lanes · running (true) · read-only");
+  assert.strictEqual(rows[5].toggle, null);
+});
+
 const { limitStopSources, limitStopNotice, limitStopGate } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 function holding(email, roles) {

@@ -31,8 +31,8 @@ namespace ClaudeCodeAccountRotation.Core.Configuration;
 /// </para>
 /// <para>
 /// <paramref name="LaneRepositories"/> is <c>laneRepositories</c>: the
-/// repositories (<c>owner/name</c>) where CI lanes run, whose
-/// <c>FACTORY_LANES_REPO_ENABLED</c> variable Check roles reads. Null, as in
+/// repositories (<c>owner/name</c>) where CI lanes run, whose repository
+/// configuration switches Check roles reads. Null, as in
 /// a file written before the key, means none.
 /// </para>
 /// <para>
@@ -71,7 +71,8 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
 
 /// <summary>
 /// Opt-in configuration for unattended CI Console API key rotation and
-/// <c>CLAUDE_API_KEYS_DISABLED</c> lifecycle management. Disabled by default.
+/// metered API key cost-gate lifecycle management (<c>METERED_API_KEYS_ENABLED</c>
+/// and cutover legacy alias). Disabled by default.
 /// </summary>
 public sealed record ApiKeyAutoRotationConfiguration(
     bool Enabled = false,

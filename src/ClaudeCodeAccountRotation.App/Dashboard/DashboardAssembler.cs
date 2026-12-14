@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -278,7 +279,8 @@ internal sealed partial class DashboardAssembler(
                 string resetPhrase = soonestReset is DateTimeOffset next
                     ? $" Next credit reset: {next.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
                     : string.Empty;
-                warnings.Add($"All eligible promo API keys are exhausted; CLAUDE_API_KEYS_DISABLED was set to true in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
+                ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
+                warnings.Add($"All eligible promo API keys are exhausted; {costGate.Name} was set to {costGate.StoppedValueText} in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
             }
 
             autoRotationView = new ApiKeyAutoRotationView(

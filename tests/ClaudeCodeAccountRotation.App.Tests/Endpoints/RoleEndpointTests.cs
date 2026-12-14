@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -137,7 +138,10 @@ public sealed class RoleEndpointTests
                 ("AUTOMATIONS", HolderEmail, "changed", null),
                 ("INTAKE", null, "unclaimed", "unclaimed"),
             ]);
-        reader.Paths.ShouldBe(["orgs/octo/actions/secrets?per_page=100&page=1", "orgs/octo/actions/variables/FACTORY_LANES_ENABLED", "orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED", "orgs/octo/actions/variables/FACTORY_REVIEW_DISABLED", "orgs/octo/actions/variables/FACTORY_SECURITY_REVIEW_DISABLED"]);
+        reader.Paths.ShouldBe([
+            "orgs/octo/actions/secrets?per_page=100&page=1",
+            .. KillSwitches.ForScope(KillSwitchScope.Organization).Select(static kill => kill.PathIn("octo")),
+        ]);
     }
 
     [Fact]
