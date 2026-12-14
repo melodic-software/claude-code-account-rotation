@@ -109,6 +109,7 @@ public sealed class KillSwitchEndpointTests
         reader.ByPath["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = Variable("CLAUDE_API_KEYS_DISABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED"] = Variable("AUTOMATION_LANES_REPO_ENABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/LOCAL_CODEX_RUNNER_ENABLED"] = Variable("LOCAL_CODEX_RUNNER_ENABLED", "true");
+        reader.ByPath["repos/octo/lanes/actions/variables/OPENAI_PROVIDER_DISABLED"] = Variable("OPENAI_PROVIDER_DISABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/FACTORY_LANES_REPO_ENABLED"] = Variable("FACTORY_LANES_REPO_ENABLED", "true");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
@@ -135,12 +136,18 @@ public sealed class KillSwitchEndpointTests
             ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/lanes", "stopped", false, null, null, false),
             ("PR_REVIEW_DISABLED", "octo/lanes", "running", false, null, null, false),
             ("SECURITY_REVIEW_DISABLED", "octo/lanes", "running", false, null, null, false),
+            ("ANTHROPIC_PROVIDER_DISABLED", "octo/lanes", "running", false, null, null, false),
+            ("OPENAI_PROVIDER_DISABLED", "octo/lanes", "stopped", false, null, null, false),
+            ("GOOGLE_PROVIDER_DISABLED", "octo/lanes", "running", false, null, null, false),
             ("FACTORY_LANES_REPO_ENABLED", "octo/lanes", "running", false, null, "AUTOMATION_LANES_REPO_ENABLED", false),
             ("AUTOMATION_LANES_REPO_ENABLED", "octo/other", "stopped", false, null, null, false),
             ("LOCAL_CODEX_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
             ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
             ("PR_REVIEW_DISABLED", "octo/other", "running", false, null, null, false),
             ("SECURITY_REVIEW_DISABLED", "octo/other", "running", false, null, null, false),
+            ("ANTHROPIC_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
+            ("OPENAI_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
+            ("GOOGLE_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
         ]);
         writer.Calls.ShouldBeEmpty();
     }
@@ -195,6 +202,7 @@ public sealed class KillSwitchEndpointTests
     [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
     [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
     [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Repository, "true", false, null)]
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
@@ -454,24 +462,37 @@ public sealed class KillSwitchEndpointTests
     }
 
     [Fact]
-    public async Task TogglingCanonicalMeteredApiKeysClearsAutoDisabledState()
+    public async Task TogglingCanonicalMeteredApiKeysClearsAutoDisabledStateOnlyWhenCombinedStateRuns()
     {
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;
         ApiKeyAutoRotationStateFile autoState = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
-        await autoState.UpdateAsync(snapshot => snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Add("octo") }, Token);
+        await autoState.UpdateAsync(
+            snapshot => snapshot.WithAutoDisabled("octo", ["METERED_API_KEYS_ENABLED", "CLAUDE_API_KEYS_DISABLED"]),
+            Token);
 
         using HttpClient client = factory.CreateMutatingClient();
+        reader.FallbackToNotFound = true;
         reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "false", "private"));
-        reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "true", "private"));
+        reader.ByPath["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = Variable("METERED_API_KEYS_ENABLED", "true", "private");
+        reader.ByPath["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = Variable("CLAUDE_API_KEYS_DISABLED", "true", "private");
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "METERED_API_KEYS_ENABLED", value = "true" }, Token);
+        using HttpResponseMessage partial = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "METERED_API_KEYS_ENABLED", value = "true" }, Token);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        partial.StatusCode.ShouldBe(HttpStatusCode.OK);
         writer.Calls.ShouldBe([("octo", "METERED_API_KEYS_ENABLED", "true", "private", "")]);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        autoState.Snapshot.IsAutoDisabled("octo").ShouldBeTrue();
+        autoState.Snapshot.ManagedVariablesFor("octo").ShouldBe(["CLAUDE_API_KEYS_DISABLED"]);
+
+        reader.Answers.Enqueue(Variable("CLAUDE_API_KEYS_DISABLED", "true", "private"));
+        reader.ByPath["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = Variable("CLAUDE_API_KEYS_DISABLED", "false", "private");
+
+        using HttpResponseMessage finished = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "CLAUDE_API_KEYS_DISABLED", value = "false" }, Token);
+
+        finished.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await finished.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         body["state"]!.GetValue<string>().ShouldBe("running");
-        body["toggleValue"]!.GetValue<string>().ShouldBe("false");
+        body["toggleValue"]!.GetValue<string>().ShouldBe("true");
         autoState.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
     }
 

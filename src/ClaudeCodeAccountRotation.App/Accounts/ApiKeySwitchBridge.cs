@@ -4,15 +4,32 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-internal readonly record struct ApiKeySwitchRead(bool Known, bool Disabled, bool RateLimited);
+internal readonly record struct ApiKeySwitchRead(
+    bool Known,
+    bool Disabled,
+    bool AllUnset,
+    bool HasActiveTargets,
+    bool RateLimited);
 
-internal readonly record struct ApiKeySwitchWrite(bool Toggled, bool KeepOwnership, bool RateLimited, string UpdatedText);
+internal readonly record struct ApiKeySwitchTarget(string Name, bool Value, VariableVisibility Visibility);
+
+internal readonly record struct ApiKeySwitchDiscovery(
+    bool Ok,
+    bool RateLimited,
+    IReadOnlyList<ApiKeySwitchTarget> Targets);
+
+internal readonly record struct ApiKeySwitchWrite(
+    bool Toggled,
+    bool KeepOwnership,
+    bool RateLimited,
+    IReadOnlyList<string> WrittenNames,
+    string UpdatedText);
 
 /// <summary>
-/// Evaluates and dual-writes the canonical cost-gate switch
-/// (<c>METERED_API_KEYS_ENABLED</c>) alongside its Wave 2B–3 inverted legacy
-/// alias (<c>CLAUDE_API_KEYS_DISABLED</c>), tolerating 404 when either variable
-/// has not yet been provisioned or has already been retired.
+/// Evaluates, reconciles, and dual-writes the canonical cost-gate switch
+/// (<c>METERED_API_KEYS_ENABLED</c>) alongside its Wave 2B–3 aliases
+/// (<c>CLAUDE_API_KEYS_DISABLED</c>), tolerating 404 when a variable is absent
+/// and tracking exact managed variable names across disable and re-enable passes.
 /// </summary>
 internal static class ApiKeySwitchBridge
 {
@@ -30,10 +47,25 @@ internal static class ApiKeySwitchBridge
         if (canonicalRead.IsFailure)
         {
             errors.Add($"{organization}: could not read {CostGate.Name}: {canonicalRead.Error.Message}");
-            return new ApiKeySwitchRead(Known: false, Disabled: false, canonicalRead.Error.RateLimited);
+            return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, canonicalRead.Error.RateLimited);
         }
 
-        List<string?> legacyValues = new(CostGate.InvertedLegacyAliases.Count);
+        List<string?> samePolarityValues = new(CostGate.LegacyAliases.Count);
+        foreach (string alias in CostGate.LegacyAliases)
+        {
+            Result<string?, GhApiFailure> legacyRead = await reader.GetVariableAsync(
+                VariablePath(organization, alias),
+                cancellationToken);
+            if (legacyRead.IsFailure)
+            {
+                errors.Add($"{organization}: could not read {alias}: {legacyRead.Error.Message}");
+                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, legacyRead.Error.RateLimited);
+            }
+
+            samePolarityValues.Add(legacyRead.Value);
+        }
+
+        List<string?> invertedValues = new(CostGate.InvertedLegacyAliases.Count);
         foreach (string alias in CostGate.InvertedLegacyAliases)
         {
             Result<string?, GhApiFailure> legacyRead = await reader.GetVariableAsync(
@@ -42,41 +74,54 @@ internal static class ApiKeySwitchBridge
             if (legacyRead.IsFailure)
             {
                 errors.Add($"{organization}: could not read {alias}: {legacyRead.Error.Message}");
-                return new ApiKeySwitchRead(Known: false, Disabled: false, legacyRead.Error.RateLimited);
+                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, legacyRead.Error.RateLimited);
             }
 
-            legacyValues.Add(legacyRead.Value);
+            invertedValues.Add(legacyRead.Value);
         }
 
-        bool enabled = CostGate.IsActiveDuringCutover(canonicalRead.Value, [], legacyValues);
-        return new ApiKeySwitchRead(Known: true, Disabled: !enabled, RateLimited: false);
+        bool enabled = CostGate.IsActiveDuringCutover(canonicalRead.Value, samePolarityValues, invertedValues);
+        bool allUnset = canonicalRead.Value is null
+            && samePolarityValues.All(static value => value is null)
+            && invertedValues.All(static value => value is null);
+        bool hasActiveTargets = (canonicalRead.Value is not null && CostGate.IsRunning(canonicalRead.Value))
+            || samePolarityValues.Any(static value => value is not null && CostGate.IsRunning(value))
+            || invertedValues.Any(static value => value is not null && CostGate.IsRunningInverted(value));
+
+        return new ApiKeySwitchRead(Known: true, Disabled: !enabled, allUnset, hasActiveTargets, RateLimited: false);
     }
 
-    public static async Task<ApiKeySwitchWrite> WriteDisabledAsync(
+    public static async Task<ApiKeySwitchDiscovery> DiscoverExistingTargetsAsync(
         IGhApiReader reader,
-        IGhVariableWriter writer,
         string organization,
         bool disable,
+        IReadOnlyCollection<string>? allowedNames,
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        List<(string Name, bool Value)> targets =
+        List<(string Name, bool Value)> candidates =
         [
             (CostGate.Name, !disable),
+            .. CostGate.LegacyAliases.Select(alias => (alias, !disable)),
             .. CostGate.InvertedLegacyAliases.Select(alias => (alias, disable)),
         ];
 
-        List<(string Name, bool Value, VariableVisibility Visibility)> existingTargets = [];
+        List<ApiKeySwitchTarget> existing = [];
         bool readFailure = false;
-        foreach ((string name, bool value) in targets)
+        foreach ((string name, bool value) in candidates)
         {
+            if (allowedNames is not null && !allowedNames.Contains(name, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
             Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(
                 organization,
                 name,
                 cancellationToken);
             if (visibility.IsSuccess)
             {
-                existingTargets.Add((name, value, visibility.Value));
+                existing.Add(new ApiKeySwitchTarget(name, value, visibility.Value));
                 continue;
             }
 
@@ -88,48 +133,70 @@ internal static class ApiKeySwitchBridge
             errors.Add($"{organization}: could not read {name} visibility: {visibility.Error.Message}");
             if (visibility.Error.RateLimited)
             {
-                return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: true, string.Empty);
+                return new ApiKeySwitchDiscovery(Ok: false, RateLimited: true, existing);
             }
 
             readFailure = true;
         }
 
-        if (!disable && readFailure)
+        return new ApiKeySwitchDiscovery(!readFailure, RateLimited: false, existing);
+    }
+
+    public static async Task<ApiKeySwitchWrite> WriteTargetsAsync(
+        IGhVariableWriter writer,
+        string organization,
+        bool disable,
+        ApiKeySwitchDiscovery discovery,
+        List<string> errors)
+    {
+        if (discovery.RateLimited)
         {
-            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: true, RateLimited: false, string.Empty);
+            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: true, [], string.Empty);
         }
 
-        if (existingTargets.Count == 0)
+        if (!disable && !discovery.Ok)
         {
-            if (!readFailure)
+            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: true, RateLimited: false, [], string.Empty);
+        }
+
+        if (discovery.Targets.Count == 0)
+        {
+            if (discovery.Ok)
             {
-                errors.Add($"{organization}: neither {CostGate.Name} nor {string.Join(", ", CostGate.InvertedLegacyAliases)} is set in org {organization}; never creates it.");
+                errors.Add($"{organization}: neither {CostGate.Name} nor any legacy alias is set in org {organization}; never creates it.");
             }
 
-            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, string.Empty);
+            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, [], string.Empty);
         }
 
+        List<string> writtenNames = [];
         List<string> updated = [];
         int notFoundOnWrite = 0;
         bool writeFailure = false;
-        foreach ((string name, bool value, VariableVisibility visibility) in existingTargets)
+        foreach (ApiKeySwitchTarget target in discovery.Targets)
         {
             Result<Unit, GhApiFailure> written = await writer.SetOrganizationVariableAsync(
                 organization,
-                name,
-                value,
-                visibility,
+                target.Name,
+                target.Value,
+                target.Visibility,
                 CancellationToken.None);
             if (written.IsSuccess)
             {
-                updated.Add($"{name}={GhVariableWriter.Flag(value)}");
+                writtenNames.Add(target.Name);
+                updated.Add($"{target.Name}={GhVariableWriter.Flag(target.Value)}");
                 continue;
             }
 
             if (written.Error.RateLimited)
             {
-                errors.Add($"{organization}: could not set {name}={GhVariableWriter.Flag(value)}: {written.Error.Message}");
-                return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: disable && updated.Count > 0, RateLimited: true, string.Join(", ", updated));
+                errors.Add($"{organization}: could not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {written.Error.Message}");
+                return new ApiKeySwitchWrite(
+                    Toggled: false,
+                    KeepOwnership: disable && updated.Count > 0,
+                    RateLimited: true,
+                    writtenNames,
+                    string.Join(", ", updated));
             }
 
             if (written.Error.Status == 404)
@@ -138,7 +205,7 @@ internal static class ApiKeySwitchBridge
                 continue;
             }
 
-            errors.Add($"{organization}: could not set {name}={GhVariableWriter.Flag(value)}: {written.Error.Message}");
+            errors.Add($"{organization}: could not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {written.Error.Message}");
             writeFailure = true;
         }
 
@@ -147,8 +214,13 @@ internal static class ApiKeySwitchBridge
             errors.Add($"{organization}: no existing API key switch could be updated in org {organization} (HTTP 404).");
         }
 
-        bool toggled = updated.Count > 0 && !readFailure && !writeFailure;
-        return new ApiKeySwitchWrite(toggled, KeepOwnership: disable && updated.Count > 0, RateLimited: false, string.Join(", ", updated));
+        bool toggled = updated.Count > 0 && discovery.Ok && !writeFailure;
+        return new ApiKeySwitchWrite(
+            toggled,
+            KeepOwnership: disable && (updated.Count > 0 || !discovery.Ok),
+            RateLimited: false,
+            writtenNames,
+            string.Join(", ", updated));
     }
 
     private static string VariablePath(string organization, string name) =>

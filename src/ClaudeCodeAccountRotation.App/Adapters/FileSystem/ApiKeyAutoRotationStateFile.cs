@@ -17,15 +17,57 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
     DateTimeOffset? LastCheckedAt,
     string? LastSummary,
-    string? LastError)
+    string? LastError,
+    ImmutableDictionary<string, ImmutableHashSet<string>>? DisabledVariablesByOrganization = null)
 {
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
         LastCheckedAt: null,
         LastSummary: null,
-        LastError: null);
+        LastError: null,
+        ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase));
 
     public bool IsAutoDisabled(string organization) => DisabledOrganizations.Contains(organization);
+
+    public IReadOnlyCollection<string> ManagedVariablesFor(string organization) =>
+        DisabledVariablesByOrganization is not null
+        && DisabledVariablesByOrganization.TryGetValue(organization, out ImmutableHashSet<string>? variables)
+            ? variables
+            : Array.Empty<string>();
+
+    public ApiKeyAutoRotationSnapshot WithAutoDisabled(string organization, IReadOnlyCollection<string> variables)
+    {
+        ImmutableDictionary<string, ImmutableHashSet<string>> map = DisabledVariablesByOrganization
+            ?? ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        ImmutableHashSet<string> tracked = variables.Count == 0
+            ? ImmutableHashSet.Create<string>(StringComparer.Ordinal)
+            : ImmutableHashSet.CreateRange(StringComparer.Ordinal, variables);
+        return this with
+        {
+            DisabledOrganizations = DisabledOrganizations.Add(organization),
+            DisabledVariablesByOrganization = tracked.Count == 0 ? map.Remove(organization) : map.SetItem(organization, tracked),
+        };
+    }
+
+    public ApiKeyAutoRotationSnapshot WithoutAutoDisabled(string organization) => this with
+    {
+        DisabledOrganizations = DisabledOrganizations.Remove(organization),
+        DisabledVariablesByOrganization = DisabledVariablesByOrganization?.Remove(organization),
+    };
+
+    public ApiKeyAutoRotationSnapshot WithoutManagedVariable(string organization, string variableName)
+    {
+        if (DisabledVariablesByOrganization is null
+            || !DisabledVariablesByOrganization.TryGetValue(organization, out ImmutableHashSet<string>? current))
+        {
+            return this;
+        }
+
+        ImmutableHashSet<string> remaining = current.Remove(variableName);
+        return remaining.Count == 0
+            ? WithoutAutoDisabled(organization)
+            : this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.SetItem(organization, remaining) };
+    }
 }
 
 /// <summary>
@@ -72,13 +114,26 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 
     public void Dispose() => _gate.Dispose();
 
-    private static JsonObject ToJson(ApiKeyAutoRotationSnapshot snapshot) => new()
+    private static JsonObject ToJson(ApiKeyAutoRotationSnapshot snapshot)
     {
-        ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
-        ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-        ["lastSummary"] = snapshot.LastSummary,
-        ["lastError"] = snapshot.LastError,
-    };
+        JsonObject varsNode = [];
+        if (snapshot.DisabledVariablesByOrganization is not null)
+        {
+            foreach (KeyValuePair<string, ImmutableHashSet<string>> pair in snapshot.DisabledVariablesByOrganization.OrderBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                varsNode[pair.Key] = new JsonArray([.. pair.Value.Order(StringComparer.Ordinal).Select(static name => (JsonNode)name)]);
+            }
+        }
+
+        return new JsonObject
+        {
+            ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
+            ["disabledVariables"] = varsNode,
+            ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            ["lastSummary"] = snapshot.LastSummary,
+            ["lastError"] = snapshot.LastError,
+        };
+    }
 
     private static ApiKeyAutoRotationSnapshot LoadSync(string path)
     {
@@ -118,7 +173,34 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 ? errorText
                 : null;
 
-            return new ApiKeyAutoRotationSnapshot(disabled.ToImmutable(), lastCheckedAt, lastSummary, lastError);
+            ImmutableDictionary<string, ImmutableHashSet<string>>.Builder varsBuilder =
+                ImmutableDictionary.CreateBuilder<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            if (root["disabledVariables"] is JsonObject varsObject)
+            {
+                foreach (KeyValuePair<string, JsonNode?> pair in varsObject)
+                {
+                    if (pair.Value is not JsonArray names)
+                    {
+                        continue;
+                    }
+
+                    ImmutableHashSet<string>.Builder set = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+                    foreach (JsonNode? item in names)
+                    {
+                        if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
+                        {
+                            set.Add(text.Trim());
+                        }
+                    }
+
+                    if (set.Count > 0 && disabled.Contains(pair.Key))
+                    {
+                        varsBuilder[pair.Key] = set.ToImmutable();
+                    }
+                }
+            }
+
+            return new ApiKeyAutoRotationSnapshot(disabled.ToImmutable(), lastCheckedAt, lastSummary, lastError, varsBuilder.ToImmutable());
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {

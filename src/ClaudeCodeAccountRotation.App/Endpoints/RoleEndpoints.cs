@@ -183,12 +183,20 @@ internal static partial class RoleEndpoints
             }
 
             LogKillSwitchSet(log, kill.Name, organization, value);
-            if (kill.IsCostGate)
+            if (kill.IsCostGate && autoRotationState.Snapshot.IsAutoDisabled(organization))
             {
+                bool clearingToRunning = value == kill.RunningValue;
+                bool combinedRunning = !clearingToRunning;
+                if (clearingToRunning)
+                {
+                    ApiKeySwitchRead cutoverState = await ApiKeySwitchBridge.ReadAsync(reader, organization, [], cancellationToken);
+                    combinedRunning = cutoverState.Known && !cutoverState.Disabled;
+                }
+
                 await autoRotationState.UpdateAsync(
-                    snapshot => snapshot.IsAutoDisabled(organization)
-                        ? snapshot with { DisabledOrganizations = snapshot.DisabledOrganizations.Remove(organization) }
-                        : snapshot,
+                    snapshot => !clearingToRunning || combinedRunning
+                        ? snapshot.WithoutAutoDisabled(organization)
+                        : snapshot.WithoutManagedVariable(organization, kill.Name),
                     CancellationToken.None);
             }
 

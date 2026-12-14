@@ -64,7 +64,7 @@ internal static class KillSwitches
                 AddForScope(entry, KillSwitchScope.Organization, writable: true, canonicalOrg, legacyOrg);
             }
 
-            if (entry.Scope == ConfigurationSwitchScope.Repository)
+            if (entry.CanExistAt(ConfigurationSwitchScope.Repository))
             {
                 AddForScope(entry, KillSwitchScope.Repository, writable: false, canonicalRepo, legacyRepo);
             }
