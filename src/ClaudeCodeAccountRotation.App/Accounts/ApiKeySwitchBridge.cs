@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -8,8 +9,11 @@ internal readonly record struct ApiKeySwitchRead(
     bool Known,
     bool Disabled,
     bool AllUnset,
-    bool HasActiveTargets,
-    bool RateLimited);
+    IReadOnlySet<string> ActiveVariables,
+    bool RateLimited)
+{
+    public bool HasActiveTargets => ActiveVariables.Count > 0;
+}
 
 internal readonly record struct ApiKeySwitchTarget(string Name, bool Value, VariableVisibility Visibility);
 
@@ -47,7 +51,7 @@ internal static class ApiKeySwitchBridge
         if (canonicalRead.IsFailure)
         {
             errors.Add($"{organization}: could not read {CostGate.Name}: {canonicalRead.Error.Message}");
-            return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, canonicalRead.Error.RateLimited);
+            return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, ImmutableHashSet<string>.Empty, canonicalRead.Error.RateLimited);
         }
 
         List<string?> samePolarityValues = new(CostGate.LegacyAliases.Count);
@@ -59,7 +63,7 @@ internal static class ApiKeySwitchBridge
             if (legacyRead.IsFailure)
             {
                 errors.Add($"{organization}: could not read {alias}: {legacyRead.Error.Message}");
-                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, legacyRead.Error.RateLimited);
+                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, ImmutableHashSet<string>.Empty, legacyRead.Error.RateLimited);
             }
 
             samePolarityValues.Add(legacyRead.Value);
@@ -74,7 +78,7 @@ internal static class ApiKeySwitchBridge
             if (legacyRead.IsFailure)
             {
                 errors.Add($"{organization}: could not read {alias}: {legacyRead.Error.Message}");
-                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, HasActiveTargets: false, legacyRead.Error.RateLimited);
+                return new ApiKeySwitchRead(Known: false, Disabled: false, AllUnset: false, ImmutableHashSet<string>.Empty, legacyRead.Error.RateLimited);
             }
 
             invertedValues.Add(legacyRead.Value);
@@ -84,11 +88,29 @@ internal static class ApiKeySwitchBridge
         bool allUnset = canonicalRead.Value is null
             && samePolarityValues.All(static value => value is null)
             && invertedValues.All(static value => value is null);
-        bool hasActiveTargets = (canonicalRead.Value is not null && CostGate.IsRunning(canonicalRead.Value))
-            || samePolarityValues.Any(static value => value is not null && CostGate.IsRunning(value))
-            || invertedValues.Any(static value => value is not null && CostGate.IsRunningInverted(value));
+        HashSet<string> activeVariables = new(StringComparer.Ordinal);
+        if (canonicalRead.Value is not null && CostGate.IsRunning(canonicalRead.Value))
+        {
+            activeVariables.Add(CostGate.Name);
+        }
 
-        return new ApiKeySwitchRead(Known: true, Disabled: !enabled, allUnset, hasActiveTargets, RateLimited: false);
+        for (int index = 0; index < CostGate.LegacyAliases.Count; index++)
+        {
+            if (samePolarityValues[index] is { } value && CostGate.IsRunning(value))
+            {
+                activeVariables.Add(CostGate.LegacyAliases[index]);
+            }
+        }
+
+        for (int index = 0; index < CostGate.InvertedLegacyAliases.Count; index++)
+        {
+            if (invertedValues[index] is { } value && CostGate.IsRunningInverted(value))
+            {
+                activeVariables.Add(CostGate.InvertedLegacyAliases[index]);
+            }
+        }
+
+        return new ApiKeySwitchRead(Known: true, Disabled: !enabled, allUnset, activeVariables, RateLimited: false);
     }
 
     public static async Task<ApiKeySwitchDiscovery> DiscoverExistingTargetsAsync(
