@@ -186,7 +186,7 @@ public sealed class ApiKeyAutoRotationTests
                 ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 501, 42, 42, false)));
         variableWriter.OnSet = (_, name, value, _) =>
         {
-            if (name == KillSwitches.ApiKeysDisabled)
+            if (name == "CLAUDE_API_KEYS_DISABLED")
             {
                 apiKeysDisabledValue = value;
             }
@@ -443,6 +443,267 @@ public sealed class ApiKeyAutoRotationTests
         variableWriter.Writes.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task DualWriteCutoverUpdatesCanonicalAndInvertedLegacySwitchesTogether()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 8,
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 4), new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        string meteredEnabled = "true";
+        string legacyDisabled = "false";
+        reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", meteredEnabled));
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", legacyDisabled));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z"));
+        reader.OnGet["orgs/octo/actions/secrets/AUTOMATIONS_CLAUDE_API_KEY"] = () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        reader.OnGet["repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100"] =
+            () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 601, 42, 42, false)));
+        variableWriter.OnSet = (_, name, value, _) =>
+        {
+            if (name == "METERED_API_KEYS_ENABLED")
+            {
+                meteredEnabled = value;
+            }
+            else if (name == "CLAUDE_API_KEYS_DISABLED")
+            {
+                legacyDisabled = value;
+            }
+        };
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult exhaustedPass = await coordinator.RunPassAsync(Token);
+
+        exhaustedPass.OrganizationsDisabled.ShouldBe(1);
+        exhaustedPass.Error.ShouldBeNull();
+        meteredEnabled.ShouldBe("false");
+        legacyDisabled.ShouldBe("true");
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("METERED_API_KEYS_ENABLED", "false"));
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("CLAUDE_API_KEYS_DISABLED", "true"));
+
+        variableWriter.Writes.Clear();
+        clock.Advance(new DateTimeOffset(2026, 12, 9, 0, 1, 0, TimeSpan.Zero) - clock.GetUtcNow());
+        ApiKeyAutoRotationPassResult resetPass = await coordinator.RunPassAsync(Token);
+
+        resetPass.OrganizationsReenabled.ShouldBe(1);
+        resetPass.Error.ShouldBeNull();
+        meteredEnabled.ShouldBe("true");
+        legacyDisabled.ShouldBe("false");
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("METERED_API_KEYS_ENABLED", "true"));
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("CLAUDE_API_KEYS_DISABLED", "false"));
+    }
+
+    [Fact]
+    public async Task CanonicalCostGateToleratesRetiredLegacySwitchReturning404()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 8,
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 4), new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        string meteredEnabled = "true";
+        reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", meteredEnabled));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z"));
+        reader.OnGet["orgs/octo/actions/secrets/AUTOMATIONS_CLAUDE_API_KEY"] = () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        reader.OnGet["repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100"] =
+            () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 701, 42, 42, false)));
+        variableWriter.OnSet = (_, name, value, _) =>
+        {
+            if (name == "METERED_API_KEYS_ENABLED")
+            {
+                meteredEnabled = value;
+            }
+        };
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult exhaustedPass = await coordinator.RunPassAsync(Token);
+
+        exhaustedPass.OrganizationsDisabled.ShouldBe(1);
+        exhaustedPass.Error.ShouldBeNull();
+        meteredEnabled.ShouldBe("false");
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldBe([("METERED_API_KEYS_ENABLED", "false")]);
+
+        clock.Advance(new DateTimeOffset(2026, 12, 9, 0, 1, 0, TimeSpan.Zero) - clock.GetUtcNow());
+        ApiKeyAutoRotationPassResult resetPass = await coordinator.RunPassAsync(Token);
+
+        resetPass.OrganizationsReenabled.ShouldBe(1);
+        resetPass.Error.ShouldBeNull();
+        meteredEnabled.ShouldBe("true");
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("METERED_API_KEYS_ENABLED", "true"));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("true", "true")]
+    [InlineData("false", "false")]
+    public async Task UnsetOrStoppedCostGateStatesFailClosedWithoutRotatingKeys(string? meteredEnabled, string? legacyDisabled)
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        AccountEmail spare = Email("spare@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(holder)
+                {
+                    ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                    CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                    ApiCreditResetDay = 20,
+                    ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero),
+                }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)))
+                .With(new RosterEntry(spare)
+                {
+                    ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                    CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                    ApiCreditResetDay = 21,
+                }),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        secretStore.Set(SecretKind.ConsoleApiKey, spare, "sk-ant-spare");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+        RecordExtraUsage(factory, spare.Value, _extraOff, clock.GetUtcNow());
+
+        if (meteredEnabled is not null)
+        {
+            reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", meteredEnabled));
+        }
+
+        if (legacyDisabled is not null)
+        {
+            reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", legacyDisabled));
+        }
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.RolesRotated.ShouldBe(0);
+        pass.OrganizationsReenabled.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+        if (meteredEnabled is null && legacyDisabled is null)
+        {
+            pass.Summary.ShouldContain("METERED_API_KEYS_ENABLED is unset (fail-closed)");
+        }
+    }
+
+    [Fact]
+    public async Task PartialDisableFailureRetriesUnfinishedLegacyAliasBeforeWaitingForReset()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 20,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        string meteredEnabled = "true";
+        string legacyDisabled = "false";
+        reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", meteredEnabled));
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", legacyDisabled));
+        variableWriter.FailNames.Add("CLAUDE_API_KEYS_DISABLED");
+        variableWriter.OnSet = (_, name, value, _) =>
+        {
+            if (name == "METERED_API_KEYS_ENABLED")
+            {
+                meteredEnabled = value;
+            }
+            else if (name == "CLAUDE_API_KEYS_DISABLED")
+            {
+                legacyDisabled = value;
+            }
+        };
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass1 = await coordinator.RunPassAsync(Token);
+
+        pass1.OrganizationsDisabled.ShouldBe(0);
+        meteredEnabled.ShouldBe("false");
+        legacyDisabled.ShouldBe("false");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeTrue();
+        coordinator.State.ManagedVariablesFor("octo").ShouldBe(["METERED_API_KEYS_ENABLED", "CLAUDE_API_KEYS_DISABLED"], ignoreOrder: true);
+
+        variableWriter.FailNames.Clear();
+        ApiKeyAutoRotationPassResult pass2 = await coordinator.RunPassAsync(Token);
+
+        pass2.OrganizationsDisabled.ShouldBe(1);
+        legacyDisabled.ShouldBe("true");
+        pass2.Error.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReenableOnlyFlipsVariablesDisabledByCoordinator()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 5,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        await stateFile.UpdateAsync(
+            snapshot => snapshot.WithAutoDisabled("octo", ["CLAUDE_API_KEYS_DISABLED"]),
+            Token);
+
+        reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", "false"));
+        reader.OnGet["orgs/octo/actions/variables/CLAUDE_API_KEYS_DISABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("CLAUDE_API_KEYS_DISABLED", "true"));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z"));
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.OrganizationsReenabled.ShouldBe(1);
+        variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldContain(("CLAUDE_API_KEYS_DISABLED", "false"));
+        variableWriter.Writes.ShouldNotContain(static write => write.Name == "METERED_API_KEYS_ENABLED");
+    }
+
     private sealed class ScriptedReader : IGhApiReader
     {
         public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
@@ -480,6 +741,8 @@ public sealed class ApiKeyAutoRotationTests
 
         public Result<Unit, GhApiFailure>? NextResult { get; set; }
 
+        public HashSet<string> FailNames { get; } = new(StringComparer.Ordinal);
+
         public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(
             string organization,
             string name,
@@ -488,6 +751,11 @@ public sealed class ApiKeyAutoRotationTests
             CancellationToken cancellationToken)
         {
             Writes.Add((organization, name, value, visibility));
+            if (FailNames.Contains(name))
+            {
+                return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500)));
+            }
+
             OnSet?.Invoke(organization, name, value, visibility);
             return Task.FromResult(NextResult ?? Result<Unit, GhApiFailure>.Success(Unit.Value));
         }

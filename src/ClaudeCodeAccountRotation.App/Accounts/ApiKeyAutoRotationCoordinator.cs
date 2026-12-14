@@ -123,13 +123,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         foreach ((string organization, List<CiRole> orgRoles) in rolesByOrg.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
-            Result<string?, GhApiFailure> variableRead = await reader.GetVariableAsync(
-                "orgs/" + organization + "/actions/variables/" + KillSwitches.ApiKeysDisabled,
-                cancellationToken);
-            if (variableRead.IsFailure)
+            ApiKeySwitchRead switchRead = await ApiKeySwitchBridge.ReadAsync(reader, organization, errors, cancellationToken);
+            if (!switchRead.Known)
             {
-                errors.Add($"{organization}: could not read {KillSwitches.ApiKeysDisabled}: {variableRead.Error.Message}");
-                if (variableRead.Error.RateLimited)
+                if (switchRead.RateLimited)
                 {
                     rateLimited = true;
                     break;
@@ -138,10 +135,17 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            bool apiKeysDisabled = string.Equals(variableRead.Value, "true", StringComparison.Ordinal);
+            bool apiKeysDisabled = switchRead.Disabled;
             if (!apiKeysDisabled && stateFile.Snapshot.IsAutoDisabled(organization))
             {
-                _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+                _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+            }
+
+            if (apiKeysDisabled && switchRead.AllUnset && !stateFile.Snapshot.IsAutoDisabled(organization))
+            {
+                notes.Add($"Skipped API key rotation in {organization}: {ApiKeySwitchBridge.CostGate.Name} is unset (fail-closed) and no legacy alias is set.");
+                LogCostGateUnset(logger, organization, ApiKeySwitchBridge.CostGate.Name);
+                continue;
             }
 
             if (!apiKeysDisabled)
@@ -185,27 +189,47 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
                     if (!anyUnexhaustedHolder)
                     {
-                        bool persistedIntent = await TrySetAutoDisabledAsync(organization, disabled: true, errors);
-                        if (!persistedIntent)
+                        ApiKeySwitchDiscovery discovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
+                            reader,
+                            organization,
+                            disable: true,
+                            allowedNames: null,
+                            errors,
+                            cancellationToken);
+                        if (discovery.RateLimited)
                         {
-                            continue;
+                            rateLimited = true;
+                            break;
                         }
 
-                        (bool toggled, bool toggleRateLimited) = await ToggleApiKeysDisabledAsync(organization, disable: true, errors, cancellationToken);
-                        if (toggled)
+                        if (discovery.Targets.Count > 0)
+                        {
+                            bool persistedIntent = await TrySetAutoDisabledAsync(
+                                organization,
+                                disabled: true,
+                                [.. discovery.Targets.Select(static target => target.Name)],
+                                errors);
+                            if (!persistedIntent)
+                            {
+                                continue;
+                            }
+                        }
+
+                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors);
+                        if (switchWrite.Toggled)
                         {
                             orgsDisabled++;
-                            string note = $"All eligible promo API keys exhausted; {KillSwitches.ApiKeysDisabled} set to true in {organization}.";
+                            string note = $"All eligible promo API keys exhausted; set {switchWrite.UpdatedText} in {organization}.";
                             notes.Add(note);
-                            LogDisabledAllExhausted(logger, organization);
+                            LogDisabledAllExhausted(logger, organization, switchWrite.UpdatedText);
                             await NotifyBestEffortAsync("API keys disabled", note);
                         }
-                        else
+                        else if (!switchWrite.KeepOwnership)
                         {
-                            _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+                            _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
                         }
 
-                        if (toggleRateLimited)
+                        if (switchWrite.RateLimited)
                         {
                             rateLimited = true;
                             break;
@@ -220,6 +244,52 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             }
             else if (stateFile.Snapshot.IsAutoDisabled(organization))
             {
+                if (switchRead.HasActiveTargets)
+                {
+                    ApiKeySwitchDiscovery retryDiscovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
+                        reader,
+                        organization,
+                        disable: true,
+                        allowedNames: null,
+                        errors,
+                        cancellationToken);
+                    if (retryDiscovery.RateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+
+                    if (retryDiscovery.Targets.Count > 0)
+                    {
+                        IReadOnlyCollection<string> combinedManaged =
+                        [
+                            .. stateFile.Snapshot.ManagedVariablesFor(organization)
+                                .Concat(retryDiscovery.Targets.Select(static target => target.Name))
+                                .Distinct(StringComparer.Ordinal),
+                        ];
+                        _ = await TrySetAutoDisabledAsync(organization, disabled: true, combinedManaged, errors);
+                    }
+
+                    ApiKeySwitchWrite reconcileWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, retryDiscovery, errors);
+                    if (reconcileWrite.Toggled)
+                    {
+                        orgsDisabled++;
+                        notes.Add($"Finished disabling {reconcileWrite.UpdatedText} in {organization}.");
+                        LogDisabledAllExhausted(logger, organization, reconcileWrite.UpdatedText);
+                    }
+
+                    if (reconcileWrite.RateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
+
+                    if (!reconcileWrite.Toggled)
+                    {
+                        continue;
+                    }
+                }
+
                 roster = await rosterFile.ReadAsync(cancellationToken);
                 (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
                 if (spare is not (RosterEntry freshAccount, string freshKey))
@@ -252,18 +322,29 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                 if (readyToReenable)
                 {
-                    (bool toggled, bool toggleRateLimited) = await ToggleApiKeysDisabledAsync(organization, disable: false, errors, cancellationToken);
-                    if (toggled)
+                    IReadOnlyCollection<string> managed = stateFile.Snapshot.ManagedVariablesFor(organization);
+                    IReadOnlyCollection<string> allowedReenable = managed.Count > 0
+                        ? managed
+                        : [.. ApiKeySwitchBridge.CostGate.InvertedLegacyAliases];
+                    ApiKeySwitchDiscovery reenableDiscovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
+                        reader,
+                        organization,
+                        disable: false,
+                        allowedReenable,
+                        errors,
+                        cancellationToken);
+                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors);
+                    if (switchWrite.Toggled)
                     {
                         orgsReenabled++;
-                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
-                        string note = $"Promo API credit available on {freshAccount.Email.Value}; {KillSwitches.ApiKeysDisabled} set to false in {organization}.";
+                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+                        string note = $"Promo API credit available on {freshAccount.Email.Value}; set {switchWrite.UpdatedText} in {organization}.";
                         notes.Add(note);
-                        LogReenabled(logger, organization, freshAccount.Email.Value);
+                        LogReenabled(logger, organization, freshAccount.Email.Value, switchWrite.UpdatedText);
                         await NotifyBestEffortAsync("API keys re-enabled", note);
                     }
 
-                    if (toggleRateLimited)
+                    if (switchWrite.RateLimited)
                     {
                         rateLimited = true;
                         break;
@@ -578,55 +659,25 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return held.Value;
     }
 
-    private async Task<(bool Toggled, bool RateLimited)> ToggleApiKeysDisabledAsync(
+    private async Task<bool> TrySetAutoDisabledAsync(
         string organization,
-        bool disable,
-        List<string> errors,
-        CancellationToken cancellationToken)
-    {
-        Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(
-            organization,
-            KillSwitches.ApiKeysDisabled,
-            cancellationToken);
-        if (visibility.IsFailure)
-        {
-            errors.Add($"{organization}: could not read {KillSwitches.ApiKeysDisabled} visibility: {visibility.Error.Message}");
-            return (false, visibility.Error.RateLimited);
-        }
-
-        Result<Unit, GhApiFailure> written = await variableWriter.SetOrganizationVariableAsync(
-            organization,
-            KillSwitches.ApiKeysDisabled,
-            disable,
-            visibility.Value,
-            CancellationToken.None);
-        if (written.IsFailure)
-        {
-            errors.Add($"{organization}: could not set {KillSwitches.ApiKeysDisabled}={GhVariableWriter.Flag(disable)}: {written.Error.Message}");
-            return (false, written.Error.RateLimited);
-        }
-
-        return (true, false);
-    }
-
-    private async Task<bool> TrySetAutoDisabledAsync(string organization, bool disabled, List<string> errors)
+        bool disabled,
+        IReadOnlyCollection<string> variables,
+        List<string> errors)
     {
         try
         {
             await stateFile.UpdateAsync(
-                snapshot => snapshot with
-                {
-                    DisabledOrganizations = disabled
-                        ? snapshot.DisabledOrganizations.Add(organization)
-                        : snapshot.DisabledOrganizations.Remove(organization),
-                },
+                snapshot => disabled
+                    ? snapshot.WithAutoDisabled(organization, variables)
+                    : snapshot.WithoutAutoDisabled(organization),
                 CancellationToken.None);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             LogStateWriteFailed(logger, exception.GetType().Name);
-            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {KillSwitches.ApiKeysDisabled} was not changed.");
+            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {ApiKeySwitchBridge.CostGate.Name} was not changed.");
             return false;
         }
     }
@@ -727,11 +778,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     [LoggerMessage(Level = LogLevel.Information, Message = "Auto-rotated {Roles} keyed role(s) in {Organization} to {Account}")]
     private static partial void LogRotated(ILogger logger, int roles, string organization, string account);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "All eligible promo API keys exhausted in {Organization}; CLAUDE_API_KEYS_DISABLED set to true")]
-    private static partial void LogDisabledAllExhausted(ILogger logger, string organization);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Skipped API key auto-rotation in {Organization}; {SwitchName} is unset (fail-closed)")]
+    private static partial void LogCostGateUnset(ILogger logger, string organization, string switchName);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Promo API credit reset in {Organization}; promoted {Account} and set CLAUDE_API_KEYS_DISABLED to false")]
-    private static partial void LogReenabled(ILogger logger, string organization, string account);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "All eligible promo API keys exhausted in {Organization}; updated {Updated}")]
+    private static partial void LogDisabledAllExhausted(ILogger logger, string organization, string updated);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Promo API credit reset in {Organization}; promoted {Account} and updated {Updated}")]
+    private static partial void LogReenabled(ILogger logger, string organization, string account, string updated);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "API key auto-rotation skipped: {Reason}")]
     private static partial void LogCatalogUnavailable(ILogger logger, string reason);
