@@ -55,18 +55,30 @@ internal sealed record ApiKeyAutoRotationSnapshot(
         DisabledVariablesByOrganization = DisabledVariablesByOrganization?.Remove(organization),
     };
 
-    public ApiKeyAutoRotationSnapshot WithoutManagedVariable(string organization, string variableName)
+    public ApiKeyAutoRotationSnapshot WithoutManagedVariable(string organization, string variableName) =>
+        WithoutManagedVariables(organization, [variableName]);
+
+    public ApiKeyAutoRotationSnapshot WithoutManagedVariables(
+        string organization,
+        IReadOnlyCollection<string> variableNames,
+        bool clearOrganizationWhenEmpty = true)
     {
-        if (DisabledVariablesByOrganization is null
+        if (variableNames.Count == 0
+            || DisabledVariablesByOrganization is null
             || !DisabledVariablesByOrganization.TryGetValue(organization, out ImmutableHashSet<string>? current))
         {
             return this;
         }
 
-        ImmutableHashSet<string> remaining = current.Remove(variableName);
-        return remaining.Count == 0
-            ? WithoutAutoDisabled(organization)
-            : this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.SetItem(organization, remaining) };
+        ImmutableHashSet<string> remaining = current.Except(variableNames);
+        if (remaining.Count == 0)
+        {
+            return clearOrganizationWhenEmpty
+                ? WithoutAutoDisabled(organization)
+                : this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.Remove(organization) };
+        }
+
+        return this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.SetItem(organization, remaining) };
     }
 }
 
