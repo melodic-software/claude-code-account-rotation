@@ -48,21 +48,30 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
     private static readonly TimeSpan _pipeDrainAfterKill = TimeSpan.FromSeconds(2);
 
     private readonly ClaudeExecutable _executable;
+    private readonly Result<string?, string> _liveConfigDirectory;
     private readonly TimeSpan _timeout;
     private readonly ILogger<ClaudeCliProcessAuthStatus> _logger;
 
-    public ClaudeCliProcessAuthStatus(ClaudeExecutable executable, TimeSpan timeout, ILogger<ClaudeCliProcessAuthStatus> logger)
+    /// <param name="liveConfigDirectory">The folder a read without one runs under, from <see cref="ClaudeCliUsageReader.ConfigDirectoryFor"/>: null for the CLI's default layout, a failure when the CLI cannot be pointed at the live one.</param>
+    public ClaudeCliProcessAuthStatus(ClaudeExecutable executable, Result<string?, string> liveConfigDirectory, TimeSpan timeout, ILogger<ClaudeCliProcessAuthStatus> logger)
     {
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentNullException.ThrowIfNull(logger);
         _executable = executable;
+        _liveConfigDirectory = liveConfigDirectory;
         _timeout = timeout;
         _logger = logger;
     }
 
     public async Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
     {
-        Result<string, string> run = await RunAsync(_statusArguments, configDirectory, IsLoggedOutAnswer, cancellationToken);
+        Result<string?, string> folder = configDirectory is null ? _liveConfigDirectory : Result<string?, string>.Success(configDirectory);
+        if (folder.IsFailure)
+        {
+            return Result<ClaudeAuthStatus, string>.Failure(folder.Error);
+        }
+
+        Result<string, string> run = await RunAsync(_statusArguments, folder.Value, IsLoggedOutAnswer, cancellationToken);
         if (run.IsFailure)
         {
             return Result<ClaudeAuthStatus, string>.Failure(run.Error);

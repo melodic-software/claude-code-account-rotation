@@ -17,6 +17,11 @@ All notable changes to this project are documented in this file. The format foll
 - **A folder with no login reads as logged out instead of as a failed command.** `claude auth
   status` answers that with exit code 1, which the tool took for an error. Every other non-zero
   exit is still a failure, and a switch that ends with no login writes a warning to the log.
+- **A switch the CLI did not confirm shows as a warning.** The page dropped the reason and reported
+  a plain success, even when the CLI answered that nobody is logged in.
+- **The check after a switch reads the live folder the configuration names.** It ran under whatever
+  `CLAUDE_CONFIG_DIR` the tool was started with, so with `liveConfigDirectory` set it could report
+  on another folder.
 
 ## [3.6.0] - 2026-12-09
 

@@ -503,6 +503,12 @@ test("the switch toast says Remote Control restarted, and a restart that failed 
   assert.deepStrictEqual(switchedToast({ now: "b@example.com" }), { text: "Switched to b@example.com", kind: "ok" });
 });
 
+test("a switch the CLI did not confirm warns with the reason instead of reading as a success", () => {
+  assert.deepStrictEqual(
+    switchedToast({ now: "b@example.com", parkedAs: "a@example.com", cliError: "claude auth status reports no login" }),
+    { text: "Switched to b@example.com; parked a@example.com. The CLI did not confirm the login: claude auth status reports no login; check /status.", kind: "warn" });
+});
+
 const { apiKeyBody, apiKeyBadge } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 test("a pasted API key is sent trimmed in the body, and a blank paste sends nothing", () => {
