@@ -18,7 +18,7 @@ public enum ConfigurationSwitchPolarity
 
 /// <summary>
 /// One canonical configuration switch from <c>switches.json</c>, including its
-/// polarity, fail-closed unset rule, override scopes, and Wave 2B–3 cutover aliases.
+/// polarity, fail-closed unset rule, and override scopes.
 /// </summary>
 public sealed record ConfigurationSwitchDefinition(
     string Name,
@@ -46,71 +46,6 @@ public sealed record ConfigurationSwitchDefinition(
     {
         bool active = string.Equals(value, ActivationValue, StringComparison.Ordinal);
         return Polarity == ConfigurationSwitchPolarity.Enabled ? active : !active;
-    }
-
-    public bool IsRunningInverted(string? value)
-    {
-        bool active = string.Equals(value, ActivationValue, StringComparison.Ordinal);
-        return Polarity == ConfigurationSwitchPolarity.Enabled ? !active : active;
-    }
-
-    /// <summary>
-    /// Evaluates canonical and legacy cutover values together, failing closed when a
-    /// fail-closed switch is unset across both canonical and legacy aliases or when
-    /// any present variable places the governed capability in a stopped state.
-    /// </summary>
-    public bool IsActiveDuringCutover(
-        string? canonicalValue,
-        IReadOnlyList<string?> legacyValues,
-        IReadOnlyList<string?> invertedLegacyValues)
-    {
-        ArgumentNullException.ThrowIfNull(legacyValues);
-        ArgumentNullException.ThrowIfNull(invertedLegacyValues);
-
-        bool anyInvertedPresent = false;
-        bool anyInvertedActive = false;
-        foreach (string? raw in invertedLegacyValues)
-        {
-            if (raw is null)
-            {
-                continue;
-            }
-
-            anyInvertedPresent = true;
-            if (!IsRunningInverted(raw))
-            {
-                return false;
-            }
-
-            anyInvertedActive = true;
-        }
-
-        bool anyLegacyPresent = false;
-        foreach (string? raw in legacyValues)
-        {
-            if (raw is null)
-            {
-                continue;
-            }
-
-            anyLegacyPresent = true;
-            if (!IsRunning(raw))
-            {
-                return false;
-            }
-        }
-
-        if (canonicalValue is not null)
-        {
-            return IsRunning(canonicalValue);
-        }
-
-        if (anyLegacyPresent)
-        {
-            return true;
-        }
-
-        return anyInvertedPresent ? anyInvertedActive : !FailClosed;
     }
 }
 

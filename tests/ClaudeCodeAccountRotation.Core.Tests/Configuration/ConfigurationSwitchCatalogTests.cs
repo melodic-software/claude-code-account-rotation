@@ -59,43 +59,35 @@ public sealed class ConfigurationSwitchCatalogTests
         }
 
         catalog.CostGate.Name.ShouldBe("METERED_API_KEYS_ENABLED");
-        catalog.CostGate.InvertedLegacyAliases.ShouldBe(["CLAUDE_API_KEYS_DISABLED"]);
         catalog.Find("PR_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
         catalog.Find("SECURITY_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
     }
 
     [Theory]
+    [InlineData("AUTOMATION_LANES_ENABLED", "true", true)]
+    [InlineData("AUTOMATION_LANES_ENABLED", "True", false)]
+    [InlineData("AUTOMATION_LANES_ENABLED", null, false)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "true", true)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "false", false)]
     [InlineData("METERED_API_KEYS_ENABLED", "true", true)]
     [InlineData("METERED_API_KEYS_ENABLED", "True", false)]
     [InlineData("METERED_API_KEYS_ENABLED", " true", false)]
     [InlineData("METERED_API_KEYS_ENABLED", "false", false)]
     [InlineData("METERED_API_KEYS_ENABLED", null, false)]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", "true", true)]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", null, false)]
     [InlineData("PR_REVIEW_DISABLED", "true", false)]
     [InlineData("PR_REVIEW_DISABLED", "false", true)]
     [InlineData("PR_REVIEW_DISABLED", "True", true)]
     [InlineData("PR_REVIEW_DISABLED", null, true)]
+    [InlineData("SECURITY_REVIEW_DISABLED", "true", false)]
+    [InlineData("SECURITY_REVIEW_DISABLED", null, true)]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", "true", false)]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", null, true)]
     public void ExactLowercaseTrueGovernsCanonicalPolarity(string name, string? rawValue, bool expectedRunning)
     {
         ConfigurationSwitchDefinition definition = ConfigurationSwitchCatalog.Default.Find(name)!;
         definition.IsRunning(rawValue).ShouldBe(expectedRunning);
-    }
-
-    [Theory]
-    [InlineData("true", null, true)]
-    [InlineData("true", "false", true)]
-    [InlineData("true", "true", false)]
-    [InlineData("false", "false", false)]
-    [InlineData("false", null, false)]
-    [InlineData(null, "false", true)]
-    [InlineData(null, "true", false)]
-    [InlineData(null, null, false)]
-    public void CostGateCutoverFailsClosedAcrossCanonicalAndInvertedLegacyStates(
-        string? canonicalValue,
-        string? legacyDisabledValue,
-        bool expectedActive)
-    {
-        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        costGate.IsActiveDuringCutover(canonicalValue, [], [legacyDisabledValue]).ShouldBe(expectedActive);
     }
 
     [Theory]
