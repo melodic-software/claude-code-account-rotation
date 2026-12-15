@@ -15,6 +15,9 @@ All notable changes to this project are documented in this file. The format foll
   or during that state, even after the value is corrected; turn those back on by hand.
   A desktop notification appears when a rotation was held back or only part of a disable was written.
   Use lowercase `true` or `false`.
+- **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the
+  switches again before each key it pushes and before each switch it turns on, and stops when one
+  changed. It records a disable as its own only when nothing changed and the record was saved.
 
 ## [3.6.0] - 2026-12-09
 

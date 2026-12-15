@@ -188,7 +188,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 }
                 else if (spare is (RosterEntry nextAccount, string nextKey))
                 {
-                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, errors, cancellationToken);
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, () => StillAsReadAsync(organization, switchRead, ownsDisable: false, [], errors), errors, cancellationToken);
                     rolesRotated += sent;
                     if (sent > 0)
                     {
@@ -222,7 +222,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             break;
                         }
 
-                        bool mayTurnBackOnLater = !switchRead.Unexpected;
+                        bool mayTurnBackOnLater = !switchRead.Unexpected
+                            && (await StillAsReadAsync(organization, switchRead, ownsDisable: false, [], errors)).IsSuccess;
                         if (discovery.Targets.Count > 0 && mayTurnBackOnLater)
                         {
                             bool persistedIntent = await TrySetAutoDisabledAsync(
@@ -232,6 +233,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                                 errors);
                             if (!persistedIntent)
                             {
+                                _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors: []);
                                 continue;
                             }
                         }
@@ -333,7 +335,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 bool readyToReenable = true;
                 if (rolesToPush.Count > 0)
                 {
-                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, rolesToPush, freshAccount, freshKey, stampSynchronously: true, errors, cancellationToken);
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, rolesToPush, freshAccount, freshKey, stampSynchronously: true, () => StillAsReadAsync(organization, switchRead, ownsDisable: true, [], errors), errors, cancellationToken);
                     rolesRotated += sent;
                     readyToReenable = !writeRateLimited && sent == rolesToPush.Count;
                     if (writeRateLimited)
@@ -365,7 +367,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         allowedReenable,
                         errors,
                         cancellationToken);
-                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors);
+                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors, written => StillAsReadAsync(organization, switchRead, ownsDisable: true, written, errors));
                     if (switchWrite.Toggled)
                     {
                         orgsReenabled++;
@@ -600,6 +602,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         RosterEntry targetAccount,
         string apiKey,
         bool stampSynchronously,
+        Func<Task<Result<Unit, string>>> maySend,
         List<string> errors,
         CancellationToken cancellationToken)
     {
@@ -638,7 +641,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 secretWriter,
                 clock,
                 onSet: static (_, _) => { },
-                onFailed: static (_, _) => { });
+                onFailed: static (_, _) => { },
+                maySend);
 
             foreach (string failure in batch.Failed)
             {
@@ -693,6 +697,37 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         }
 
         return held.Value;
+    }
+
+    /// <summary>
+    /// Reads the switches and the tool's own record again and fails when either no
+    /// longer is what the pass decided on, apart from what it has
+    /// <paramref name="written"/> since. Asked before each step that pushes a key,
+    /// turns keys on, or records a disable as the tool's own, so a change made
+    /// during the pass wins.
+    /// </summary>
+    private async Task<Result<Unit, string>> StillAsReadAsync(
+        string organization,
+        ApiKeySwitchRead read,
+        bool ownsDisable,
+        IReadOnlyList<ApiKeySwitchTarget> written,
+        List<string> errors)
+    {
+        ApiKeySwitchRead now = await ApiKeySwitchBridge.ReadAsync(reader, organization, errors, CancellationToken.None);
+        if (!now.Known)
+        {
+            return Result<Unit, string>.Failure(now.RateLimited ? GhSecretWriter.RateLimitMessage : "the API key switches could not be read again.");
+        }
+
+        Dictionary<string, string?> expected = new(read.Values!, StringComparer.Ordinal);
+        foreach (ApiKeySwitchTarget target in written)
+        {
+            expected[target.Name] = GhVariableWriter.Flag(target.Value);
+        }
+
+        return stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable && now.Values!.All(pair => expected[pair.Key] == pair.Value)
+            ? Result<Unit, string>.Success(Unit.Value)
+            : Result<Unit, string>.Failure("an API key switch was changed during this check.");
     }
 
     private async Task TryClearManagedVariablesAsync(

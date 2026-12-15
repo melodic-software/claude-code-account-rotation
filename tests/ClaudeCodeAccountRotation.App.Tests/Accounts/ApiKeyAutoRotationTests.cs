@@ -987,6 +987,11 @@ public sealed class ApiKeyAutoRotationTests
         return (factory, reader, secretWriter, variableWriter, switches, notifier, clock);
     }
 
+    private static Task<Roster> MarkHolderExhaustedAsync(AppFactory factory) =>
+        factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            static roster => roster.With(roster.Find(Email("holder@example.com"))! with { ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 6, 14, 30, 0, TimeSpan.Zero) }),
+            Token);
+
     [Theory]
     [InlineData("True", null, Metered)]
     [InlineData("", "false", Metered)]
@@ -1176,6 +1181,133 @@ public sealed class ApiKeyAutoRotationTests
         variableWriter.Writes.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("1", false)]
+    [InlineData("false", false)]
+    public async Task AChangeMadeBeforeKeysAreTurnedBackOnWins(string legacyDuringThePass, bool stoppedOnThePage)
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("false", "true", creditLeft: true, withSpare: true, disabledByTheTool: [Metered, Legacy]);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        await MarkHolderExhaustedAsync(factory);
+        reader.OnGet["orgs/octo/actions/secrets/AUTOMATIONS_CLAUDE_API_KEY"] = () =>
+        {
+            switches[Legacy] = legacyDuringThePass;
+            if (stoppedOnThePage)
+            {
+                stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token).GetAwaiter().GetResult();
+            }
+
+            return Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        };
+
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+
+        pass.OrganizationsReenabled.ShouldBe(0);
+        pass.Error.ShouldNotBeNull().ShouldContain("an API key switch was changed during this check");
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AStopBetweenTheTwoWritesThatTurnKeysBackOnWins()
+    {
+        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("false", "true", creditLeft: true, disabledByTheTool: [Metered, Legacy]);
+        await using AppFactory app = factory;
+        variableWriter.OnSet = (_, name, value, _) => switches[name] = name == Metered ? "false" : value;
+
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+
+        pass.OrganizationsReenabled.ShouldBe(0);
+        variableWriter.Writes.Count(static write => write.Name == Metered).ShouldBe(1);
+        variableWriter.Writes.ShouldNotContain(static write => write.Name == Legacy);
+        switches[Metered].ShouldBe("false");
+        switches[Legacy].ShouldBe("true");
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("True")]
+    public async Task ASwitchChangedDuringARotationStopsTheRolesStillToCome(string changedTo)
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, _, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("true", "false", creditLeft: false, withSpare: true);
+        await using AppFactory app = factory;
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            static roster => roster.With(roster.Find(Email("holder@example.com"))!.ClaimingKey(_prVerify, new DateOnly(2026, 12, 4), new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero))),
+            Token);
+        reader.OnGet["orgs/octo/actions/secrets/PR_VERIFY_CLAUDE_API_KEY"] = static () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        secretWriter.AfterSet = () => switches[Metered] = changedTo;
+
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+
+        pass.RolesRotated.ShouldBe(1);
+        secretWriter.Writes.ShouldHaveSingleItem();
+        pass.Error.ShouldNotBeNull().ShouldContain("an API key switch was changed during this check");
+    }
+
+    [Fact]
+    public async Task AStopMadeDuringThePassIsNotRecordedAsTheToolsOwn()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchesAsync("true", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        Func<Result<JsonNode, GhApiFailure>> stops = reader.OnGet[CreditStops];
+        reader.OnGet[CreditStops] = () =>
+        {
+            switches[Metered] = "false";
+            return stops();
+        };
+
+        _ = await coordinator.RunPassAsync(Token);
+
+        switches[Metered].ShouldBe("false");
+        switches[Legacy].ShouldBe("true");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        await ShouldStayOffAfterTheResetAsync(coordinator, secretWriter, variableWriter, clock);
+    }
+
+    [Fact]
+    public async Task ADisableWhoseRecordCouldNotBeSavedIsNotTheToolsOwn()
+    {
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchesAsync("true", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        string stateDirectory = Path.Combine(factory.AppData, "state");
+        if (Directory.Exists(stateDirectory))
+        {
+            Directory.Delete(stateDirectory, recursive: true);
+        }
+
+        await File.WriteAllBytesAsync(stateDirectory, [], Token);
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+        File.Delete(stateDirectory);
+
+        pass.Error.ShouldNotBeNull().ShouldContain("could not persist auto-rotation state");
+        variableWriter.Writes.ShouldBeEmpty();
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+
+        switches[Metered] = "false";
+        switches[Legacy] = "true";
+        await ShouldStayOffAfterTheResetAsync(coordinator, secretWriter, variableWriter, clock);
+    }
+
+    private static async Task ShouldStayOffAfterTheResetAsync(
+        ApiKeyAutoRotationCoordinator coordinator,
+        ScriptedSecretWriter secretWriter,
+        ScriptedVariableWriter variableWriter,
+        TestClock clock)
+    {
+        variableWriter.Writes.Clear();
+        clock.Advance(new DateTimeOffset(2026, 12, 9, 0, 1, 0, TimeSpan.Zero) - clock.GetUtcNow());
+        ApiKeyAutoRotationPassResult resetPass = await coordinator.RunPassAsync(Token);
+
+        resetPass.AccountsCleared.ShouldBe(1);
+        resetPass.OrganizationsReenabled.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+    }
+
     private sealed class ScriptedReader : IGhApiReader
     {
         public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
@@ -1190,6 +1322,8 @@ public sealed class ApiKeyAutoRotationTests
     {
         public List<(CiTokenSecret Secret, OrgSecretVisibility? Visibility, string Value)> Writes { get; } = [];
 
+        public Action? AfterSet { get; set; }
+
         public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
@@ -1201,6 +1335,7 @@ public sealed class ApiKeyAutoRotationTests
             CancellationToken cancellationToken)
         {
             Writes.Add((secret, visibility, value));
+            AfterSet?.Invoke();
             return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
     }

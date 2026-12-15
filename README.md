@@ -875,6 +875,10 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   earlier disable and keeps none for a disable made in that state, so once the value is correct, turn
   keys back on by hand. A desktop notification appears when a rotation was held back or only part of
   a disable was written, once per organization until the values are normal again.
+- **Changes during a pass:** The leader reads both switches and its own record again before each key it
+  pushes and before each switch it turns on. If one changed, it stops there and reports it. A disable
+  is recorded as its own only if nothing changed since the pass read the switches and the record could
+  be saved.
 
 ## Build
 

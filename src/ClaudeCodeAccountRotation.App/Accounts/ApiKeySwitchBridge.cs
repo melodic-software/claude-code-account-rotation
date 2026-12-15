@@ -9,7 +9,8 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 /// The paid-key switches as read together. <paramref name="Unexpected"/> means one of
 /// them holds neither <c>true</c> nor <c>false</c>. A pass may then stop keys, but never
 /// rotates them or turns them back on, and <paramref name="Disabled"/> is true only when
-/// the canonical switch is <c>false</c>.
+/// the canonical switch is <c>false</c>. <paramref name="Values"/> holds every switch
+/// as it was read, null when missing.
 /// </summary>
 internal readonly record struct ApiKeySwitchRead(
     bool Known,
@@ -17,7 +18,8 @@ internal readonly record struct ApiKeySwitchRead(
     bool AllUnset,
     IReadOnlySet<string> ActiveVariables,
     bool RateLimited,
-    bool Unexpected = false)
+    bool Unexpected = false,
+    IReadOnlyDictionary<string, string?>? Values = null)
 {
     public bool HasActiveTargets => ActiveVariables.Count > 0;
 }
@@ -92,10 +94,12 @@ internal static class ApiKeySwitchBridge
         }
 
         bool unexpected = false;
+        Dictionary<string, string?> values = new(StringComparer.Ordinal);
         foreach ((string name, string? value) in CostGate.LegacyAliases.Zip(samePolarityValues)
             .Concat(CostGate.InvertedLegacyAliases.Zip(invertedValues))
             .Prepend((CostGate.Name, canonicalRead.Value)))
         {
+            values[name] = value;
             if (value is not (null or "true" or "false"))
             {
                 errors.Add($"{organization}: {name} holds an unexpected value; use lowercase true or false.");
@@ -131,7 +135,7 @@ internal static class ApiKeySwitchBridge
             }
         }
 
-        return new ApiKeySwitchRead(Known: true, disabled, allUnset, activeVariables, RateLimited: false, unexpected);
+        return new ApiKeySwitchRead(Known: true, disabled, allUnset, activeVariables, RateLimited: false, unexpected, values);
     }
 
     public static async Task<ApiKeySwitchDiscovery> DiscoverExistingTargetsAsync(
@@ -185,12 +189,17 @@ internal static class ApiKeySwitchBridge
         return new ApiKeySwitchDiscovery(!readFailure, RateLimited: false, existing);
     }
 
+    /// <param name="mayWrite">
+    /// Asked before each write with the targets already written; a failure stops
+    /// the rest. Null writes every target, as a disable does.
+    /// </param>
     public static async Task<ApiKeySwitchWrite> WriteTargetsAsync(
         IGhVariableWriter writer,
         string organization,
         bool disable,
         ApiKeySwitchDiscovery discovery,
-        List<string> errors)
+        List<string> errors,
+        Func<IReadOnlyList<ApiKeySwitchTarget>, Task<Result<Unit, string>>>? mayWrite = null)
     {
         if (discovery.RateLimited)
         {
@@ -212,12 +221,24 @@ internal static class ApiKeySwitchBridge
             return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, [], string.Empty);
         }
 
+        List<ApiKeySwitchTarget> writtenTargets = [];
         List<string> writtenNames = [];
         List<string> updated = [];
         int notFoundOnWrite = 0;
         bool writeFailure = false;
         foreach (ApiKeySwitchTarget target in discovery.Targets)
         {
+            if (mayWrite is not null && await mayWrite(writtenTargets) is { IsFailure: true } refused)
+            {
+                errors.Add($"{organization}: did not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {refused.Error}");
+                return new ApiKeySwitchWrite(
+                    Toggled: false,
+                    KeepOwnership: disable && updated.Count > 0,
+                    RateLimited: refused.Error == GhSecretWriter.RateLimitMessage,
+                    writtenNames,
+                    string.Join(", ", updated));
+            }
+
             Result<Unit, GhApiFailure> written = await writer.SetOrganizationVariableAsync(
                 organization,
                 target.Name,
@@ -226,6 +247,7 @@ internal static class ApiKeySwitchBridge
                 CancellationToken.None);
             if (written.IsSuccess)
             {
+                writtenTargets.Add(target);
                 writtenNames.Add(target.Name);
                 updated.Add($"{target.Name}={GhVariableWriter.Flag(target.Value)}");
                 continue;
