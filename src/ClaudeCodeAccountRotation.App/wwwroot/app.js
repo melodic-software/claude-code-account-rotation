@@ -2536,10 +2536,11 @@
     return (view.killSwitches || []).map(function (item) {
       var where = item.scope === "repository" ? " in " + item.owner : " in org " + item.owner;
       var said = item.error ? "could not be read: " + item.error
+        : item.state === "not set" ? "not set, or not visible to this sign-in"
         : item.state + " (" + (item.exists ? item.value : "not set") + ")";
       var toggle = null;
       if (item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue) {
-        var stopping = item.state === "running";
+        var stopping = item.state !== "stopped";
         toggle = {
           label: stopping ? "Stop" : "Start",
           question: (stopping ? "Stop" : "Start") + " every lane " + item.name + " governs in org " + item.owner + "?\n\n"

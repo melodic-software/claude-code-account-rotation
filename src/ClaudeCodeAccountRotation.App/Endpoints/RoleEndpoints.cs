@@ -112,7 +112,7 @@ internal static partial class RoleEndpoints
                     return RateLimited(answer.Error);
                 }
 
-                if (kill.IsLegacyAlias && answer.IsSuccess && answer.Value is null)
+                if (kill.IsLegacyAlias && !kill.NeedsExplicitValue && answer.IsSuccess && answer.Value is null)
                 {
                     continue;
                 }
