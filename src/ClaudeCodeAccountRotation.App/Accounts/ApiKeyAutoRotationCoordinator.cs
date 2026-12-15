@@ -138,6 +138,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             bool apiKeysDisabled = switchRead.Disabled;
             if ((!apiKeysDisabled || switchRead.Unexpected) && stateFile.Snapshot.IsAutoDisabled(organization))
             {
+                if (switchRead.Unexpected)
+                {
+                    notes.Add($"Gave up the record of an earlier disable in {organization}: an API key switch holds an unexpected value. Turn API keys back on by hand.");
+                }
+
                 _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
             }
 
@@ -179,7 +184,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 if (switchRead.Unexpected && spare is not null)
                 {
                     notes.Add($"Did not rotate {exhaustedRoles.Count} exhausted role(s) in {organization}: an API key switch holds an unexpected value.");
-                    await NotifyUnexpectedValueOnceAsync(organization, "exhausted keys were not rotated.");
+                    await NotifyUnexpectedValueOnceAsync(organization, "exhausted keys were not rotated. Set each API key switch to lowercase true or false.");
                 }
                 else if (spare is (RosterEntry nextAccount, string nextKey))
                 {
@@ -235,7 +240,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         if (switchWrite.Toggled)
                         {
                             orgsDisabled++;
-                            string note = $"All eligible promo API keys exhausted; set {switchWrite.UpdatedText} in {organization}.";
+                            string note = $"All eligible promo API keys exhausted; set {switchWrite.UpdatedText} in {organization}."
+                                + (mayTurnBackOnLater ? string.Empty : " Turn API keys back on by hand.");
                             notes.Add(note);
                             LogDisabledAllExhausted(logger, organization, switchWrite.UpdatedText);
                             await NotifyBestEffortAsync("API keys disabled", note);
@@ -247,7 +253,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                         if (switchRead.Unexpected && !switchWrite.Toggled && switchWrite.WrittenNames.Count > 0)
                         {
-                            await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}).");
+                            await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}). To finish it, set {ApiKeySwitchBridge.CostGate.Name} to false and {string.Join(", ", ApiKeySwitchBridge.CostGate.InvertedLegacyAliases)} to true, in lowercase, where they exist.");
                         }
 
                         if (switchWrite.RateLimited)
@@ -263,7 +269,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     }
                 }
             }
-            else if (stateFile.Snapshot.IsAutoDisabled(organization))
+            else if (!switchRead.Unexpected && stateFile.Snapshot.IsAutoDisabled(organization))
             {
                 roster = await rosterFile.ReadAsync(cancellationToken);
                 (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
@@ -731,7 +737,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     }
 
     /// <summary>One notification per organization until its switches hold normal values again, also across a restart.</summary>
-    private async Task NotifyUnexpectedValueOnceAsync(string organization, string consequence)
+    private async Task NotifyUnexpectedValueOnceAsync(string organization, string message)
     {
         if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
         {
@@ -739,7 +745,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         }
 
         await TrySetUnexpectedValueNotifiedAsync(organization, notified: true);
-        await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: {consequence} Set each API key switch to lowercase true or false.");
+        await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: {message}");
     }
 
     private async Task TrySetUnexpectedValueNotifiedAsync(string organization, bool notified)

@@ -1029,6 +1029,7 @@ public sealed class ApiKeyAutoRotationTests
         pass.AccountsExhausted.ShouldBe(1);
         pass.OrganizationsDisabled.ShouldBe(1);
         pass.Error.ShouldNotBeNull();
+        pass.Summary.ShouldEndWith("Turn API keys back on by hand.");
         variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldBe([(Metered, "false"), (Legacy, "true")]);
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
 
@@ -1097,6 +1098,7 @@ public sealed class ApiKeyAutoRotationTests
         ApiKeyAutoRotationPassResult afterReset = await coordinator.RunPassAsync(Token);
 
         noSpare.Error.ShouldNotBeNull();
+        noSpare.Summary.ShouldContain("Gave up the record of an earlier disable in octo");
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
         afterReset.AccountsCleared.ShouldBe(1);
         afterReset.OrganizationsReenabled.ShouldBe(0);
@@ -1145,7 +1147,7 @@ public sealed class ApiKeyAutoRotationTests
         _ = await coordinator.RunPassAsync(Token);
 
         (_, string body) = notifier.Shown.ShouldHaveSingleItem();
-        body.ShouldBe($"octo: only part of the disable was written ({written}). Set each API key switch to lowercase true or false.");
+        body.ShouldBe($"octo: only part of the disable was written ({written}). To finish it, set METERED_API_KEYS_ENABLED to false and CLAUDE_API_KEYS_DISABLED to true, in lowercase, where they exist.");
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
     }
 
