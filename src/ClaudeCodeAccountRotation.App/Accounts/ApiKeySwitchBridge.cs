@@ -185,12 +185,18 @@ internal static class ApiKeySwitchBridge
         return new ApiKeySwitchDiscovery(!readFailure, RateLimited: false, existing);
     }
 
+    /// <param name="aliasesNeedCanonical">
+    /// Writes the aliases only once the canonical switch is written or is known to
+    /// be missing. For a disable kept without a record: the next pass then still
+    /// reads the keys as enabled and tries again.
+    /// </param>
     public static async Task<ApiKeySwitchWrite> WriteTargetsAsync(
         IGhVariableWriter writer,
         string organization,
         bool disable,
         ApiKeySwitchDiscovery discovery,
-        List<string> errors)
+        List<string> errors,
+        bool aliasesNeedCanonical = false)
     {
         if (discovery.RateLimited)
         {
@@ -200,6 +206,12 @@ internal static class ApiKeySwitchBridge
         if (!disable && !discovery.Ok)
         {
             return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: true, RateLimited: false, [], string.Empty);
+        }
+
+        bool canonicalUnread = !discovery.Ok && discovery.Targets.All(static target => target.Name != CostGate.Name);
+        if (aliasesNeedCanonical && canonicalUnread)
+        {
+            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, [], string.Empty);
         }
 
         if (discovery.Targets.Count == 0)
@@ -250,6 +262,10 @@ internal static class ApiKeySwitchBridge
 
             errors.Add($"{organization}: could not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {written.Error.Message}");
             writeFailure = true;
+            if (aliasesNeedCanonical && target.Name == CostGate.Name)
+            {
+                break;
+            }
         }
 
         if (updated.Count == 0 && !writeFailure && notFoundOnWrite > 0)

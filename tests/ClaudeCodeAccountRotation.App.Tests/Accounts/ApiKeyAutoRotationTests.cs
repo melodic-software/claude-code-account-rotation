@@ -1135,20 +1135,56 @@ public sealed class ApiKeyAutoRotationTests
     }
 
     [Theory]
-    [InlineData(Legacy, "METERED_API_KEYS_ENABLED=false")]
-    [InlineData(Metered, "CLAUDE_API_KEYS_DISABLED=true")]
-    public async Task AHalfWrittenDisableInTheUnexpectedStateNotifiesAndKeepsNoRecord(string failing, string written)
+    [InlineData("True", "false")]
+    [InlineData("true", "1")]
+    public async Task AHalfWrittenDisableInTheUnexpectedStateNotifiesAndKeepsNoRecord(string metered, string legacy)
     {
-        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, _, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync("True", "false", creditLeft: false);
+        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, _, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false);
         await using AppFactory app = factory;
         ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
-        variableWriter.FailNames.Add(failing);
+        variableWriter.FailNames.Add(Legacy);
 
         _ = await coordinator.RunPassAsync(Token);
 
         (_, string body) = notifier.Shown.ShouldHaveSingleItem();
-        body.ShouldBe($"octo: only part of the disable was written ({written}). To finish it, set METERED_API_KEYS_ENABLED to false and CLAUDE_API_KEYS_DISABLED to true, in lowercase, where they exist.");
+        body.ShouldBe("octo: only part of the disable was written (METERED_API_KEYS_ENABLED=false). To finish it, set METERED_API_KEYS_ENABLED to false and CLAUDE_API_KEYS_DISABLED to true, in lowercase, where they exist.");
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("true", "1", true)]
+    [InlineData("true", "1", false)]
+    [InlineData("True", "false", true)]
+    public async Task ADisableInTheUnexpectedStateThatMissesTheMainSwitchIsRetried(string metered, string legacy, bool writeFails)
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false);
+        await using AppFactory app = factory;
+        const string path = "orgs/octo/actions/variables/" + Metered;
+        Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[path];
+        int reads = 0;
+        if (writeFails)
+        {
+            variableWriter.FailNames.Add(Metered);
+        }
+        else
+        {
+            reader.OnGet[path] = () => ++reads == 2
+                ? Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500))
+                : read();
+        }
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.OrganizationsDisabled.ShouldBe(0);
+        switches[Legacy].ShouldBe(legacy);
+
+        variableWriter.FailNames.Clear();
+        ApiKeyAutoRotationPassResult nextPass = await coordinator.RunPassAsync(Token);
+
+        nextPass.OrganizationsDisabled.ShouldBe(1);
+        switches[Metered].ShouldBe("false");
+        switches[Legacy].ShouldBe("true");
     }
 
     [Theory]

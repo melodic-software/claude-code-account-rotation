@@ -236,7 +236,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             }
                         }
 
-                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors);
+                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors, aliasesNeedCanonical: !mayTurnBackOnLater);
                         if (switchWrite.Toggled)
                         {
                             orgsDisabled++;
