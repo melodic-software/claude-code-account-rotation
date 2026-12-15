@@ -82,8 +82,7 @@ jobs:
           cp -- "$STANDARDS_PATH/.shellcheckrc" .shellcheckrc
           git ls-files -z -- '*.sh' | xargs -0 shellcheck
           shellcheck --shell=sh src/ClaudeCodeAccountRotation.App/follower-log
-      - name: No machine paths in tracked files
-        run: bash eng/check-no-machine-paths.sh
+          rm -f -- .shellcheckrc
       - name: Page script tests
         run: node --test tests/js/*.test.js
       # No npm cache: hashFiles reads only the workspace, and the standards download sits outside it.
@@ -101,40 +100,52 @@ jobs:
           CI_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
         run: node "$STANDARDS_PATH/components/runner-policy/runner-policy.mjs" --root .
-
-  lychee:
-    name: Lychee
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
+      - name: Validate automation configuration schema
+        uses: melodic-software/ci-workflows/.github/actions/check-jsonschema@main
         with:
-          persist-credentials: false
-      - name: Check local links and anchors
-        uses: melodic-software/ci-workflows/.github/actions/lychee-offline@main
+          schemafile: https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json
+          files: automation.json
+      - name: Validate workflow schemas
+        uses: melodic-software/ci-workflows/.github/actions/check-jsonschema@main
         with:
-          config: lychee.toml
+          builtin-schema: vendor.github-workflows
+          files: .github/workflows/*.yml
 
-  factory-checks:
-    name: Factory Checks
+  run-checks:
+    name: Run Checks
     if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
     permissions:
       contents: read
       pull-requests: read
-    uses: melodic-software/ci-workflows/.github/workflows/factory-checks.yml@main
+    uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@main
     with:
       runner: ubuntu-24.04
+      config-path: automation.json
       timeout-minutes: 15
       typos: false
+      gitleaks: true
       editorconfig: false
       markdown: false
       shellcheck: false
+      actionlint: true
       exec-bit: false
-      machine-specific-paths: false
+      machine-specific-paths: true
+      eol-renormalize: true
       comment-hygiene: false
-      lychee-offline: false
+      comment-lint: true
+      lychee-offline: true
+      max-file-lines: true
+      policy-ratchets: true
+      check-jsonschema: true
+      check-jsonschema-files: .github/dependabot.yml
+      check-jsonschema-builtin-schema: vendor.dependabot
+      osv-scanner: true
+      biome: true
+      ast-grep: true
+      ruff: false
+      golangci: false
+      knip: false
+      vulture: false
       filters: |
         all:
           **/*
@@ -158,10 +169,9 @@ jobs:
     needs:
       - build-and-test
       - check-repository
-      - lychee
-      - factory-checks
+      - run-checks
       - pr-audit-workflows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
       contents: read
