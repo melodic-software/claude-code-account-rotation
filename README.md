@@ -877,7 +877,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   and records that organization in `state/api-key-auto-rotation.json`. Once an exhausted account
   resets and becomes eligible again, the leader promotes its key, stamps `KEY_CREDIT_RESET_AT`, and
   sets `METERED_API_KEYS_ENABLED=true`. A `METERED_API_KEYS_ENABLED=false` set manually outside
-  auto-rotation (or toggled in **Check roles**) is never overridden.
+  auto-rotation (or toggled in **Check roles**) is never overridden. When upgrading from an
+  earlier state file whose recorded ownership does not include `METERED_API_KEYS_ENABLED`, the
+  loader drops that stale ownership so manual disables stay intact; any organization auto-disabled
+  before the upgrade needs a one-time manual `METERED_API_KEYS_ENABLED=true` start after its next
+  reset.
 
 ## Build
 

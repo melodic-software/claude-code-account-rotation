@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
@@ -61,6 +62,57 @@ public sealed class ConfigurationSwitchCatalogTests
         catalog.CostGate.Name.ShouldBe("METERED_API_KEYS_ENABLED");
         catalog.Find("PR_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
         catalog.Find("SECURITY_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void RetiredAliasFieldsInSyncedOrParsedManifestsExposeNoSwitches()
+    {
+        ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
+
+        using Stream stream = typeof(ConfigurationSwitchCatalog).Assembly
+            .GetManifestResourceStream("ClaudeCodeAccountRotation.Core.Configuration.switches.json")!;
+        using StreamReader reader = new(stream);
+        JsonObject root = JsonNode.Parse(reader.ReadToEnd())!.AsObject();
+        foreach (JsonNode? entryNode in root["switches"]!.AsArray())
+        {
+            if (entryNode is not JsonObject entry)
+            {
+                continue;
+            }
+
+            foreach (string key in (string[])["legacyAliases", "invertedLegacyAliases"])
+            {
+                if (entry[key] is JsonArray aliases)
+                {
+                    foreach (JsonNode? alias in aliases)
+                    {
+                        catalog.Find(alias!.GetValue<string>()).ShouldBeNull();
+                    }
+                }
+            }
+        }
+
+        ConfigurationSwitchCatalog parsed = ConfigurationSwitchCatalog.Parse("""
+            {
+              "schemaVersion": 1,
+              "switches": [{
+                "name": "CANONICAL_SWITCH_ENABLED",
+                "scope": "organization",
+                "kind": "safety-brake",
+                "polarity": "enabled",
+                "failClosed": true,
+                "unsetState": "disabled",
+                "activationValue": "true",
+                "legacyAliases": ["RETIRED_ALIAS_ENABLED"],
+                "invertedLegacyAliases": ["RETIRED_INVERTED_DISABLED"],
+                "description": "canonical only"
+              }]
+            }
+            """).Value;
+
+        parsed.Switches.Select(static item => item.Name).ShouldBe(["CANONICAL_SWITCH_ENABLED"]);
+        parsed.Find("RETIRED_ALIAS_ENABLED").ShouldBeNull();
+        parsed.Find("RETIRED_INVERTED_DISABLED").ShouldBeNull();
     }
 
     [Theory]

@@ -106,6 +106,8 @@ public sealed class KillSwitchEndpointTests
         reader.ByPath["repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED"] = Variable("AUTOMATION_LANES_REPO_ENABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/LOCAL_CODEX_RUNNER_ENABLED"] = Variable("LOCAL_CODEX_RUNNER_ENABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/OPENAI_PROVIDER_DISABLED"] = Variable("OPENAI_PROVIDER_DISABLED", "true");
+        reader.ByPath["orgs/octo/actions/variables/UNCATALOGED_ORG_SWITCH"] = Variable("UNCATALOGED_ORG_SWITCH", "true");
+        reader.ByPath["repos/octo/lanes/actions/variables/UNCATALOGED_REPO_SWITCH"] = Variable("UNCATALOGED_REPO_SWITCH", "true");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
 
