@@ -215,10 +215,12 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         "echo " + json + "\r\nexit /b " + exitCode);
 
     /// <summary>The documented exit code for a folder with no login is 1: https://code.claude.com/docs/en/cli-reference</summary>
-    [Fact]
-    public async Task StatusJsonThatSaysLoggedOutIsANormalStatus()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task StatusJsonThatSaysLoggedOutIsANormalStatus(int exitCode)
     {
-        ClaudeExecutable cli = PrintingCli("{\"loggedIn\":false}", exitCode: 1);
+        ClaudeExecutable cli = PrintingCli("{\"loggedIn\":false}", exitCode);
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
         ClaudeCliProcessAuthStatus reader = new(cli, TimeSpan.FromSeconds(30), logger);
 
@@ -246,6 +248,21 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldContain("exited with code " + exitCode);
+        string.Join('\n', logger.Lines).ShouldContain(printed);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("not json")]
+    public async Task AStatusThatIsNotAJsonObjectIsAFailure(string printed)
+    {
+        RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
+        ClaudeCliProcessAuthStatus reader = new(PrintingCli(printed, exitCode: 0), TimeSpan.FromSeconds(30), logger);
+
+        Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
+
+        result.IsFailure.ShouldBeTrue();
+        result.Error.ShouldBe("claude auth status printed no JSON object");
         string.Join('\n', logger.Lines).ShouldContain(printed);
     }
 
@@ -279,6 +296,15 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [InlineData("CLAUDE_CODE_OAUTH_TOKEN")]
     [InlineData("ANTHROPIC_API_KEY")]
     [InlineData("ANTHROPIC_AUTH_TOKEN")]
+    [InlineData("CLAUDE_CODE_OAUTH_REFRESH_TOKEN")]
+    [InlineData("ANTHROPIC_PROFILE")]
+    [InlineData("ANTHROPIC_FEDERATION_RULE_ID")]
+    [InlineData("CLAUDE_CODE_USE_BEDROCK")]
+    [InlineData("CLAUDE_CODE_USE_VERTEX")]
+    [InlineData("CLAUDE_CODE_USE_FOUNDRY")]
+    [InlineData("CLAUDE_CODE_USE_MANTLE")]
+    [InlineData("CLAUDE_CODE_USE_ANTHROPIC_AWS")]
+    [InlineData("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD")]
     [InlineData("CLAUDECODE")]
     [InlineData("CLAUDE_CODE_ENTRYPOINT")]
     [InlineData("CLAUDE_CODE_SESSION_ID")]

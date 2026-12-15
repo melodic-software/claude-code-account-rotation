@@ -15,11 +15,13 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> ArgumentPrefix, string? Shim = null)
 {
     /// <summary>
-    /// Removed from the environment of every child. Each credential variable
-    /// outranks the saved login of the folder a command runs under
-    /// (https://code.claude.com/docs/en/authentication#authentication-precedence),
-    /// so the CLI would answer for that credential instead of the folder's
-    /// account. The session variables belong to a Claude Code session the tool
+    /// Removed from the environment of every child. The credential, profile and
+    /// provider variables outrank the saved login of the folder a command runs
+    /// under (https://code.claude.com/docs/en/authentication#authentication-precedence),
+    /// or stand in for the browser in <c>claude auth login</c>
+    /// (https://code.claude.com/docs/en/env-vars), so the CLI would answer for
+    /// them instead of the folder's account. One of the two federation
+    /// variables is enough: both must be set. The session variables belong to a Claude Code session the tool
     /// may have been started from, and the child is not part of it.
     /// </summary>
     private static readonly string[] _clearedVariables =
@@ -27,6 +29,15 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
         "CLAUDE_CODE_OAUTH_TOKEN",
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
         "CLAUDECODE",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_SESSION_ID",

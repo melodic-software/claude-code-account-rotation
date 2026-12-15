@@ -245,10 +245,16 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
     private static Result<ClaudeAuthStatus, string> Parse(string output)
     {
+        const string noObject = "claude auth status printed no JSON object";
         try
         {
             using var document = JsonDocument.Parse(output.Trim());
             JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return Result<ClaudeAuthStatus, string>.Failure(noObject);
+            }
+
             return Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(
                 LoggedIn: root.TryGetProperty("loggedIn", out JsonElement loggedIn) && loggedIn.ValueKind == JsonValueKind.True,
                 Email: Text(root, "email"),
@@ -259,7 +265,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         }
         catch (JsonException)
         {
-            return Result<ClaudeAuthStatus, string>.Failure("claude auth status printed no JSON object");
+            return Result<ClaudeAuthStatus, string>.Failure(noObject);
         }
     }
 
