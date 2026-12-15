@@ -19,7 +19,7 @@ All notable changes to this project are documented in this file. The format foll
   exit is still a failure, and a switch that ends with no login writes a warning to the log.
 - **A switch the CLI did not confirm shows as a warning with the reason.** With Remote Control not
   running, the page reported a plain success even when the CLI answered that nobody is logged in or
-  named no account.
+  named no account. The log warns about a login with no account too.
 - **The check after a switch reads the live folder the configuration names.** It ran under whatever
   `CLAUDE_CONFIG_DIR` the tool was started with, so with `liveConfigDirectory` set it could report
   on another folder.

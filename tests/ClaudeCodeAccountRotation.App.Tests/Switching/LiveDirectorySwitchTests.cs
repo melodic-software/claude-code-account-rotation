@@ -94,20 +94,22 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, 0)]
-    [InlineData(false, 1)]
-    public async Task ASwitchLogsAWarningOnlyWhenTheCliReportsNoLoginAfterIt(bool loggedIn, int warnings)
+    [InlineData(true, "b@example.com", null)]
+    [InlineData(false, null, "reports no login")]
+    [InlineData(true, null, "names no account")]
+    public async Task ASwitchLogsAWarningOnlyWhenTheCliReportsNoLoginOrNoAccountAfterIt(bool loggedIn, string? email, string? warning)
     {
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("b@example.com", "refresh-b");
         _cli.LoggedIn = loggedIn;
-        _cli.Email = loggedIn ? "b@example.com" : null;
+        _cli.Email = email;
 
         Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
 
         result.IsSuccess.ShouldBeTrue();
-        _log.Warnings.Count(line => line.Contains("reports no login", StringComparison.Ordinal)).ShouldBe(warnings);
+        string[] expected = warning is null ? [] : ["claude auth status " + warning + " after the switch to b@example.com"];
+        _log.Warnings.ShouldBe(expected);
     }
 
     [Fact]
