@@ -2535,7 +2535,7 @@
     return (view.killSwitches || []).map(function (item) {
       var where = item.scope === "repository" ? " in " + item.owner : " in org " + item.owner;
       var said = item.error ? "could not be read: " + item.error
-        : item.state === "not set" ? item.state
+        : item.state === "not set" ? "not set, or not visible to this sign-in"
         : item.state + " (" + (item.exists ? item.value : "not set") + ")";
       var toggle = null;
       if (item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue) {

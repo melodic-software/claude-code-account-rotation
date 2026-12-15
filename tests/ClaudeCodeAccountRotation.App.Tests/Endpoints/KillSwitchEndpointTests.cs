@@ -148,6 +148,7 @@ public sealed class KillSwitchEndpointTests
             ("ANTHROPIC_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
             ("OPENAI_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
             ("GOOGLE_PROVIDER_DISABLED", "octo/other", "running", false, null, null, false),
+            ("FACTORY_LANES_REPO_ENABLED", "octo/other", "not set", false, null, "AUTOMATION_LANES_REPO_ENABLED", false),
         ]);
         writer.Calls.ShouldBeEmpty();
     }
@@ -207,9 +208,6 @@ public sealed class KillSwitchEndpointTests
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "True", false, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "1", false, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "", false, null)]
     [InlineData("LOCAL_CODEX_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
     [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
     [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
@@ -232,11 +230,7 @@ public sealed class KillSwitchEndpointTests
     [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
     [InlineData("FACTORY_SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
     [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "True", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, " true", false, null)]
     [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "1", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "", false, null)]
     public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, ConfigurationSwitchScope scope, string? value, bool running, string? expectedToggleValue)
     {
         KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
@@ -253,21 +247,44 @@ public sealed class KillSwitchEndpointTests
     }
 
     [Theory]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED")]
-    [InlineData("FACTORY_LANES_REPO_ENABLED")]
-    public async Task AMissingRepositorySwitchReadsNotSet(string name)
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", null, "not set")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "true", "running")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "false", "stopped")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "", "unexpected value")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "True", "unexpected value")]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "1", "unexpected value")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", null, "not set")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", "true", "running")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", "false", "stopped")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", "", "unexpected value")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", "True", "unexpected value")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", " true", "unexpected value")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", "1", "unexpected value")]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", "True", "unexpected value")]
+    [InlineData("PR_REVIEW_DISABLED", "True", "unexpected value")]
+    public async Task TheCheckAnswersWithEachRepositorySwitchState(string name, string? value, string state)
     {
-        KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name);
-        SpyReader reader = new();
-        reader.Answers.Enqueue(NotFound());
+        (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync("octo/lanes");
+        await using AppFactory _ = factory;
+        using HttpClient client = factory.CreateMutatingClient();
+        await HoldAsync(factory);
+        reader.FallbackToNotFound = true;
+        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
+        if (value is not null)
+        {
+            reader.ByPath["repos/octo/lanes/actions/variables/" + name] = Variable(name, value);
+        }
 
-        var view = KillSwitchView.Of(kill, "octo/lanes", await reader.GetVariableAsync(kill.PathIn("octo/lanes"), Token));
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
 
-        view.State.ShouldBe("not set");
-        view.Exists.ShouldBeFalse();
-        view.Value.ShouldBeNull();
-        view.ToggleValue.ShouldBeNull();
-        view.Error.ShouldBeNull();
+        JsonObject row = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!["killSwitches"]!.AsArray()
+            .Single(item => item!["owner"]!.GetValue<string>() == "octo/lanes" && item["name"]!.GetValue<string>() == name)!.AsObject();
+        row["state"]!.GetValue<string>().ShouldBe(state);
+        row["exists"]!.GetValue<bool>().ShouldBe(value is not null);
+        row["value"]?.GetValue<string>().ShouldBe(value);
+        row["toggleValue"].ShouldBeNull();
+        row["error"].ShouldBeNull();
+        writer.Calls.ShouldBeEmpty();
     }
 
     [Theory]

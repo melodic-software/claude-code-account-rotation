@@ -769,13 +769,17 @@ so a catalog read alone never releases a role, and the check names each role it 
 
 The same click reads the lane kill switches: the organization variables `FACTORY_LANES_ENABLED`,
 `CLAUDE_API_KEYS_DISABLED`, `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` of each
-organization it read, and `FACTORY_LANES_REPO_ENABLED` of each repository listed in
-`laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
+organization it read, and `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias
+`FACTORY_LANES_REPO_ENABLED` of each repository listed in `laneRepositories` in
+`config.json` (`["owner/name", ...]`; absent means none).
 `FACTORY_LANES_ENABLED` shows running only when exactly `true`, and stopped on any other value or
-when the variable does not exist. `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias
-`FACTORY_LANES_REPO_ENABLED` read the same way, except that a missing variable shows `not set`, as a
-warning. To stop a repository, set both to `false`. `CLAUDE_API_KEYS_DISABLED` and
-the two review switches show stopped only when exactly `true`. Values compare exactly, so `True`, or `true` with a leading space, is not `true`. Each organization switch
+when the variable does not exist. `CLAUDE_API_KEYS_DISABLED` and
+the two review switches show stopped only when exactly `true`. Values compare exactly, so `True`, or `true` with a leading space, is not `true`.
+For repository switches, use lowercase `true` or `false`: any other value shows
+`unexpected value (<value>)`, as a warning. When GitHub answers 404 for
+`AUTOMATION_LANES_REPO_ENABLED` or its legacy alias, the page shows
+`not set, or not visible to this sign-in`, also as a warning. To stop a repository, set both to
+`false`. Each organization switch
 has a Stop or Start button that asks first. It then reads the variable's visibility (and, when it
 is `selected`, the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus

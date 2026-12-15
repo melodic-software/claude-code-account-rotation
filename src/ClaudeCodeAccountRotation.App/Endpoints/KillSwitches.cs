@@ -29,8 +29,8 @@ internal sealed record KillSwitch(
         string.Equals(CanonicalName, KillSwitches.CostGate.Name, StringComparison.Ordinal);
 
     /// <summary>
-    /// Whether a missing variable is its own state: a repository is stopped only by
-    /// an explicit <c>false</c> in this switch and its legacy alias.
+    /// Whether a missing variable is shown as its own state, because the naming rule
+    /// requires an explicit value.
     /// </summary>
     public bool NeedsExplicitValue =>
         string.Equals(CanonicalName, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
@@ -128,10 +128,11 @@ internal static class KillSwitches
 
 /// <summary>
 /// One switch as read: its value (null when the variable does not exist),
-/// running, stopped, or not set for a missing <see cref="KillSwitch.NeedsExplicitValue"/>
-/// switch, the value a toggle sends (null when read-only, missing,
+/// its state, the value a toggle sends (null when read-only, missing,
 /// or unreadable), or the reason it could not be read, when
-/// <paramref name="State"/> is null.
+/// <paramref name="State"/> is null. The state is running or stopped, not set for a
+/// missing <see cref="KillSwitch.NeedsExplicitValue"/> switch, or unexpected value
+/// for a repository switch that holds neither <c>true</c> nor <c>false</c>.
 /// </summary>
 internal sealed record KillSwitchView(
     string Name,
@@ -179,7 +180,9 @@ internal sealed record KillSwitchView(
             owner,
             read.Value is not null,
             read.Value,
-            read.Value is null && kill.NeedsExplicitValue ? "not set" : running ? "running" : "stopped",
+            read.Value is null && kill.NeedsExplicitValue ? "not set"
+                : kill.Scope == KillSwitchScope.Repository && read.Value is not (null or "true" or "false") ? "unexpected value"
+                : running ? "running" : "stopped",
             kill.Writable,
             null,
             toggleValue,

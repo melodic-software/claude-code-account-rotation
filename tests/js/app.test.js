@@ -937,18 +937,18 @@ test("each lane repository shows its switch, read-only and with no toggle", () =
   const rows = killSwitchRows({ killSwitches: [LANES, repoSwitch("octo/lanes", "true", "running"), repoSwitch("octo/other", null, "not set")] });
   assert.strictEqual(rows.length, 3);
   assert.strictEqual(rows[1].text, "FACTORY_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only");
-  assert.strictEqual(rows[2].text, "FACTORY_LANES_REPO_ENABLED in octo/other · not set · read-only");
+  assert.strictEqual(rows[2].text, "FACTORY_LANES_REPO_ENABLED in octo/other · not set, or not visible to this sign-in · read-only");
   assert.strictEqual(rows[2].kind, "warn");
   assert.strictEqual(rows[1].toggle, null);
   assert.strictEqual(rows[2].toggle, null);
 });
 
-test("an empty or unexpected repository value keeps showing as a stopped warning, not as not set", () => {
-  const rows = killSwitchRows({ killSwitches: ["", "True", "1"].map((value) => repoSwitch("octo/lanes", value, "stopped")) });
+test("a repository value other than true or false shows as a warning with the value", () => {
+  const rows = killSwitchRows({ killSwitches: ["", "True", "1"].map((value) => repoSwitch("octo/lanes", value, "unexpected value")) });
   assert.deepStrictEqual(rows.map((row) => row.text), [
-    "FACTORY_LANES_REPO_ENABLED in octo/lanes · stopped () · read-only",
-    "FACTORY_LANES_REPO_ENABLED in octo/lanes · stopped (True) · read-only",
-    "FACTORY_LANES_REPO_ENABLED in octo/lanes · stopped (1) · read-only"
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value () · read-only",
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value (True) · read-only",
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value (1) · read-only"
   ]);
   assert.deepStrictEqual(rows.map((row) => row.kind), ["warn", "warn", "warn"]);
 });
