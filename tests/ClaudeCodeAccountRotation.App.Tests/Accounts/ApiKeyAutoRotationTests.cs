@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -737,6 +738,113 @@ public sealed class ApiKeyAutoRotationTests
         finally
         {
             File.Delete(stateDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task LegacyStateWithoutCanonicalCostGateDoesNotOverrideManualDisable()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        await using AppFactory app = factory;
+
+        string stateDirectory = Path.Combine(factory.AppData, "state");
+        Directory.CreateDirectory(stateDirectory);
+        await File.WriteAllTextAsync(
+            Path.Combine(stateDirectory, ApiKeyAutoRotationStateFile.FileName),
+            """
+            {
+              "disabledOrganizations": ["octo"],
+              "disabledVariables": {
+                "octo": ["PRIOR_SWITCH"]
+              }
+            }
+            """,
+            Token);
+
+        AccountEmail holder = Email("holder@example.com");
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(holder)
+            {
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 5,
+                ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero),
+            }.ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero))),
+            Token);
+        secretStore.Set(SecretKind.ConsoleApiKey, holder, "sk-ant-holder");
+        RecordExtraUsage(factory, holder.Value, _extraOff, clock.GetUtcNow());
+
+        reader.OnGet["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("METERED_API_KEYS_ENABLED", "false"));
+        reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] =
+            () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z"));
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        pass.OrganizationsReenabled.ShouldBe(0);
+        variableWriter.Writes.ShouldNotContain(static write => write.Name == "METERED_API_KEYS_ENABLED");
+    }
+
+    [Fact]
+    public async Task StateFileMigrationRetainsOnlyCanonicalCostGateOwnershipAndRoundTripsCanonicalFormat()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
+        string stateDir = Path.Combine(root, "state");
+        Directory.CreateDirectory(stateDir);
+        string statePath = Path.Combine(stateDir, ApiKeyAutoRotationStateFile.FileName);
+        SwitchOptions options = new(
+            Path.Combine(root, "live"),
+            Path.Combine(root, ".claude.json"),
+            Path.Combine(root, "profiles"),
+            root,
+            TimeSpan.FromSeconds(2),
+            MutationGateTimeout: TimeSpan.Zero);
+
+        try
+        {
+            await File.WriteAllTextAsync(
+                statePath,
+                """
+                {
+                  "disabledOrganizations": ["octo", "Beta", "gamma", "delta"],
+                  "disabledVariables": {
+                    "octo": ["PRIOR_SWITCH"],
+                    "beta": ["METERED_API_KEYS_ENABLED", "PRIOR_SWITCH"],
+                    "gamma": []
+                  }
+                }
+                """,
+                Token);
+            using (ApiKeyAutoRotationStateFile migrated = new(options))
+            {
+                migrated.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
+                migrated.Snapshot.IsAutoDisabled("Beta").ShouldBeTrue();
+                migrated.Snapshot.IsAutoDisabled("gamma").ShouldBeFalse();
+                migrated.Snapshot.IsAutoDisabled("delta").ShouldBeFalse();
+
+                await migrated.UpdateAsync(static snapshot => snapshot.WithAutoDisabled("octo"), Token);
+            }
+
+            JsonObject written = JsonNode.Parse(await File.ReadAllTextAsync(statePath, Token))!.AsObject();
+            written["costGate"]?.GetValue<string>().ShouldBe("METERED_API_KEYS_ENABLED");
+            written.ContainsKey("disabledVariables").ShouldBeFalse();
+
+            using (ApiKeyAutoRotationStateFile reloaded = new(options))
+            {
+                reloaded.Snapshot.IsAutoDisabled("octo").ShouldBeTrue();
+                reloaded.Snapshot.IsAutoDisabled("Beta").ShouldBeTrue();
+            }
+
+            await File.WriteAllTextAsync(statePath, """{ "disabledOrganizations": ["octo"] }""", Token);
+            using ApiKeyAutoRotationStateFile legacyUnversioned = new(options);
+            legacyUnversioned.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 

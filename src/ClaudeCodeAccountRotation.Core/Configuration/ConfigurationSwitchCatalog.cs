@@ -29,8 +29,6 @@ public sealed record ConfigurationSwitchDefinition(
     bool FailClosed,
     string UnsetState,
     string ActivationValue,
-    IReadOnlyList<string> LegacyAliases,
-    IReadOnlyList<string> InvertedLegacyAliases,
     string Description)
 {
     public bool RunningValue => Polarity == ConfigurationSwitchPolarity.Enabled;

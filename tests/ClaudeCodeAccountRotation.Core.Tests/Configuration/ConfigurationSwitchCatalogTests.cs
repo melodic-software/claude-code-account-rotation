@@ -129,25 +129,23 @@ public sealed class ConfigurationSwitchCatalogTests
           "schemaVersion": 1,
           "switches": [
             {
-              "name": "FIRST_ENABLED",
+              "name": "SHARED_ENABLED",
               "scope": "organization",
               "kind": "safety-brake",
               "polarity": "enabled",
               "failClosed": true,
               "unsetState": "disabled",
               "activationValue": "true",
-              "legacyAliases": ["SHARED_ALIAS_ENABLED"],
               "description": "first"
             },
             {
-              "name": "SECOND_ENABLED",
+              "name": "SHARED_ENABLED",
               "scope": "organization",
               "kind": "safety-brake",
               "polarity": "enabled",
               "failClosed": true,
               "unsetState": "disabled",
               "activationValue": "true",
-              "legacyAliases": ["SHARED_ALIAS_ENABLED"],
               "description": "second"
             }
           ]

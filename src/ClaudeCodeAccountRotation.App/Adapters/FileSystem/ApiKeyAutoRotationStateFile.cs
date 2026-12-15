@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
@@ -45,6 +46,8 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 {
     public const string FileName = "api-key-auto-rotation.json";
 
+    private static string CostGateName => ConfigurationSwitchCatalog.Default.CostGate.Name;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _path;
     private ApiKeyAutoRotationSnapshot _snapshot;
@@ -83,6 +86,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 
     private static JsonObject ToJson(ApiKeyAutoRotationSnapshot snapshot) => new()
     {
+        ["costGate"] = CostGateName,
         ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
         ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
         ["lastSummary"] = snapshot.LastSummary,
@@ -106,11 +110,20 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
             ImmutableHashSet<string>.Builder disabled = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
             if (root["disabledOrganizations"] is JsonArray orgs)
             {
+                bool canonicalFile = root["costGate"] is JsonValue gateValue
+                    && gateValue.TryGetValue(out string? gateName)
+                    && string.Equals(gateName, CostGateName, StringComparison.Ordinal)
+                    && root["disabledVariables"] is null;
+                var varsObject = root["disabledVariables"] as JsonObject;
                 foreach (JsonNode? item in orgs)
                 {
                     if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
                     {
-                        disabled.Add(text.Trim());
+                        string org = text.Trim();
+                        if (canonicalFile || HasCanonicalCostGateOwnership(varsObject, org))
+                        {
+                            disabled.Add(org);
+                        }
                     }
                 }
             }
@@ -133,5 +146,34 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         {
             return ApiKeyAutoRotationSnapshot.Empty;
         }
+    }
+
+    private static bool HasCanonicalCostGateOwnership(JsonObject? disabledVariables, string organization)
+    {
+        if (disabledVariables is null)
+        {
+            return false;
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> pair in disabledVariables)
+        {
+            if (!string.Equals(pair.Key, organization, StringComparison.OrdinalIgnoreCase)
+                || pair.Value is not JsonArray names)
+            {
+                continue;
+            }
+
+            foreach (JsonNode? item in names)
+            {
+                if (item is JsonValue value
+                    && value.TryGetValue(out string? name)
+                    && string.Equals(name, CostGateName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
