@@ -36,7 +36,8 @@ internal readonly record struct ApiKeySwitchWrite(
     bool KeepOwnership,
     bool RateLimited,
     IReadOnlyList<string> WrittenNames,
-    string UpdatedText);
+    string UpdatedText,
+    string? Refusal = null);
 
 /// <summary>
 /// Evaluates, reconciles, and dual-writes the canonical cost-gate switch
@@ -138,6 +139,10 @@ internal static class ApiKeySwitchBridge
         return new ApiKeySwitchRead(Known: true, disabled, allUnset, activeVariables, RateLimited: false, unexpected, values);
     }
 
+    /// <summary>
+    /// The targets in the order they are written: the canonical switch first when
+    /// disabling and last when enabling, so keys stay off if an enable stops halfway.
+    /// </summary>
     public static async Task<ApiKeySwitchDiscovery> DiscoverExistingTargetsAsync(
         IGhApiReader reader,
         string organization,
@@ -146,12 +151,13 @@ internal static class ApiKeySwitchBridge
         List<string> errors,
         CancellationToken cancellationToken)
     {
+        (string Name, bool Value) canonical = (CostGate.Name, !disable);
         List<(string Name, bool Value)> candidates =
         [
-            (CostGate.Name, !disable),
             .. CostGate.LegacyAliases.Select(alias => (alias, !disable)),
             .. CostGate.InvertedLegacyAliases.Select(alias => (alias, disable)),
         ];
+        candidates.Insert(disable ? 0 : candidates.Count, canonical);
 
         List<ApiKeySwitchTarget> existing = [];
         bool readFailure = false;
@@ -233,10 +239,11 @@ internal static class ApiKeySwitchBridge
                 errors.Add($"{organization}: did not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {refused.Error}");
                 return new ApiKeySwitchWrite(
                     Toggled: false,
-                    KeepOwnership: disable && updated.Count > 0,
+                    KeepOwnership: false,
                     RateLimited: refused.Error == GhSecretWriter.RateLimitMessage,
                     writtenNames,
-                    string.Join(", ", updated));
+                    string.Join(", ", updated),
+                    refused.Error);
             }
 
             Result<Unit, GhApiFailure> written = await writer.SetOrganizationVariableAsync(

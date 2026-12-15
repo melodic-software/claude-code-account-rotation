@@ -1210,20 +1210,38 @@ public sealed class ApiKeyAutoRotationTests
         variableWriter.Writes.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task AStopBetweenTheTwoWritesThatTurnKeysBackOnWins()
+    [Theory]
+    [InlineData(Legacy, "true", false)]
+    [InlineData(Metered, "False", false)]
+    [InlineData(Metered, "false", true)]
+    public async Task AStopBetweenTheTwoWritesThatTurnKeysBackOnWins(string stopped, string value, bool stoppedOnThePage)
     {
         (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("false", "true", creditLeft: true, disabledByTheTool: [Metered, Legacy]);
         await using AppFactory app = factory;
-        variableWriter.OnSet = (_, name, value, _) => switches[name] = name == Metered ? "false" : value;
+        ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        variableWriter.OnSet = (_, name, written, _) =>
+        {
+            switches[name] = written;
+            if (name == Legacy)
+            {
+                switches[stopped] = value;
+                if (stoppedOnThePage)
+                {
+                    stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token).GetAwaiter().GetResult();
+                }
+            }
+        };
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult nextPass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsReenabled.ShouldBe(0);
-        variableWriter.Writes.Count(static write => write.Name == Metered).ShouldBe(1);
-        variableWriter.Writes.ShouldNotContain(static write => write.Name == Legacy);
-        switches[Metered].ShouldBe("false");
-        switches[Legacy].ShouldBe("true");
+        pass.Summary.ShouldContain("Once credit is available, do it by hand.");
+        nextPass.OrganizationsReenabled.ShouldBe(0);
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        variableWriter.Writes.Count(static write => write.Name == Legacy).ShouldBe(1);
+        variableWriter.Writes.ShouldNotContain(static write => write.Name == Metered);
     }
 
     [Theory]
@@ -1263,6 +1281,86 @@ public sealed class ApiKeyAutoRotationTests
 
         switches[Metered].ShouldBe("false");
         switches[Legacy].ShouldBe("true");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        await ShouldStayOffAfterTheResetAsync(coordinator, secretWriter, variableWriter, clock);
+    }
+
+    [Fact]
+    public async Task AHalfWrittenDisableAfterAChangeDuringThePassNotifies()
+    {
+        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync("true", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        Func<Result<JsonNode, GhApiFailure>> stops = reader.OnGet[CreditStops];
+        reader.OnGet[CreditStops] = () =>
+        {
+            switches[Metered] = "false";
+            return stops();
+        };
+        variableWriter.FailNames.Add(Legacy);
+
+        _ = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+
+        notifier.Shown.ShouldHaveSingleItem().Body.ShouldStartWith("octo: only part of the disable was written (METERED_API_KEYS_ENABLED=false).");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARateLimitOnTheSecondReadStopsThePassBeforeAnyWrite(bool withSpare)
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchesAsync("true", "false", creditLeft: false, withSpare: withSpare);
+        await using AppFactory app = factory;
+        const string path = "orgs/octo/actions/variables/" + Metered;
+        Func<Result<JsonNode, GhApiFailure>> stops = reader.OnGet[CreditStops];
+        Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[path];
+        int reads = 0;
+        reader.OnGet[CreditStops] = () =>
+        {
+            reads = 0;
+            reader.OnGet[path] = () => ++reads == (withSpare ? 1 : 2)
+                ? Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true))
+                : read();
+            return stops();
+        };
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
+
+        pass.RateLimited.ShouldBeTrue();
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+
+        _ = await coordinator.RunPassAsync(Token);
+
+        secretWriter.Writes.Count.ShouldBe(withSpare ? 1 : 0);
+        coordinator.State.IsAutoDisabled("octo").ShouldBe(!withSpare);
+    }
+
+    [Fact]
+    public async Task AStopDuringTheRetryOfAHalfWrittenDisableIsNotRecordedAsTheToolsOwn()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, TestClock clock) = await StartWithSwitchesAsync("false", "false", creditLeft: false, disabledByTheTool: []);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        await MarkHolderExhaustedAsync(factory);
+        const string path = "orgs/octo/actions/variables/" + Legacy;
+        Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[path];
+        int reads = 0;
+        reader.OnGet[path] = () =>
+        {
+            if (++reads == 2)
+            {
+                stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token).GetAwaiter().GetResult();
+            }
+
+            return read();
+        };
+
+        _ = await coordinator.RunPassAsync(Token);
+
+        reads.ShouldBeGreaterThan(1);
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
         await ShouldStayOffAfterTheResetAsync(coordinator, secretWriter, variableWriter, clock);
     }

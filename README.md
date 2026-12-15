@@ -876,9 +876,10 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   keys back on by hand. A desktop notification appears when a rotation was held back or only part of
   a disable was written, once per organization until the values are normal again.
 - **Changes during a pass:** The leader reads both switches and its own record again before each key it
-  pushes and before each switch it turns on. If one changed, it stops there and reports it. A disable
-  is recorded as its own only if nothing changed since the pass read the switches and the record could
-  be saved.
+  pushes and before each switch it turns on, `METERED_API_KEYS_ENABLED` last. If one changed, it stops
+  there and reports it. If it had already written a switch by then, it also gives up its record, so
+  turn keys back on by hand once credit is available. A disable is recorded as its own only if the
+  switches could be read again, nothing had changed, and the record was saved.
 
 ## Build
 

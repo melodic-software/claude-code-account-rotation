@@ -49,6 +49,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     TimeProvider clock,
     ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
 {
+    private const string SwitchChanged = "an API key switch was changed during this check.";
+
     private readonly SemaphoreSlim _passGate = new(1, 1);
 
     public bool IsEnabled => configuration.ApiKeyAutoRotation?.Enabled == true;
@@ -222,8 +224,18 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             break;
                         }
 
-                        bool mayTurnBackOnLater = !switchRead.Unexpected
-                            && (await StillAsReadAsync(organization, switchRead, ownsDisable: false, [], errors)).IsSuccess;
+                        bool mayTurnBackOnLater = !switchRead.Unexpected;
+                        if (mayTurnBackOnLater && await StillAsReadAsync(organization, switchRead, ownsDisable: false, [], errors) is { IsFailure: true } changed)
+                        {
+                            if (changed.Error == GhSecretWriter.RateLimitMessage)
+                            {
+                                rateLimited = true;
+                                break;
+                            }
+
+                            mayTurnBackOnLater = false;
+                        }
+
                         if (discovery.Targets.Count > 0 && mayTurnBackOnLater)
                         {
                             bool persistedIntent = await TrySetAutoDisabledAsync(
@@ -253,7 +265,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
                         }
 
-                        if (switchRead.Unexpected && !switchWrite.Toggled && switchWrite.WrittenNames.Count > 0)
+                        if (!mayTurnBackOnLater && !switchWrite.Toggled && switchWrite.WrittenNames.Count > 0)
                         {
                             await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}). To finish it, set {ApiKeySwitchBridge.CostGate.Name} to false and {string.Join(", ", ApiKeySwitchBridge.CostGate.InvertedLegacyAliases)} to true, in lowercase, where they exist.");
                         }
@@ -301,6 +313,17 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                             if (retryDiscovery.Targets.Count > 0 && retryManaged.Count == 0)
                             {
+                                if (await StillAsReadAsync(organization, switchRead, ownsDisable: true, [], errors) is { IsFailure: true } changed)
+                                {
+                                    if (changed.Error == GhSecretWriter.RateLimitMessage)
+                                    {
+                                        rateLimited = true;
+                                        break;
+                                    }
+
+                                    continue;
+                                }
+
                                 bool persistedIntent = await TrySetAutoDisabledAsync(
                                     organization,
                                     disabled: true,
@@ -376,6 +399,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         notes.Add(note);
                         LogReenabled(logger, organization, freshAccount.Email.Value, switchWrite.UpdatedText);
                         await NotifyBestEffortAsync("API keys re-enabled", note);
+                    }
+                    else if (switchWrite.WrittenNames.Count > 0 && switchWrite.Refusal == SwitchChanged)
+                    {
+                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+                        notes.Add($"Stopped turning API keys back on in {organization}: an API key switch was changed. The tool will not turn API keys back on. Once credit is available, do it by hand.");
                     }
                     else if (switchWrite.WrittenNames.Count > 0)
                     {
@@ -727,7 +755,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         return stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable && now.Values!.All(pair => expected[pair.Key] == pair.Value)
             ? Result<Unit, string>.Success(Unit.Value)
-            : Result<Unit, string>.Failure("an API key switch was changed during this check.");
+            : Result<Unit, string>.Failure(SwitchChanged);
     }
 
     private async Task TryClearManagedVariablesAsync(
