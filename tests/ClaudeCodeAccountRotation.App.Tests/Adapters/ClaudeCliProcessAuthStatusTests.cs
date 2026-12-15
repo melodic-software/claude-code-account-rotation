@@ -298,6 +298,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [InlineData("ANTHROPIC_AUTH_TOKEN")]
     [InlineData("CLAUDE_CODE_OAUTH_REFRESH_TOKEN")]
     [InlineData("ANTHROPIC_PROFILE")]
+    [InlineData("ANTHROPIC_CONFIG_DIR")]
     [InlineData("ANTHROPIC_FEDERATION_RULE_ID")]
     [InlineData("CLAUDE_CODE_USE_BEDROCK")]
     [InlineData("CLAUDE_CODE_USE_VERTEX")]

@@ -31,6 +31,7 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
         "ANTHROPIC_PROFILE",
+        "ANTHROPIC_CONFIG_DIR",
         "ANTHROPIC_FEDERATION_RULE_ID",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",

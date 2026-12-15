@@ -10,8 +10,11 @@ namespace ClaudeCodeAccountRotation.App.Tests;
 internal sealed class RecordingLogger<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> _lines = new();
+    private readonly ConcurrentQueue<string> _warnings = new();
 
     public IReadOnlyCollection<string> Lines => _lines;
+
+    public IReadOnlyCollection<string> Warnings => _warnings;
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -20,6 +23,11 @@ internal sealed class RecordingLogger<T> : ILogger<T>
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
         ArgumentNullException.ThrowIfNull(formatter);
-        _lines.Enqueue(formatter(state, exception));
+        string line = formatter(state, exception);
+        _lines.Enqueue(line);
+        if (logLevel == LogLevel.Warning)
+        {
+            _warnings.Enqueue(line);
+        }
     }
 }

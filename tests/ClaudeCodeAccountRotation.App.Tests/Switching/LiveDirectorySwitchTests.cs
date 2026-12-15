@@ -107,7 +107,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
 
         result.IsSuccess.ShouldBeTrue();
-        _log.Lines.Count(line => line.Contains("reports no login", StringComparison.Ordinal)).ShouldBe(warnings);
+        _log.Warnings.Count(line => line.Contains("reports no login", StringComparison.Ordinal)).ShouldBe(warnings);
     }
 
     [Fact]
