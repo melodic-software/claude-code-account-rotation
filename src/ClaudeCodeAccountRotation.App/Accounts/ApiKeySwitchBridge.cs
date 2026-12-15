@@ -5,12 +5,19 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
+/// <summary>
+/// The paid-key switches as read together. <paramref name="Unexpected"/> means one of
+/// them holds neither <c>true</c> nor <c>false</c>. A pass may then stop keys, but never
+/// rotates them or turns them back on, and <paramref name="Disabled"/> is true only when
+/// the canonical switch is <c>false</c>.
+/// </summary>
 internal readonly record struct ApiKeySwitchRead(
     bool Known,
     bool Disabled,
     bool AllUnset,
     IReadOnlySet<string> ActiveVariables,
-    bool RateLimited)
+    bool RateLimited,
+    bool Unexpected = false)
 {
     public bool HasActiveTargets => ActiveVariables.Count > 0;
 }
@@ -84,7 +91,21 @@ internal static class ApiKeySwitchBridge
             invertedValues.Add(legacyRead.Value);
         }
 
-        bool enabled = CostGate.IsActiveDuringCutover(canonicalRead.Value, samePolarityValues, invertedValues);
+        bool unexpected = false;
+        foreach ((string name, string? value) in CostGate.LegacyAliases.Zip(samePolarityValues)
+            .Concat(CostGate.InvertedLegacyAliases.Zip(invertedValues))
+            .Prepend((CostGate.Name, canonicalRead.Value)))
+        {
+            if (value is not (null or "true" or "false"))
+            {
+                errors.Add($"{organization}: {name} holds an unexpected value; use lowercase true or false.");
+                unexpected = true;
+            }
+        }
+
+        bool disabled = unexpected
+            ? canonicalRead.Value == CostGate.StoppedValueText
+            : !CostGate.IsActiveDuringCutover(canonicalRead.Value, samePolarityValues, invertedValues);
         bool allUnset = canonicalRead.Value is null
             && samePolarityValues.All(static value => value is null)
             && invertedValues.All(static value => value is null);
@@ -110,7 +131,7 @@ internal static class ApiKeySwitchBridge
             }
         }
 
-        return new ApiKeySwitchRead(Known: true, Disabled: !enabled, allUnset, activeVariables, RateLimited: false);
+        return new ApiKeySwitchRead(Known: true, disabled, allUnset, activeVariables, RateLimited: false, unexpected);
     }
 
     public static async Task<ApiKeySwitchDiscovery> DiscoverExistingTargetsAsync(

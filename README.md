@@ -868,6 +868,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   resets and becomes eligible again, the leader promotes its key, stamps `KEY_CREDIT_RESET_AT`, and
   sets `CLAUDE_API_KEYS_DISABLED=false`. A `CLAUDE_API_KEYS_DISABLED=true` set manually outside
   auto-rotation (or toggled in **Check roles**) is never overridden.
+- **Unexpected switch values:** Use lowercase `true` or `false` for `METERED_API_KEYS_ENABLED` and
+  `CLAUDE_API_KEYS_DISABLED`. For any other value the pass reports an error for that organization.
+  Unless `METERED_API_KEYS_ENABLED` is `false`, the credit check and the zero-pool disable still run.
+  The leader does not rotate keys or turn them back on there, and a disable made in that state is not
+  undone automatically.
 
 ## Build
 

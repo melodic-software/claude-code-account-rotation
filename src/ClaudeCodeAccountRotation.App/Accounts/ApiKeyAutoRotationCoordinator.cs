@@ -171,7 +171,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 }
 
                 (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
-                if (spare is (RosterEntry nextAccount, string nextKey))
+                if (switchRead.Unexpected && spare is not null)
+                {
+                    notes.Add($"Did not rotate {exhaustedRoles.Count} exhausted role(s) in {organization}: an API key switch holds an unexpected value.");
+                }
+                else if (spare is (RosterEntry nextAccount, string nextKey))
                 {
                     (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, errors, cancellationToken);
                     rolesRotated += sent;
@@ -207,7 +211,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             break;
                         }
 
-                        if (discovery.Targets.Count > 0)
+                        bool mayTurnBackOnLater = !switchRead.Unexpected;
+                        if (discovery.Targets.Count > 0 && mayTurnBackOnLater)
                         {
                             bool persistedIntent = await TrySetAutoDisabledAsync(
                                 organization,
@@ -304,6 +309,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         }
                     }
 
+                    continue;
+                }
+
+                if (switchRead.Unexpected)
+                {
+                    notes.Add($"Did not turn API keys back on in {organization}: an API key switch holds an unexpected value.");
                     continue;
                 }
 
