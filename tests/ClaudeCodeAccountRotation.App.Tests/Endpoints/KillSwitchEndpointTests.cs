@@ -158,6 +158,7 @@ public sealed class KillSwitchEndpointTests
     [InlineData("True")]
     [InlineData("False")]
     [InlineData(" true")]
+    [InlineData(" false")]
     [InlineData("1")]
     public async Task AnOrganizationSwitchWithAnUnexpectedValueOffersOnlyItsStopValue(string value)
     {
@@ -202,6 +203,8 @@ public sealed class KillSwitchEndpointTests
             stopped.StatusCode.ShouldBe(HttpStatusCode.OK);
             (await stopped.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!.GetValue<string>().ShouldBe("stopped");
         }
+
+        writer.Calls.Select(static call => (call.Name, call.Value)).ShouldBe(stops);
     }
 
     [Fact]

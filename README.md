@@ -779,7 +779,7 @@ organization it read, and `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias
 for `AUTOMATION_LANES_REPO_ENABLED` or its legacy alias, the page shows
 `not set, or not visible to this sign-in`, also as a warning. To stop a repository, set both to
 `false`. Each organization switch that exists has a Stop or Start button that asks first; one with an
-unexpected value has only Stop. It then reads the variable's visibility (and, when it is `selected`,
+unexpected value has only Stop. The button then reads the variable's visibility (and, when it is `selected`,
 the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus
 `-F selected_repository_ids[]=<id>` per id), and reads the switch back. GitHub's documentation
