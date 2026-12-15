@@ -19,11 +19,11 @@ public sealed partial class ConventionContractTests
     }
 
     [Fact]
-    public void AgentInstructionFilesStayWithinFactoryContextBudget()
+    public void AgentInstructionFilesStayWithinAutomationContextBudget()
     {
         string root = LocateRepositoryRoot();
-        using var factoryJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, ".factory.json")));
-        int budgetKb = factoryJson.RootElement
+        using var automationJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "automation.json")));
+        int budgetKb = automationJson.RootElement
             .GetProperty("checks")
             .GetProperty("ratchets")
             .GetProperty("contextBudgetsKb")
