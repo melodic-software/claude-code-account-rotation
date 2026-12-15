@@ -381,6 +381,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     continue;
                 }
 
+                IReadOnlyCollection<string> recorded = stateFile.Snapshot.ManagedVariablesFor(organization);
+                if (recorded.Contains(ApiKeySwitchBridge.CostGate.Name)
+                    && ApiKeySwitchBridge.CostGate.InvertedLegacyAliases.FirstOrDefault(alias => !recorded.Contains(alias) && !ApiKeySwitchBridge.CostGate.IsRunningInverted(switchRead.Values![alias])) is string stoppingAlias)
+                {
+                    notes.Add($"Kept API keys off in {organization}: {stoppingAlias} is true, and the tool did not set it.");
+                    continue;
+                }
+
                 List<CiRole> rolesToPush = [.. orgRoles.Where(role => KeyHolder(roster, role)?.Email != freshAccount.Email)];
                 bool readyToReenable = true;
                 if (rolesToPush.Count > 0)
@@ -448,7 +456,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         if (!rateLimited)
         {
-            await ForgetUnreadStopsExceptAsync(unreadStops);
+            await ForgetUnreadStopsAsync(rolesByOrg.Keys.Except(unreadStops));
         }
 
         string summary = BuildSummary(accountsCleared, accountsExhausted, rolesRotated, orgsDisabled, orgsReenabled, rateLimited, notes);
@@ -865,13 +873,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes));
         if (passes == UnreadStopPassesBeforeNotifying)
         {
-            await NotifyBestEffortAsync("API keys not disabled", $"{organization}: no credit was left, but the API key switches could not be read in two checks in a row, so the disable is not done. The tool keeps trying. To do it now, {_switchesOff}");
+            await NotifyBestEffortAsync("API keys not disabled", $"{organization}: no credit was left, but the API key switches could not be read in two checks in a row, so the disable is not done. The tool keeps trying. If there is still no credit, {_switchesOff}");
         }
     }
 
-    private async Task ForgetUnreadStopsExceptAsync(HashSet<string> organizations)
+    private async Task ForgetUnreadStopsAsync(IEnumerable<string> organizations)
     {
-        foreach (string organization in stateFile.Snapshot.UnreadStopPasses?.Keys.Where(name => !organizations.Contains(name)) ?? [])
+        foreach (string organization in organizations.Where(name => stateFile.Snapshot.UnreadStopPassesFor(name) > 0))
         {
             await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes: 0));
         }

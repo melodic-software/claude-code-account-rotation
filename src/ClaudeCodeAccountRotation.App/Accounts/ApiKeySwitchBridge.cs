@@ -227,11 +227,6 @@ internal static class ApiKeySwitchBridge
             return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: true, RateLimited: false, [], string.Empty);
         }
 
-        if (disable && discovery.CanonicalUnread)
-        {
-            return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, [], string.Empty);
-        }
-
         if (discovery.Targets.Count == 0)
         {
             if (discovery.Ok)

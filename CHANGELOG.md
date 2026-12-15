@@ -19,10 +19,11 @@ All notable changes to this project are documented in this file. The format foll
 - **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the
   switches again before each key it pushes and before each switch it turns on, and stops when one
   changed. It records a disable as its own only when nothing changed and the record was saved.
-- **Hardening: API key auto-rotation doesn't leave its switches half set.** It doesn't set
+- **Hardening: API key auto-rotation handles switches it can't write or read.** It doesn't set
   `METERED_API_KEYS_ENABLED` to `true` while `CLAUDE_API_KEYS_DISABLED` is still `true`. When it can't
-  read `METERED_API_KEYS_ENABLED` just before a disable, it writes nothing. The next check tries again
-  in both cases. A desktop notification appears after two such unread disables in a row.
+  read the visibility of `METERED_API_KEYS_ENABLED` for a disable, it writes nothing. The next check
+  tries again in both cases. A desktop notification appears when a second check in a row can't read
+  the switches for that disable.
 
 ## [3.6.0] - 2026-12-09
 

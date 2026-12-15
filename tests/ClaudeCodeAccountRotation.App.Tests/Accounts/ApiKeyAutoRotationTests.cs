@@ -1457,15 +1457,17 @@ public sealed class ApiKeyAutoRotationTests
     [Fact]
     public async Task TheMainSwitchStaysOffWhileTheAliasStillStopsKeys()
     {
-        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("false", "true", creditLeft: true, disabledByTheTool: [Metered]);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchesAsync("false", "true", creditLeft: true, withSpare: true, disabledByTheTool: [Metered]);
         await using AppFactory app = factory;
+        await MarkHolderExhaustedAsync(factory);
         ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
 
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsReenabled.ShouldBe(0);
-        pass.Error.ShouldNotBeNull().ShouldContain("CLAUDE_API_KEYS_DISABLED is still true");
-        variableWriter.Writes.ShouldNotContain(static write => write.Name == Metered || write.Name == Legacy);
+        pass.Summary.ShouldBe("Kept API keys off in octo: CLAUDE_API_KEYS_DISABLED is true, and the tool did not set it.");
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
         coordinator.State.ManagedVariablesFor("octo").ShouldBe([Metered]);
 
         switches[Legacy] = "false";
@@ -1542,7 +1544,7 @@ public sealed class ApiKeyAutoRotationTests
 
         (string title, string body) = notifier.Shown.ShouldHaveSingleItem();
         title.ShouldBe("API keys not disabled");
-        body.ShouldBe("octo: no credit was left, but the API key switches could not be read in two checks in a row, so the disable is not done. The tool keeps trying. To do it now, set METERED_API_KEYS_ENABLED to false and CLAUDE_API_KEYS_DISABLED to true, in lowercase, where they exist.");
+        body.ShouldBe("octo: no credit was left, but the API key switches could not be read in two checks in a row, so the disable is not done. The tool keeps trying. If there is still no credit, set METERED_API_KEYS_ENABLED to false and CLAUDE_API_KEYS_DISABLED to true, in lowercase, where they exist.");
         variableWriter.Writes.ShouldBeEmpty();
         coordinator.State.IsAutoDisabled("octo").ShouldBe(finishesAnEarlierDisable);
         using ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>());
@@ -1571,6 +1573,37 @@ public sealed class ApiKeyAutoRotationTests
 
         notifier.Shown.ShouldHaveSingleItem().Title.ShouldBe("API keys disabled");
         coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task OnlyAPendingDisableCountsUnreadChecksAndARateLimitKeepsTheCount()
+    {
+        (AppFactory factory, ScriptedReader reader, _, _, _, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync("true", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        int? failingRead = 1;
+        Action startPass = FailMeteredRead(reader, () => failingRead);
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+
+        startPass();
+        _ = await coordinator.RunPassAsync(Token);
+        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(0);
+
+        failingRead = 2;
+        startPass();
+        _ = await coordinator.RunPassAsync(Token);
+        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+
+        const string path = "orgs/octo/actions/variables/" + Metered;
+        Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[path];
+        reader.OnGet[path] = static () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true));
+        _ = await coordinator.RunPassAsync(Token);
+        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+        notifier.Shown.ShouldBeEmpty();
+
+        reader.OnGet[path] = read;
+        startPass();
+        _ = await coordinator.RunPassAsync(Token);
+        notifier.Shown.ShouldHaveSingleItem().Title.ShouldBe("API keys not disabled");
     }
 
     private static async Task ShouldStayOffAfterTheResetAsync(
