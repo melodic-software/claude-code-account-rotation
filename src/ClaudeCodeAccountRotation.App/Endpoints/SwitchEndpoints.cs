@@ -117,11 +117,22 @@ internal static class SwitchEndpoints
             done.Now.Value,
             done.ParkedAs?.Value,
             done.CliVerification.IsSuccess ? done.CliVerification.Value.Email : null,
-            done.CliVerification.IsFailure ? done.CliVerification.Error : null,
+            CliError(done.CliVerification),
             done.IdentityMismatchWarning,
             done.At,
             restarted,
             warning));
+    }
+
+    /// <summary>Why the CLI named no account after the switch: its read failed, or it answered that nobody is logged in.</summary>
+    private static string? CliError(Result<ClaudeAuthStatus, string> verification)
+    {
+        if (verification.IsFailure)
+        {
+            return verification.Error;
+        }
+
+        return verification.Value.LoggedIn ? null : "claude auth status reports no login";
     }
 
     /// <summary>

@@ -126,6 +126,8 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
             startInfo.ArgumentList.Add(argument);
         }
 
+        // A new start info copies this process's environment: https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.environment
+        startInfo.Environment.Clear();
         foreach (KeyValuePair<string, string?> variable in cli.Environment)
         {
             startInfo.Environment[variable.Key] = variable.Value;

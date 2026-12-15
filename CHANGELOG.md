@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **Every `claude` command the tool runs now uses the login of the folder it runs under.** Status,
+  login, logout and `setup-token` no longer inherit `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` or the variables of a Claude Code session the tool was started from, as
+  the live usage read already did not.
+- **A folder with no login reads as logged out instead of as a failed command.** `claude auth
+  status` answers that with exit code 1, which the tool took for an error. Every other non-zero
+  exit is still a failure.
+
 ## [3.6.0] - 2026-12-09
 
 ### Changed
