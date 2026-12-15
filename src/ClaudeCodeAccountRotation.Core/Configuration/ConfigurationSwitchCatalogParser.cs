@@ -13,8 +13,14 @@ internal static partial class ConfigurationSwitchCatalogParser
         "switches",
     };
 
-    private static readonly HashSet<string> _entryProperties = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _ignoredSyncedEntryProperties = new(StringComparer.Ordinal)
     {
+        "legacyAliases",
+        "invertedLegacyAliases",
+    };
+
+    private static readonly HashSet<string> _entryProperties = new(
+    [
         "name",
         "scope",
         "overrideScopes",
@@ -23,10 +29,10 @@ internal static partial class ConfigurationSwitchCatalogParser
         "failClosed",
         "unsetState",
         "activationValue",
-        "legacyAliases",
-        "invertedLegacyAliases",
         "description",
-    };
+        .. _ignoredSyncedEntryProperties,
+    ],
+    StringComparer.Ordinal);
 
     private static readonly HashSet<string> _allowedKinds = new(StringComparer.Ordinal)
     {
@@ -85,12 +91,9 @@ internal static partial class ConfigurationSwitchCatalogParser
             }
 
             ConfigurationSwitchDefinition entry = parsed.Value;
-            foreach (string claimedName in new[] { entry.Name }.Concat(entry.LegacyAliases).Concat(entry.InvertedLegacyAliases))
+            if (!allNames.Add(entry.Name))
             {
-                if (!allNames.Add(claimedName))
-                {
-                    return Failure("declares switch or alias name " + claimedName + " more than once");
-                }
+                return Failure("declares switch name " + entry.Name + " more than once");
             }
 
             definitions.Add(entry);
@@ -169,19 +172,7 @@ internal static partial class ConfigurationSwitchCatalogParser
             return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an empty description");
         }
 
-        Result<IReadOnlyList<string>, string> legacyAliases = ParseAliases(item, "legacyAliases", name);
-        if (legacyAliases.IsFailure)
-        {
-            return Result<ConfigurationSwitchDefinition, string>.Failure(legacyAliases.Error);
-        }
-
-        Result<IReadOnlyList<string>, string> invertedLegacyAliases = ParseAliases(item, "invertedLegacyAliases", name);
-        if (invertedLegacyAliases.IsFailure)
-        {
-            return Result<ConfigurationSwitchDefinition, string>.Failure(invertedLegacyAliases.Error);
-        }
-
-        string? polarityError = ValidatePolarityInvariants(name, polarity, failClosed, unsetState, legacyAliases.Value, invertedLegacyAliases.Value);
+        string? polarityError = ValidatePolarityInvariants(name, polarity, failClosed, unsetState);
         if (polarityError is not null)
         {
             return Result<ConfigurationSwitchDefinition, string>.Failure(polarityError);
@@ -196,8 +187,6 @@ internal static partial class ConfigurationSwitchCatalogParser
             failClosed,
             unsetState,
             activationValue,
-            legacyAliases.Value,
-            invertedLegacyAliases.Value,
             description));
     }
 
@@ -205,29 +194,15 @@ internal static partial class ConfigurationSwitchCatalogParser
         string name,
         ConfigurationSwitchPolarity polarity,
         bool failClosed,
-        string unsetState,
-        IReadOnlyList<string> legacyAliases,
-        IReadOnlyList<string> invertedLegacyAliases)
+        string unsetState)
     {
         bool enabledSuffix = name.EndsWith("_ENABLED", StringComparison.Ordinal);
         ConfigurationSwitchPolarity expectedPolarity = enabledSuffix ? ConfigurationSwitchPolarity.Enabled : ConfigurationSwitchPolarity.Disabled;
         bool expectedFailClosed = enabledSuffix;
         string expectedUnset = enabledSuffix ? "disabled" : "enabled";
-        string expectedLegacySuffix = enabledSuffix ? "_ENABLED" : "_DISABLED";
-        string expectedInvertedSuffix = enabledSuffix ? "_DISABLED" : "_ENABLED";
 
-        if (polarity != expectedPolarity || failClosed != expectedFailClosed || !string.Equals(unsetState, expectedUnset, StringComparison.Ordinal))
-        {
-            return name + " violates suffix polarity, failClosed, or unsetState invariants";
-        }
-
-        if (legacyAliases.Any(alias => !alias.EndsWith(expectedLegacySuffix, StringComparison.Ordinal)))
-        {
-            return name + " has a legacyAliases entry without matching suffix " + expectedLegacySuffix;
-        }
-
-        return invertedLegacyAliases.Any(alias => !alias.EndsWith(expectedInvertedSuffix, StringComparison.Ordinal))
-            ? name + " has an invertedLegacyAliases entry without inverted suffix " + expectedInvertedSuffix
+        return polarity != expectedPolarity || failClosed != expectedFailClosed || !string.Equals(unsetState, expectedUnset, StringComparison.Ordinal)
+            ? name + " violates suffix polarity, failClosed, or unsetState invariants"
             : null;
     }
 
@@ -259,33 +234,6 @@ internal static partial class ConfigurationSwitchCatalogParser
         }
 
         return Result<IReadOnlyList<ConfigurationSwitchScope>, string>.Success(scopes);
-    }
-
-    private static Result<IReadOnlyList<string>, string> ParseAliases(JsonObject item, string propertyName, string switchName)
-    {
-        if (!item.TryGetPropertyValue(propertyName, out JsonNode? raw))
-        {
-            return Result<IReadOnlyList<string>, string>.Success([]);
-        }
-
-        if (raw is not JsonArray list || list.Count == 0)
-        {
-            return Result<IReadOnlyList<string>, string>.Failure("gives " + switchName + " an empty or non-array " + propertyName);
-        }
-
-        List<string> aliases = [];
-        foreach (JsonNode? element in list)
-        {
-            string? text = element is JsonValue value && value.TryGetValue(out string? s) ? s : null;
-            if (text is null || !SwitchNamePattern().IsMatch(text) || aliases.Contains(text, StringComparer.Ordinal))
-            {
-                return Result<IReadOnlyList<string>, string>.Failure("gives " + switchName + " an invalid " + propertyName + " entry");
-            }
-
-            aliases.Add(text);
-        }
-
-        return Result<IReadOnlyList<string>, string>.Success(aliases);
     }
 
     private static ConfigurationSwitchScope? ParseScope(string? value) => value switch
