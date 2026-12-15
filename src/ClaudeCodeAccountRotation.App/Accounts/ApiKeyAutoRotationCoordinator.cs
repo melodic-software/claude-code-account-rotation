@@ -250,7 +250,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             }
                         }
 
-                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors);
+                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors, aliasesNeedCanonical: !mayTurnBackOnLater);
                         if (switchWrite.Toggled)
                         {
                             orgsDisabled++;
@@ -390,7 +390,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         allowedReenable,
                         errors,
                         cancellationToken);
-                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors, written => StillAsReadAsync(organization, switchRead, ownsDisable: true, written, errors));
+                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors, mayWrite: written => StillAsReadAsync(organization, switchRead, ownsDisable: true, written, errors));
                     if (switchWrite.Toggled)
                     {
                         orgsReenabled++;

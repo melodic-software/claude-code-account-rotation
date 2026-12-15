@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file. The format foll
   `METERED_API_KEYS_ENABLED` or `CLAUDE_API_KEYS_DISABLED` holds anything other than `true` or
   `false`, the pass records an error for that organization. It can still disable keys when no credit
   is left, but it does not rotate keys. It also does not turn keys back on that were disabled before
-  or during that state, even after the value is corrected; turn those back on by hand.
+  or during that state, even after the value is corrected; turn those back on by hand
+  once credit is available.
   A desktop notification appears when a rotation was held back or only part of a disable was written.
   Use lowercase `true` or `false`.
 - **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the
