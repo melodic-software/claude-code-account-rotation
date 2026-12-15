@@ -28,6 +28,13 @@ internal sealed record KillSwitch(
     public bool IsCostGate =>
         string.Equals(CanonicalName, KillSwitches.CostGate.Name, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Whether a missing variable is shown as its own state, because the naming rule
+    /// requires an explicit value.
+    /// </summary>
+    public bool NeedsExplicitValue =>
+        string.Equals(CanonicalName, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
+
     public string PathIn(string owner) =>
         (Scope == KillSwitchScope.Organization ? "orgs/" : "repos/") + owner + "/actions/variables/" + Name;
 }
@@ -121,9 +128,11 @@ internal static class KillSwitches
 
 /// <summary>
 /// One switch as read: its value (null when the variable does not exist),
-/// running or stopped, the value a toggle sends (null when read-only, missing,
+/// its state, the value a toggle sends (null when read-only, missing,
 /// or unreadable), or the reason it could not be read, when
-/// <paramref name="State"/> is null.
+/// <paramref name="State"/> is null. The state is running or stopped, not set for a
+/// missing <see cref="KillSwitch.NeedsExplicitValue"/> switch, or unexpected value
+/// for one that holds neither <c>true</c> nor <c>false</c>, whose toggle only stops.
 /// </summary>
 internal sealed record KillSwitchView(
     string Name,
@@ -162,8 +171,9 @@ internal sealed record KillSwitchView(
         }
 
         bool running = kill.Running(read.Value);
+        bool unexpected = read.Value is not (null or "true" or "false");
         string? toggleValue = kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null
-            ? (running ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
+            ? (running || unexpected ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
             : null;
         return new KillSwitchView(
             kill.Name,
@@ -171,7 +181,9 @@ internal sealed record KillSwitchView(
             owner,
             read.Value is not null,
             read.Value,
-            running ? "running" : "stopped",
+            read.Value is null && kill.NeedsExplicitValue ? "not set"
+                : unexpected ? "unexpected value"
+                : running ? "running" : "stopped",
             kill.Writable,
             null,
             toggleValue,

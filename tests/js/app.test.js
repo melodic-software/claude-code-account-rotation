@@ -934,12 +934,23 @@ function repoSwitch(owner, value, state) {
 }
 
 test("each lane repository shows its switch, read-only and with no toggle", () => {
-  const rows = killSwitchRows({ killSwitches: [LANES, repoSwitch("octo/lanes", "true", "running"), repoSwitch("octo/other", null, "stopped")] });
+  const rows = killSwitchRows({ killSwitches: [LANES, repoSwitch("octo/lanes", "true", "running"), repoSwitch("octo/other", null, "not set")] });
   assert.strictEqual(rows.length, 3);
   assert.strictEqual(rows[1].text, "FACTORY_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only");
-  assert.strictEqual(rows[2].text, "FACTORY_LANES_REPO_ENABLED in octo/other · stopped (not set) · read-only");
+  assert.strictEqual(rows[2].text, "FACTORY_LANES_REPO_ENABLED in octo/other · not set, or not visible to this sign-in · read-only");
+  assert.strictEqual(rows[2].kind, "warn");
   assert.strictEqual(rows[1].toggle, null);
   assert.strictEqual(rows[2].toggle, null);
+});
+
+test("a repository value other than true or false shows as a warning with the value", () => {
+  const rows = killSwitchRows({ killSwitches: ["", "True", "1"].map((value) => repoSwitch("octo/lanes", value, "unexpected value")) });
+  assert.deepStrictEqual(rows.map((row) => row.text), [
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value () · read-only",
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value (True) · read-only",
+    "FACTORY_LANES_REPO_ENABLED in octo/lanes · unexpected value (1) · read-only"
+  ]);
+  assert.deepStrictEqual(rows.map((row) => row.kind), ["warn", "warn", "warn"]);
 });
 
 test("each writable organization switch sends its polarity-aware toggleValue on Stop and Start", () => {
@@ -962,6 +973,19 @@ test("each writable organization switch sends its polarity-aware toggleValue on 
   const [stoppedReview] = killSwitchRows({ killSwitches: [Object.assign({}, LANES, { name: "FACTORY_REVIEW_DISABLED", value: "true", state: "stopped", toggleValue: "false" })] });
   assert.strictEqual(stoppedReview.toggle.label, "Start");
   assert.deepStrictEqual(stoppedReview.toggle.body, { org: "octo", name: "FACTORY_REVIEW_DISABLED", value: "false" });
+});
+
+test("an organization switch with an unexpected value warns and offers only Stop", () => {
+  const rows = killSwitchRows({ killSwitches: [
+    Object.assign({}, LANES, { name: "METERED_API_KEYS_ENABLED", value: "True", state: "unexpected value", toggleValue: "false" }),
+    Object.assign({}, LANES, { name: "PR_REVIEW_DISABLED", value: "", state: "unexpected value", toggleValue: "true" })
+  ] });
+  assert.strictEqual(rows[0].text, "METERED_API_KEYS_ENABLED in org octo · unexpected value (True)");
+  assert.strictEqual(rows[1].text, "PR_REVIEW_DISABLED in org octo · unexpected value ()");
+  assert.deepStrictEqual(rows.map((row) => row.kind), ["warn", "warn"]);
+  assert.deepStrictEqual(rows.map((row) => row.toggle.label), ["Stop", "Stop"]);
+  assert.match(rows[0].toggle.question, /^Stop /);
+  assert.deepStrictEqual(rows.map((row) => row.toggle.body.value), ["false", "true"]);
 });
 
 test("a switch that is missing or could not be read has no toggle", () => {
