@@ -50,6 +50,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
 {
     private const string SwitchChanged = "an API key switch was changed during this check.";
+    private const int UnreadStopPassesBeforeNotifying = 2;
+
+    private static readonly string _switchesOff =
+        $"set {ApiKeySwitchBridge.CostGate.Name} to false and {string.Join(", ", ApiKeySwitchBridge.CostGate.InvertedLegacyAliases)} to true, in lowercase, where they exist.";
 
     private readonly SemaphoreSlim _passGate = new(1, 1);
 
@@ -122,6 +126,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         bool rateLimited = false;
         List<string> notes = [];
         List<string> errors = [];
+        HashSet<string> unreadStops = new(StringComparer.OrdinalIgnoreCase);
 
         foreach ((string organization, List<CiRole> orgRoles) in rolesByOrg.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
@@ -132,6 +137,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 {
                     rateLimited = true;
                     break;
+                }
+
+                if (stateFile.Snapshot.UnreadStopPassesFor(organization) > 0)
+                {
+                    unreadStops.Add(organization);
+                    await CountUnreadStopAsync(organization);
                 }
 
                 continue;
@@ -150,7 +161,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
             if (!switchRead.Unexpected && stateFile.Snapshot.IsUnexpectedValueNotified(organization))
             {
-                await TrySetUnexpectedValueNotifiedAsync(organization, notified: false);
+                await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: false));
             }
 
             if (switchRead.AllUnset)
@@ -224,6 +235,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             break;
                         }
 
+                        if (discovery.CanonicalUnread)
+                        {
+                            notes.Add($"Did not disable API keys in {organization}: the API key switches could not be read. The next check tries again.");
+                            unreadStops.Add(organization);
+                            await CountUnreadStopAsync(organization);
+                            continue;
+                        }
+
                         bool mayTurnBackOnLater = !switchRead.Unexpected;
                         if (mayTurnBackOnLater && await StillAsReadAsync(organization, switchRead, ownsDisable: false, [], errors) is { IsFailure: true } changed)
                         {
@@ -267,7 +286,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                         if (!mayTurnBackOnLater && !switchWrite.Toggled && switchWrite.WrittenNames.Count > 0)
                         {
-                            await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}). To finish it, set {ApiKeySwitchBridge.CostGate.Name} to false and {string.Join(", ", ApiKeySwitchBridge.CostGate.InvertedLegacyAliases)} to true, in lowercase, where they exist.");
+                            await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}). To finish it, {_switchesOff}");
                         }
 
                         if (switchWrite.RateLimited)
@@ -309,6 +328,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             {
                                 rateLimited = true;
                                 break;
+                            }
+
+                            if (retryDiscovery.CanonicalUnread && retryNames.Contains(ApiKeySwitchBridge.CostGate.Name))
+                            {
+                                notes.Add($"Did not finish disabling API keys in {organization}: the API key switches could not be read. The next check tries again.");
+                                unreadStops.Add(organization);
+                                await CountUnreadStopAsync(organization);
+                                continue;
                             }
 
                             if (retryDiscovery.Targets.Count > 0 && retryManaged.Count == 0)
@@ -390,7 +417,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         allowedReenable,
                         errors,
                         cancellationToken);
-                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors, mayWrite: written => StillAsReadAsync(organization, switchRead, ownsDisable: true, written, errors));
+                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors, mayWrite: (next, written) => StillAsReadAsync(organization, switchRead, ownsDisable: true, written, errors, next));
                     if (switchWrite.Toggled)
                     {
                         orgsReenabled++;
@@ -403,7 +430,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     else if (switchWrite.WrittenNames.Count > 0 && switchWrite.Refusal == SwitchChanged)
                     {
                         _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
-                        notes.Add($"Stopped turning API keys back on in {organization}: an API key switch was changed. The tool will not turn API keys back on. Once credit is available, do it by hand.");
+                        notes.Add($"Stopped turning API keys back on in {organization} after {switchWrite.UpdatedText} was written: an API key switch was changed. The tool will not turn API keys back on. Once credit is available, do it by hand.");
                     }
                     else if (switchWrite.WrittenNames.Count > 0)
                     {
@@ -417,6 +444,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     }
                 }
             }
+        }
+
+        if (!rateLimited)
+        {
+            await ForgetUnreadStopsExceptAsync(unreadStops);
         }
 
         string summary = BuildSummary(accountsCleared, accountsExhausted, rolesRotated, orgsDisabled, orgsReenabled, rateLimited, notes);
@@ -732,14 +764,16 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     /// longer is what the pass decided on, apart from what it has
     /// <paramref name="written"/> since. Asked before each step that pushes a key,
     /// turns keys on, or records a disable as the tool's own, so a change made
-    /// during the pass wins.
+    /// during the pass wins. Also fails when <paramref name="turningOn"/> is the
+    /// canonical switch while an alias still stops keys.
     /// </summary>
     private async Task<Result<Unit, string>> StillAsReadAsync(
         string organization,
         ApiKeySwitchRead read,
         bool ownsDisable,
         IReadOnlyList<ApiKeySwitchTarget> written,
-        List<string> errors)
+        List<string> errors,
+        ApiKeySwitchTarget? turningOn = null)
     {
         ApiKeySwitchRead now = await ApiKeySwitchBridge.ReadAsync(reader, organization, errors, CancellationToken.None);
         if (!now.Known)
@@ -753,9 +787,17 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             expected[target.Name] = GhVariableWriter.Flag(target.Value);
         }
 
-        return stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable && now.Values!.All(pair => expected[pair.Key] == pair.Value)
+        if (stateFile.Snapshot.IsAutoDisabled(organization) != ownsDisable || now.Values!.Any(pair => expected[pair.Key] != pair.Value))
+        {
+            return Result<Unit, string>.Failure(SwitchChanged);
+        }
+
+        string? stillStopping = turningOn?.Name == ApiKeySwitchBridge.CostGate.Name
+            ? ApiKeySwitchBridge.CostGate.InvertedLegacyAliases.FirstOrDefault(alias => !ApiKeySwitchBridge.CostGate.IsRunningInverted(now.Values![alias]))
+            : null;
+        return stillStopping is null
             ? Result<Unit, string>.Success(Unit.Value)
-            : Result<Unit, string>.Failure(SwitchChanged);
+            : Result<Unit, string>.Failure($"{stillStopping} is still true.");
     }
 
     private async Task TryClearManagedVariablesAsync(
@@ -807,15 +849,39 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             return;
         }
 
-        await TrySetUnexpectedValueNotifiedAsync(organization, notified: true);
+        await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: true));
         await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: {message}");
     }
 
-    private async Task TrySetUnexpectedValueNotifiedAsync(string organization, bool notified)
+    /// <summary>One notification per organization, on the second pass in a row that could not read the switches for a disable.</summary>
+    private async Task CountUnreadStopAsync(string organization)
+    {
+        int passes = stateFile.Snapshot.UnreadStopPassesFor(organization) + 1;
+        if (passes > UnreadStopPassesBeforeNotifying)
+        {
+            return;
+        }
+
+        await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes));
+        if (passes == UnreadStopPassesBeforeNotifying)
+        {
+            await NotifyBestEffortAsync("API keys not disabled", $"{organization}: no credit was left, but the API key switches could not be read in two checks in a row, so the disable is not done. The tool keeps trying. To do it now, {_switchesOff}");
+        }
+    }
+
+    private async Task ForgetUnreadStopsExceptAsync(HashSet<string> organizations)
+    {
+        foreach (string organization in stateFile.Snapshot.UnreadStopPasses?.Keys.Where(name => !organizations.Contains(name)) ?? [])
+        {
+            await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes: 0));
+        }
+    }
+
+    private async Task TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
     {
         try
         {
-            await stateFile.UpdateAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified), CancellationToken.None);
+            await stateFile.UpdateAsync(change, CancellationToken.None);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

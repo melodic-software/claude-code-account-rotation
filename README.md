@@ -880,6 +880,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   there and reports it. If it had already written a switch by then, it also gives up its record, so
   turn keys back on by hand once credit is available. A disable is recorded as its own only if the
   switches could be read again, nothing had changed, and the record was saved.
+- **Switches that can't be written or read:** The leader doesn't set `METERED_API_KEYS_ENABLED` to
+  `true` while `CLAUDE_API_KEYS_DISABLED` is still `true`. It keeps its record and tries again on the
+  next check. If it can't read `METERED_API_KEYS_ENABLED` just before a disable, it writes nothing and
+  tries again on the next check. A desktop notification appears once if that happens on two checks in
+  a row.
 
 ## Build
 

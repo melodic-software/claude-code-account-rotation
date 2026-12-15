@@ -29,7 +29,11 @@ internal readonly record struct ApiKeySwitchTarget(string Name, bool Value, Vari
 internal readonly record struct ApiKeySwitchDiscovery(
     bool Ok,
     bool RateLimited,
-    IReadOnlyList<ApiKeySwitchTarget> Targets);
+    IReadOnlyList<ApiKeySwitchTarget> Targets)
+{
+    /// <summary>A read failed and the canonical switch is not among the targets, so a disable could miss it.</summary>
+    public bool CanonicalUnread => !Ok && Targets.All(static target => target.Name != ApiKeySwitchBridge.CostGate.Name);
+}
 
 internal readonly record struct ApiKeySwitchWrite(
     bool Toggled,
@@ -196,12 +200,12 @@ internal static class ApiKeySwitchBridge
     }
 
     /// <param name="mayWrite">
-    /// Asked before each write with the targets already written; a failure stops
-    /// the rest. Null writes every target, as a disable does.
+    /// Asked before each write with the next target and those already written; a
+    /// failure stops the rest. Null writes every target, as a disable does.
     /// </param>
     /// <param name="aliasesNeedCanonical">
-    /// Writes the aliases only once the canonical switch is written or is known to
-    /// be missing. For a disable kept without a record: the next pass then still
+    /// Writes the aliases only once the canonical switch is written or found
+    /// missing. For a disable kept without a record: the next pass then still
     /// reads the keys as enabled and tries again.
     /// </param>
     public static async Task<ApiKeySwitchWrite> WriteTargetsAsync(
@@ -211,7 +215,7 @@ internal static class ApiKeySwitchBridge
         ApiKeySwitchDiscovery discovery,
         List<string> errors,
         bool aliasesNeedCanonical = false,
-        Func<IReadOnlyList<ApiKeySwitchTarget>, Task<Result<Unit, string>>>? mayWrite = null)
+        Func<ApiKeySwitchTarget, IReadOnlyList<ApiKeySwitchTarget>, Task<Result<Unit, string>>>? mayWrite = null)
     {
         if (discovery.RateLimited)
         {
@@ -223,8 +227,7 @@ internal static class ApiKeySwitchBridge
             return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: true, RateLimited: false, [], string.Empty);
         }
 
-        bool canonicalUnread = !discovery.Ok && discovery.Targets.All(static target => target.Name != CostGate.Name);
-        if (aliasesNeedCanonical && canonicalUnread)
+        if (disable && discovery.CanonicalUnread)
         {
             return new ApiKeySwitchWrite(Toggled: false, KeepOwnership: false, RateLimited: false, [], string.Empty);
         }
@@ -246,7 +249,7 @@ internal static class ApiKeySwitchBridge
         bool writeFailure = false;
         foreach (ApiKeySwitchTarget target in discovery.Targets)
         {
-            if (mayWrite is not null && await mayWrite(writtenTargets) is { IsFailure: true } refused)
+            if (mayWrite is not null && await mayWrite(target, writtenTargets) is { IsFailure: true } refused)
             {
                 errors.Add($"{organization}: did not set {target.Name}={GhVariableWriter.Flag(target.Value)}: {refused.Error}");
                 return new ApiKeySwitchWrite(

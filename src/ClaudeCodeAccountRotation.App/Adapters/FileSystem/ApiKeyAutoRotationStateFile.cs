@@ -11,8 +11,9 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 /// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>
 /// / legacy <c>CLAUDE_API_KEYS_DISABLED=true</c>) by
 /// auto-rotation (so manual operator disables are never overridden), which were
-/// already notified of an unexpected switch value, plus the last check timestamp,
-/// summary, and error.
+/// already notified of an unexpected switch value, how many passes in a row could
+/// not read the switches for a disable, plus the last check timestamp, summary, and
+/// error.
 /// </summary>
 internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
@@ -20,7 +21,8 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     string? LastSummary,
     string? LastError,
     ImmutableDictionary<string, ImmutableHashSet<string>>? DisabledVariablesByOrganization = null,
-    ImmutableHashSet<string>? UnexpectedValueNotified = null)
+    ImmutableHashSet<string>? UnexpectedValueNotified = null,
+    ImmutableDictionary<string, int>? UnreadStopPasses = null)
 {
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -37,6 +39,14 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     {
         ImmutableHashSet<string> current = UnexpectedValueNotified ?? ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
         return this with { UnexpectedValueNotified = notified ? current.Add(organization) : current.Remove(organization) };
+    }
+
+    public int UnreadStopPassesFor(string organization) => UnreadStopPasses?.GetValueOrDefault(organization) ?? 0;
+
+    public ApiKeyAutoRotationSnapshot WithUnreadStopPasses(string organization, int passes)
+    {
+        ImmutableDictionary<string, int> current = UnreadStopPasses ?? ImmutableDictionary.Create<string, int>(StringComparer.OrdinalIgnoreCase);
+        return this with { UnreadStopPasses = passes == 0 ? current.Remove(organization) : current.SetItem(organization, passes) };
     }
 
     public IReadOnlyCollection<string> ManagedVariablesFor(string organization) =>
@@ -147,11 +157,18 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
             }
         }
 
+        JsonObject unreadNode = [];
+        foreach (KeyValuePair<string, int> pair in (snapshot.UnreadStopPasses ?? ImmutableDictionary<string, int>.Empty).OrderBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            unreadNode[pair.Key] = pair.Value;
+        }
+
         return new JsonObject
         {
             ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
             ["disabledVariables"] = varsNode,
             ["unexpectedValueNotified"] = new JsonArray([.. (snapshot.UnexpectedValueNotified ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
+            ["unreadStopPasses"] = unreadNode,
             ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
             ["lastSummary"] = snapshot.LastSummary,
             ["lastError"] = snapshot.LastError,
@@ -213,13 +230,26 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 }
             }
 
+            ImmutableDictionary<string, int>.Builder unreadBuilder = ImmutableDictionary.CreateBuilder<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (root["unreadStopPasses"] is JsonObject unreadObject)
+            {
+                foreach (KeyValuePair<string, JsonNode?> pair in unreadObject)
+                {
+                    if (pair.Value is JsonValue value && value.TryGetValue(out int passes) && passes > 0)
+                    {
+                        unreadBuilder[pair.Key] = passes;
+                    }
+                }
+            }
+
             return new ApiKeyAutoRotationSnapshot(
                 disabled,
                 lastCheckedAt,
                 lastSummary,
                 lastError,
                 varsBuilder.ToImmutable(),
-                Organizations(root["unexpectedValueNotified"]));
+                Organizations(root["unexpectedValueNotified"]),
+                unreadBuilder.ToImmutable());
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
