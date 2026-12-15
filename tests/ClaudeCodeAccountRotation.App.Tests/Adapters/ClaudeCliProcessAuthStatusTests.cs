@@ -1,6 +1,8 @@
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Ports;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
@@ -297,6 +299,28 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error : "");
         string seen = await File.ReadAllTextAsync(seenPath, TestContext.Current.CancellationToken);
         seen.Trim().ShouldBe(stateFileInsideLiveFolder ? liveDirectory : "unset");
+    }
+
+    /// <summary>The composed reader, from the test host and with a stand-in for the CLI, runs under the folder the configuration names.</summary>
+    [Fact]
+    public async Task TheCompositionGivesTheStatusReaderTheConfiguredLiveFolder()
+    {
+        string seenPath = Path.Combine(_root, "seen.txt");
+        ClaudeExecutable cli = ShellCli(
+            "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
+            "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
+        await using AppFactory factory = new();
+        JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
+        configuration["claudeExecutable"] = cli.Shim ?? cli.FileName;
+        configuration["stateFilePath"] = Path.Combine(factory.LiveDirectory, ".claude.json");
+        await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), TestContext.Current.CancellationToken);
+
+        Result<ClaudeAuthStatus, string> result = await factory.Services.GetRequiredService<ClaudeCliProcessAuthStatus>()
+            .ReadAsync(null, TestContext.Current.CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error : "");
+        string seen = await File.ReadAllTextAsync(seenPath, TestContext.Current.CancellationToken);
+        seen.Trim().ShouldBe(factory.LiveDirectory);
     }
 
     [Fact]
