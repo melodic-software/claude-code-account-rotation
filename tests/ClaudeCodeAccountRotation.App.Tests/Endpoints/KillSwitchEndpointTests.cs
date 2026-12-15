@@ -140,7 +140,7 @@ public sealed class KillSwitchEndpointTests
             ("OPENAI_PROVIDER_DISABLED", "octo/lanes", "stopped", false, null, null, false),
             ("GOOGLE_PROVIDER_DISABLED", "octo/lanes", "running", false, null, null, false),
             ("FACTORY_LANES_REPO_ENABLED", "octo/lanes", "running", false, null, "AUTOMATION_LANES_REPO_ENABLED", false),
-            ("AUTOMATION_LANES_REPO_ENABLED", "octo/other", "stopped", false, null, null, false),
+            ("AUTOMATION_LANES_REPO_ENABLED", "octo/other", "not set", false, null, null, false),
             ("LOCAL_CODEX_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
             ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/other", "stopped", false, null, null, false),
             ("PR_REVIEW_DISABLED", "octo/other", "running", false, null, null, false),
@@ -206,9 +206,13 @@ public sealed class KillSwitchEndpointTests
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "True", false, null)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "1", false, null)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "", false, null)]
     [InlineData("LOCAL_CODEX_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
     [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
+    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
     [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
     [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, "True", false, "true")]
     [InlineData("FACTORY_LANES_ENABLED", ConfigurationSwitchScope.Organization, " true", false, "true")]
@@ -231,7 +235,8 @@ public sealed class KillSwitchEndpointTests
     [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "True", false, null)]
     [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, " true", false, null)]
     [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "1", false, null)]
+    [InlineData("FACTORY_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "", false, null)]
     public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, ConfigurationSwitchScope scope, string? value, bool running, string? expectedToggleValue)
     {
         KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
@@ -245,6 +250,24 @@ public sealed class KillSwitchEndpointTests
         view.State.ShouldBe(running ? "running" : "stopped");
         view.Exists.ShouldBe(value is not null);
         view.ToggleValue.ShouldBe(expectedToggleValue);
+    }
+
+    [Theory]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED")]
+    [InlineData("FACTORY_LANES_REPO_ENABLED")]
+    public async Task AMissingRepositorySwitchReadsNotSet(string name)
+    {
+        KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name);
+        SpyReader reader = new();
+        reader.Answers.Enqueue(NotFound());
+
+        var view = KillSwitchView.Of(kill, "octo/lanes", await reader.GetVariableAsync(kill.PathIn("octo/lanes"), Token));
+
+        view.State.ShouldBe("not set");
+        view.Exists.ShouldBeFalse();
+        view.Value.ShouldBeNull();
+        view.ToggleValue.ShouldBeNull();
+        view.Error.ShouldBeNull();
     }
 
     [Theory]

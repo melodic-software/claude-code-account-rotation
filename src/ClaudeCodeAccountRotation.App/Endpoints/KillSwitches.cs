@@ -28,6 +28,13 @@ internal sealed record KillSwitch(
     public bool IsCostGate =>
         string.Equals(CanonicalName, KillSwitches.CostGate.Name, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Whether a missing variable is its own state: a repository is stopped only by
+    /// an explicit <c>false</c> in this switch and its legacy alias.
+    /// </summary>
+    public bool NeedsExplicitValue =>
+        string.Equals(CanonicalName, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
+
     public string PathIn(string owner) =>
         (Scope == KillSwitchScope.Organization ? "orgs/" : "repos/") + owner + "/actions/variables/" + Name;
 }
@@ -121,7 +128,8 @@ internal static class KillSwitches
 
 /// <summary>
 /// One switch as read: its value (null when the variable does not exist),
-/// running or stopped, the value a toggle sends (null when read-only, missing,
+/// running, stopped, or not set for a missing <see cref="KillSwitch.NeedsExplicitValue"/>
+/// switch, the value a toggle sends (null when read-only, missing,
 /// or unreadable), or the reason it could not be read, when
 /// <paramref name="State"/> is null.
 /// </summary>
@@ -171,7 +179,7 @@ internal sealed record KillSwitchView(
             owner,
             read.Value is not null,
             read.Value,
-            running ? "running" : "stopped",
+            read.Value is null && kill.NeedsExplicitValue ? "not set" : running ? "running" : "stopped",
             kill.Writable,
             null,
             toggleValue,

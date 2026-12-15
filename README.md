@@ -771,8 +771,10 @@ The same click reads the lane kill switches: the organization variables `FACTORY
 `CLAUDE_API_KEYS_DISABLED`, `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` of each
 organization it read, and `FACTORY_LANES_REPO_ENABLED` of each repository listed in
 `laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
-`FACTORY_LANES_ENABLED` and `FACTORY_LANES_REPO_ENABLED` show running only when exactly `true`,
-and stopped on any other value or when the variable does not exist. `CLAUDE_API_KEYS_DISABLED` and
+`FACTORY_LANES_ENABLED` shows running only when exactly `true`, and stopped on any other value or
+when the variable does not exist. `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias
+`FACTORY_LANES_REPO_ENABLED` read the same way, except that a missing variable shows `not set`, as a
+warning. To stop a repository, set both to `false`. `CLAUDE_API_KEYS_DISABLED` and
 the two review switches show stopped only when exactly `true`. Values compare exactly, so `True`, or `true` with a leading space, is not `true`. Each organization switch
 has a Stop or Start button that asks first. It then reads the variable's visibility (and, when it
 is `selected`, the ids of its repositories), runs `gh api --method PATCH

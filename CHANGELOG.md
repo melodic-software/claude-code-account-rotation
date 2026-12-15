@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **A repository switch that does not exist reads as `not set`, not as stopped.** Check roles shows
+  `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias `FACTORY_LANES_REPO_ENABLED` that way, as a
+  warning; to stop a repository, set both to `false`. `/api/roles/check` answers with `not set` as a
+  new `state` value for these two switches.
+
 ## [3.6.0] - 2026-12-09
 
 ### Changed
