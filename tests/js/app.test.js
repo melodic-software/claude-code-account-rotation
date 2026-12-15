@@ -975,6 +975,19 @@ test("each writable organization switch sends its polarity-aware toggleValue on 
   assert.deepStrictEqual(stoppedReview.toggle.body, { org: "octo", name: "FACTORY_REVIEW_DISABLED", value: "false" });
 });
 
+test("an organization switch with an unexpected value warns and offers only Stop", () => {
+  const rows = killSwitchRows({ killSwitches: [
+    Object.assign({}, LANES, { name: "METERED_API_KEYS_ENABLED", value: "True", state: "unexpected value", toggleValue: "false" }),
+    Object.assign({}, LANES, { name: "PR_REVIEW_DISABLED", value: "", state: "unexpected value", toggleValue: "true" })
+  ] });
+  assert.strictEqual(rows[0].text, "METERED_API_KEYS_ENABLED in org octo · unexpected value (True)");
+  assert.strictEqual(rows[1].text, "PR_REVIEW_DISABLED in org octo · unexpected value ()");
+  assert.deepStrictEqual(rows.map((row) => row.kind), ["warn", "warn"]);
+  assert.deepStrictEqual(rows.map((row) => row.toggle.label), ["Stop", "Stop"]);
+  assert.match(rows[0].toggle.question, /^Stop /);
+  assert.deepStrictEqual(rows.map((row) => row.toggle.body.value), ["false", "true"]);
+});
+
 test("a switch that is missing or could not be read has no toggle", () => {
   const rows = killSwitchRows({ killSwitches: [
     Object.assign({}, LANES, { exists: false, value: null, state: "stopped", toggleValue: null }),

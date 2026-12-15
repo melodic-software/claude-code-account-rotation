@@ -2539,7 +2539,7 @@
         : item.state + " (" + (item.exists ? item.value : "not set") + ")";
       var toggle = null;
       if (item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue) {
-        var stopping = item.state === "running";
+        var stopping = item.state !== "stopped";
         toggle = {
           label: stopping ? "Stop" : "Start",
           question: (stopping ? "Stop" : "Start") + " every lane " + item.name + " governs in org " + item.owner + "?\n\n"

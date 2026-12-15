@@ -132,7 +132,7 @@ internal static class KillSwitches
 /// or unreadable), or the reason it could not be read, when
 /// <paramref name="State"/> is null. The state is running or stopped, not set for a
 /// missing <see cref="KillSwitch.NeedsExplicitValue"/> switch, or unexpected value
-/// for a repository switch that holds neither <c>true</c> nor <c>false</c>.
+/// for one that holds neither <c>true</c> nor <c>false</c>, whose toggle only stops.
 /// </summary>
 internal sealed record KillSwitchView(
     string Name,
@@ -171,8 +171,9 @@ internal sealed record KillSwitchView(
         }
 
         bool running = kill.Running(read.Value);
+        bool unexpected = read.Value is not (null or "true" or "false");
         string? toggleValue = kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null
-            ? (running ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
+            ? (running || unexpected ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
             : null;
         return new KillSwitchView(
             kill.Name,
@@ -181,7 +182,7 @@ internal sealed record KillSwitchView(
             read.Value is not null,
             read.Value,
             read.Value is null && kill.NeedsExplicitValue ? "not set"
-                : kill.Scope == KillSwitchScope.Repository && read.Value is not (null or "true" or "false") ? "unexpected value"
+                : unexpected ? "unexpected value"
                 : running ? "running" : "stopped",
             kill.Writable,
             null,
