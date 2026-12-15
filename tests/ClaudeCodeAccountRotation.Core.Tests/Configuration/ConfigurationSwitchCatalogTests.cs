@@ -86,7 +86,7 @@ public sealed class ConfigurationSwitchCatalogTests
                 {
                     foreach (JsonNode? alias in aliases)
                     {
-                        catalog.Find(alias!.GetValue<string>()).ShouldBeNull();
+                        Assert.Null(catalog.Find(alias!.GetValue<string>()));
                     }
                 }
             }
@@ -110,9 +110,9 @@ public sealed class ConfigurationSwitchCatalogTests
             }
             """).Value;
 
-        parsed.Switches.Select(static item => item.Name).ShouldBe(["CANONICAL_SWITCH_ENABLED"]);
-        parsed.Find("RETIRED_ALIAS_ENABLED").ShouldBeNull();
-        parsed.Find("RETIRED_INVERTED_DISABLED").ShouldBeNull();
+        Assert.Equal("CANONICAL_SWITCH_ENABLED", Assert.Single(parsed.Switches).Name);
+        Assert.Null(parsed.Find("RETIRED_ALIAS_ENABLED"));
+        Assert.Null(parsed.Find("RETIRED_INVERTED_DISABLED"));
     }
 
     [Theory]
