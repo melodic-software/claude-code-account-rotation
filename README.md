@@ -492,7 +492,8 @@ account, the tool restarts the task:
   set `CLAUDE_CONFIG_DIR` to that folder inside the task's own command, before
   `claude remote-control` (in PowerShell, `$env:CLAUDE_CONFIG_DIR='<full path>'; claude remote-control`),
   then restart the task; otherwise the result can say Remote Control restarted under X while it
-  uses another folder's account.
+  uses another folder's account. Do the same when the tool itself runs with `CLAUDE_CONFIG_DIR` set
+  to `~/.claude`, because the CLI then keeps its state file inside that folder.
 - A restart that fails never fails the switch. A process that cannot be ended stops the restart
   before the task runs again, so two servers never run. The leader's log records each restart,
   each server ended after its parent exited, and why a restart failed. A running task whose processes cannot be
