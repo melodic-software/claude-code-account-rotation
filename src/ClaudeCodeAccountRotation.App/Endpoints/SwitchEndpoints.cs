@@ -124,7 +124,7 @@ internal static class SwitchEndpoints
             warning));
     }
 
-    /// <summary>Why the CLI named no account after the switch: its read failed, or it answered that nobody is logged in.</summary>
+    /// <summary>Why the CLI named no account after the switch: its read failed, or it answered that nobody is logged in or without an account.</summary>
     private static string? CliError(Result<ClaudeAuthStatus, string> verification)
     {
         if (verification.IsFailure)
@@ -132,7 +132,12 @@ internal static class SwitchEndpoints
             return verification.Error;
         }
 
-        return verification.Value.LoggedIn ? null : "claude auth status reports no login";
+        if (!verification.Value.LoggedIn)
+        {
+            return "claude auth status reports no login";
+        }
+
+        return string.IsNullOrWhiteSpace(verification.Value.Email) ? "claude auth status names no account" : null;
     }
 
     /// <summary>

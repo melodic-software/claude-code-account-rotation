@@ -506,7 +506,13 @@ test("the switch toast says Remote Control restarted, and a restart that failed 
 test("a switch the CLI did not confirm warns with the reason instead of reading as a success", () => {
   assert.deepStrictEqual(
     switchedToast({ now: "b@example.com", parkedAs: "a@example.com", cliError: "claude auth status reports no login" }),
-    { text: "Switched to b@example.com; parked a@example.com. The CLI did not confirm the login: claude auth status reports no login; check /status.", kind: "warn" });
+    { text: "Switched to b@example.com; parked a@example.com. The CLI did not confirm the login: claude auth status reports no login; check /status", kind: "warn" });
+  assert.strictEqual(
+    switchedToast({ now: "b@example.com", cliError: "claude auth status reports no login", remoteControlWarning: "Remote Control was not restarted" }).text,
+    "Switched to b@example.com. The CLI did not confirm the login: claude auth status reports no login; check /status. Remote Control was not restarted");
+  assert.strictEqual(
+    switchedToast({ now: "b@example.com", identityMismatchWarning: true, cliEmail: "c@example.com", remoteControlWarning: "Remote Control was not restarted" }).text,
+    "Switched to b@example.com. The CLI reports c@example.com; check /status. Remote Control was not restarted");
 });
 
 const { apiKeyBody, apiKeyBadge } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");

@@ -68,6 +68,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         Result<string?, string> folder = configDirectory is null ? _liveConfigDirectory : Result<string?, string>.Success(configDirectory);
         if (folder.IsFailure)
         {
+            LogNoLiveFolder("claude " + string.Join(' ', _statusArguments), folder.Error);
             return Result<ClaudeAuthStatus, string>.Failure(folder.Error);
         }
 
@@ -248,6 +249,9 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Command} timed out and was killed; it had printed: {Output}")]
     private partial void LogTimedOut(string command, string output);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Command} did not run for the live folder: {Reason}")]
+    private partial void LogNoLiveFolder(string command, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Command} printed no JSON object: {Output}")]
     private partial void LogNoJson(string command, string output);

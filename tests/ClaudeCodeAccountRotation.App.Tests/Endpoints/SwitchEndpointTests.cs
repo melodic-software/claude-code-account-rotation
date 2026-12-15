@@ -66,6 +66,20 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
+    public async Task ASwitchAfterWhichTheCliNamesNoAccountSaysSo()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.Cli.Email = null;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["cliError"]!.GetValue<string>().ShouldBe("claude auth status names no account");
+    }
+
+    [Fact]
     public async Task ASwitchRestartsARunningRemoteControlTask()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);

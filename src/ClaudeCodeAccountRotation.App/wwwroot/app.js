@@ -552,8 +552,8 @@
   function switchedToast(body) {
     var text = "Switched to " + body.now;
     if (body.parkedAs) { text += "; parked " + body.parkedAs; }
-    if (body.identityMismatchWarning) { text += ". The CLI reports " + body.cliEmail + "; check /status."; }
-    if (body.cliError) { text += ". The CLI did not confirm the login: " + body.cliError + "; check /status."; }
+    if (body.identityMismatchWarning) { text += ". The CLI reports " + body.cliEmail + "; check /status"; }
+    if (body.cliError) { text += ". The CLI did not confirm the login: " + body.cliError + "; check /status"; }
     if (body.remoteControlRestarted) { text += ". Remote Control restarted."; }
     if (body.remoteControlWarning) { text += ". " + body.remoteControlWarning; }
     return { text: text, kind: body.identityMismatchWarning || body.cliError || body.remoteControlWarning ? "warn" : "ok" };

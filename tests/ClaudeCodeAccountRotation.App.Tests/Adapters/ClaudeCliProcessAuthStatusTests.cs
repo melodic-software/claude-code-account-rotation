@@ -282,7 +282,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         string stateFilePath = Path.Combine(stateFileInsideLiveFolder ? liveDirectory : _root, ".claude.json");
         ClaudeExecutable cli = ShellCli(
             "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
-            "if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset)> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
+            "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
         ClaudeCliProcessAuthStatus reader = new(
             cli,
             ClaudeCliUsageReader.ConfigDirectoryFor(liveDirectory, stateFilePath, homeDirectory: _root),
@@ -304,17 +304,15 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         string ranPath = Path.Combine(_root, "ran.txt");
         ClaudeExecutable cli = ShellCli("echo ran > '" + ranPath + "'", "echo ran> \"" + ranPath + "\"");
-        ClaudeCliProcessAuthStatus reader = new(
-            cli,
-            Result<string?, string>.Failure("no such layout"),
-            TimeSpan.FromSeconds(30),
-            new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
+        ClaudeCliProcessAuthStatus reader = new(cli, Result<string?, string>.Failure("no such layout"), TimeSpan.FromSeconds(30), logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe("no such layout");
         File.Exists(ranPath).ShouldBeFalse();
+        logger.Warnings.ShouldHaveSingleItem().ShouldContain("no such layout");
     }
 
     [Fact]
