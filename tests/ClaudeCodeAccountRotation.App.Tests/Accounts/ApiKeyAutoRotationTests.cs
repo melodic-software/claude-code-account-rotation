@@ -1029,7 +1029,7 @@ public sealed class ApiKeyAutoRotationTests
         pass.AccountsExhausted.ShouldBe(1);
         pass.OrganizationsDisabled.ShouldBe(1);
         pass.Error.ShouldNotBeNull();
-        pass.Summary.ShouldEndWith("Turn API keys back on by hand.");
+        pass.Summary.ShouldEndWith("The tool will not turn API keys back on. Once credit is available, do it by hand.");
         variableWriter.Writes.Select(static write => (write.Name, write.Value)).ShouldBe([(Metered, "false"), (Legacy, "true")]);
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
 

@@ -140,7 +140,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             {
                 if (switchRead.Unexpected)
                 {
-                    notes.Add($"Gave up the record of an earlier disable in {organization}: an API key switch holds an unexpected value. Turn API keys back on by hand.");
+                    notes.Add($"Gave up the record of an earlier disable in {organization}: an API key switch holds an unexpected value. Correct the value. The tool will not turn API keys back on; once credit is available, do it by hand.");
                 }
 
                 _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
@@ -241,7 +241,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         {
                             orgsDisabled++;
                             string note = $"All eligible promo API keys exhausted; set {switchWrite.UpdatedText} in {organization}."
-                                + (mayTurnBackOnLater ? string.Empty : " Turn API keys back on by hand.");
+                                + (mayTurnBackOnLater ? string.Empty : " The tool will not turn API keys back on. Once credit is available, do it by hand.");
                             notes.Add(note);
                             LogDisabledAllExhausted(logger, organization, switchWrite.UpdatedText);
                             await NotifyBestEffortAsync("API keys disabled", note);
