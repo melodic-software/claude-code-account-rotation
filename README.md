@@ -871,8 +871,10 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 - **Unexpected switch values:** Use lowercase `true` or `false` for `METERED_API_KEYS_ENABLED` and
   `CLAUDE_API_KEYS_DISABLED`. For any other value the pass reports an error for that organization.
   Unless `METERED_API_KEYS_ENABLED` is `false`, the credit check and the zero-pool disable still run.
-  The leader does not rotate keys or turn them back on there, and a disable made in that state is not
-  undone automatically.
+  The leader does not rotate keys or turn them back on there. It also gives up its record of an
+  earlier disable and keeps none for a disable made in that state, so once the value is correct, turn
+  keys back on by hand. A desktop notification appears when a rotation was held back or only part of
+  a disable was written, once per organization until the values are normal again.
 
 ## Build
 

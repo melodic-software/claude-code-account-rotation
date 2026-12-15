@@ -10,15 +10,17 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 /// Persisted state for unattended CI Console API key rotation: which
 /// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>
 /// / legacy <c>CLAUDE_API_KEYS_DISABLED=true</c>) by
-/// auto-rotation (so manual operator disables are never overridden), plus the
-/// last check timestamp, summary, and error.
+/// auto-rotation (so manual operator disables are never overridden), which were
+/// already notified of an unexpected switch value, plus the last check timestamp,
+/// summary, and error.
 /// </summary>
 internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
     DateTimeOffset? LastCheckedAt,
     string? LastSummary,
     string? LastError,
-    ImmutableDictionary<string, ImmutableHashSet<string>>? DisabledVariablesByOrganization = null)
+    ImmutableDictionary<string, ImmutableHashSet<string>>? DisabledVariablesByOrganization = null,
+    ImmutableHashSet<string>? UnexpectedValueNotified = null)
 {
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -28,6 +30,14 @@ internal sealed record ApiKeyAutoRotationSnapshot(
         ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase));
 
     public bool IsAutoDisabled(string organization) => DisabledOrganizations.Contains(organization);
+
+    public bool IsUnexpectedValueNotified(string organization) => UnexpectedValueNotified?.Contains(organization) == true;
+
+    public ApiKeyAutoRotationSnapshot WithUnexpectedValueNotified(string organization, bool notified)
+    {
+        ImmutableHashSet<string> current = UnexpectedValueNotified ?? ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
+        return this with { UnexpectedValueNotified = notified ? current.Add(organization) : current.Remove(organization) };
+    }
 
     public IReadOnlyCollection<string> ManagedVariablesFor(string organization) =>
         DisabledVariablesByOrganization is not null
@@ -141,6 +151,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         {
             ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
             ["disabledVariables"] = varsNode,
+            ["unexpectedValueNotified"] = new JsonArray([.. (snapshot.UnexpectedValueNotified ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
             ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
             ["lastSummary"] = snapshot.LastSummary,
             ["lastError"] = snapshot.LastError,
@@ -161,17 +172,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 return ApiKeyAutoRotationSnapshot.Empty;
             }
 
-            ImmutableHashSet<string>.Builder disabled = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
-            if (root["disabledOrganizations"] is JsonArray orgs)
-            {
-                foreach (JsonNode? item in orgs)
-                {
-                    if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
-                    {
-                        disabled.Add(text.Trim());
-                    }
-                }
-            }
+            ImmutableHashSet<string> disabled = Organizations(root["disabledOrganizations"]);
 
             DateTimeOffset? lastCheckedAt = root["lastCheckedAt"] is JsonValue checkedValue
                 && checkedValue.TryGetValue(out string? checkedText)
@@ -212,11 +213,34 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 }
             }
 
-            return new ApiKeyAutoRotationSnapshot(disabled.ToImmutable(), lastCheckedAt, lastSummary, lastError, varsBuilder.ToImmutable());
+            return new ApiKeyAutoRotationSnapshot(
+                disabled,
+                lastCheckedAt,
+                lastSummary,
+                lastError,
+                varsBuilder.ToImmutable(),
+                Organizations(root["unexpectedValueNotified"]));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return ApiKeyAutoRotationSnapshot.Empty;
         }
+    }
+
+    private static ImmutableHashSet<string> Organizations(JsonNode? node)
+    {
+        ImmutableHashSet<string>.Builder organizations = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
+        if (node is JsonArray items)
+        {
+            foreach (JsonNode? item in items)
+            {
+                if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
+                {
+                    organizations.Add(text.Trim());
+                }
+            }
+        }
+
+        return organizations.ToImmutable();
     }
 }

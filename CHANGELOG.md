@@ -11,7 +11,9 @@ All notable changes to this project are documented in this file. The format foll
 - **Hardening: API key auto-rotation reports an unexpected switch value.** When
   `METERED_API_KEYS_ENABLED` or `CLAUDE_API_KEYS_DISABLED` holds anything other than `true` or
   `false`, the pass records an error for that organization. It can still disable keys when no credit
-  is left, but it does not rotate keys or turn them back on. Use lowercase `true` or `false`.
+  is left, but it does not rotate keys or turn them back on, also not after the value is corrected.
+  A desktop notification appears when a rotation was held back or only part of a disable was written.
+  Use lowercase `true` or `false`.
 
 ## [3.6.0] - 2026-12-09
 

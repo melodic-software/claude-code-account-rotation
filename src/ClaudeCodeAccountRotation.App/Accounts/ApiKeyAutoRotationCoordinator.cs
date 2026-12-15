@@ -136,9 +136,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             }
 
             bool apiKeysDisabled = switchRead.Disabled;
-            if (!apiKeysDisabled && stateFile.Snapshot.IsAutoDisabled(organization))
+            if ((!apiKeysDisabled || switchRead.Unexpected) && stateFile.Snapshot.IsAutoDisabled(organization))
             {
                 _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+            }
+
+            if (!switchRead.Unexpected && stateFile.Snapshot.IsUnexpectedValueNotified(organization))
+            {
+                await TrySetUnexpectedValueNotifiedAsync(organization, notified: false);
             }
 
             if (switchRead.AllUnset)
@@ -174,6 +179,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 if (switchRead.Unexpected && spare is not null)
                 {
                     notes.Add($"Did not rotate {exhaustedRoles.Count} exhausted role(s) in {organization}: an API key switch holds an unexpected value.");
+                    await NotifyUnexpectedValueOnceAsync(organization, "exhausted keys were not rotated.");
                 }
                 else if (spare is (RosterEntry nextAccount, string nextKey))
                 {
@@ -237,6 +243,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         else if (!switchWrite.KeepOwnership)
                         {
                             _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+                        }
+
+                        if (switchRead.Unexpected && !switchWrite.Toggled && switchWrite.WrittenNames.Count > 0)
+                        {
+                            await NotifyUnexpectedValueOnceAsync(organization, $"only part of the disable was written ({switchWrite.UpdatedText}).");
                         }
 
                         if (switchWrite.RateLimited)
@@ -309,12 +320,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         }
                     }
 
-                    continue;
-                }
-
-                if (switchRead.Unexpected)
-                {
-                    notes.Add($"Did not turn API keys back on in {organization}: an API key switch holds an unexpected value.");
                     continue;
                 }
 
@@ -722,6 +727,30 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             LogStateWriteFailed(logger, exception.GetType().Name);
             errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {ApiKeySwitchBridge.CostGate.Name} was not changed.");
             return false;
+        }
+    }
+
+    /// <summary>One notification per organization until its switches hold normal values again, also across a restart.</summary>
+    private async Task NotifyUnexpectedValueOnceAsync(string organization, string consequence)
+    {
+        if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
+        {
+            return;
+        }
+
+        await TrySetUnexpectedValueNotifiedAsync(organization, notified: true);
+        await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: {consequence} Set each API key switch to lowercase true or false.");
+    }
+
+    private async Task TrySetUnexpectedValueNotifiedAsync(string organization, bool notified)
+    {
+        try
+        {
+            await stateFile.UpdateAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified), CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogStateWriteFailed(logger, exception.GetType().Name);
         }
     }
 

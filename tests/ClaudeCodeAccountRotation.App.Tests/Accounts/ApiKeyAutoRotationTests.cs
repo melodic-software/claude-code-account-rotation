@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -927,14 +928,14 @@ public sealed class ApiKeyAutoRotationTests
     private const string CreditStops = "repos/octo/lanes/actions/artifacts?name=key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY&per_page=100";
 
     /// <summary>One holder of the AUTOMATIONS key whose credit resets on the 8th, an optional spare, and the two switches as a live store.</summary>
-    private static async Task<(AppFactory Factory, ScriptedReader Reader, ScriptedSecretWriter SecretWriter, ScriptedVariableWriter VariableWriter, Dictionary<string, string> Switches, TestClock Clock)> StartWithSwitchesAsync(
+    private static async Task<(AppFactory Factory, ScriptedReader Reader, ScriptedSecretWriter SecretWriter, ScriptedVariableWriter VariableWriter, Dictionary<string, string> Switches, RecordingDesktopNotifier Notifier, TestClock Clock)> StartWithSwitchesAsync(
         string? metered,
         string? legacy,
         bool creditLeft,
         bool withSpare = false,
         string[]? disabledByTheTool = null)
     {
-        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, RecordingDesktopNotifier notifier, TestClock clock) = await StartAsync();
         AccountEmail holder = Email("holder@example.com");
         AccountEmail spare = Email("spare@example.com");
         await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
@@ -983,7 +984,7 @@ public sealed class ApiKeyAutoRotationTests
         reader.OnGet[CreditStops] = () => Result<JsonNode, GhApiFailure>.Success(creditLeft
             ? ArtifactsJson()
             : ArtifactsJson(("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 801, 42, 42, false)));
-        return (factory, reader, secretWriter, variableWriter, switches, clock);
+        return (factory, reader, secretWriter, variableWriter, switches, notifier, clock);
     }
 
     [Theory]
@@ -994,7 +995,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData(null, "1", Legacy)]
     public async Task AnUnexpectedSwitchValueWithCreditLeftIsCheckedAndReported(string? metered, string? legacy, string unexpected)
     {
-        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true);
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true);
         await using AppFactory app = factory;
         int creditChecks = 0;
         Func<Result<JsonNode, GhApiFailure>> stops = reader.OnGet[CreditStops];
@@ -1019,7 +1020,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData("true", "False")]
     public async Task AnUnexpectedSwitchValueWithNoCreditStopsKeysAndNeverTurnsThemBackOn(string metered, string legacy)
     {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, TestClock clock) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false);
         await using AppFactory app = factory;
         ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
 
@@ -1047,7 +1048,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData("true", "1")]
     public async Task AnUnexpectedSwitchValueNeverRotatesToASpare(string metered, string legacy)
     {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false, withSpare: true);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: false, withSpare: true);
         await using AppFactory app = factory;
 
         ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
@@ -1064,7 +1065,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData("false", "1")]
     public async Task AnUnexpectedSwitchValueKeepsTheToolFromUndoingItsOwnDisable(string metered, string legacy)
     {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true, withSpare: true, disabledByTheTool: [Metered, Legacy]);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true, withSpare: true, disabledByTheTool: [Metered, Legacy]);
         await using AppFactory app = factory;
 
         ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
@@ -1072,8 +1073,80 @@ public sealed class ApiKeyAutoRotationTests
         pass.OrganizationsReenabled.ShouldBe(0);
         pass.RolesRotated.ShouldBe(0);
         pass.Error.ShouldNotBeNull();
+        factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().State.IsAutoDisabled("octo").ShouldBeFalse();
         secretWriter.Writes.ShouldBeEmpty();
         variableWriter.Writes.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("False")]
+    [InlineData("")]
+    public async Task AnUnexpectedAliasAfterTheToolsOwnDisableIsLeftAloneWithNoSpare(string legacy)
+    {
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchesAsync("true", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        _ = await coordinator.RunPassAsync(Token);
+        coordinator.State.IsAutoDisabled("octo").ShouldBeTrue();
+        switches[Legacy] = legacy;
+        variableWriter.Writes.Clear();
+
+        ApiKeyAutoRotationPassResult noSpare = await coordinator.RunPassAsync(Token);
+        clock.Advance(new DateTimeOffset(2026, 12, 9, 0, 1, 0, TimeSpan.Zero) - clock.GetUtcNow());
+        ApiKeyAutoRotationPassResult afterReset = await coordinator.RunPassAsync(Token);
+
+        noSpare.Error.ShouldNotBeNull();
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+        afterReset.AccountsCleared.ShouldBe(1);
+        afterReset.OrganizationsReenabled.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        variableWriter.Writes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ABlockedRotationNotifiesOncePerOrganizationUntilTheValueIsNormalAgain()
+    {
+        (AppFactory factory, _, _, _, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync("true", "1", creditLeft: false, withSpare: true);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+
+        _ = await coordinator.RunPassAsync(Token);
+        _ = await coordinator.RunPassAsync(Token);
+
+        (string title, string body) = notifier.Shown.ShouldHaveSingleItem();
+        title.ShouldBe("API key switch needs fixing");
+        body.ShouldBe("octo: exhausted keys were not rotated. Set each API key switch to lowercase true or false.");
+        using (ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>()))
+        {
+            reloaded.Snapshot.IsUnexpectedValueNotified("octo").ShouldBeTrue();
+        }
+
+        switches[Metered] = "false";
+        switches[Legacy] = "true";
+        _ = await coordinator.RunPassAsync(Token);
+        coordinator.State.IsUnexpectedValueNotified("octo").ShouldBeFalse();
+        switches[Metered] = "True";
+        _ = await coordinator.RunPassAsync(Token);
+
+        notifier.Shown.Count(shown => shown.Title == title).ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(Legacy, "METERED_API_KEYS_ENABLED=false")]
+    [InlineData(Metered, "CLAUDE_API_KEYS_DISABLED=true")]
+    public async Task AHalfWrittenDisableInTheUnexpectedStateNotifiesAndKeepsNoRecord(string failing, string written)
+    {
+        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, _, RecordingDesktopNotifier notifier, _) = await StartWithSwitchesAsync("True", "false", creditLeft: false);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        variableWriter.FailNames.Add(failing);
+
+        _ = await coordinator.RunPassAsync(Token);
+
+        (_, string body) = notifier.Shown.ShouldHaveSingleItem();
+        body.ShouldBe($"octo: only part of the disable was written ({written}). Set each API key switch to lowercase true or false.");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
     }
 
     [Theory]
@@ -1083,7 +1156,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData("True", "true", Legacy, "false")]
     public async Task ASwitchSetOnThePageAfterTheToolDisabledKeysEndsItsOwnership(string metered, string legacy, string name, string value)
     {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true, withSpare: true, disabledByTheTool: [Metered, Legacy]);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchesAsync(metered, legacy, creditLeft: true, withSpare: true, disabledByTheTool: [Metered, Legacy]);
         await using AppFactory app = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
