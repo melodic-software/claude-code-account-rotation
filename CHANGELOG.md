@@ -23,6 +23,8 @@ All notable changes to this project are documented in this file. The format foll
 - **The check after a switch reads the live folder the configuration names.** It ran under whatever
   `CLAUDE_CONFIG_DIR` the tool was started with, so with `liveConfigDirectory` set it could report
   on another folder.
+- **Remote Control restarts after a switch only when the CLI reports a login for the new account.**
+  Before, the address alone was enough.
 
 ## [3.6.0] - 2026-12-09
 
