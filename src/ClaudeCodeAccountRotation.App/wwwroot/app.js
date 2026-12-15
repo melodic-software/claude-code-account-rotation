@@ -2546,9 +2546,10 @@
           body: { org: item.owner, name: item.name, value: item.toggleValue }
         };
       }
+      var bridge = item.legacyAliasFor ? " · legacy alias for " + item.legacyAliasFor + (item.inverted ? " (inverted)" : "") : "";
       return {
         kind: item.error ? "crit" : item.state === "running" ? "ok" : "warn",
-        text: item.name + where + " · " + said + (item.writable ? "" : " · read-only"),
+        text: item.name + where + " · " + said + (item.writable ? "" : " · read-only") + bridge,
         toggle: toggle
       };
     });

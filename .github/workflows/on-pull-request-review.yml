@@ -1,0 +1,118 @@
+name: On Pull Request Review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, ready_for_review, reopened, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: Positive integer pull request number to review.
+        required: true
+        type: string
+      head-sha:
+        description: Exact 40-hex commit SHA under review (optional; defaults to current PR head).
+        required: false
+        type: string
+        default: ''
+      stage:
+        description: Review stage selector (all, code-review, security-review, spec-verify).
+        required: false
+        type: choice
+        options: [all, code-review, security-review, spec-verify]
+        default: all
+
+permissions: {}
+
+jobs:
+  verify-trigger:
+    name: Verify Trigger
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && vars.AUTOMATION_LANES_ENABLED == 'true'
+      && vars.AUTOMATION_LANES_REPO_ENABLED != 'false'
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+    cache-mode: none
+    uses: melodic-software/ci-workflows/.github/workflows/verify-trigger.yml@main
+    with:
+      runner: ubuntu-24.04
+      config-path: automation.json
+
+  resolve-dispatch:
+    name: Resolve Dispatch
+    needs: [verify-trigger]
+    if: >-
+      !cancelled()
+      && github.event_name == 'workflow_dispatch'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.verify-trigger.outputs.proceed == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    cache-mode: none
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head-sha: ${{ steps.head.outputs['head-sha'] }}
+    steps:
+      - name: Resolve PR head SHA
+        id: head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs['pr-number'] }}
+          INPUT_HEAD_SHA: ${{ inputs['head-sha'] }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr-number must be a positive integer."; exit 1; }
+          pr_meta="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[.state, (.draft | tostring), (.base.ref // ""), (.head.repo.full_name // ""), ((.head.repo.id // "") | tostring), (.head.sha // "")] | join("\n")')"
+          mapfile -t meta <<<"$pr_meta"
+          if [[ "${meta[0]:-}" != "open" || "${meta[1]:-}" != "false" || "${meta[2]:-}" != "$DEFAULT_BRANCH" || "${meta[3]:-}" != "$REPO" || "${meta[4]:-}" != "$REPO_ID" ]]; then
+            echo "::error::Refusing dispatch for PR #$PR_NUMBER: must be an open, non-draft, same-repo pull request targeting $DEFAULT_BRANCH."
+            exit 1
+          fi
+          resolved_sha="${meta[5]:-}"
+          [[ "$resolved_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Resolved head SHA for PR #$PR_NUMBER is invalid."; exit 1; }
+          if [[ -n "$INPUT_HEAD_SHA" && "$INPUT_HEAD_SHA" != "$resolved_sha" ]]; then
+            echo "::error::Supplied head-sha does not match PR #$PR_NUMBER head ($resolved_sha)."
+            exit 1
+          fi
+          printf 'head-sha=%s\n' "$resolved_sha" >>"$GITHUB_OUTPUT"
+
+  review-pull-request:
+    name: Review Pull Request
+    needs: [verify-trigger, resolve-dispatch]
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs['pr-number'] || github.run_id }}-${{ inputs.stage || 'all' }}
+      cancel-in-progress: true
+    # magic-id: allow dependabot[bot] (49699333) and melodic-release[bot] (337859524) user IDs (https://github.com/melodic-software/standards/blob/main/components/no-magic-ids/check-no-magic-ids.mjs)
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && needs.verify-trigger.outputs.proceed == 'true' && needs.resolve-dispatch.result == 'success') || (github.event_name != 'workflow_dispatch' && needs.verify-trigger.result == 'skipped' && needs.resolve-dispatch.result == 'skipped')) && vars.AUTOMATION_LANES_ENABLED == 'true' && vars.AUTOMATION_LANES_REPO_ENABLED != 'false' && ((github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.id == github.repository_id && !github.event.pull_request.draft && (github.event.action != 'unlabeled' || github.event.label.name == 'do-not-merge') && !contains(github.event.pull_request.labels.*.name, 'do-not-merge') && !(github.event.sender.id == 337859524 && github.event.pull_request.user.login == 'melodic-release[bot]' && github.event.pull_request.user.id == 337859524 && startsWith(github.event.pull_request.head.ref, 'release/')) && github.event.sender.id != 49699333)) }}
+    cache-mode: none
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+      pull-requests: write
+    uses: melodic-software/ci-workflows/.github/workflows/review-pull-request.yml@main
+    with:
+      agent-runner: ubuntu-24.04
+      control-runner: ubuntu-slim
+      pr-number: ${{ inputs['pr-number'] || format('{0}', github.event.pull_request.number) }}
+      head-sha: ${{ github.event_name == 'workflow_dispatch' && needs.resolve-dispatch.outputs['head-sha'] || github.event.pull_request.head.sha }}
+      stage: ${{ inputs.stage || 'all' }}
+      role: reviews
+      config-path: automation.json
+      traceparent: ${{ needs.verify-trigger.outputs.traceparent }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.REVIEWS_CLAUDE_CODE_OAUTH_TOKEN }}
+      FALLBACK_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.FALLBACK_CLAUDE_CODE_OAUTH_TOKEN }}
+      CUSTOM_AGENT_TOKEN: ${{ secrets.CUSTOM_AGENT_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

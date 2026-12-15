@@ -72,7 +72,17 @@ internal sealed record LaneCatalogView(
             {
                 CiRole named = new(role.Prefix, CiSecretScope.Organization, catalog.Organization);
                 bool keyed = catalog.IsKeyed(named) == true;
-                return new LaneCatalogRoleView(role.Id, role.Prefix, catalog.Organization, named.TokenSecretName, keyed ? named.KeySecretName : null, keyed, role.Category, [.. role.Lanes.Select(static lane => lane.Id)]);
+                return new LaneCatalogRoleView(
+                    role.Id,
+                    role.Prefix,
+                    catalog.Organization,
+                    named.TokenSecretName,
+                    keyed ? named.KeySecretName : null,
+                    keyed,
+                    role.Category,
+                    [.. role.Lanes.Select(static lane => lane.Id)],
+                    role.Lanes.Count(static lane => lane.IsCanonicalCapability),
+                    role.Lanes.Count(static lane => lane.IsLegacyWorkflow));
             }).Concat(store.ExtraRoles(catalog)
                 .Where(extra => !catalog.Roles.Any(role => string.Equals(role.Prefix, extra.Prefix, StringComparison.OrdinalIgnoreCase)))
                 .Select(static extra => new LaneCatalogRoleView(
@@ -92,7 +102,9 @@ internal sealed record LaneCatalogRoleView(
     string? KeySecret,
     bool Keyed,
     string Category,
-    IReadOnlyList<string> Lanes);
+    IReadOnlyList<string> Lanes,
+    int CanonicalLaneCount = 0,
+    int LegacyLaneCount = 0);
 
 /// <summary>
 /// One account's window past a threshold: <c>Window</c> is the window's label

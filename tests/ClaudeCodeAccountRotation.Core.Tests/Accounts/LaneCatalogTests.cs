@@ -18,9 +18,16 @@ public sealed class LaneCatalogTests
     private static string Minimal(string roles, string version = "1", string org = "\"octo\"") =>
         "{ \"version\": " + version + ", \"org\": " + org + ", \"roles\": [" + roles + "] }";
 
-    private static string Role(string prefix, string keyed = "true", string? token = null, string? key = null, string currentSecrets = "") =>
+    private static string Role(
+        string prefix,
+        string keyed = "true",
+        string? token = null,
+        string? key = null,
+        string currentSecrets = "",
+        string workflow = "implement-work-item.yml",
+        string launcher = "run-agent-stage") =>
         "{ \"id\": \"r\", \"secretPrefix\": \"" + prefix + "\", \"tokenSecret\": \"" + (token ?? prefix + "_CLAUDE_CODE_OAUTH_TOKEN")
-        + "\", \"keySecret\": \"" + (key ?? prefix + "_CLAUDE_API_KEY") + "\", \"keyed\": " + keyed + ", \"category\": \"c\", \"lanes\": [ { \"id\": \"l\", \"workflow\": \"w.yml\", \"launcher\": \"run-claude-cli\", \"currentSecrets\": [" + currentSecrets + "] } ] }";
+        + "\", \"keySecret\": \"" + (key ?? prefix + "_CLAUDE_API_KEY") + "\", \"keyed\": " + keyed + ", \"category\": \"c\", \"lanes\": [ { \"id\": \"l\", \"workflow\": \"" + workflow + "\", \"launcher\": \"" + launcher + "\", \"currentSecrets\": [" + currentSecrets + "] } ] }";
 
     [Fact]
     public void TheCatalogNamesItsOrganizationAndEachRoleInOrder()
@@ -111,4 +118,74 @@ public sealed class LaneCatalogTests
     [Fact]
     public void ACurrentSecretThatIsNoSecretNameIsRefused() =>
         LaneCatalog.Parse(Minimal(Role("INTAKE", currentSecrets: "\"not a name\""))).IsFailure.ShouldBeTrue();
+
+    [Theory]
+    [InlineData("implement-work-item.yml", true, false)]
+    [InlineData("review-pull-request.yml", true, false)]
+    [InlineData("run-checks.yml", true, false)]
+    [InlineData("triage-work-item.yml", true, false)]
+    [InlineData("unblock-pull-request.yml", true, false)]
+    [InlineData("merge-pull-request.yml", true, false)]
+    [InlineData("explore.yml", true, false)]
+    [InlineData("research.yml", true, false)]
+    [InlineData("admit-work-items.yml", true, false)]
+    [InlineData("analyze-telemetry.yml", true, false)]
+    [InlineData("simplify-code.yml", true, false)]
+    [InlineData("tidy-code.yml", true, false)]
+    [InlineData("scan-architecture.yml", true, false)]
+    [InlineData("run-mutation-tests.yml", true, false)]
+    [InlineData("verify-trigger.yml", true, false)]
+    [InlineData("run-agent-stage.yml", true, false)]
+    [InlineData("melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", true, false)]
+    [InlineData("factory-work.yml", false, true)]
+    [InlineData("melodic-software/ci-workflows/.github/workflows/factory-pr-pipeline.yml@main", false, true)]
+    public void Wave1CapabilityAndCutoverLegacyWorkflowsAreRecognizedCleanly(
+        string workflow,
+        bool expectedCanonical,
+        bool expectedLegacy)
+    {
+        LaneCatalog.CanonicalCapabilityWorkflows.Count.ShouldBe(16);
+        LaneCatalog parsed = LaneCatalog.Parse(Minimal(Role("AUTOMATIONS", keyed: "true", workflow: workflow, launcher: expectedCanonical ? "run-agent-stage" : "run-claude-cli"))).Value;
+        LaneCatalogLane lane = parsed.Roles.Single().Lanes.Single();
+
+        lane.IsCanonicalCapability.ShouldBe(expectedCanonical);
+        lane.IsLegacyWorkflow.ShouldBe(expectedLegacy);
+        parsed.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
+    }
+
+    [Fact]
+    public void CutoverCatalogRecognizesCapabilityAndLegacyWorkflowsSideBySide()
+    {
+        string json = """
+            {
+              "version": 1,
+              "org": "octo",
+              "roles": [
+                {
+                  "id": "automations",
+                  "secretPrefix": "AUTOMATIONS",
+                  "tokenSecret": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN",
+                  "keySecret": "AUTOMATIONS_CLAUDE_API_KEY",
+                  "keyed": false,
+                  "category": "maintenance",
+                  "lanes": [
+                    { "id": "work", "workflow": "melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", "launcher": "run-agent-stage", "currentSecrets": ["AUTOMATIONS_CLAUDE_API_KEY"] },
+                    { "id": "legacy-sweep", "workflow": "factory-sweep.yml", "launcher": "run-claude-cli", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        LaneCatalog catalog = LaneCatalog.Parse(json).Value;
+        IReadOnlyList<LaneCatalogLane> lanes = catalog.Roles.Single().Lanes;
+
+        lanes[0].WorkflowFile.ShouldBe("implement-work-item.yml");
+        lanes[0].IsCanonicalCapability.ShouldBeTrue();
+        lanes[0].IsLegacyWorkflow.ShouldBeFalse();
+        lanes[1].WorkflowFile.ShouldBe("factory-sweep.yml");
+        lanes[1].IsCanonicalCapability.ShouldBeFalse();
+        lanes[1].IsLegacyWorkflow.ShouldBeTrue();
+        catalog.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
+    }
 }
