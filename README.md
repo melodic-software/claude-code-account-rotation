@@ -36,12 +36,12 @@ the switch on its next request.
   rotates on its own. [Usage alerts](#usage-alerts) never act: they only say that an account backing
   a CI role is near the end of a usage window. Their Assign to best spare button moves a role only
   when you click it. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
-  applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `CLAUDE_API_KEYS_DISABLED`
+  applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `METERED_API_KEYS_ENABLED`
   organization variable: when enabled, the leader polls non-fork `key-credit-stop-<SECRET>` artifacts
   across `laneRepositories` on a timer (default 15 minutes), rotates exhausted accounts' keyed roles
   to the soonest-expiring eligible spare whose Console API key is stored and verified zero-billing
   (`extraUsage: false` on a usage read and `costSettingsConfirmedOn` recorded), sets
-  `CLAUDE_API_KEYS_DISABLED=true` when zero eligible spares remain, and re-enables it on reset only
+  `METERED_API_KEYS_ENABLED=false` when zero eligible spares remain, and re-enables it on reset only
   when auto-rotation itself disabled it. Local CLI switches and OAuth tokens remain human-click-only.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
@@ -73,7 +73,7 @@ the switch on its next request.
   rate-limit answer stops what was clicked, and nothing retries it; it also ends an
   `apiKeyAutoRotation` check, and the next check starts afresh. Writes go one at a time, at least a second
   apart. It changes a lane kill switch's value only when you confirm its toggle, except that
-  `apiKeyAutoRotation` may set `CLAUDE_API_KEYS_DISABLED`, the only switch it changes. It never
+  `apiKeyAutoRotation` may set `METERED_API_KEYS_ENABLED`, the only switch it changes. It never
   creates one.
 - The parked-pair refresh presents Claude Code's public OAuth `client_id`.
 - An optional Admin key, stored per account like the Console key, lets Check API key read the
@@ -192,7 +192,7 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Reads: every 15 minutes for CI-role accounts, and once per roster account after each usage window resets. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `CLAUDE_API_KEYS_DISABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs), [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
+| Background timer for reads, refreshes or switches | Reads: every 15 minutes for CI-role accounts, and once per roster account after each usage window resets. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs), [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
 | Refreshes a parked token | Only during a read (requested, the CI-role accounts' 15-minute one, or a reset read): when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
 | Usage reads | Bounded: at most once a minute per account; on request, every 15 minutes for CI-role accounts, and once per account after each window reset. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
 | Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
@@ -773,18 +773,23 @@ catalog's organization that the catalog no longer lists, is not in `extraTokenSe
 neither its token nor its key secret left in the organization's listing. Both sources must agree,
 so a catalog read alone never releases a role, and the check names each role it released.
 
-The same click reads the lane kill switches: the organization variables `FACTORY_LANES_ENABLED`,
-`CLAUDE_API_KEYS_DISABLED`, `FACTORY_REVIEW_DISABLED` and `FACTORY_SECURITY_REVIEW_DISABLED` of each
-organization it read, and `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias
-`FACTORY_LANES_REPO_ENABLED` of each repository listed in `laneRepositories` in
-`config.json` (`["owner/name", ...]`; absent means none).
-`FACTORY_LANES_ENABLED` shows running when `true` and stopped when `false`.
-`CLAUDE_API_KEYS_DISABLED` and the two review switches show stopped when `true` and running when
-`false`. These four are legacy names; one that does not exist is left out. Use lowercase `true` or
-`false`: any other value shows `unexpected value (<value>)`, as a warning. When GitHub answers 404
-for `AUTOMATION_LANES_REPO_ENABLED` or its legacy alias, the page shows
-`not set, or not visible to this sign-in`, also as a warning. To stop a repository, set both to
-`false`. Each organization switch that exists has a Stop or Start button that asks first; one with an
+The same click reads the canonical lane kill switches from `switches.json`: the organization
+variables `AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`, `PR_REVIEW_DISABLED`,
+`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, `OPENAI_PROVIDER_DISABLED`, and
+`GOOGLE_PROVIDER_DISABLED` of each organization it read, and the repository-scoped variables
+(`AUTOMATION_LANES_REPO_ENABLED`, `LOCAL_CODEX_RUNNER_ENABLED`, `LOCAL_GEMINI_RUNNER_ENABLED`,
+plus repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, and the three
+`*_PROVIDER_DISABLED` circuit breakers) of each repository listed in
+`laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
+Fail-closed `*_ENABLED` switches (`AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`,
+`LOCAL_CODEX_RUNNER_ENABLED`, and `LOCAL_GEMINI_RUNNER_ENABLED`) show running when `true` and
+stopped when `false` or absent (`AUTOMATION_LANES_REPO_ENABLED` shows `not set, or not visible
+to this sign-in` as a warning when GitHub answers 404; set it to `false` to stop a repository).
+Default-on `*_DISABLED` opt-outs and circuit breakers (`PR_REVIEW_DISABLED`,
+`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, `OPENAI_PROVIDER_DISABLED`, and
+`GOOGLE_PROVIDER_DISABLED`) show running when `false` or absent and stopped when `true`.
+Use lowercase `true` or `false`: any other value shows `unexpected value (<value>)`, as a warning.
+Each organization switch that exists has a Stop or Start button that asks first; one with an
 unexpected value has only Stop. The button then reads the variable's visibility (and, when it is `selected`,
 the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus
@@ -792,7 +797,7 @@ orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read
 marks visibility optional but does not promise an omitted one is kept, so the tool sends back the
 visibility it just read. If that read fails, nothing is written. A variable GitHub answers 404
 for is reported as not set or not visible to this sign-in, and never created. The repository
-switch is read-only, and no repository or environment variable is ever written. The route is
+switches are read-only, and no repository or environment variable is ever written. The route is
 `POST /api/kill-switches` with `{"org", "name", "value"}`; any other name, or a value other than
 `true` or `false`, is refused before `gh` runs.
 
@@ -874,11 +879,15 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   and has a usage read confirming `extraUsage.isEnabled == false`. Eligible accounts rank by soonest
   upcoming credit reset (dated before undated), then fewest held keyed roles, then email.
 - **Zero-pool disable and auto-re-enable:** When zero eligible spares remain and no keyed role still
-  has an unexhausted holder, the leader sets `CLAUDE_API_KEYS_DISABLED=true` (preserving visibility)
+  has an unexhausted holder, the leader sets `METERED_API_KEYS_ENABLED=false` (preserving visibility)
   and records that organization in `state/api-key-auto-rotation.json`. Once an exhausted account
   resets and becomes eligible again, the leader promotes its key, stamps `KEY_CREDIT_RESET_AT`, and
-  sets `CLAUDE_API_KEYS_DISABLED=false`. A `CLAUDE_API_KEYS_DISABLED=true` set manually outside
-  auto-rotation (or toggled in **Check roles**) is never overridden.
+  sets `METERED_API_KEYS_ENABLED=true`. A `METERED_API_KEYS_ENABLED=false` set manually outside
+  auto-rotation (or toggled in **Check roles**) is never overridden. When upgrading from an
+  earlier state file whose recorded ownership does not include `METERED_API_KEYS_ENABLED`, the
+  loader drops that stale ownership so manual disables stay intact; any organization auto-disabled
+  before the upgrade needs a one-time manual `METERED_API_KEYS_ENABLED=true` start after its next
+  reset.
 
 ## Build
 

@@ -120,41 +120,39 @@ public sealed class LaneCatalogTests
         LaneCatalog.Parse(Minimal(Role("INTAKE", currentSecrets: "\"not a name\""))).IsFailure.ShouldBeTrue();
 
     [Theory]
-    [InlineData("implement-work-item.yml", true, false)]
-    [InlineData("review-pull-request.yml", true, false)]
-    [InlineData("run-checks.yml", true, false)]
-    [InlineData("triage-work-item.yml", true, false)]
-    [InlineData("unblock-pull-request.yml", true, false)]
-    [InlineData("merge-pull-request.yml", true, false)]
-    [InlineData("explore.yml", true, false)]
-    [InlineData("research.yml", true, false)]
-    [InlineData("admit-work-items.yml", true, false)]
-    [InlineData("analyze-telemetry.yml", true, false)]
-    [InlineData("simplify-code.yml", true, false)]
-    [InlineData("tidy-code.yml", true, false)]
-    [InlineData("scan-architecture.yml", true, false)]
-    [InlineData("run-mutation-tests.yml", true, false)]
-    [InlineData("verify-trigger.yml", true, false)]
-    [InlineData("run-agent-stage.yml", true, false)]
-    [InlineData("melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", true, false)]
-    [InlineData("factory-work.yml", false, true)]
-    [InlineData("melodic-software/ci-workflows/.github/workflows/factory-pr-pipeline.yml@main", false, true)]
-    public void Wave1CapabilityAndCutoverLegacyWorkflowsAreRecognizedCleanly(
+    [InlineData("implement-work-item.yml", true)]
+    [InlineData("review-pull-request.yml", true)]
+    [InlineData("run-checks.yml", true)]
+    [InlineData("triage-work-item.yml", true)]
+    [InlineData("unblock-pull-request.yml", true)]
+    [InlineData("merge-pull-request.yml", true)]
+    [InlineData("explore.yml", true)]
+    [InlineData("research.yml", true)]
+    [InlineData("admit-work-items.yml", true)]
+    [InlineData("analyze-telemetry.yml", true)]
+    [InlineData("simplify-code.yml", true)]
+    [InlineData("tidy-code.yml", true)]
+    [InlineData("scan-architecture.yml", true)]
+    [InlineData("run-mutation-tests.yml", true)]
+    [InlineData("verify-trigger.yml", true)]
+    [InlineData("run-agent-stage.yml", true)]
+    [InlineData("melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", true)]
+    [InlineData("upstream-apply-changelog.yml", false)]
+    [InlineData("melodic-software/claude-code-plugins/.github/workflows/measure-skill-edit.yml@main", false)]
+    public void Wave1CapabilityWorkflowsAreRecognizedCleanly(
         string workflow,
-        bool expectedCanonical,
-        bool expectedLegacy)
+        bool expectedCanonical)
     {
         LaneCatalog.CanonicalCapabilityWorkflows.Count.ShouldBe(16);
         LaneCatalog parsed = LaneCatalog.Parse(Minimal(Role("AUTOMATIONS", keyed: "true", workflow: workflow, launcher: expectedCanonical ? "run-agent-stage" : "run-claude-cli"))).Value;
         LaneCatalogLane lane = parsed.Roles.Single().Lanes.Single();
 
         lane.IsCanonicalCapability.ShouldBe(expectedCanonical);
-        lane.IsLegacyWorkflow.ShouldBe(expectedLegacy);
         parsed.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
     }
 
     [Fact]
-    public void CutoverCatalogRecognizesCapabilityAndLegacyWorkflowsSideBySide()
+    public void CatalogDistinguishesCanonicalCapabilitiesFromRepoLocalWorkflows()
     {
         string json = """
             {
@@ -170,7 +168,7 @@ public sealed class LaneCatalogTests
                   "category": "maintenance",
                   "lanes": [
                     { "id": "work", "workflow": "melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", "launcher": "run-agent-stage", "currentSecrets": ["AUTOMATIONS_CLAUDE_API_KEY"] },
-                    { "id": "legacy-sweep", "workflow": "factory-sweep.yml", "launcher": "run-claude-cli", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] }
+                    { "id": "changelog", "workflow": "upstream-apply-changelog.yml", "launcher": "run-claude-cli", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] }
                   ]
                 }
               ]
@@ -182,10 +180,8 @@ public sealed class LaneCatalogTests
 
         lanes[0].WorkflowFile.ShouldBe("implement-work-item.yml");
         lanes[0].IsCanonicalCapability.ShouldBeTrue();
-        lanes[0].IsLegacyWorkflow.ShouldBeFalse();
-        lanes[1].WorkflowFile.ShouldBe("factory-sweep.yml");
+        lanes[1].WorkflowFile.ShouldBe("upstream-apply-changelog.yml");
         lanes[1].IsCanonicalCapability.ShouldBeFalse();
-        lanes[1].IsLegacyWorkflow.ShouldBeTrue();
         catalog.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
     }
 }

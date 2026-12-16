@@ -3,83 +3,39 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
 /// <summary>
 /// Persisted state for unattended CI Console API key rotation: which
-/// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>
-/// / legacy <c>CLAUDE_API_KEYS_DISABLED=true</c>) by
-/// auto-rotation (so manual operator disables are never overridden), plus the
+/// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>)
+/// by auto-rotation (so manual operator disables are never overridden), plus the
 /// last check timestamp, summary, and error.
 /// </summary>
 internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
     DateTimeOffset? LastCheckedAt,
     string? LastSummary,
-    string? LastError,
-    ImmutableDictionary<string, ImmutableHashSet<string>>? DisabledVariablesByOrganization = null)
+    string? LastError)
 {
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
         LastCheckedAt: null,
         LastSummary: null,
-        LastError: null,
-        ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase));
+        LastError: null);
 
     public bool IsAutoDisabled(string organization) => DisabledOrganizations.Contains(organization);
 
-    public IReadOnlyCollection<string> ManagedVariablesFor(string organization) =>
-        DisabledVariablesByOrganization is not null
-        && DisabledVariablesByOrganization.TryGetValue(organization, out ImmutableHashSet<string>? variables)
-            ? variables
-            : Array.Empty<string>();
-
-    public ApiKeyAutoRotationSnapshot WithAutoDisabled(string organization, IReadOnlyCollection<string> variables)
+    public ApiKeyAutoRotationSnapshot WithAutoDisabled(string organization) => this with
     {
-        ImmutableDictionary<string, ImmutableHashSet<string>> map = DisabledVariablesByOrganization
-            ?? ImmutableDictionary.Create<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        ImmutableHashSet<string> tracked = variables.Count == 0
-            ? ImmutableHashSet.Create<string>(StringComparer.Ordinal)
-            : ImmutableHashSet.CreateRange(StringComparer.Ordinal, variables);
-        return this with
-        {
-            DisabledOrganizations = DisabledOrganizations.Add(organization),
-            DisabledVariablesByOrganization = tracked.Count == 0 ? map.Remove(organization) : map.SetItem(organization, tracked),
-        };
-    }
+        DisabledOrganizations = DisabledOrganizations.Add(organization),
+    };
 
     public ApiKeyAutoRotationSnapshot WithoutAutoDisabled(string organization) => this with
     {
         DisabledOrganizations = DisabledOrganizations.Remove(organization),
-        DisabledVariablesByOrganization = DisabledVariablesByOrganization?.Remove(organization),
     };
-
-    public ApiKeyAutoRotationSnapshot WithoutManagedVariable(string organization, string variableName) =>
-        WithoutManagedVariables(organization, [variableName]);
-
-    public ApiKeyAutoRotationSnapshot WithoutManagedVariables(
-        string organization,
-        IReadOnlyCollection<string> variableNames,
-        bool clearOrganizationWhenEmpty = true)
-    {
-        if (variableNames.Count == 0
-            || DisabledVariablesByOrganization is null
-            || !DisabledVariablesByOrganization.TryGetValue(organization, out ImmutableHashSet<string>? current))
-        {
-            return this;
-        }
-
-        ImmutableHashSet<string> remaining = current.Except(variableNames);
-        if (remaining.Count == 0)
-        {
-            return clearOrganizationWhenEmpty
-                ? WithoutAutoDisabled(organization)
-                : this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.Remove(organization) };
-        }
-
-        return this with { DisabledVariablesByOrganization = DisabledVariablesByOrganization.SetItem(organization, remaining) };
-    }
 }
 
 /// <summary>
@@ -89,6 +45,8 @@ internal sealed record ApiKeyAutoRotationSnapshot(
 internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 {
     public const string FileName = "api-key-auto-rotation.json";
+
+    private static string CostGateName => ConfigurationSwitchCatalog.Default.CostGate.Name;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _path;
@@ -126,26 +84,14 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 
     public void Dispose() => _gate.Dispose();
 
-    private static JsonObject ToJson(ApiKeyAutoRotationSnapshot snapshot)
+    private static JsonObject ToJson(ApiKeyAutoRotationSnapshot snapshot) => new()
     {
-        JsonObject varsNode = [];
-        if (snapshot.DisabledVariablesByOrganization is not null)
-        {
-            foreach (KeyValuePair<string, ImmutableHashSet<string>> pair in snapshot.DisabledVariablesByOrganization.OrderBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase))
-            {
-                varsNode[pair.Key] = new JsonArray([.. pair.Value.Order(StringComparer.Ordinal).Select(static name => (JsonNode)name)]);
-            }
-        }
-
-        return new JsonObject
-        {
-            ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
-            ["disabledVariables"] = varsNode,
-            ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-            ["lastSummary"] = snapshot.LastSummary,
-            ["lastError"] = snapshot.LastError,
-        };
-    }
+        ["costGate"] = CostGateName,
+        ["disabledOrganizations"] = new JsonArray([.. snapshot.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]),
+        ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+        ["lastSummary"] = snapshot.LastSummary,
+        ["lastError"] = snapshot.LastError,
+    };
 
     private static ApiKeyAutoRotationSnapshot LoadSync(string path)
     {
@@ -164,11 +110,20 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
             ImmutableHashSet<string>.Builder disabled = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
             if (root["disabledOrganizations"] is JsonArray orgs)
             {
+                bool canonicalFile = root["costGate"] is JsonValue gateValue
+                    && gateValue.TryGetValue(out string? gateName)
+                    && string.Equals(gateName, CostGateName, StringComparison.Ordinal)
+                    && root["disabledVariables"] is null;
+                var varsObject = root["disabledVariables"] as JsonObject;
                 foreach (JsonNode? item in orgs)
                 {
                     if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
                     {
-                        disabled.Add(text.Trim());
+                        string org = text.Trim();
+                        if (canonicalFile || HasCanonicalCostGateOwnership(varsObject, org))
+                        {
+                            disabled.Add(org);
+                        }
                     }
                 }
             }
@@ -185,38 +140,40 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 ? errorText
                 : null;
 
-            ImmutableDictionary<string, ImmutableHashSet<string>>.Builder varsBuilder =
-                ImmutableDictionary.CreateBuilder<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase);
-            if (root["disabledVariables"] is JsonObject varsObject)
-            {
-                foreach (KeyValuePair<string, JsonNode?> pair in varsObject)
-                {
-                    if (pair.Value is not JsonArray names)
-                    {
-                        continue;
-                    }
-
-                    ImmutableHashSet<string>.Builder set = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-                    foreach (JsonNode? item in names)
-                    {
-                        if (item is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
-                        {
-                            set.Add(text.Trim());
-                        }
-                    }
-
-                    if (set.Count > 0 && disabled.Contains(pair.Key))
-                    {
-                        varsBuilder[pair.Key] = set.ToImmutable();
-                    }
-                }
-            }
-
-            return new ApiKeyAutoRotationSnapshot(disabled.ToImmutable(), lastCheckedAt, lastSummary, lastError, varsBuilder.ToImmutable());
+            return new ApiKeyAutoRotationSnapshot(disabled.ToImmutable(), lastCheckedAt, lastSummary, lastError);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return ApiKeyAutoRotationSnapshot.Empty;
         }
+    }
+
+    private static bool HasCanonicalCostGateOwnership(JsonObject? disabledVariables, string organization)
+    {
+        if (disabledVariables is null)
+        {
+            return false;
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> pair in disabledVariables)
+        {
+            if (!string.Equals(pair.Key, organization, StringComparison.OrdinalIgnoreCase)
+                || pair.Value is not JsonArray names)
+            {
+                continue;
+            }
+
+            foreach (JsonNode? item in names)
+            {
+                if (item is JsonValue value
+                    && value.TryGetValue(out string? name)
+                    && string.Equals(name, CostGateName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

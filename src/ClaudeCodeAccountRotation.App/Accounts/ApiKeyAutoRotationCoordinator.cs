@@ -30,8 +30,8 @@ internal sealed record ApiKeyAutoRotationPassResult(
 /// clears accounts whose monthly reset window has passed, detects non-fork
 /// <c>key-credit-stop-*</c> artifacts across configured lane repositories,
 /// rotates exhausted accounts' keyed roles to the next eligible zero-billing
-/// spare, disables <c>CLAUDE_API_KEYS_DISABLED</c> when zero eligible spares
-/// remain, and re-enables it once a reset account becomes eligible again.
+/// spare, sets <c>METERED_API_KEYS_ENABLED=false</c> when zero eligible spares
+/// remain, and re-enables it (<c>true</c>) once a reset account becomes eligible again.
 /// </summary>
 internal sealed partial class ApiKeyAutoRotationCoordinator(
     ClaudeCodeAccountRotationConfiguration configuration,
@@ -50,6 +50,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
 {
     private readonly SemaphoreSlim _passGate = new(1, 1);
+
+    private static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
 
     public bool IsEnabled => configuration.ApiKeyAutoRotation?.Enabled == true;
 
@@ -123,10 +125,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         foreach ((string organization, List<CiRole> orgRoles) in rolesByOrg.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
-            ApiKeySwitchRead switchRead = await ApiKeySwitchBridge.ReadAsync(reader, organization, errors, cancellationToken);
-            if (!switchRead.Known)
+            Result<string?, GhApiFailure> costGateRead = await reader.GetVariableAsync(
+                CostGatePath(organization),
+                cancellationToken);
+            if (costGateRead.IsFailure)
             {
-                if (switchRead.RateLimited)
+                errors.Add($"{organization}: could not read {CostGate.Name}: {costGateRead.Error.Message}");
+                if (costGateRead.Error.RateLimited)
                 {
                     rateLimited = true;
                     break;
@@ -135,26 +140,26 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            bool apiKeysDisabled = switchRead.Disabled;
-            if (!apiKeysDisabled && stateFile.Snapshot.IsAutoDisabled(organization))
-            {
-                _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
-            }
-
-            if (switchRead.AllUnset)
+            if (costGateRead.Value is null)
             {
                 if (stateFile.Snapshot.IsAutoDisabled(organization))
                 {
-                    _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
+                    _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
                 }
 
-                notes.Add($"Skipped API key rotation in {organization}: {ApiKeySwitchBridge.CostGate.Name} is unset (fail-closed) and no legacy alias is set.");
-                LogCostGateUnset(logger, organization, ApiKeySwitchBridge.CostGate.Name);
+                notes.Add($"Skipped API key rotation in {organization}: {CostGate.Name} is unset (fail-closed).");
+                LogCostGateUnset(logger, organization, CostGate.Name);
                 continue;
             }
 
-            if (!apiKeysDisabled)
+            bool apiKeysEnabled = CostGate.IsRunning(costGateRead.Value);
+            if (apiKeysEnabled)
             {
+                if (stateFile.Snapshot.IsAutoDisabled(organization))
+                {
+                    _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+                }
+
                 (int detected, bool detectRateLimited) = await DetectCreditStopsAsync(organization, isKeyed, now, errors, cancellationToken);
                 accountsExhausted += detected;
                 if (detectRateLimited)
@@ -194,47 +199,18 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
                     if (!anyUnexhaustedHolder)
                     {
-                        ApiKeySwitchDiscovery discovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
-                            reader,
-                            organization,
-                            disable: true,
-                            allowedNames: null,
-                            errors,
-                            cancellationToken);
-                        if (discovery.RateLimited)
-                        {
-                            rateLimited = true;
-                            break;
-                        }
-
-                        if (discovery.Targets.Count > 0)
-                        {
-                            bool persistedIntent = await TrySetAutoDisabledAsync(
-                                organization,
-                                disabled: true,
-                                [.. discovery.Targets.Select(static target => target.Name)],
-                                errors);
-                            if (!persistedIntent)
-                            {
-                                continue;
-                            }
-                        }
-
-                        ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, discovery, errors);
-                        if (switchWrite.Toggled)
+                        (bool updated, bool switchRateLimited) = await TrySetCostGateAsync(organization, running: false, errors, cancellationToken);
+                        if (updated)
                         {
                             orgsDisabled++;
-                            string note = $"All eligible promo API keys exhausted; set {switchWrite.UpdatedText} in {organization}.";
+                            string updatedText = $"{CostGate.Name}={CostGate.StoppedValueText}";
+                            string note = $"All eligible promo API keys exhausted; set {updatedText} in {organization}.";
                             notes.Add(note);
-                            LogDisabledAllExhausted(logger, organization, switchWrite.UpdatedText);
+                            LogDisabledAllExhausted(logger, organization, updatedText);
                             await NotifyBestEffortAsync("API keys disabled", note);
                         }
-                        else if (!switchWrite.KeepOwnership)
-                        {
-                            _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
-                        }
 
-                        if (switchWrite.RateLimited)
+                        if (switchRateLimited)
                         {
                             rateLimited = true;
                             break;
@@ -253,57 +229,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
                 if (spare is not (RosterEntry freshAccount, string freshKey))
                 {
-                    if (switchRead.HasActiveTargets)
-                    {
-                        IReadOnlyCollection<string> retryManaged = stateFile.Snapshot.ManagedVariablesFor(organization);
-                        IReadOnlyCollection<string> candidateRetryNames = retryManaged.Count > 0
-                            ? retryManaged
-                            : [.. ApiKeySwitchBridge.CostGate.InvertedLegacyAliases];
-                        List<string> retryNames = [.. candidateRetryNames.Where(switchRead.ActiveVariables.Contains)];
-                        if (retryNames.Count > 0)
-                        {
-                            ApiKeySwitchDiscovery retryDiscovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
-                                reader,
-                                organization,
-                                disable: true,
-                                retryNames,
-                                errors,
-                                cancellationToken);
-                            if (retryDiscovery.RateLimited)
-                            {
-                                rateLimited = true;
-                                break;
-                            }
-
-                            if (retryDiscovery.Targets.Count > 0 && retryManaged.Count == 0)
-                            {
-                                bool persistedIntent = await TrySetAutoDisabledAsync(
-                                    organization,
-                                    disabled: true,
-                                    [.. retryDiscovery.Targets.Select(static target => target.Name)],
-                                    errors);
-                                if (!persistedIntent)
-                                {
-                                    continue;
-                                }
-                            }
-
-                            ApiKeySwitchWrite reconcileWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: true, retryDiscovery, errors);
-                            if (reconcileWrite.Toggled)
-                            {
-                                orgsDisabled++;
-                                notes.Add($"Finished disabling {reconcileWrite.UpdatedText} in {organization}.");
-                                LogDisabledAllExhausted(logger, organization, reconcileWrite.UpdatedText);
-                            }
-
-                            if (reconcileWrite.RateLimited)
-                            {
-                                rateLimited = true;
-                                break;
-                            }
-                        }
-                    }
-
                     continue;
                 }
 
@@ -332,33 +257,18 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                 if (readyToReenable)
                 {
-                    IReadOnlyCollection<string> managed = stateFile.Snapshot.ManagedVariablesFor(organization);
-                    IReadOnlyCollection<string> allowedReenable = managed.Count > 0
-                        ? managed
-                        : [.. ApiKeySwitchBridge.CostGate.InvertedLegacyAliases];
-                    ApiKeySwitchDiscovery reenableDiscovery = await ApiKeySwitchBridge.DiscoverExistingTargetsAsync(
-                        reader,
-                        organization,
-                        disable: false,
-                        allowedReenable,
-                        errors,
-                        cancellationToken);
-                    ApiKeySwitchWrite switchWrite = await ApiKeySwitchBridge.WriteTargetsAsync(variableWriter, organization, disable: false, reenableDiscovery, errors);
-                    if (switchWrite.Toggled)
+                    (bool updated, bool switchRateLimited) = await TrySetCostGateAsync(organization, running: true, errors, cancellationToken);
+                    if (updated)
                     {
                         orgsReenabled++;
-                        _ = await TrySetAutoDisabledAsync(organization, disabled: false, [], errors);
-                        string note = $"Promo API credit available on {freshAccount.Email.Value}; set {switchWrite.UpdatedText} in {organization}.";
+                        string updatedText = $"{CostGate.Name}={CostGate.RunningValueText}";
+                        string note = $"Promo API credit available on {freshAccount.Email.Value}; set {updatedText} in {organization}.";
                         notes.Add(note);
-                        LogReenabled(logger, organization, freshAccount.Email.Value, switchWrite.UpdatedText);
+                        LogReenabled(logger, organization, freshAccount.Email.Value, updatedText);
                         await NotifyBestEffortAsync("API keys re-enabled", note);
                     }
-                    else if (switchWrite.WrittenNames.Count > 0)
-                    {
-                        await TryClearManagedVariablesAsync(organization, switchWrite.WrittenNames, errors);
-                    }
 
-                    if (switchWrite.RateLimited)
+                    if (switchRateLimited)
                     {
                         rateLimited = true;
                         break;
@@ -673,35 +583,67 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return held.Value;
     }
 
-    private async Task TryClearManagedVariablesAsync(
+    private async Task<(bool Updated, bool RateLimited)> TrySetCostGateAsync(
         string organization,
-        IReadOnlyCollection<string> writtenNames,
-        List<string> errors)
+        bool running,
+        List<string> errors,
+        CancellationToken cancellationToken)
     {
-        try
+        Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(
+            organization,
+            CostGate.Name,
+            cancellationToken);
+        if (visibility.IsFailure)
         {
-            await stateFile.UpdateAsync(
-                snapshot => snapshot.WithoutManagedVariables(organization, writtenNames, clearOrganizationWhenEmpty: false),
-                CancellationToken.None);
+            errors.Add(visibility.Error.Status == 404
+                ? $"{organization}: {CostGate.Name} is not set in org {organization}; never creates it."
+                : $"{organization}: could not read {CostGate.Name} visibility: {visibility.Error.Message}");
+            return (false, visibility.Error.RateLimited);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+
+        if (!running && !await TrySetAutoDisabledAsync(organization, disabled: true, errors))
         {
-            LogStateWriteFailed(logger, exception.GetType().Name);
-            errors.Add($"{organization}: could not persist partial re-enable state ({exception.GetType().Name}).");
+            return (false, false);
         }
+
+        Result<Unit, GhApiFailure> written = await variableWriter.SetOrganizationVariableAsync(
+            organization,
+            CostGate.Name,
+            running,
+            visibility.Value,
+            CancellationToken.None);
+        if (written.IsSuccess)
+        {
+            if (running)
+            {
+                _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+            }
+
+            return (true, false);
+        }
+
+        if (!running)
+        {
+            _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
+        }
+
+        string flag = GhVariableWriter.Flag(running);
+        errors.Add(written.Error.Status == 404
+            ? $"{organization}: {CostGate.Name} could not be updated in org {organization} (HTTP 404)."
+            : $"{organization}: could not set {CostGate.Name}={flag}: {written.Error.Message}");
+        return (false, written.Error.RateLimited);
     }
 
     private async Task<bool> TrySetAutoDisabledAsync(
         string organization,
         bool disabled,
-        IReadOnlyCollection<string> variables,
         List<string> errors)
     {
         try
         {
             await stateFile.UpdateAsync(
                 snapshot => disabled
-                    ? snapshot.WithAutoDisabled(organization, variables)
+                    ? snapshot.WithAutoDisabled(organization)
                     : snapshot.WithoutAutoDisabled(organization),
                 CancellationToken.None);
             return true;
@@ -709,10 +651,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             LogStateWriteFailed(logger, exception.GetType().Name);
-            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {ApiKeySwitchBridge.CostGate.Name} was not changed.");
+            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {CostGate.Name} was not changed.");
             return false;
         }
     }
+
+    private static string CostGatePath(string organization) =>
+        "orgs/" + organization + "/actions/variables/" + CostGate.Name;
 
     private async Task RecordOutcomeAsync(DateTimeOffset checkedAt, string summary, string? error)
     {
