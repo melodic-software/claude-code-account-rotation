@@ -29,6 +29,5 @@ jobs:
       working-directory: tests/ClaudeCodeAccountRotation.Core.Tests
       solution: ../../ClaudeCodeAccountRotation.slnx
       project: ClaudeCodeAccountRotation.Core.csproj
-      global-json-file: global.json
       since-target: ${{ inputs.since-target || '' }}
       fail-on-threshold: false
