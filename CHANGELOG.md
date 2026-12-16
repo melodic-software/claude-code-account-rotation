@@ -8,6 +8,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **Hardening: API key auto-rotation reports an unexpected switch value.** When
+  `METERED_API_KEYS_ENABLED` holds anything other than `true` or `false`, the pass records an error for
+  that organization. It can still disable keys when no credit is left, but it does not rotate keys. It
+  also does not turn keys back on that were disabled before or during that state, even after the value
+  is corrected; turn those back on by hand once credit is available. A desktop notification appears when
+  a rotation was held back. Use lowercase `true` or `false`.
+- **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the switch
+  again before each key it pushes and before it turns the switch on, and stops when it changed. It
+  records a disable as its own only when nothing changed and the record was saved.
+- **Hardening: API key auto-rotation notifies when keys need attention.** A desktop notification appears
+  when a second check in a row can't read the switch for a disable, and when the record of an earlier
+  disable can't be used, so keys have to be turned back on by hand.
 - **A missing repository lane switch no longer reads as stopped.** Check roles shows
   `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias `FACTORY_LANES_REPO_ENABLED` as
   `not set, or not visible to this sign-in`, as a warning, and no longer leaves a missing alias out.

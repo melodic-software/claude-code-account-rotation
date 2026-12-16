@@ -49,6 +49,9 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     TimeProvider clock,
     ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
 {
+    private const int UnreadStopPassesBeforeNotifying = 2;
+    private const string ManualStart = " The tool will not turn API keys back on. Once credit is available, do it by hand.";
+
     private readonly SemaphoreSlim _passGate = new(1, 1);
 
     private static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
@@ -122,22 +125,47 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         bool rateLimited = false;
         List<string> notes = [];
         List<string> errors = [];
+        HashSet<string> unreadStops = new(StringComparer.OrdinalIgnoreCase);
 
         foreach ((string organization, List<CiRole> orgRoles) in rolesByOrg.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
-            Result<string?, GhApiFailure> costGateRead = await reader.GetVariableAsync(
-                CostGatePath(organization),
-                cancellationToken);
+            Result<string?, GhApiFailure> costGateRead = await ReadCostGateAsync(organization, errors, cancellationToken);
             if (costGateRead.IsFailure)
             {
-                errors.Add($"{organization}: could not read {CostGate.Name}: {costGateRead.Error.Message}");
                 if (costGateRead.Error.RateLimited)
                 {
                     rateLimited = true;
                     break;
                 }
 
+                if (stateFile.Snapshot.UnreadStopPassesFor(organization) > 0)
+                {
+                    unreadStops.Add(organization);
+                    await CountUnreadStopAsync(organization);
+                }
+
                 continue;
+            }
+
+            bool unexpected = IsUnexpected(costGateRead.Value);
+            if (unexpected)
+            {
+                errors.Add($"{organization}: {CostGate.Name} holds an unexpected value; use lowercase true or false.");
+            }
+            else if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
+            {
+                await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: false));
+            }
+
+            if (stateFile.Snapshot.IsRecordDropped(organization) || (unexpected && stateFile.Snapshot.IsAutoDisabled(organization)))
+            {
+                await TryUpdateMarksAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
+                if (unexpected || costGateRead.Value == CostGate.StoppedValueText)
+                {
+                    string note = $"{organization}: the record of an earlier disable can't be used, so the tool will not turn API keys back on. If they should be on once credit is available, do it by hand.";
+                    notes.Add(note);
+                    await NotifyBestEffortAsync("API keys need a manual start", note);
+                }
             }
 
             if (costGateRead.Value is null)
@@ -152,8 +180,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            bool apiKeysEnabled = CostGate.IsRunning(costGateRead.Value);
-            if (apiKeysEnabled)
+            if (unexpected || CostGate.IsRunning(costGateRead.Value))
             {
                 if (stateFile.Snapshot.IsAutoDisabled(organization))
                 {
@@ -176,9 +203,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 }
 
                 (RosterEntry Account, string ApiKey)? spare = await SelectTopSpareAsync(roster, isKeyed, now, cancellationToken);
-                if (spare is (RosterEntry nextAccount, string nextKey))
+                if (unexpected && spare is not null)
                 {
-                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, errors, cancellationToken);
+                    notes.Add($"Did not rotate {exhaustedRoles.Count} exhausted role(s) in {organization}: {CostGate.Name} holds an unexpected value.");
+                    await NotifyUnexpectedValueOnceAsync(organization);
+                }
+                else if (spare is (RosterEntry nextAccount, string nextKey))
+                {
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, exhaustedRoles, nextAccount, nextKey, stampSynchronously: false, () => StillAsReadAsync(organization, costGateRead.Value, ownsDisable: false, errors), errors, cancellationToken);
                     rolesRotated += sent;
                     if (sent > 0)
                     {
@@ -199,18 +231,24 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
                     if (!anyUnexhaustedHolder)
                     {
-                        (bool updated, bool switchRateLimited) = await TrySetCostGateAsync(organization, running: false, errors, cancellationToken);
-                        if (updated)
+                        CostGateWrite write = await TrySetCostGateAsync(organization, costGateRead.Value, running: false, errors, cancellationToken);
+                        if (write is CostGateWrite.Written or CostGateWrite.WrittenWithoutRecord)
                         {
                             orgsDisabled++;
                             string updatedText = $"{CostGate.Name}={CostGate.StoppedValueText}";
-                            string note = $"All eligible promo API keys exhausted; set {updatedText} in {organization}.";
+                            string note = $"All eligible promo API keys exhausted; set {updatedText} in {organization}."
+                                + (write == CostGateWrite.Written ? string.Empty : ManualStart);
                             notes.Add(note);
                             LogDisabledAllExhausted(logger, organization, updatedText);
                             await NotifyBestEffortAsync("API keys disabled", note);
                         }
-
-                        if (switchRateLimited)
+                        else if (write == CostGateWrite.Unread)
+                        {
+                            notes.Add($"Did not disable API keys in {organization}: {CostGate.Name} could not be read. The next check tries again.");
+                            unreadStops.Add(organization);
+                            await CountUnreadStopAsync(organization);
+                        }
+                        else if (write == CostGateWrite.RateLimited)
                         {
                             rateLimited = true;
                             break;
@@ -236,7 +274,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 bool readyToReenable = true;
                 if (rolesToPush.Count > 0)
                 {
-                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, rolesToPush, freshAccount, freshKey, stampSynchronously: true, errors, cancellationToken);
+                    (int sent, bool writeRateLimited) = await RotateRolesAsync(organization, rolesToPush, freshAccount, freshKey, stampSynchronously: true, () => StillAsReadAsync(organization, costGateRead.Value, ownsDisable: true, errors), errors, cancellationToken);
                     rolesRotated += sent;
                     readyToReenable = !writeRateLimited && sent == rolesToPush.Count;
                     if (writeRateLimited)
@@ -257,8 +295,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
                 if (readyToReenable)
                 {
-                    (bool updated, bool switchRateLimited) = await TrySetCostGateAsync(organization, running: true, errors, cancellationToken);
-                    if (updated)
+                    CostGateWrite write = await TrySetCostGateAsync(organization, costGateRead.Value, running: true, errors, cancellationToken);
+                    if (write == CostGateWrite.Written)
                     {
                         orgsReenabled++;
                         string updatedText = $"{CostGate.Name}={CostGate.RunningValueText}";
@@ -268,13 +306,18 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                         await NotifyBestEffortAsync("API keys re-enabled", note);
                     }
 
-                    if (switchRateLimited)
+                    if (write == CostGateWrite.RateLimited)
                     {
                         rateLimited = true;
                         break;
                     }
                 }
             }
+        }
+
+        if (!rateLimited)
+        {
+            await ForgetUnreadStopsAsync(rolesByOrg.Keys.Except(unreadStops));
         }
 
         string summary = BuildSummary(accountsCleared, accountsExhausted, rolesRotated, orgsDisabled, orgsReenabled, rateLimited, notes);
@@ -488,6 +531,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         RosterEntry targetAccount,
         string apiKey,
         bool stampSynchronously,
+        Func<Task<Result<Unit, string>>> maySend,
         List<string> errors,
         CancellationToken cancellationToken)
     {
@@ -526,7 +570,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 secretWriter,
                 clock,
                 onSet: static (_, _) => { },
-                onFailed: static (_, _) => { });
+                onFailed: static (_, _) => { },
+                maySend);
 
             foreach (string failure in batch.Failed)
             {
@@ -583,8 +628,55 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return held.Value;
     }
 
-    private async Task<(bool Updated, bool RateLimited)> TrySetCostGateAsync(
+    private enum CostGateWrite
+    {
+        NotWritten,
+        Unread,
+        RateLimited,
+        Written,
+        WrittenWithoutRecord,
+    }
+
+    private static bool IsUnexpected(string? costGate) => costGate is not (null or "true" or "false");
+
+    private async Task<Result<string?, GhApiFailure>> ReadCostGateAsync(string organization, List<string> errors, CancellationToken cancellationToken)
+    {
+        Result<string?, GhApiFailure> read = await reader.GetVariableAsync(CostGatePath(organization), cancellationToken);
+        if (read.IsFailure)
+        {
+            errors.Add($"{organization}: could not read {CostGate.Name}: {read.Error.Message}");
+        }
+
+        return read;
+    }
+
+    /// <summary>
+    /// Reads the switch and the tool's own record again and fails when either no
+    /// longer is what the pass decided on. Asked before each step that pushes a key,
+    /// turns keys on, or records a disable as the tool's own, so a change made
+    /// during the pass wins.
+    /// </summary>
+    private async Task<Result<Unit, string>> StillAsReadAsync(string organization, string? costGate, bool ownsDisable, List<string> errors)
+    {
+        Result<string?, GhApiFailure> now = await ReadCostGateAsync(organization, errors, CancellationToken.None);
+        if (now.IsFailure)
+        {
+            return Result<Unit, string>.Failure(now.Error.RateLimited ? GhSecretWriter.RateLimitMessage : $"{CostGate.Name} could not be read again.");
+        }
+
+        return now.Value == costGate && stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable
+            ? Result<Unit, string>.Success(Unit.Value)
+            : Result<Unit, string>.Failure($"{CostGate.Name} was changed during this check.");
+    }
+
+    /// <summary>
+    /// Writes the switch when it is still as <paramref name="costGate"/> was read. A
+    /// disable is also written when that can't be confirmed, but then without a
+    /// record, because the record is what lets a later pass turn keys back on.
+    /// </summary>
+    private async Task<CostGateWrite> TrySetCostGateAsync(
         string organization,
+        string? costGate,
         bool running,
         List<string> errors,
         CancellationToken cancellationToken)
@@ -595,15 +687,37 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             cancellationToken);
         if (visibility.IsFailure)
         {
-            errors.Add(visibility.Error.Status == 404
+            bool missing = visibility.Error.Status == 404;
+            errors.Add(missing
                 ? $"{organization}: {CostGate.Name} is not set in org {organization}; never creates it."
                 : $"{organization}: could not read {CostGate.Name} visibility: {visibility.Error.Message}");
-            return (false, visibility.Error.RateLimited);
+            return visibility.Error.RateLimited ? CostGateWrite.RateLimited
+                : missing ? CostGateWrite.NotWritten
+                : CostGateWrite.Unread;
         }
 
-        if (!running && !await TrySetAutoDisabledAsync(organization, disabled: true, errors))
+        bool confirmed = !IsUnexpected(costGate);
+        if (confirmed && await StillAsReadAsync(organization, costGate, ownsDisable: running, errors) is { IsFailure: true } changed)
         {
-            return (false, false);
+            if (changed.Error == GhSecretWriter.RateLimitMessage)
+            {
+                return CostGateWrite.RateLimited;
+            }
+
+            if (running)
+            {
+                errors.Add($"{organization}: did not set {CostGate.Name}={CostGate.RunningValueText}: {changed.Error}");
+                return CostGateWrite.NotWritten;
+            }
+
+            confirmed = false;
+        }
+
+        bool recorded = !running && confirmed;
+        if (recorded && !await TrySetAutoDisabledAsync(organization, disabled: true, errors))
+        {
+            await TryUpdateMarksAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
+            return CostGateWrite.NotWritten;
         }
 
         Result<Unit, GhApiFailure> written = await variableWriter.SetOrganizationVariableAsync(
@@ -619,10 +733,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
             }
 
-            return (true, false);
+            return confirmed ? CostGateWrite.Written : CostGateWrite.WrittenWithoutRecord;
         }
 
-        if (!running)
+        if (recorded)
         {
             _ = await TrySetAutoDisabledAsync(organization, disabled: false, errors);
         }
@@ -631,7 +745,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         errors.Add(written.Error.Status == 404
             ? $"{organization}: {CostGate.Name} could not be updated in org {organization} (HTTP 404)."
             : $"{organization}: could not set {CostGate.Name}={flag}: {written.Error.Message}");
-        return (false, written.Error.RateLimited);
+        return written.Error.RateLimited ? CostGateWrite.RateLimited : CostGateWrite.NotWritten;
     }
 
     private async Task<bool> TrySetAutoDisabledAsync(
@@ -653,6 +767,54 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             LogStateWriteFailed(logger, exception.GetType().Name);
             errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {CostGate.Name} was not changed.");
             return false;
+        }
+    }
+
+    /// <summary>One notification per organization until its switch holds a normal value again, also across a restart.</summary>
+    private async Task NotifyUnexpectedValueOnceAsync(string organization)
+    {
+        if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
+        {
+            return;
+        }
+
+        await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: true));
+        await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: exhausted keys were not rotated. Set {CostGate.Name} to lowercase true or false.");
+    }
+
+    /// <summary>One notification per organization, on the second pass in a row that could not read the switch for a disable.</summary>
+    private async Task CountUnreadStopAsync(string organization)
+    {
+        int passes = stateFile.Snapshot.UnreadStopPassesFor(organization) + 1;
+        if (passes > UnreadStopPassesBeforeNotifying)
+        {
+            return;
+        }
+
+        await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes));
+        if (passes == UnreadStopPassesBeforeNotifying)
+        {
+            await NotifyBestEffortAsync("API keys not disabled", $"{organization}: no credit was left, but {CostGate.Name} could not be read in two checks in a row, so the disable is not done. The tool keeps trying. If there is still no credit, set it to lowercase {CostGate.StoppedValueText} by hand.");
+        }
+    }
+
+    private async Task ForgetUnreadStopsAsync(IEnumerable<string> organizations)
+    {
+        foreach (string organization in organizations.Where(name => stateFile.Snapshot.UnreadStopPassesFor(name) > 0))
+        {
+            await TryUpdateMarksAsync(snapshot => snapshot.WithUnreadStopPasses(organization, passes: 0));
+        }
+    }
+
+    private async Task TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
+    {
+        try
+        {
+            await stateFile.UpdateAsync(change, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogStateWriteFailed(logger, exception.GetType().Name);
         }
     }
 
