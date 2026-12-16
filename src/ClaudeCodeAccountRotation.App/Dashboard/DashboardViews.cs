@@ -81,8 +81,7 @@ internal sealed record LaneCatalogView(
                     keyed,
                     role.Category,
                     [.. role.Lanes.Select(static lane => lane.Id)],
-                    role.Lanes.Count(static lane => lane.IsCanonicalCapability),
-                    role.Lanes.Count(static lane => lane.IsLegacyWorkflow));
+                    role.Lanes.Count(static lane => lane.IsCanonicalCapability));
             }).Concat(store.ExtraRoles(catalog)
                 .Where(extra => !catalog.Roles.Any(role => string.Equals(role.Prefix, extra.Prefix, StringComparison.OrdinalIgnoreCase)))
                 .Select(static extra => new LaneCatalogRoleView(
@@ -103,8 +102,7 @@ internal sealed record LaneCatalogRoleView(
     bool Keyed,
     string Category,
     IReadOnlyList<string> Lanes,
-    int CanonicalLaneCount = 0,
-    int LegacyLaneCount = 0);
+    int CanonicalLaneCount = 0);
 
 /// <summary>
 /// One account's window past a threshold: <c>Window</c> is the window's label

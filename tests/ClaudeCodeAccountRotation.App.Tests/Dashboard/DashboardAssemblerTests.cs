@@ -1623,7 +1623,7 @@ public sealed class DashboardAssemblerTests
         await using AppFactory factory = new();
         ApiKeyAutoRotationStateFile state = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
         await state.UpdateAsync(
-            snapshot => snapshot.WithAutoDisabled("octo", ["METERED_API_KEYS_ENABLED"]),
+            snapshot => snapshot.WithAutoDisabled("octo"),
             TestContext.Current.CancellationToken);
 
         Payload dashboard = await DashboardAsync(factory);
@@ -1632,17 +1632,6 @@ public sealed class DashboardAssemblerTests
             .EnumerateArray()
             .Select(static warning => warning.GetString())
             .ShouldContain(warning => warning != null && warning.Contains("METERED_API_KEYS_ENABLED=false set in octo.", StringComparison.Ordinal));
-
-        await state.UpdateAsync(
-            snapshot => snapshot.WithAutoDisabled("octo", ["CLAUDE_API_KEYS_DISABLED"]),
-            TestContext.Current.CancellationToken);
-
-        Payload legacyDashboard = await DashboardAsync(factory);
-
-        legacyDashboard.Element.GetProperty("warnings")
-            .EnumerateArray()
-            .Select(static warning => warning.GetString())
-            .ShouldContain(warning => warning != null && warning.Contains("CLAUDE_API_KEYS_DISABLED=true set in octo.", StringComparison.Ordinal));
     }
 
     private static async Task WriteTeeAsync(AppFactory factory, string content)
