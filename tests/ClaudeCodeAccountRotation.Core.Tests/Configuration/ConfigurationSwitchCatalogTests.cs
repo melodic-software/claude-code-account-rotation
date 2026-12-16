@@ -65,30 +65,20 @@ public sealed class ConfigurationSwitchCatalogTests
     }
 
     [Fact]
-    public void RetiredAliasFieldsInSyncedOrParsedManifestsExposeNoSwitches()
+    public void EmbeddedManifestOmitsRetiredAliasesAndParserExposesNoSwitches()
     {
-        ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
-
         using Stream stream = typeof(ConfigurationSwitchCatalog).Assembly
             .GetManifestResourceStream("ClaudeCodeAccountRotation.Core.Configuration.switches.json")!;
         using StreamReader reader = new(stream);
         JsonObject root = JsonNode.Parse(reader.ReadToEnd())!.AsObject();
-        foreach (JsonNode? entryNode in root["switches"]!.AsArray())
+        JsonArray switches = root["switches"]!.AsArray();
+        switches.ShouldNotBeEmpty();
+        foreach (JsonNode? entryNode in switches)
         {
-            if (entryNode is not JsonObject entry)
-            {
-                continue;
-            }
-
+            JsonObject entry = entryNode.ShouldBeOfType<JsonObject>();
             foreach (string key in (string[])["legacyAliases", "invertedLegacyAliases"])
             {
-                if (entry[key] is JsonArray aliases)
-                {
-                    foreach (JsonNode? alias in aliases)
-                    {
-                        Assert.Null(catalog.Find(alias!.GetValue<string>()));
-                    }
-                }
+                entry.ContainsKey(key).ShouldBeFalse();
             }
         }
 

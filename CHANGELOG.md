@@ -6,16 +6,23 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- **Canonical switch catalog and fail-closed review gate.** Removed retired `legacyAliases` and
+  `invertedLegacyAliases` fields from embedded `switches.json`, and updated
+  `.github/workflows/on-pull-request-review.yml` to require
+  `AUTOMATION_LANES_REPO_ENABLED == 'true'` instead of `!= 'false'` (Check roles still warns
+  `not set, or not visible to this sign-in` when GitHub answers 404).
+
 ### Fixed
 
 - **A missing repository lane switch no longer reads as stopped.** Check roles shows
-  `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias `FACTORY_LANES_REPO_ENABLED` as
-  `not set, or not visible to this sign-in`, as a warning, and no longer leaves a missing alias out.
-  To stop a repository, set both to `false`.
+  `AUTOMATION_LANES_REPO_ENABLED` as `not set, or not visible to this sign-in`, as a warning. To
+  stop a repository, set it to `false`.
 - **A switch with any value other than `true` or `false` shows `unexpected value`,** as a warning, and
   an organization switch then offers only Stop. Use lowercase `true` or `false`.
 - `/api/roles/check` and `/api/kill-switches` have a new `state` value, `unexpected value`.
-  `/api/roles/check` also has `not set`, for the repository switch and its alias.
+  `/api/roles/check` also has `not set`, for `AUTOMATION_LANES_REPO_ENABLED`.
 
 ## [3.6.0] - 2026-12-09
 
