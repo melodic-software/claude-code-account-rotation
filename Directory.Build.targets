@@ -1,4 +1,6 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)eng/dotnet-analysis/Directory.Build.targets" />
+
   <!-- Here, not in Directory.Build.props: props is imported before a *.Tests.csproj sets IsTestProject.
        https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory -->
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">

@@ -65,15 +65,15 @@ public static class UsageAlerts
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(limits);
         List<UsageAlert> alerts = [];
-        foreach (RosterEntry entry in roster.Entries.Where(static entry => entry.BacksCiRole))
+        foreach (AccountEmail email in roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email))
         {
-            foreach (UsageLimit limit in Open(limits(entry.Email), now))
+            foreach (UsageLimit limit in Open(limits(email), now))
             {
                 decimal percent = (decimal)limit.Percent;
                 AlertThresholds thresholds = For(limit.Kind);
                 if (percent >= thresholds.WarnAt)
                 {
-                    alerts.Add(new UsageAlert(entry.Email, percent >= thresholds.CriticalAt ? AlertLevel.Critical : AlertLevel.Warning, percent, limit.Label, limit.ResetsAt, limit.Kind));
+                    alerts.Add(new UsageAlert(email, percent >= thresholds.CriticalAt ? AlertLevel.Critical : AlertLevel.Warning, percent, limit.Label, limit.ResetsAt, limit.Kind));
                 }
             }
         }
@@ -94,9 +94,9 @@ public static class UsageAlerts
         ArgumentNullException.ThrowIfNull(limits);
         AccountEmail? best = null;
         double bestUsed = double.MaxValue;
-        foreach (RosterEntry entry in roster.Entries.Where(entry => !entry.Paused && entry.Email != except))
+        foreach (AccountEmail email in roster.Entries.Where(entry => !entry.Paused && entry.Email != except).Select(static entry => entry.Email))
         {
-            List<UsageLimit> open = [.. Open(limits(entry.Email), now)];
+            List<UsageLimit> open = [.. Open(limits(email), now)];
             if (!open.Any(static limit => limit.Kind is LimitKind.Session or LimitKind.WeeklyAll)
                 || open.Any(static limit => limit.Percent >= 100))
             {
@@ -106,7 +106,7 @@ public static class UsageAlerts
             double used = open.Max(static limit => limit.Percent);
             if (used < bestUsed)
             {
-                best = entry.Email;
+                best = email;
                 bestUsed = used;
             }
         }
