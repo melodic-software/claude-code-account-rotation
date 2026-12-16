@@ -18,6 +18,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     private readonly string _profilesRoot;
     private readonly string _appData;
     private readonly CannedAuthStatus _cli = new();
+    private readonly RecordingLogger<LiveDirectorySwitch> _log = new();
     private readonly CredentialMutationGate _gate = new();
     private readonly QuotaState _quota = new();
 
@@ -81,7 +82,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
             new SharedStoreSlots(_profilesRoot, sharedStore, _gate, logins ?? new NoLoginRunning(), NullLogger<SharedStoreSlots>.Instance),
             options,
             TimeProvider.System,
-            NullLogger<LiveDirectorySwitch>.Instance,
+            _log,
             deviceId,
             rename);
     }
@@ -90,6 +91,23 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         var node = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken));
         return node?["oauthAccount"]?["emailAddress"]?.GetValue<string>();
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task ASwitchLogsAWarningOnlyWhenTheCliReportsNoLoginAfterIt(bool loggedIn, int warnings)
+    {
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
+        await WriteStateFileAsync("a@example.com");
+        await ParkedProfileAsync("b@example.com", "refresh-b");
+        _cli.LoggedIn = loggedIn;
+        _cli.Email = loggedIn ? "b@example.com" : null;
+
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        _log.Warnings.Count(line => line.Contains("reports no login", StringComparison.Ordinal)).ShouldBe(warnings);
     }
 
     [Fact]
@@ -1241,10 +1259,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         public string? Email { get; set; }
 
+        public bool LoggedIn { get; set; } = true;
+
         public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(true, Email, "claude.ai", "Personal", "max", null)));
+            return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(LoggedIn, Email, "claude.ai", "Personal", "max", null)));
         }
     }
 }

@@ -51,6 +51,21 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
+    public async Task ASwitchAfterWhichTheCliReportsNoLoginSaysSo()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.Cli.LoggedIn = false;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["cliEmail"].ShouldBeNull();
+        body["cliError"]!.GetValue<string>().ShouldBe("claude auth status reports no login");
+    }
+
+    [Fact]
     public async Task ASwitchRestartsARunningRemoteControlTask()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);

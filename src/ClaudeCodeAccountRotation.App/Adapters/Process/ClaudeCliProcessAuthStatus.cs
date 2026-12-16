@@ -10,7 +10,8 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 /// Runs the unmodified CLI with an argument list (never a joined command line),
 /// optionally under <c>CLAUDE_CONFIG_DIR</c>, and kills the process at the
 /// timeout. A non-zero exit, a timeout, or unparsable output is a failure
-/// carrying a short classified sentence. Two commands run this way: <c>auth status
+/// carrying a short classified sentence, except the exit code 1 with which
+/// <c>auth status</c> answers for a folder holding no login. Two commands run this way: <c>auth status
 /// --json</c>, the authority on which account a folder holds, and <c>auth
 /// logout</c>, which logs a removed account out of its folder.
 /// <para>
@@ -61,7 +62,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
     public async Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
     {
-        Result<string, string> run = await RunAsync(_statusArguments, configDirectory, cancellationToken);
+        Result<string, string> run = await RunAsync(_statusArguments, configDirectory, IsLoggedOutAnswer, cancellationToken);
         if (run.IsFailure)
         {
             return Result<ClaudeAuthStatus, string>.Failure(run.Error);
@@ -79,11 +80,38 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
     public async Task<Result<Unit, string>> LogoutAsync(string configDirectory, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configDirectory);
-        Result<string, string> run = await RunAsync(_logoutArguments, configDirectory, cancellationToken);
+        Result<string, string> run = await RunAsync(_logoutArguments, configDirectory, static (_, _) => false, cancellationToken);
         return run.IsFailure ? Result<Unit, string>.Failure(run.Error) : Result<Unit, string>.Success(Unit.Value);
     }
 
-    private async Task<Result<string, string>> RunAsync(string[] arguments, string? configDirectory, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether a non-zero exit is the CLI saying that nobody is logged in: exit
+    /// code 1 (https://code.claude.com/docs/en/cli-reference) with the status
+    /// document, whose <c>loggedIn</c> is false. Exit code 1 with anything else
+    /// is a failed run.
+    /// </summary>
+    private static bool IsLoggedOutAnswer(int exitCode, string output)
+    {
+        if (exitCode != 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(output.Trim());
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("loggedIn", out JsonElement loggedIn)
+                && loggedIn.ValueKind == JsonValueKind.False;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <param name="isAnswer">Whether a non-zero exit code with that standard output is an answer rather than a failure.</param>
+    private async Task<Result<string, string>> RunAsync(string[] arguments, string? configDirectory, Func<int, string, bool> isAnswer, CancellationToken cancellationToken)
     {
         string command = "claude " + string.Join(' ', arguments);
         ProcessStartInfo startInfo = _executable.StartInfo(arguments, configDirectory);
@@ -122,7 +150,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
         string output = await standardOutput;
         string error = await standardError;
-        if (process.ExitCode == 0)
+        if (process.ExitCode == 0 || isAnswer(process.ExitCode, output))
         {
             return Result<string, string>.Success(output);
         }
@@ -217,10 +245,16 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
     private static Result<ClaudeAuthStatus, string> Parse(string output)
     {
+        const string noObject = "claude auth status printed no JSON object";
         try
         {
             using var document = JsonDocument.Parse(output.Trim());
             JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return Result<ClaudeAuthStatus, string>.Failure(noObject);
+            }
+
             return Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(
                 LoggedIn: root.TryGetProperty("loggedIn", out JsonElement loggedIn) && loggedIn.ValueKind == JsonValueKind.True,
                 Email: Text(root, "email"),
@@ -231,7 +265,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         }
         catch (JsonException)
         {
-            return Result<ClaudeAuthStatus, string>.Failure("claude auth status printed no JSON object");
+            return Result<ClaudeAuthStatus, string>.Failure(noObject);
         }
     }
 

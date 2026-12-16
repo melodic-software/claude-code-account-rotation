@@ -15,10 +15,45 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> ArgumentPrefix, string? Shim = null)
 {
     /// <summary>
+    /// Removed from the environment of every child. The credential, profile and
+    /// provider variables outrank the saved login of the folder a command runs
+    /// under (https://code.claude.com/docs/en/authentication#authentication-precedence),
+    /// or stand in for the browser in <c>claude auth login</c>
+    /// (https://code.claude.com/docs/en/env-vars), so the CLI would answer for
+    /// them instead of the folder's account. One of the two federation
+    /// variables is enough: both must be set. The session variables belong to a Claude Code session the tool
+    /// may have been started from, and the child is not part of it.
+    /// </summary>
+    private static readonly string[] _clearedVariables =
+    [
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_CONFIG_DIR",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_SESSION_ATTENDED",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN",
+    ];
+
+    /// <summary>
     /// How every invocation of the CLI is started: never a shell, never a
     /// joined command line except the one the interpreter forces for an npm
-    /// shim, and under <paramref name="configDirectory"/> when one is given so
-    /// a command can only ever see one account's config root. Standard output
+    /// shim, without the tool's own credential and session variables, and
+    /// under <paramref name="configDirectory"/> when one is given so a command
+    /// can only ever see one account's config root. Standard output
     /// and error are redirected; a caller that also writes to the child
     /// redirects standard input itself.
     /// </summary>
@@ -45,6 +80,11 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
             {
                 startInfo.ArgumentList.Add(argument);
             }
+        }
+
+        foreach (string variable in _clearedVariables)
+        {
+            startInfo.Environment.Remove(variable);
         }
 
         if (configDirectory is not null)

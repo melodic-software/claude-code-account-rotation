@@ -16,6 +16,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **No inherited variable replaces the login of the folder a `claude` command runs under.** Status,
+  login, logout and `setup-token` no longer inherit `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN` or the variables of a Claude Code session the tool was started from, as
+  the live usage read already did not. No command, the usage read included, inherits a refresh
+  token, an Anthropic profile or its folder, a federation rule or a cloud provider selection any
+  more.
+- **A folder with no login reads as logged out instead of as a failed command.** `claude auth
+  status` answers that with exit code 1, which the tool took for an error. Every other non-zero
+  exit is still a failure, and a switch that ends with no login writes a warning to the log.
 - **A missing repository lane switch no longer reads as stopped.** Check roles shows
   `AUTOMATION_LANES_REPO_ENABLED` as `not set, or not visible to this sign-in`, as a warning. To
   stop a repository, set it to `false`.

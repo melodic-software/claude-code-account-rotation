@@ -61,28 +61,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         "--verbose",
     ];
 
-    /// <summary>
-    /// Removed from the child's environment. The first is the flag that turns a
-    /// usage read into a stale snapshot. The credential variables would make the
-    /// CLI read some other login's usage than the live directory's. The session
-    /// variables belong to a Claude Code session the tool may have been started
-    /// from, and the child is not part of it.
-    /// </summary>
-    internal static readonly string[] ClearedVariables =
-    [
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ATTENDED",
-        "CLAUDE_CODE_MESSAGING_SOCKET",
-        "CLAUDE_CODE_MESSAGING_TOKEN",
-    ];
-
     private readonly ClaudeExecutable _executable;
     private readonly Result<string?, string> _configDirectory;
     private readonly string _workingDirectory;
@@ -140,18 +118,16 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 
     /// <summary>
     /// How the child is started: the shared start info, standard input
-    /// redirected, the working directory set, and the environment cleaned.
+    /// redirected, the working directory set, and the flag that turns a usage
+    /// read into a stale snapshot removed. That flag is the operator's own
+    /// setting and no other command needs it gone, so it is cleared here only.
     /// </summary>
     internal ProcessStartInfo StartInfo(string? configDirectory)
     {
         ProcessStartInfo startInfo = _executable.StartInfo(Arguments, configDirectory);
         startInfo.RedirectStandardInput = true;
         startInfo.WorkingDirectory = _workingDirectory;
-        foreach (string variable in ClearedVariables)
-        {
-            startInfo.Environment.Remove(variable);
-        }
-
+        startInfo.Environment.Remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
         if (configDirectory is null)
         {
             startInfo.Environment.Remove("CLAUDE_CONFIG_DIR");
