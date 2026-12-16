@@ -1435,7 +1435,7 @@ public sealed class ApiKeyAutoRotationTests
         (AppFactory factory, _, _, _, _, _, _) = await StartWithSwitchAsync(
             "false",
             creditLeft: true,
-            stateFile: """{ "disabledOrganizations": ["octo"], "disabledOrganizations": ["octo"] }""");
+            stateFile: """{ "costGate": "METERED_API_KEYS_ENABLED", "disabledOrganizations": ["octo"], "disabledOrganizations": ["octo"] }""");
         await using AppFactory app = factory;
 
         using ApiKeyAutoRotationStateFile stateFile = new(factory.Services.GetRequiredService<SwitchOptions>());
