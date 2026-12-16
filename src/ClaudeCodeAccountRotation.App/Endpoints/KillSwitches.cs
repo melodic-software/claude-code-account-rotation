@@ -12,7 +12,7 @@ internal enum KillSwitchScope
 
 /// <summary>
 /// One Actions variable surfaced by Check roles, derived from the canonical
-/// <c>switches.json</c> catalog (plus active Wave 2B–3 cutover aliases).
+/// <c>switches.json</c> catalog.
 /// </summary>
 internal sealed record KillSwitch(
     string Name,
@@ -20,28 +20,24 @@ internal sealed record KillSwitch(
     Func<string?, bool> Running,
     bool Writable,
     bool RunningValue,
-    string CanonicalName,
-    string Kind,
-    bool IsLegacyAlias = false,
-    bool Inverted = false)
+    string Kind)
 {
     public bool IsCostGate =>
-        string.Equals(CanonicalName, KillSwitches.CostGate.Name, StringComparison.Ordinal);
+        string.Equals(Name, KillSwitches.CostGate.Name, StringComparison.Ordinal);
 
     /// <summary>
     /// Whether a missing variable is shown as its own state, because the naming rule
     /// requires an explicit value.
     /// </summary>
     public bool NeedsExplicitValue =>
-        string.Equals(CanonicalName, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
+        string.Equals(Name, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
 
     public string PathIn(string owner) =>
         (Scope == KillSwitchScope.Organization ? "orgs/" : "repos/") + owner + "/actions/variables/" + Name;
 }
 
 /// <summary>
-/// Switch definitions projected from <see cref="ConfigurationSwitchCatalog.Default"/>
-/// with canonical variables ordered first and Wave 2B–3 legacy aliases after them.
+/// Canonical switch definitions projected from <see cref="ConfigurationSwitchCatalog.Default"/>.
 /// </summary>
 internal static class KillSwitches
 {
@@ -59,71 +55,27 @@ internal static class KillSwitches
     private static IReadOnlyList<KillSwitch> BuildCatalogSwitches()
     {
         IReadOnlyList<ConfigurationSwitchDefinition> entries = ConfigurationSwitchCatalog.Default.Switches;
-        List<KillSwitch> canonicalOrg = [];
-        List<KillSwitch> legacyOrg = [];
-        List<KillSwitch> canonicalRepo = [];
-        List<KillSwitch> legacyRepo = [];
+        List<KillSwitch> organization = [];
+        List<KillSwitch> repository = [];
 
         foreach (ConfigurationSwitchDefinition entry in entries)
         {
             if (entry.CanExistAt(ConfigurationSwitchScope.Organization))
             {
-                AddForScope(entry, KillSwitchScope.Organization, writable: true, canonicalOrg, legacyOrg);
+                organization.Add(Create(entry, KillSwitchScope.Organization, writable: true));
             }
 
             if (entry.CanExistAt(ConfigurationSwitchScope.Repository))
             {
-                AddForScope(entry, KillSwitchScope.Repository, writable: false, canonicalRepo, legacyRepo);
+                repository.Add(Create(entry, KillSwitchScope.Repository, writable: false));
             }
         }
 
-        return [.. canonicalOrg, .. legacyOrg, .. canonicalRepo, .. legacyRepo];
+        return [.. organization, .. repository];
     }
 
-    private static void AddForScope(
-        ConfigurationSwitchDefinition entry,
-        KillSwitchScope scope,
-        bool writable,
-        List<KillSwitch> canonicalTarget,
-        List<KillSwitch> legacyTarget)
-    {
-        canonicalTarget.Add(new KillSwitch(
-            entry.Name,
-            scope,
-            entry.IsRunning,
-            writable,
-            entry.RunningValue,
-            entry.Name,
-            entry.Kind));
-
-        foreach (string alias in entry.LegacyAliases)
-        {
-            legacyTarget.Add(new KillSwitch(
-                alias,
-                scope,
-                entry.IsRunning,
-                writable,
-                entry.RunningValue,
-                entry.Name,
-                entry.Kind,
-                IsLegacyAlias: true,
-                Inverted: false));
-        }
-
-        foreach (string invertedAlias in entry.InvertedLegacyAliases)
-        {
-            legacyTarget.Add(new KillSwitch(
-                invertedAlias,
-                scope,
-                entry.IsRunningInverted,
-                writable,
-                !entry.RunningValue,
-                entry.Name,
-                entry.Kind,
-                IsLegacyAlias: true,
-                Inverted: true));
-        }
-    }
+    private static KillSwitch Create(ConfigurationSwitchDefinition entry, KillSwitchScope scope, bool writable) =>
+        new(entry.Name, scope, entry.IsRunning, writable, entry.RunningValue, entry.Kind);
 }
 
 /// <summary>
@@ -144,15 +96,12 @@ internal sealed record KillSwitchView(
     bool Writable,
     string? Error,
     string? ToggleValue = null,
-    string? Kind = null,
-    string? LegacyAliasFor = null,
-    bool Inverted = false)
+    string? Kind = null)
 {
     public static KillSwitchView Of(KillSwitch kill, string owner, Result<string?, GhApiFailure> read)
     {
         ArgumentNullException.ThrowIfNull(kill);
         string scope = kill.Scope == KillSwitchScope.Organization ? "organization" : "repository";
-        string? legacyAliasFor = kill.IsLegacyAlias ? kill.CanonicalName : null;
         if (read.IsFailure)
         {
             return new KillSwitchView(
@@ -165,9 +114,7 @@ internal sealed record KillSwitchView(
                 kill.Writable,
                 read.Error.Message,
                 ToggleValue: null,
-                kill.Kind,
-                legacyAliasFor,
-                kill.Inverted);
+                kill.Kind);
         }
 
         bool running = kill.Running(read.Value);
@@ -187,8 +134,6 @@ internal sealed record KillSwitchView(
             kill.Writable,
             null,
             toggleValue,
-            kill.Kind,
-            legacyAliasFor,
-            kill.Inverted);
+            kill.Kind);
     }
 }

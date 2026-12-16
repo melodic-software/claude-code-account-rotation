@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
@@ -59,43 +60,86 @@ public sealed class ConfigurationSwitchCatalogTests
         }
 
         catalog.CostGate.Name.ShouldBe("METERED_API_KEYS_ENABLED");
-        catalog.CostGate.InvertedLegacyAliases.ShouldBe(["CLAUDE_API_KEYS_DISABLED"]);
         catalog.Find("PR_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
         catalog.Find("SECURITY_REVIEW_DISABLED")!.CanExistAt(ConfigurationSwitchScope.Organization).ShouldBeTrue();
     }
 
+    [Fact]
+    public void RetiredAliasFieldsInSyncedOrParsedManifestsExposeNoSwitches()
+    {
+        ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
+
+        using Stream stream = typeof(ConfigurationSwitchCatalog).Assembly
+            .GetManifestResourceStream("ClaudeCodeAccountRotation.Core.Configuration.switches.json")!;
+        using StreamReader reader = new(stream);
+        JsonObject root = JsonNode.Parse(reader.ReadToEnd())!.AsObject();
+        foreach (JsonNode? entryNode in root["switches"]!.AsArray())
+        {
+            if (entryNode is not JsonObject entry)
+            {
+                continue;
+            }
+
+            foreach (string key in (string[])["legacyAliases", "invertedLegacyAliases"])
+            {
+                if (entry[key] is JsonArray aliases)
+                {
+                    foreach (JsonNode? alias in aliases)
+                    {
+                        Assert.Null(catalog.Find(alias!.GetValue<string>()));
+                    }
+                }
+            }
+        }
+
+        ConfigurationSwitchCatalog parsed = ConfigurationSwitchCatalog.Parse("""
+            {
+              "schemaVersion": 1,
+              "switches": [{
+                "name": "CANONICAL_SWITCH_ENABLED",
+                "scope": "organization",
+                "kind": "safety-brake",
+                "polarity": "enabled",
+                "failClosed": true,
+                "unsetState": "disabled",
+                "activationValue": "true",
+                "legacyAliases": ["RETIRED_ALIAS_ENABLED"],
+                "invertedLegacyAliases": ["RETIRED_INVERTED_DISABLED"],
+                "description": "canonical only"
+              }]
+            }
+            """).Value;
+
+        Assert.Equal("CANONICAL_SWITCH_ENABLED", Assert.Single(parsed.Switches).Name);
+        Assert.Null(parsed.Find("RETIRED_ALIAS_ENABLED"));
+        Assert.Null(parsed.Find("RETIRED_INVERTED_DISABLED"));
+    }
+
     [Theory]
+    [InlineData("AUTOMATION_LANES_ENABLED", "true", true)]
+    [InlineData("AUTOMATION_LANES_ENABLED", "True", false)]
+    [InlineData("AUTOMATION_LANES_ENABLED", null, false)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "true", true)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", "false", false)]
     [InlineData("METERED_API_KEYS_ENABLED", "true", true)]
     [InlineData("METERED_API_KEYS_ENABLED", "True", false)]
     [InlineData("METERED_API_KEYS_ENABLED", " true", false)]
     [InlineData("METERED_API_KEYS_ENABLED", "false", false)]
     [InlineData("METERED_API_KEYS_ENABLED", null, false)]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", "true", true)]
+    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", null, false)]
     [InlineData("PR_REVIEW_DISABLED", "true", false)]
     [InlineData("PR_REVIEW_DISABLED", "false", true)]
     [InlineData("PR_REVIEW_DISABLED", "True", true)]
     [InlineData("PR_REVIEW_DISABLED", null, true)]
+    [InlineData("SECURITY_REVIEW_DISABLED", "true", false)]
+    [InlineData("SECURITY_REVIEW_DISABLED", null, true)]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", "true", false)]
+    [InlineData("ANTHROPIC_PROVIDER_DISABLED", null, true)]
     public void ExactLowercaseTrueGovernsCanonicalPolarity(string name, string? rawValue, bool expectedRunning)
     {
         ConfigurationSwitchDefinition definition = ConfigurationSwitchCatalog.Default.Find(name)!;
         definition.IsRunning(rawValue).ShouldBe(expectedRunning);
-    }
-
-    [Theory]
-    [InlineData("true", null, true)]
-    [InlineData("true", "false", true)]
-    [InlineData("true", "true", false)]
-    [InlineData("false", "false", false)]
-    [InlineData("false", null, false)]
-    [InlineData(null, "false", true)]
-    [InlineData(null, "true", false)]
-    [InlineData(null, null, false)]
-    public void CostGateCutoverFailsClosedAcrossCanonicalAndInvertedLegacyStates(
-        string? canonicalValue,
-        string? legacyDisabledValue,
-        bool expectedActive)
-    {
-        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        costGate.IsActiveDuringCutover(canonicalValue, [], [legacyDisabledValue]).ShouldBe(expectedActive);
     }
 
     [Theory]
@@ -137,25 +181,23 @@ public sealed class ConfigurationSwitchCatalogTests
           "schemaVersion": 1,
           "switches": [
             {
-              "name": "FIRST_ENABLED",
+              "name": "SHARED_ENABLED",
               "scope": "organization",
               "kind": "safety-brake",
               "polarity": "enabled",
               "failClosed": true,
               "unsetState": "disabled",
               "activationValue": "true",
-              "legacyAliases": ["SHARED_ALIAS_ENABLED"],
               "description": "first"
             },
             {
-              "name": "SECOND_ENABLED",
+              "name": "SHARED_ENABLED",
               "scope": "organization",
               "kind": "safety-brake",
               "polarity": "enabled",
               "failClosed": true,
               "unsetState": "disabled",
               "activationValue": "true",
-              "legacyAliases": ["SHARED_ALIAS_ENABLED"],
               "description": "second"
             }
           ]

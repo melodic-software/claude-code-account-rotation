@@ -279,8 +279,8 @@ internal sealed partial class DashboardAssembler(
                 string resetPhrase = soonestReset is DateTimeOffset next
                     ? $" Next credit reset: {next.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
                     : string.Empty;
-                string variablePhrase = DisabledSwitchPhrase(autoState, disabledOrgs);
-                warnings.Add($"All eligible promo API keys are exhausted; {variablePhrase} in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
+                ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
+                warnings.Add($"All eligible promo API keys are exhausted; {costGate.Name}={costGate.StoppedValueText} set in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
             }
 
             autoRotationView = new ApiKeyAutoRotationView(
@@ -318,42 +318,6 @@ internal sealed partial class DashboardAssembler(
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
             LaneCatalogView.Of(laneCatalog),
             autoRotationView);
-    }
-
-    /// <summary>Describes which cost-gate switches auto-rotation turned off without claiming an absent variable was written.</summary>
-    private static string DisabledSwitchPhrase(ApiKeyAutoRotationSnapshot autoState, IReadOnlyList<string> disabledOrgs)
-    {
-        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        HashSet<string> recorded = new(StringComparer.Ordinal);
-        foreach (string org in disabledOrgs)
-        {
-            recorded.UnionWith(autoState.ManagedVariablesFor(org));
-        }
-
-        if (recorded.Count == 0)
-        {
-            return $"metered API keys were auto-disabled (check {costGate.Name})";
-        }
-
-        List<string> assignments = [];
-        if (recorded.Contains(costGate.Name))
-        {
-            assignments.Add($"{costGate.Name}={costGate.StoppedValueText}");
-        }
-
-        foreach (string alias in costGate.LegacyAliases.Where(recorded.Contains))
-        {
-            assignments.Add($"{alias}={costGate.StoppedValueText}");
-        }
-
-        foreach (string invertedAlias in costGate.InvertedLegacyAliases.Where(recorded.Contains))
-        {
-            assignments.Add($"{invertedAlias}={costGate.RunningValueText}");
-        }
-
-        return assignments.Count > 0
-            ? string.Join(", ", assignments) + " set"
-            : $"metered API keys were auto-disabled ({costGate.Name})";
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>

@@ -112,11 +112,6 @@ internal static partial class RoleEndpoints
                     return RateLimited(answer.Error);
                 }
 
-                if (kill.IsLegacyAlias && !kill.NeedsExplicitValue && answer.IsSuccess && answer.Value is null)
-                {
-                    continue;
-                }
-
                 switches.Add(KillSwitchView.Of(kill, owner, answer));
             }
 
@@ -185,18 +180,8 @@ internal static partial class RoleEndpoints
             LogKillSwitchSet(log, kill.Name, organization, value);
             if (kill.IsCostGate && autoRotationState.Snapshot.IsAutoDisabled(organization))
             {
-                bool clearingToRunning = value == kill.RunningValue;
-                bool combinedRunning = !clearingToRunning;
-                if (clearingToRunning)
-                {
-                    ApiKeySwitchRead cutoverState = await ApiKeySwitchBridge.ReadAsync(reader, organization, [], cancellationToken);
-                    combinedRunning = cutoverState.Known && !cutoverState.Disabled;
-                }
-
                 await autoRotationState.UpdateAsync(
-                    snapshot => !clearingToRunning || combinedRunning
-                        ? snapshot.WithoutAutoDisabled(organization)
-                        : snapshot.WithoutManagedVariable(organization, kill.Name),
+                    snapshot => snapshot.WithoutAutoDisabled(organization),
                     CancellationToken.None);
             }
 

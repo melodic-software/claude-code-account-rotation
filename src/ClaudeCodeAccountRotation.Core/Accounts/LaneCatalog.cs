@@ -9,8 +9,6 @@ public sealed record LaneCatalogLane(string Id, string Workflow, string Launcher
     public string WorkflowFile => LaneCatalog.WorkflowFileName(Workflow);
 
     public bool IsCanonicalCapability => LaneCatalog.IsCanonicalCapabilityWorkflow(Workflow);
-
-    public bool IsLegacyWorkflow => LaneCatalog.IsLegacyWorkflowName(Workflow);
 }
 
 /// <summary>One role a lane catalog names, by its secret prefix in the catalog's organization.</summary>
@@ -68,9 +66,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
 
     public static bool IsCanonicalCapabilityWorkflow(string? workflow) =>
         CanonicalCapabilityWorkflows.Contains(WorkflowFileName(workflow));
-
-    public static bool IsLegacyWorkflowName(string? workflow) =>
-        WorkflowFileName(workflow).StartsWith("factory-", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether <paramref name="role"/> is keyed: the catalog marks it keyed, or
