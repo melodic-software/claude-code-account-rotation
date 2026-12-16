@@ -126,10 +126,16 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         try
         {
             using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken));
-            return body.RootElement.ValueKind == JsonValueKind.Object
-                && body.RootElement.TryGetProperty("error", out JsonElement field)
-                && (field.ValueKind == JsonValueKind.Object ? Text(field, "type") : Text(body.RootElement, "error")) is string error
-                && error.Length is > 0 and <= 40
+            if (body.RootElement.ValueKind != JsonValueKind.Object
+                || !body.RootElement.TryGetProperty("error", out JsonElement field))
+            {
+                return "unknown error";
+            }
+
+            string? error = field.ValueKind == JsonValueKind.Object
+                ? Text(field, "type")
+                : Text(body.RootElement, "error");
+            return error is { Length: > 0 and <= 40 }
                 && error.All(static letter => letter is (>= 'a' and <= 'z') or '_')
                 ? error
                 : "unknown error";

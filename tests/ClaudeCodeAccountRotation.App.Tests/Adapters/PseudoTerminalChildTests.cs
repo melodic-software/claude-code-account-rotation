@@ -144,8 +144,9 @@ public sealed class PseudoTerminalChildTests : IDisposable
                 seen += chunk;
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
+            _ = exception;
         }
 
         return ClaudeCliSetupTokenRunner.Visible(seen);
@@ -233,8 +234,9 @@ public sealed class PseudoTerminalChildTests : IDisposable
         child.Kill();
 
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
-        while (await child.ReadAsync(timeout.Token) is not null)
+        while (await child.ReadAsync(timeout.Token) is string chunk)
         {
+            _ = chunk;
         }
     }
 

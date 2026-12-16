@@ -231,18 +231,23 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
     public Task<Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken)
     {
         Calls.Add("Dashboard");
-        return Task.FromResult(DashboardError is string error
-            ? Result<PeerDashboard, string>.Failure(error)
-            : Result<PeerDashboard, string>.Success(new PeerDashboard(
-                SideName.Wsl,
-                OutgoingEmail is null ? null : WslSwitchHarness.Email(OutgoingEmail),
-                OutgoingFingerprint,
-                null,
-                Version,
-                OutgoingEmail is null ? null : WslSwitchHarness.AccountJson(OutgoingEmail),
-                Tee,
-                LoginExpiresAt,
-                LiveLoginDead)));
+        if (DashboardError is string error)
+        {
+            return Task.FromResult(Result<PeerDashboard, string>.Failure(error));
+        }
+
+        AccountEmail? email = OutgoingEmail is null ? null : WslSwitchHarness.Email(OutgoingEmail);
+        JsonObject? account = OutgoingEmail is null ? null : WslSwitchHarness.AccountJson(OutgoingEmail);
+        return Task.FromResult(Result<PeerDashboard, string>.Success(new PeerDashboard(
+            SideName.Wsl,
+            email,
+            OutgoingFingerprint,
+            null,
+            Version,
+            account,
+            Tee,
+            LoginExpiresAt,
+            LiveLoginDead)));
     }
 
     public async Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken)

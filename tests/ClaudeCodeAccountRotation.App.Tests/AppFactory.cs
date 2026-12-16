@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -126,7 +127,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     /// <summary>What would have been handed to <c>gh secret set</c>.</summary>
     public RecordingSecretWriter Secrets { get; } = new();
 
-    /// <summary>What would have been PATCHed to an organization variable: never the real gh.</summary>
+    /// <summary>What would have been sent via PATCH to an organization variable: never the real gh.</summary>
     public RecordingVariableWriter Variables { get; } = new();
 
     /// <summary>
@@ -249,7 +250,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
 
             OutboundHandlerStub.Install(services, Outbound);
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
-            services.Replace(ServiceDescriptor.Singleton<Func<TimeSpan, CancellationToken, Task>>(Waits.Record));
+            services.Replace(ServiceDescriptor.Singleton<Func<TimeSpan, CancellationToken, Task>>(Waits.RecordAsync));
             services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(Desktop));
             services.Replace(ServiceDescriptor.Singleton<UsageResetDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(Cli));
@@ -301,7 +302,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         /// <summary>Runs inside each wait, before it answers: where a test ends a pass mid-wait.</summary>
         public Action? DuringWait { get; set; }
 
-        public Task Record(TimeSpan delay, CancellationToken cancellationToken)
+        public Task RecordAsync(TimeSpan delay, CancellationToken cancellationToken)
         {
             _requested.Enqueue(delay);
             DuringWait?.Invoke();
@@ -336,6 +337,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         /// <summary>What the last restart was told about starting a stopped task.</summary>
         public bool? LastStartIfStopped { get; private set; }
 
+        [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test double intentionally awaits an externally triggered TaskCompletionSource to pause restart mid-flight.")]
         public async Task<Result<Unit, string>> RestartAsync(bool startIfStopped, CancellationToken cancellationToken)
         {
             Restarts++;
@@ -430,14 +432,23 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
 
         public string? LogoutError { get; set; }
 
-        public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
-            ReadFault is Exception fault
-                ? Task.FromException<Result<ClaudeAuthStatus, string>>(fault)
-                : Task.FromResult(ReadError is string error
-                    ? Result<ClaudeAuthStatus, string>.Failure(error)
-                    : Result<ClaudeAuthStatus, string>.Success(LoggedIn
-                        ? new ClaudeAuthStatus(true, EmailFor(configDirectory), "claude.ai", "Personal", SubscriptionType, null)
-                        : new ClaudeAuthStatus(false, null, "none", null, null, null)));
+        public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
+        {
+            if (ReadFault is Exception fault)
+            {
+                return Task.FromException<Result<ClaudeAuthStatus, string>>(fault);
+            }
+
+            if (ReadError is string error)
+            {
+                return Task.FromResult(Result<ClaudeAuthStatus, string>.Failure(error));
+            }
+
+            ClaudeAuthStatus status = LoggedIn
+                ? new ClaudeAuthStatus(true, EmailFor(configDirectory), "claude.ai", "Personal", SubscriptionType, null)
+                : new ClaudeAuthStatus(false, null, "none", null, null, null);
+            return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(status));
+        }
 
         private string? EmailFor(string? configDirectory) =>
             configDirectory is not null && EmailByDirectory.TryGetValue(configDirectory, out string? email) ? email : Email;

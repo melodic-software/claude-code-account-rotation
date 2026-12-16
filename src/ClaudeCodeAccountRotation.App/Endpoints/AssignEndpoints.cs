@@ -366,7 +366,12 @@ internal static partial class AssignEndpoints
             }
 
             rateLimited |= sent.RateLimited;
-            stopped = sent.RateLimited ? SecretWrites.RateLimitStop : sent.Unrecorded ? UnrecordedStop : null;
+            stopped = (sent.RateLimited, sent.Unrecorded) switch
+            {
+                (true, _) => SecretWrites.RateLimitStop,
+                (false, true) => UnrecordedStop,
+                (false, false) => null,
+            };
         }
 
         services.Marks.Start(keysSet, rateLimited);

@@ -27,7 +27,6 @@ internal sealed record ImportReconciliation(bool Imported, AccountEmail? Outgoin
 /// </summary>
 internal sealed partial class ImportReconciler
 {
-    private readonly SwitchOptions _options;
     private readonly StagedImportCredentialPairStore _pairs;
     private readonly ImportJournal _journal;
     private readonly ClaudeStateFile _stateFile;
@@ -49,7 +48,6 @@ internal sealed partial class ImportReconciler
         ArgumentNullException.ThrowIfNull(stateFile);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
-        _options = options;
         _pairs = pairs;
         _journal = journal;
         _stateFile = stateFile;

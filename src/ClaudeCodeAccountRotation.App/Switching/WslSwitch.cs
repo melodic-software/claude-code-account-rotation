@@ -617,9 +617,14 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         return dashboard.Match(
-            live => Incompatible(live) is string mismatch
-                ? new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart)
-                : new WslSideState(
+            live =>
+            {
+                if (Incompatible(live) is string mismatch)
+                {
+                    return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart);
+                }
+
+                return new WslSideState(
                     peer.Side,
                     Online: true,
                     live.LiveAccount,
@@ -627,7 +632,8 @@ internal sealed partial class WslSwitch : IDisposable
                     canStart,
                     live.Tee,
                     live.LoginExpiresAt,
-                    live.LiveLoginDead),
+                    live.LiveLoginDead);
+            },
             reason => new WslSideState(peer.Side, Online: false, null, "offline: " + reason, canStart));
     }
 
@@ -879,7 +885,7 @@ internal sealed partial class WslSwitch : IDisposable
                 return Refuse(SwitchRefusal.LiveIdentityUnverified);
             }
 
-            if (deadParked is not null && !await SetAsideDeadLoginAsync(peer.Side, outgoing, outgoingFolder, deadParked.Fingerprint, cancellationToken))
+            if (deadParked is not null && !await SetAsideDeadLoginAsync(peer.Side, outgoing, outgoingFolder, deadParked.Fingerprint))
             {
                 return Refuse(SwitchRefusal.SideLiveAccountAmbiguous);
             }
@@ -1323,8 +1329,7 @@ internal sealed partial class WslSwitch : IDisposable
         SideName side,
         AccountEmail outgoing,
         string folder,
-        RefreshTokenFingerprint fingerprint,
-        CancellationToken cancellationToken)
+        RefreshTokenFingerprint fingerprint)
     {
         string lineage = fingerprint.Sha256Hex[..12];
         string destination = Path.Combine(
@@ -1406,6 +1411,7 @@ internal sealed partial class WslSwitch : IDisposable
         }
         catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout.LoggedOutAt is not null)
         {
+            _ = exception;
         }
 
         return _cliLogout.LoggedOutAt is not null;

@@ -187,8 +187,9 @@ internal sealed partial class QuotaRefresh
                 await RecordAlertsAsync(roster, stopping);
             }
         }
-        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (stopping.IsCancellationRequested)
         {
+            _ = exception;
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
@@ -329,11 +330,20 @@ internal sealed partial class QuotaRefresh
         AccountEmail? liveEmail = (await _stateFile.ReadAccountBlockAsync(stopping))?.Email;
         IReadOnlyList<ParkedProfile> parked = await _profiles.ListAsync(stopping);
         Roster roster = await _rosterFile.ReadAsync(stopping);
-        bool Wanted(AccountEmail email) => request.Accounts is { } named
-            ? named.Contains(email)
-            : request.CiRoles
-            ? roster.Find(email) is { BacksCiRole: true }
-            : request.Account is null || request.Account == email;
+        bool Wanted(AccountEmail email)
+        {
+            if (request.Accounts is { } named)
+            {
+                return named.Contains(email);
+            }
+
+            if (request.CiRoles)
+            {
+                return roster.Find(email) is { BacksCiRole: true };
+            }
+
+            return request.Account is null || request.Account == email;
+        }
         WindowsHold hold = new(liveEmail, liveFingerprint);
 
         List<Candidate> candidates = [];
@@ -399,14 +409,11 @@ internal sealed partial class QuotaRefresh
             }
         }
 
-        foreach (RosterEntry entry in roster.Entries)
+        foreach (AccountEmail email in roster.Entries
+            .Select(static entry => entry.Email)
+            .Where(email => Wanted(email) && email != liveEmail && !parked.Any(profile => profile.Email == email)))
         {
-            if (Wanted(entry.Email)
-                && entry.Email != liveEmail
-                && !parked.Any(profile => profile.Email == entry.Email))
-            {
-                Record(entry.Email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
-            }
+            Record(email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
         }
 
         IReadOnlyList<RefreshCandidate> order = RefreshOrder.Order(

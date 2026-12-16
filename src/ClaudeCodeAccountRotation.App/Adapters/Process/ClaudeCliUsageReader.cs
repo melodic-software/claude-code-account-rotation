@@ -182,8 +182,9 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             {
                 process.StandardInput.Close();
             }
-            catch (IOException)
+            catch (IOException exception)
             {
+                _ = exception;
             }
 
             if (answer is null)
@@ -233,8 +234,9 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         {
             await process.WaitForExitAsync(bound.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
+            _ = exception;
         }
     }
 

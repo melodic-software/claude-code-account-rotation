@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -169,6 +170,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// completes before this one is admitted; the two can never interleave.
     /// </para>
     /// </summary>
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump started in this method; this host has no SynchronizationContext.")]
     public async Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
@@ -789,7 +791,13 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             return NotDeletedSuffix;
         }
 
-        return (loggedOut ? LoggedOutSuffix : runLogout ? LogoutFailedSuffix : OtherAccountDeletedSuffix) + retry;
+        string suffix = (loggedOut, runLogout) switch
+        {
+            (true, _) => LoggedOutSuffix,
+            (false, true) => LogoutFailedSuffix,
+            (false, false) => OtherAccountDeletedSuffix,
+        };
+        return suffix + retry;
     }
 
     /// <summary>
@@ -945,7 +953,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 && !session.Pump.IsCompleted
                 && Interlocked.Exchange(ref session.EvictWhenPumpCompletes, 1) == 0)
             {
-                session.Pump.ContinueWith(
+                _ = session.Pump.ContinueWith(
                     completed =>
                     {
                         _ = completed.Exception;
@@ -965,6 +973,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
     }
 
+    [SuppressMessage("Usage", "VSTHRD002:Avoid problematic synchronous waits", Justification = "Synchronous IDisposable.Dispose performs a bounded teardown wait on thread-pool pump tasks after killing child processes; this host has no SynchronizationContext.")]
     private static void WaitForPumps(IReadOnlyList<Session> sessions)
     {
         if (sessions.Count == 0)
@@ -993,7 +1002,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
         if (!task.IsCompleted)
         {
-            task.ContinueWith(
+            _ = task.ContinueWith(
                 static completed => _ = completed.Exception,
                 CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
@@ -1050,8 +1059,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         {
             await signal.WaitAsync(linked.Token);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
+            _ = exception;
         }
     }
 

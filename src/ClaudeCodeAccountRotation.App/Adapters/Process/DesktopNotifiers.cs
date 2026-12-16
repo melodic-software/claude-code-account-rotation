@@ -61,8 +61,13 @@ internal sealed class NotifySendNotifier(CommandRunner notifySend) : IDesktopNot
     public async Task<Result<Unit, string>> ShowAsync(string title, string body, CancellationToken cancellationToken)
     {
         Result<(int ExitCode, string Output), string> ran = await notifySend(["--app-name=claude-code-account-rotation", "--", title, body], cancellationToken);
-        return ran.IsFailure ? Result<Unit, string>.Failure(ran.Error)
-            : ran.Value.ExitCode == 0 ? Result<Unit, string>.Success(Unit.Value)
+        if (ran.IsFailure)
+        {
+            return Result<Unit, string>.Failure(ran.Error);
+        }
+
+        return ran.Value.ExitCode == 0
+            ? Result<Unit, string>.Success(Unit.Value)
             : Result<Unit, string>.Failure("notify-send exited with code " + ran.Value.ExitCode);
     }
 

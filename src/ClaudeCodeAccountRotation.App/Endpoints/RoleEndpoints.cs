@@ -163,8 +163,13 @@ internal static partial class RoleEndpoints
             if (visibility.IsFailure)
             {
                 LogKillSwitchNotSet(log, kill.Name, organization, value, visibility.Error.Message);
-                return visibility.Error.RateLimited ? RateLimited(visibility.Error)
-                    : visibility.Error.Status == 404 ? Results.NotFound(new { error = kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it." })
+                if (visibility.Error.RateLimited)
+                {
+                    return RateLimited(visibility.Error);
+                }
+
+                return visibility.Error.Status == 404
+                    ? Results.NotFound(new { error = kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it." })
                     : Results.Json(new { error = "nothing was written: " + visibility.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
 
@@ -172,8 +177,13 @@ internal static partial class RoleEndpoints
             if (set.IsFailure)
             {
                 LogKillSwitchNotSet(log, kill.Name, organization, value, set.Error.Message);
-                return set.Error.RateLimited ? RateLimited(set.Error)
-                    : set.Error.Status == 404 ? Results.NotFound(new { error = set.Error.Message })
+                if (set.Error.RateLimited)
+                {
+                    return RateLimited(set.Error);
+                }
+
+                return set.Error.Status == 404
+                    ? Results.NotFound(new { error = set.Error.Message })
                     : Results.Json(new { error = set.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
 
@@ -199,11 +209,25 @@ internal static partial class RoleEndpoints
         Results.Json(new SwitchRefusalView("RateLimited", failure.Message), statusCode: StatusCodes.Status409Conflict);
 
     /// <summary>A JSON <c>true</c> or <c>false</c>, or the exact string of one; anything else is null.</summary>
-    private static bool? Flag(JsonNode? node) => node is JsonValue value
-        ? value.TryGetValue(out bool flag) ? flag
-        : value.TryGetValue(out string? text) ? text switch { "true" => true, "false" => false, _ => null }
-        : null
-        : null;
+    private static bool? Flag(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+        {
+            return null;
+        }
+
+        if (value.TryGetValue(out bool flag))
+        {
+            return flag;
+        }
+
+        if (value.TryGetValue(out string? text))
+        {
+            return text switch { "true" => true, "false" => false, _ => null };
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// One row per role: each found in a listing, and each the roster claims in
@@ -226,10 +250,10 @@ internal static partial class RoleEndpoints
                 : row with { Key = Verdict(half.Verdict), KeyReason = Reason(half.Reason) };
         }
 
-        foreach (KeyValuePair<CiRole, RoleSecrets> found in catalog.Roles.Where(found => !rows.ContainsKey(found.Key)))
+        foreach (CiRole missing in catalog.Roles.Keys.Where(role => !rows.ContainsKey(role)))
         {
-            string? holder = roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(held => held.Role.Equals(found.Key)))?.Email.Value;
-            rows[found.Key] = Row(found.Key, holder, catalog, keyed, null, null);
+            string? holder = roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(held => held.Role.Equals(missing)))?.Email.Value;
+            rows[missing] = Row(missing, holder, catalog, keyed, null, null);
         }
 
         return new RoleCheckView(

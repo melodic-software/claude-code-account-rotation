@@ -170,14 +170,14 @@ internal sealed partial class RecoveryFiles
             if (await ReadEnvelopeAsync(path, cancellationToken) is not Envelope envelope)
             {
                 MoveAside(path);
-                _state.WarnRecovery(folder, RefreshMessages.RestoreUnreadable());
+                _state.WarnRecovery(folder, RefreshMessages.RestoreUnreadable);
                 return false;
             }
 
             if (!string.Equals(FolderName(envelope.Folder), folder, _folderComparison))
             {
                 MoveAside(path);
-                _state.WarnRecovery(folder, RefreshMessages.RestoreMisfiled());
+                _state.WarnRecovery(folder, RefreshMessages.RestoreMisfiled);
                 return false;
             }
 
@@ -240,14 +240,14 @@ internal sealed partial class RecoveryFiles
     }
 
     /// <summary>A warning naming the account when the folder still says who it is, and an account-free sentence when it does not.</summary>
-    private static string Warning(AccountEmail? account, Func<AccountEmail, string> named, Func<string> anonymous) =>
-        account is AccountEmail known ? named(known) : anonymous();
+    private static string Warning(AccountEmail? account, Func<AccountEmail, string> named, string anonymous) =>
+        account is AccountEmail known ? named(known) : anonymous;
 
     private bool KeptForLater(string folder, Exception exception)
     {
         LogRestoreFailed(folder, exception.GetType().Name);
         LogRestoreFailedDetail(folder, exception);
-        _state.WarnRecovery(folder, RefreshMessages.RestoreKept());
+        _state.WarnRecovery(folder, RefreshMessages.RestoreKept);
         return false;
     }
 

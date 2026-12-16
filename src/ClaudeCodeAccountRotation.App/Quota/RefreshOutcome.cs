@@ -168,7 +168,7 @@ internal static class RefreshMessages
         "A recovery file for " + account.Value + " no longer matches that account's parked credentials and was moved aside; the parked pair on disk is the live lineage.";
 
     /// <summary>The recovery warning for a file that could not be read at all.</summary>
-    public static string RestoreUnreadable() =>
+    public const string RestoreUnreadable =
         "A recovery file could not be read and was moved aside; if an account reports needing a login, log it in again.";
 
     /// <summary>
@@ -177,7 +177,7 @@ internal static class RefreshMessages
     /// it decides which folder to rewrite, so a file that disagrees with itself
     /// is moved aside rather than applied to either.
     /// </summary>
-    public static string RestoreMisfiled() =>
+    public const string RestoreMisfiled =
         "A recovery file did not name the account folder it was filed under and was moved aside; if an account reports needing a login, log it in again.";
 
     /// <summary>
@@ -187,7 +187,7 @@ internal static class RefreshMessages
     /// stale directory for a file that is not there is the sort of message this
     /// catalogue exists to prevent.
     /// </summary>
-    public static string RestoreKept() =>
+    public const string RestoreKept =
         "A recovery file could not be applied yet and was kept; if an account reports needing a login, log it in again.";
 
     private static string Seconds(TimeSpan span) =>

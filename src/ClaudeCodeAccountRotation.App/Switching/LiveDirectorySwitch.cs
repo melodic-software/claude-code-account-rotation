@@ -200,11 +200,19 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         IReadOnlyList<string> quarantined = [.. sweptTemporaries, .. await QuarantineDuplicateLineagesAsync(cancellationToken)];
         (string journalOutcome, bool journalBlocks) = await ReconcileJournalAsync(cancellationToken);
         bool quarantineBlocks = QuarantineHoldsFiles();
-        string? banner = stranded.Count > 0
-            ? "A credential pair was left in a temporary file that could not be moved to safety: " + string.Join(", ", stranded) + "; move or delete it before switching."
-            : quarantineBlocks
-                ? "A duplicate credential lineage was quarantined under " + _quarantineDirectory + "; delete or restore those files before switching."
-                : journalBlocks ? "An earlier switch could not be reconciled: " + journalOutcome : null;
+        string? banner;
+        if (stranded.Count > 0)
+        {
+            banner = "A credential pair was left in a temporary file that could not be moved to safety: " + string.Join(", ", stranded) + "; move or delete it before switching.";
+        }
+        else if (quarantineBlocks)
+        {
+            banner = "A duplicate credential lineage was quarantined under " + _quarantineDirectory + "; delete or restore those files before switching.";
+        }
+        else
+        {
+            banner = journalBlocks ? "An earlier switch could not be reconciled: " + journalOutcome : null;
+        }
         return new ReconciliationReport(quarantined, journalOutcome, quarantineBlocks || journalBlocks || stranded.Count > 0, banner);
     }
 

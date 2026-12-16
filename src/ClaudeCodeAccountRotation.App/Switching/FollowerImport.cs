@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -191,12 +192,15 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         {
             if (_hold is Hold open)
             {
-                return open.Request.Email == request.Email
+                if (open.Request.Email == request.Email
                     && open.Request.Fingerprint == request.Fingerprint
-                    && open.Request.IsRelease == request.IsRelease
-                    ? Result<ImportAnswer, string>.Success(new ImportAnswer(open.OutgoingFingerprint, open.Outgoing, false, null))
-                    : Result<ImportAnswer, string>.Failure(
-                        (open.Request.IsRelease ? "a release" : "an import") + " of " + open.Request.Email.Value + " is already in flight");
+                    && open.Request.IsRelease == request.IsRelease)
+                {
+                    return Result<ImportAnswer, string>.Success(new ImportAnswer(open.OutgoingFingerprint, open.Outgoing, false, null));
+                }
+
+                string kind = open.Request.IsRelease ? "a release" : "an import";
+                return Result<ImportAnswer, string>.Failure(kind + " of " + open.Request.Email.Value + " is already in flight");
             }
 
             if (await AlreadyImportedAsync(request, cancellationToken) is ImportResult done)
@@ -503,9 +507,13 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return new ImportStatus(false, null, live?.Fingerprint, liveAccount, _atStart?.Outcome ?? "no import in flight and none recorded", live?.LoginExpiresAt);
         }
 
-        return about is AccountEmail asked && last.Subject != asked
-            ? new ImportStatus(false, null, live?.Fingerprint, liveAccount, "not imported: the last hand-off here was of " + last.Subject.Value, live?.LoginExpiresAt)
-            : new ImportStatus(true, null, live?.Fingerprint, liveAccount, "the last " + (last.IsRelease ? "release" : "import") + " of " + last.Subject.Value + " completed", live?.LoginExpiresAt);
+        if (about is AccountEmail asked && last.Subject != asked)
+        {
+            return new ImportStatus(false, null, live?.Fingerprint, liveAccount, "not imported: the last hand-off here was of " + last.Subject.Value, live?.LoginExpiresAt);
+        }
+
+        string action = last.IsRelease ? "release" : "import";
+        return new ImportStatus(true, null, live?.Fingerprint, liveAccount, "the last " + action + " of " + last.Subject.Value + " completed", live?.LoginExpiresAt);
     }
 
     /// <summary>
@@ -921,6 +929,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     /// One tick: re-stamp the lock so the 60 s stale threshold never catches a
     /// hold that is still alive, and unwind a hold nobody has come back for.
     /// </summary>
+    [SuppressMessage("Usage", "VSTHRD002:Avoid problematic synchronous waits", Justification = "ITimer callback runs on a thread-pool thread with no SynchronizationContext and must complete idle unwind before releasing _sync.")]
     private void Beat()
     {
         try
@@ -930,11 +939,9 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 Directory.SetLastWriteTimeUtc(_refreshLockDirectory, _timeProvider.GetUtcNow().UtcDateTime);
             }
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            _ = exception;
         }
 
         try
@@ -970,8 +977,9 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             {
                 _sync.Release();
             }
-            catch (ObjectDisposedException)
+            catch (ObjectDisposedException exception)
             {
+                _ = exception;
             }
         }
     }
@@ -1026,6 +1034,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         public void StartHeartbeat(TimeProvider timeProvider, TimeSpan interval, Action beat) =>
             _heartbeat = timeProvider.CreateTimer(_ => beat(), null, interval, interval);
 
+        [SuppressMessage("Usage", "VSTHRD002:Avoid problematic synchronous waits", Justification = "Synchronous IDisposable.Dispose bridges OAuthRefreshLock.DisposeAsync, which completes synchronously on this host with no SynchronizationContext.")]
         public void Dispose()
         {
             _heartbeat?.Dispose();

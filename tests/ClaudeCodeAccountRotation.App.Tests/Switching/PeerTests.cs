@@ -716,8 +716,9 @@ public sealed class PeerTests
                         holding.Kill(entireProcessTree: true);
                     }
                 }
-                catch (InvalidOperationException)
+                catch (InvalidOperationException exception)
                 {
+                    _ = exception;
                 }
 
                 holding.Dispose();
@@ -807,13 +808,11 @@ public sealed class PeerTests
     {
         string script = string.Join(
             '\n',
-            [
-                "#!/bin/sh",
-                "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
-                "printf '%s\\n' held",
-                "exec sleep 300",
-                "",
-            ]);
+            "#!/bin/sh",
+            "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
+            "printf '%s\\n' held",
+            "exec sleep 300",
+            "");
         await File.WriteAllTextAsync(path, script, cancellationToken);
         if (OperatingSystem.IsLinux())
         {
@@ -866,13 +865,11 @@ public sealed class PeerTests
     {
         string script = string.Join(
             '\n',
-            [
-                "#!/bin/sh",
-                "printf '%s\\n' \"$@\" > " + QuoteForSh(argvPath),
-                "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
-                "printf '%s\\n' " + QuoteForSh(line),
-                "",
-            ]);
+            "#!/bin/sh",
+            "printf '%s\\n' \"$@\" > " + QuoteForSh(argvPath),
+            "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
+            "printf '%s\\n' " + QuoteForSh(line),
+            "");
         await File.WriteAllTextAsync(path, script, cancellationToken);
         if (OperatingSystem.IsLinux())
         {

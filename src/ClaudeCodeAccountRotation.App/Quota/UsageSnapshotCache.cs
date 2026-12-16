@@ -69,6 +69,7 @@ internal sealed class UsageSnapshotCache : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            _ = exception;
         }
         finally
         {

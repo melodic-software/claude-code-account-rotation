@@ -253,6 +253,7 @@ internal sealed partial class ProfileFolderStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            _ = exception;
         }
 
         Result<AccountEmail, string> parsed = AccountEmail.Parse(Path.GetFileName(folder));

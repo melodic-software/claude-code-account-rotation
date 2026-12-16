@@ -70,6 +70,7 @@ internal sealed partial class StateFileWatcher : BackgroundService
             }
             catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
             {
+                _ = exception;
             }
             catch (InvalidDataException exception)
             {

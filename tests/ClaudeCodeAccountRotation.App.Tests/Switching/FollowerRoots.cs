@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -212,6 +213,7 @@ internal sealed class FollowerRoots : IDisposable
     /// A temp directory that outlives the run by a few seconds is not a defect
     /// worth failing an assertion over.
     /// </summary>
+    [SuppressMessage("BannedApi", "RS0030:Do not use banned APIs", Justification = "Synchronous IDisposable.Dispose retries Windows delete-pending temp directory removal after child exit where Task.Delay cannot be awaited.")]
     public void Dispose()
     {
         Gate.Dispose();
@@ -222,11 +224,7 @@ internal sealed class FollowerRoots : IDisposable
                 Directory.Delete(Root, recursive: true);
                 return;
             }
-            catch (IOException)
-            {
-                Thread.Sleep(100);
-            }
-            catch (UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(100);
             }

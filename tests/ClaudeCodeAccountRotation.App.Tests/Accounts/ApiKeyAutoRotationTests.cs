@@ -665,7 +665,7 @@ public sealed class ApiKeyAutoRotationTests
     [Fact]
     public async Task UnsetCostGateVariableClearsStaleAutoDisabledStateWithoutError()
     {
-        (AppFactory factory, ScriptedReader reader, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
+        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) = await StartAsync();
         await using AppFactory app = factory;
 
         AccountEmail holder = Email("holder@example.com");
@@ -922,11 +922,18 @@ public sealed class ApiKeyAutoRotationTests
     {
         Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[MeteredPath];
         int reads = 0;
-        reader.OnGet[MeteredPath] = () => ++reads == failingRead()
-            ? Result<JsonNode, GhApiFailure>.Failure(rateLimited
+        reader.OnGet[MeteredPath] = () =>
+        {
+            if (++reads != failingRead())
+            {
+                return read();
+            }
+
+            GhApiFailure failure = rateLimited
                 ? new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true)
-                : new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500))
-            : read();
+                : new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500);
+            return Result<JsonNode, GhApiFailure>.Failure(failure);
+        };
         return () => reads = 0;
     }
 

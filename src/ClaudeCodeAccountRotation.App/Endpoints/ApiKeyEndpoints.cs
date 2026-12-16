@@ -767,15 +767,23 @@ internal static partial class ApiKeyEndpoints
         await rosterFile.UpdateAsync(
             roster =>
             {
-                updated = roster.Find(target) is not RosterEntry entry ? null
-                    : kind == SecretKind.AdminKey ? entry with { AdminKeySetOn = setOn }
-                    : kind == SecretKind.CiToken ? entry with { CiTokenStoredOn = setOn }
-                    : entry with
+                if (roster.Find(target) is not RosterEntry entry)
+                {
+                    updated = null;
+                    return roster;
+                }
+
+                updated = kind switch
+                {
+                    SecretKind.AdminKey => entry with { AdminKeySetOn = setOn },
+                    SecretKind.CiToken => entry with { CiTokenStoredOn = setOn },
+                    _ => entry with
                     {
                         ConsoleApiKeySetOn = setOn,
                         CostSettingsConfirmedOn = costSettingsConfirmedOn ?? entry.CostSettingsConfirmedOn,
-                    };
-                return updated is null ? roster : roster.With(updated);
+                    },
+                };
+                return roster.With(updated);
             },
             cancellationToken);
         return updated;

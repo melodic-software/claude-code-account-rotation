@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
@@ -419,6 +420,7 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
 
         public void Release() => _hung.TrySetResult(null);
 
+        [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Intentional test double returning a TaskCompletionSource.Task controlled by the test to simulate an unblockable hung read.")]
         public Task<string?> ReadAsync(CancellationToken cancellationToken)
         {
             if (Interlocked.Increment(ref _reads) == 1)

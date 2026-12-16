@@ -133,7 +133,7 @@ internal static partial class SameVolume
             {
                 if (StatLinuxX64(current, out LinuxX64Stat stat) == 0)
                 {
-                    return unchecked((long)stat.DeviceId);
+                    return unchecked((long)stat.StDev);
                 }
 
                 if (Marshal.GetLastPInvokeError() != UnixErrorNoEntry)
@@ -169,7 +169,7 @@ internal static partial class SameVolume
     private struct LinuxX64Stat
     {
         [FieldOffset(0)]
-        public ulong DeviceId;
+        public ulong StDev;
     }
 
     [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]

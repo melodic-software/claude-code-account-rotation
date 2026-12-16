@@ -83,7 +83,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
 
         RosterEntry entry = (await _roster.ReadAsync(TestContext.Current.CancellationToken)).Find(Email(Account))!;
         entry.CiTokenSecret.ShouldBe(RepoSecret);
-        entry.CiTokenGeneratedOn.ShouldBe(DateOnly.FromDateTime(DateTime.Now));
+        entry.CiTokenGeneratedOn.ShouldBe(DateOnly.FromDateTime(TimeProvider.System.GetLocalNow().DateTime));
     }
 
     [Fact]
@@ -186,7 +186,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     {
         _script.PrintsUrl = false;
         _script.OnCode = static (_, _) => { };
-        TestClock clock = new(DateTimeOffset.UtcNow);
         using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(200));
 
         Result<LoginSession, string> started = await runner.StartAsync(Request(), TestContext.Current.CancellationToken);

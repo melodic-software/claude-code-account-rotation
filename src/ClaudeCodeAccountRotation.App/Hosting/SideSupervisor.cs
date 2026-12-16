@@ -121,8 +121,9 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         {
             await Task.WhenAll(pending).WaitAsync(cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
+            _ = exception;
         }
     }
 
@@ -226,7 +227,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     /// </summary>
     private async Task<bool> WaitUntilGoneAsync(Peer peer, IPeerProcessHost host, CancellationToken cancellationToken)
     {
-        DateTime deadline = DateTime.UtcNow + _stopBudget;
+        DateTimeOffset deadline = TimeProvider.System.GetUtcNow() + _stopBudget;
         while (true)
         {
             await Task.Delay(_pollInterval, cancellationToken);
@@ -235,7 +236,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
                 return true;
             }
 
-            if (DateTime.UtcNow >= deadline)
+            if (TimeProvider.System.GetUtcNow() >= deadline)
             {
                 return false;
             }
@@ -369,8 +370,9 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
                 LogNotBroughtUp(peer.Side.Value, reason, outcome.Error);
             }
         }
-        catch (OperationCanceledException) when (Stopping)
+        catch (OperationCanceledException exception) when (Stopping)
         {
+            _ = exception;
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)

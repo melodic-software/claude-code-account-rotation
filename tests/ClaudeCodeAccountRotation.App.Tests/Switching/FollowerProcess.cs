@@ -171,8 +171,8 @@ internal sealed class FollowerProcess : IAsyncDisposable
     private async Task WaitUntilServingAsync(CancellationToken cancellationToken)
     {
         using HttpClient client = new() { BaseAddress = new Uri("http://127.0.0.1:" + Port.ToString(System.Globalization.CultureInfo.InvariantCulture)), Timeout = TimeSpan.FromSeconds(5) };
-        DateTime deadline = DateTime.UtcNow.AddSeconds(45);
-        while (DateTime.UtcNow < deadline)
+        DateTimeOffset deadline = TimeProvider.System.GetUtcNow().AddSeconds(45);
+        while (TimeProvider.System.GetUtcNow() < deadline)
         {
             if (_process.HasExited)
             {
@@ -187,11 +187,9 @@ internal sealed class FollowerProcess : IAsyncDisposable
                     return;
                 }
             }
-            catch (HttpRequestException)
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
             {
-            }
-            catch (TaskCanceledException)
-            {
+                _ = exception;
             }
 
             await Task.Delay(50, cancellationToken);

@@ -49,8 +49,12 @@ internal sealed class ManagedLoginPolicyReader
     public ManagedLoginPolicyReader(string managedSettingsPath, Func<string?> machinePolicyJson, Func<string?> userPolicyJson)
         : this(
             managedSettingsPath,
-            () => Result<string?, string>.Success((machinePolicyJson ?? throw new ArgumentNullException(nameof(machinePolicyJson)))()),
-            () => Result<string?, string>.Success((userPolicyJson ?? throw new ArgumentNullException(nameof(userPolicyJson)))()))
+            machinePolicyJson is null
+                ? throw new ArgumentNullException(nameof(machinePolicyJson))
+                : () => Result<string?, string>.Success(machinePolicyJson()),
+            userPolicyJson is null
+                ? throw new ArgumentNullException(nameof(userPolicyJson))
+                : () => Result<string?, string>.Success(userPolicyJson()))
     {
     }
 

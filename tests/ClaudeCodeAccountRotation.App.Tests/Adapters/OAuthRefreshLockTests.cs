@@ -94,7 +94,7 @@ public sealed class OAuthRefreshLockTests : IDisposable
     public async Task StealsALockDirectoryOlderThanTheStaleThreshold()
     {
         Directory.CreateDirectory(_lockDirectory);
-        Directory.SetLastWriteTimeUtc(_lockDirectory, DateTime.UtcNow.AddSeconds(-61));
+        Directory.SetLastWriteTimeUtc(_lockDirectory, TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-61));
         OAuthRefreshLock refreshLock = new(_liveDirectory, TimeProvider.System);
 
         Result<IAsyncDisposable, string> held = await refreshLock.AcquireAsync(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);
@@ -108,7 +108,7 @@ public sealed class OAuthRefreshLockTests : IDisposable
     public async Task ADirectoryReplacedBetweenTheTwoStaleChecksIsLeftInPlace()
     {
         Directory.CreateDirectory(_lockDirectory);
-        Directory.SetLastWriteTimeUtc(_lockDirectory, DateTime.UtcNow.AddSeconds(-61));
+        Directory.SetLastWriteTimeUtc(_lockDirectory, TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-61));
         DateTime stamped = DateTime.MinValue;
         int hooks = 0;
         OAuthRefreshLock refreshLock = new(
@@ -120,7 +120,7 @@ public sealed class OAuthRefreshLockTests : IDisposable
                 hooks++;
                 Directory.Delete(_lockDirectory);
                 Directory.CreateDirectory(_lockDirectory);
-                stamped = DateTime.UtcNow;
+                stamped = TimeProvider.System.GetUtcNow().UtcDateTime;
                 Directory.SetLastWriteTimeUtc(_lockDirectory, stamped);
             });
 
@@ -160,7 +160,7 @@ public sealed class OAuthRefreshLockTests : IDisposable
     {
         Directory.CreateDirectory(_lockDirectory);
         await File.WriteAllTextAsync(Path.Combine(_lockDirectory, "stray"), "x", TestContext.Current.CancellationToken);
-        Directory.SetLastWriteTimeUtc(_lockDirectory, DateTime.UtcNow.AddSeconds(-61));
+        Directory.SetLastWriteTimeUtc(_lockDirectory, TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-61));
         OAuthRefreshLock refreshLock = new(_liveDirectory, TimeProvider.System);
 
         Task<Result<IAsyncDisposable, string>> acquire = refreshLock.AcquireAsync(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);

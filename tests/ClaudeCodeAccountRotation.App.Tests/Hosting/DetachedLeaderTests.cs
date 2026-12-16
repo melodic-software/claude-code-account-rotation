@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.Sockets;
@@ -121,6 +122,7 @@ public sealed class DetachedLeaderTests : IDisposable
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Handle inheritance is a Windows behavior")]
     [SupportedOSPlatform("windows")]
+    [SuppressMessage("Security", "S3869:\"SafeHandle.DangerousGetHandle\" should not be called", Justification = "Verifies Win32 handle inheritance helpers against a pipe handle kept alive for the entire test by its using scope.")]
     public void AnInheritableHandleStopsBeingInherited()
     {
         using AnonymousPipeServerStream pipe = new(PipeDirection.Out, HandleInheritability.Inheritable);

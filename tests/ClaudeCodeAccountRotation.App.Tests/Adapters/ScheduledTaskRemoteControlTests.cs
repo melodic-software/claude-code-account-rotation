@@ -54,10 +54,10 @@ public sealed class ScheduledTaskRemoteControlTests
     private static ScheduledTaskRemoteControl RemoteControl(Script script, Killer? killer = null, TimeSpan? stopBound = null, IReadOnlyList<ProcessEntry>? table = null) =>
         new(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table ?? Machine)),
-            (killer ?? new Killer()).Kill,
+            (killer ?? new Killer()).KillAsync,
             TimeProvider.System,
             stopBound ?? TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -423,10 +423,10 @@ public sealed class ScheduledTaskRemoteControlTests
         Script script = Restartable();
         ScheduledTaskRemoteControl remoteControl = new(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Failure("powershell.exe exited with code 1")),
-            new Killer().Kill,
+            new Killer().KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -498,7 +498,7 @@ public sealed class ScheduledTaskRemoteControlTests
         /// <summary>A script to record each kill in, so its order against /Run shows.</summary>
         public Script? Log { get; init; }
 
-        public Task<Result<Unit, string>> Kill(ProcessEntry process, CancellationToken cancellationToken)
+        public Task<Result<Unit, string>> KillAsync(ProcessEntry process, CancellationToken cancellationToken)
         {
             Log?.Calls.Add("Kill " + process.Id);
             if (process.Id == Refuse)
@@ -539,7 +539,7 @@ public sealed class ScheduledTaskRemoteControlTests
             return this;
         }
 
-        public Task<Result<(int ExitCode, string Output), string>> Run(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        public Task<Result<(int ExitCode, string Output), string>> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         {
             bool state = arguments.Contains("-Command");
             if (state)
@@ -548,7 +548,17 @@ public sealed class ScheduledTaskRemoteControlTests
             }
 
             Calls.Add(state ? "State" : string.Join(' ', arguments));
-            Queue<Result<(int, string), string>> queue = _answers[state ? "/Query" : arguments.Contains("/XML") ? "/XML" : arguments[0]];
+            string verb;
+            if (state)
+            {
+                verb = "/Query";
+            }
+            else
+            {
+                verb = arguments.Contains("/XML") ? "/XML" : arguments[0];
+            }
+
+            Queue<Result<(int, string), string>> queue = _answers[verb];
             return Task.FromResult(queue.Count > 1 ? queue.Dequeue() : queue.Peek());
         }
     }

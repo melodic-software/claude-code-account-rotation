@@ -334,13 +334,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             {
                 cleared.Clear();
                 Roster current = roster;
-                foreach (RosterEntry entry in roster.Entries)
+                foreach (RosterEntry entry in roster.Entries.Where(entry => ApiCreditPool.HasReset(entry, now)))
                 {
-                    if (ApiCreditPool.HasReset(entry, now))
-                    {
-                        cleared.Add(entry.Email);
-                        current = current.With(entry with { ApiCreditExhaustedAt = null });
-                    }
+                    cleared.Add(entry.Email);
+                    current = current.With(entry with { ApiCreditExhaustedAt = null });
                 }
 
                 return cleared.Count == 0 ? roster : current;
@@ -359,13 +356,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     private Dictionary<string, List<CiRole>> KeyedRolesByOrganization(Roster roster, Func<CiRole, bool> isKeyed)
     {
         HashSet<CiRole> roles = [];
-        foreach (CiRoleAssignment assignment in roster.Entries.SelectMany(static entry => entry.CiRoles))
-        {
-            if (assignment.Role.Scope == CiSecretScope.Organization && isKeyed(assignment.Role) && assignment.Role.KeySecretName is not null)
-            {
-                roles.Add(assignment.Role);
-            }
-        }
+        roles.UnionWith(
+            roster.Entries
+                .SelectMany(static entry => entry.CiRoles)
+                .Select(static assignment => assignment.Role)
+                .Where(role => role.Scope == CiSecretScope.Organization && isKeyed(role) && role.KeySecretName is not null));
 
         if (laneCatalog.Snapshot.Catalog is LaneCatalog catalog)
         {
@@ -907,9 +902,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             parts.Add($"re-enabled API keys in {reenabled} org(s)");
         }
 
-        return parts.Count == 0
-            ? "Checked API key credits; no rotation needed."
-            : char.ToUpperInvariant(parts[0][0]) + parts[0][1..] + (parts.Count > 1 ? "; " + string.Join("; ", parts.Skip(1)) : string.Empty) + ".";
+        if (parts.Count == 0)
+        {
+            return "Checked API key credits; no rotation needed.";
+        }
+
+        string joined = string.Join("; ", parts);
+        return char.ToUpperInvariant(joined[0]) + joined[1..] + ".";
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cleared expired API credit exhaustion on {Account}")]

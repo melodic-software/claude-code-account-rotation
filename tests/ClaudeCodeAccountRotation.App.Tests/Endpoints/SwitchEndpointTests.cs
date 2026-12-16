@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
@@ -97,7 +98,7 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
-    public async Task ASwitchDuringAnotherSwitchsRestartIsRefusedAndMovesNothing()
+    public async Task ASwitchDuringAnotherSwitchRestartIsRefusedAndMovesNothing()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         factory.RemoteControl.Running = true;
@@ -153,10 +154,10 @@ public sealed class SwitchEndpointTests
             .Answer("/Run", 0);
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().Kill,
+            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -184,10 +185,10 @@ public sealed class SwitchEndpointTests
             .Answer("/Run", 0);
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().Kill,
+            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -319,10 +320,10 @@ public sealed class SwitchEndpointTests
     private static ScheduledTaskRemoteControl StoppedTask(ScheduledTaskRemoteControlTests.Script script, ScheduledTaskRemoteControlTests.Killer killer, IReadOnlyList<ProcessEntry> table) =>
         new(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
-            killer.Kill,
+            killer.KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -341,10 +342,10 @@ public sealed class SwitchEndpointTests
         ScheduledTaskRemoteControlTests.Killer killer = new() { Refuse = 30 };
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(ScheduledTaskRemoteControlTests.Machine)),
-            killer.Kill,
+            killer.KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -374,10 +375,10 @@ public sealed class SwitchEndpointTests
             .Answer("/Run", 0);
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
             "claude-remote-control",
-            script.Run,
-            script.Run,
+            script.RunAsync,
+            script.RunAsync,
             _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().Kill,
+            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -833,6 +834,7 @@ public sealed class SwitchEndpointTests
     /// signaling <paramref name="holding"/>. The park runs only once the switch
     /// holds the mutation gate, so the wait is inside the gate and not before it.
     /// </summary>
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test helper awaits an externally controlled TaskCompletionSource inside the mutation gate to hold a switch mid-flight.")]
     private static void HoldTheGateAfterPark(AppFactory factory, TaskCompletionSource<bool> holding, TaskCompletionSource<bool> release)
     {
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ICredentialPairStore>(provider =>

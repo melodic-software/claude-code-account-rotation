@@ -36,8 +36,6 @@ internal sealed partial class FollowerUpgradeWatcher(
 {
     private readonly ILogger<FollowerUpgradeWatcher> _logger = logger;
 
-    private static IDisposable? _heldForShutdown;
-
     private BinaryStamp? _baseline;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -58,8 +56,9 @@ internal sealed partial class FollowerUpgradeWatcher(
                 }
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
         {
+            _ = exception;
         }
     }
 
@@ -136,8 +135,9 @@ internal sealed partial class FollowerUpgradeWatcher(
             }
 
             Environment.ExitCode = FollowerUpgrade.ExitCode;
-            _heldForShutdown = permit;
+            IDisposable held = permit;
             permit = null;
+            _ = lifetime.ApplicationStopped.Register(static state => ((IDisposable)state!).Dispose(), held);
             lifetime.StopApplication();
             return true;
         }
@@ -193,6 +193,7 @@ internal sealed partial class FollowerUpgradeWatcher(
             }
             catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
             {
+                _ = exception;
             }
 
             return Result<string, string>.Failure("the installed build did not print a version within 10 s");

@@ -61,6 +61,7 @@ internal sealed class RefreshHarness : IDisposable
             NullLogger<LiveDirectorySwitch>.Instance);
         Budget = new RefreshBudget(Clock);
         Cache = new UsageSnapshotCache(options);
+        _peers = side is null ? null : new PeerRegistry([new Peer(side, null, ProfilesRoot)]);
         Engine = new QuotaRefresh(
             Store,
             Profiles,
@@ -77,10 +78,10 @@ internal sealed class RefreshHarness : IDisposable
             Recovery,
             Slots,
             Clock,
-            Waits.Record,
+            Waits.RecordAsync,
             RefreshLog,
             GateWait,
-            _peers = side is null ? null : new PeerRegistry([new Peer(side, null, ProfilesRoot)]),
+            _peers,
             liveUsage: LiveUsage);
     }
 
