@@ -227,7 +227,7 @@ internal static class AppComposition
             Environment.GetEnvironmentVariable("PATH"),
             OperatingSystem.IsWindows(),
             Environment.SystemDirectory);
-        AddCli(services, cli);
+        AddCli(services, cli, configuration);
         AddLiveUsageReader(services, cli, configuration);
         LoginChildFactory loginChild = cli.IsSuccess
             ? ProcessLoginChild.Factory(cli.Value)
@@ -625,7 +625,7 @@ internal static class AppComposition
     /// logger: what a failing child printed goes there and never into the
     /// failure string the page renders.
     /// </summary>
-    private static void AddCli(IServiceCollection services, Result<ClaudeExecutable, string> located)
+    private static void AddCli(IServiceCollection services, Result<ClaudeExecutable, string> located, ClaudeCodeAccountRotationConfiguration configuration)
     {
         if (located.IsFailure)
         {
@@ -638,6 +638,10 @@ internal static class AppComposition
         ClaudeExecutable executable = located.Value;
         services.AddSingleton(provider => new ClaudeCliProcessAuthStatus(
             executable,
+            ClaudeCliUsageReader.ConfigDirectoryFor(
+                configuration.LiveConfigDirectory,
+                configuration.StateFilePath,
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
             _cliTimeout,
             provider.GetRequiredService<ILogger<ClaudeCliProcessAuthStatus>>()));
         services.AddSingleton<IClaudeCliAuthStatus>(static provider => provider.GetRequiredService<ClaudeCliProcessAuthStatus>());

@@ -18,6 +18,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     private readonly string _profilesRoot;
     private readonly string _appData;
     private readonly CannedAuthStatus _cli = new();
+    private readonly RecordingLogger<LiveDirectorySwitch> _log = new();
     private readonly CredentialMutationGate _gate = new();
     private readonly QuotaState _quota = new();
 
@@ -81,7 +82,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
             new SharedStoreSlots(_profilesRoot, sharedStore, _gate, logins ?? new NoLoginRunning(), NullLogger<SharedStoreSlots>.Instance),
             options,
             TimeProvider.System,
-            NullLogger<LiveDirectorySwitch>.Instance,
+            _log,
             deviceId,
             rename);
     }
@@ -90,6 +91,25 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         var node = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken));
         return node?["oauthAccount"]?["emailAddress"]?.GetValue<string>();
+    }
+
+    [Theory]
+    [InlineData(true, "b@example.com", null)]
+    [InlineData(false, null, "reports no login")]
+    [InlineData(true, null, "names no account")]
+    public async Task ASwitchLogsAWarningOnlyWhenTheCliReportsNoLoginOrNoAccountAfterIt(bool loggedIn, string? email, string? warning)
+    {
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
+        await WriteStateFileAsync("a@example.com");
+        await ParkedProfileAsync("b@example.com", "refresh-b");
+        _cli.LoggedIn = loggedIn;
+        _cli.Email = email;
+
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        string[] expected = warning is null ? [] : ["claude auth status " + warning + " after the switch to b@example.com"];
+        _log.Warnings.ShouldBe(expected);
     }
 
     [Fact]
@@ -1241,10 +1261,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         public string? Email { get; set; }
 
+        public bool LoggedIn { get; set; } = true;
+
         public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(true, Email, "claude.ai", "Personal", "max", null)));
+            return Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(LoggedIn, Email, "claude.ai", "Personal", "max", null)));
         }
     }
 }

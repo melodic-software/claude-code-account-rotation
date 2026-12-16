@@ -117,11 +117,27 @@ internal static class SwitchEndpoints
             done.Now.Value,
             done.ParkedAs?.Value,
             done.CliVerification.IsSuccess ? done.CliVerification.Value.Email : null,
-            done.CliVerification.IsFailure ? done.CliVerification.Error : null,
+            CliError(done.CliVerification),
             done.IdentityMismatchWarning,
             done.At,
             restarted,
             warning));
+    }
+
+    /// <summary>Why the CLI named no account after the switch: its read failed, or it answered that nobody is logged in or without an account.</summary>
+    private static string? CliError(Result<ClaudeAuthStatus, string> verification)
+    {
+        if (verification.IsFailure)
+        {
+            return verification.Error;
+        }
+
+        if (!verification.Value.LoggedIn)
+        {
+            return "claude auth status reports no login";
+        }
+
+        return string.IsNullOrWhiteSpace(verification.Value.Email) ? "claude auth status names no account" : null;
     }
 
     /// <summary>
@@ -138,10 +154,11 @@ internal static class SwitchEndpoints
         string manual = "; restart it by hand: Stop-ScheduledTask " + remoteControl.Name
             + ", end the claude.exe running remote-control that it leaves behind, then Start-ScheduledTask " + remoteControl.Name;
         bool reportsIncoming = done.CliVerification.IsSuccess
+            && done.CliVerification.Value.LoggedIn
             && string.Equals(done.CliVerification.Value.Email?.Trim(), done.Now.Value, StringComparison.OrdinalIgnoreCase);
         if (!reportsIncoming)
         {
-            return (false, "Remote Control was not restarted, because the CLI did not report " + done.Now.Value + manual);
+            return (false, "Remote Control was not restarted, because the CLI did not report a login for " + done.Now.Value + manual);
         }
 
         Result<Unit, string> restart = await remoteControl.RestartAsync(startIfStopped, CancellationToken.None);

@@ -419,6 +419,9 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         /// <summary>Set to make every status read fail, the way an unreadable or unparsable one does.</summary>
         public string? ReadError { get; set; }
 
+        /// <summary>Set to false to make every status read report a folder with no login.</summary>
+        public bool LoggedIn { get; set; } = true;
+
         /// <summary>Set to make every status read throw, the way a fault in the CLI adapter would.</summary>
         public Exception? ReadFault { get; set; }
 
@@ -432,7 +435,9 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 ? Task.FromException<Result<ClaudeAuthStatus, string>>(fault)
                 : Task.FromResult(ReadError is string error
                     ? Result<ClaudeAuthStatus, string>.Failure(error)
-                    : Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(true, EmailFor(configDirectory), "claude.ai", "Personal", SubscriptionType, null)));
+                    : Result<ClaudeAuthStatus, string>.Success(LoggedIn
+                        ? new ClaudeAuthStatus(true, EmailFor(configDirectory), "claude.ai", "Personal", SubscriptionType, null)
+                        : new ClaudeAuthStatus(false, null, "none", null, null, null)));
 
         private string? EmailFor(string? configDirectory) =>
             configDirectory is not null && EmailByDirectory.TryGetValue(configDirectory, out string? email) ? email : Email;
