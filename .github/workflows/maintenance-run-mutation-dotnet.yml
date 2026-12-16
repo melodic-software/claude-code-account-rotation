@@ -1,0 +1,33 @@
+name: Maintenance Run Mutation Dotnet
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      since-target:
+        description: Optional Git ref for diff-scoped mutation testing (empty mutates full Core project).
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run-mutation-dotnet:
+    name: Run Mutation Dotnet
+    permissions:
+      contents: read
+    uses: melodic-software/ci-workflows/.github/workflows/pr-run-checks-dotnet-mutation.yml@main
+    with:
+      runner: ubuntu-24.04
+      working-directory: tests/ClaudeCodeAccountRotation.Core.Tests
+      solution: ../../ClaudeCodeAccountRotation.slnx
+      project: ClaudeCodeAccountRotation.Core.csproj
+      since-target: ${{ inputs.since-target || '' }}
+      fail-on-threshold: false
