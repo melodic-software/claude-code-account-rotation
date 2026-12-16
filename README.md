@@ -784,7 +784,8 @@ plus repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, 
 Fail-closed `*_ENABLED` switches (`AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`,
 `LOCAL_CODEX_RUNNER_ENABLED`, and `LOCAL_GEMINI_RUNNER_ENABLED`) show running when `true` and
 stopped when `false` or absent (`AUTOMATION_LANES_REPO_ENABLED` shows `not set, or not visible
-to this sign-in` as a warning when GitHub answers 404; set it to `false` to stop a repository).
+to this sign-in` as a warning when GitHub answers 404; to stop a repository, set it to `false`, and
+`FACTORY_LANES_REPO_ENABLED` too where that exists).
 Default-on `*_DISABLED` opt-outs and circuit breakers (`PR_REVIEW_DISABLED`,
 `SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, `OPENAI_PROVIDER_DISABLED`, and
 `GOOGLE_PROVIDER_DISABLED`) show running when `false` or absent and stopped when `true`.

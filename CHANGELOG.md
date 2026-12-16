@@ -27,7 +27,7 @@ All notable changes to this project are documented in this file. The format foll
   Before, the address alone was enough.
 - **Check roles shows a missing repository lane switch as its own state.**
   `AUTOMATION_LANES_REPO_ENABLED` shows as `not set, or not visible to this sign-in`, as a warning. To
-  stop a repository, set it to `false`.
+  stop a repository, set it to `false`, and `FACTORY_LANES_REPO_ENABLED` too where that exists.
 - **A switch with any value other than `true` or `false` shows `unexpected value`,** as a warning, and
   an organization switch then offers only Stop. Use lowercase `true` or `false`.
 - `/api/roles/check` and `/api/kill-switches` have a new `state` value, `unexpected value`.
