@@ -16,6 +16,19 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **Hardening: API key auto-rotation reports an unexpected switch value.** When
+  `METERED_API_KEYS_ENABLED` holds anything other than `true` or `false`, the pass records an error for
+  that organization. It can still disable keys when no credit is left, but it does not rotate keys. It
+  also does not turn keys back on that were disabled before or during that state, even after the value
+  is corrected; turn those back on by hand once credit is available. A desktop notification appears when
+  a rotation was held back. Use lowercase `true` or `false`.
+- **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the switch
+  again before each key it pushes and before it turns the switch on, and stops when it changed. It
+  records a disable as its own only when nothing changed and the record was saved. A disable it can't
+  confirm is still written, and keys then have to be turned back on by hand.
+- **Hardening: API key auto-rotation notifies when keys need attention.** A desktop notification appears
+  when a disable fails in two checks in a row, and when the record of an earlier disable can't be used,
+  so keys have to be turned back on by hand.
 - **No documented credential variable replaces the login of the folder a `claude` command runs
   under.** Status, login, logout and `setup-token` no longer inherit `CLAUDE_CODE_OAUTH_TOKEN`,
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or the variables of a Claude Code session the tool was

@@ -887,7 +887,21 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   earlier state file whose recorded ownership does not include `METERED_API_KEYS_ENABLED`, the
   loader drops that stale ownership so manual disables stay intact; any organization auto-disabled
   before the upgrade needs a one-time manual `METERED_API_KEYS_ENABLED=true` start after its next
-  reset.
+  reset. A desktop notification says so once while the switch is `false`.
+- **Unexpected switch values:** Use lowercase `true` or `false` for `METERED_API_KEYS_ENABLED`. For
+  any other value the pass reports an error for that organization. The credit check and the zero-pool
+  disable still run. The leader does not rotate keys or turn them back on there, and a desktop
+  notification appears when a rotation was held back, once until the value is normal again. It also
+  gives up its record of an earlier disable, with a notification, and keeps none for a disable made in
+  that state. Once the value is correct and credit is available, turn keys back on by hand.
+- **Changes during a pass:** The leader reads the switch and its own record again before each key it
+  pushes and before it turns the switch on. If one changed or can't be read, it stops there and reports
+  it. A disable is recorded as its own only if the switch could be read again, nothing had changed, and
+  the record was saved. If that can't be confirmed, the disable is still written, and keys have to be
+  turned back on by hand. If the record can't be saved, nothing is written.
+- **A disable that fails:** If the leader can't read or write `METERED_API_KEYS_ENABLED`, or can't save
+  its record, it tries again on the next check. A desktop notification appears once if that check fails
+  too.
 
 ## Build
 

@@ -7,8 +7,9 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// <summary>
 /// Sequential writes to GitHub Actions secrets shared by Push API key and
 /// Assign to role / Assign roles. Secrets are written one at a time; a failed
-/// write leaves the rest to run, except a rate limit, which marks every later
-/// write not sent without calling <see cref="ICiSecretWriter"/> again.
+/// write leaves the rest to run, except a rate limit or a refusal by
+/// <c>maySend</c>, asked before each write, which marks every later write not
+/// sent without calling <see cref="ICiSecretWriter"/> again.
 /// </summary>
 internal static class SecretWrites
 {
@@ -19,7 +20,8 @@ internal static class SecretWrites
         ICiSecretWriter writer,
         TimeProvider clock,
         Action<TItem, SecretTarget> onSet,
-        Action<TItem, SecretTarget> onFailed)
+        Action<TItem, SecretTarget> onFailed,
+        Func<Task<Result<Unit, string>>>? maySend = null)
     {
         ArgumentNullException.ThrowIfNull(writes);
         ArgumentNullException.ThrowIfNull(writer);
@@ -30,10 +32,16 @@ internal static class SecretWrites
         List<(TItem Item, SecretTarget Secret, DateTimeOffset SetAt)> sent = [];
         List<string> failed = [];
         bool rateLimited = false;
+        string? refusal = null;
         foreach ((TItem item, SecretTarget secret, string value) in writes)
         {
-            Result<Unit, string> set = rateLimited
-                ? Result<Unit, string>.Failure(RateLimitStop)
+            if (maySend is not null && !rateLimited && refusal is null && await maySend() is { IsFailure: true } refused)
+            {
+                refusal = refused.Error;
+            }
+
+            Result<Unit, string> set = rateLimited ? Result<Unit, string>.Failure(RateLimitStop)
+                : refusal is not null ? Result<Unit, string>.Failure(refusal)
                 : await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None);
             if (set.IsSuccess)
             {
