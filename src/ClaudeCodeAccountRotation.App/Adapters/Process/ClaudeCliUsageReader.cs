@@ -128,11 +128,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         startInfo.RedirectStandardInput = true;
         startInfo.WorkingDirectory = _workingDirectory;
         startInfo.Environment.Remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
-        if (configDirectory is null)
-        {
-            startInfo.Environment.Remove("CLAUDE_CONFIG_DIR");
-        }
-
         return startInfo;
     }
 

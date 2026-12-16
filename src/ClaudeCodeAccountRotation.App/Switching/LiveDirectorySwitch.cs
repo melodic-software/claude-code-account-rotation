@@ -379,6 +379,10 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             LogNoLoginAfterSwitch(plan.Incoming.Value);
         }
+        else if (verification.IsSuccess && string.IsNullOrWhiteSpace(verification.Value.Email))
+        {
+            LogNoAccountAfterSwitch(plan.Incoming.Value);
+        }
 
         return Result<SwitchOutcome, SwitchRefusal>.Success(new SwitchOutcome(plan.Incoming, plan.Outgoing, verification, mismatch, _timeProvider.GetUtcNow()));
     }
@@ -777,6 +781,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "claude auth status reports no login after the switch to {To}")]
     private partial void LogNoLoginAfterSwitch(string to);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "claude auth status names no account after the switch to {To}")]
+    private partial void LogNoAccountAfterSwitch(string to);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "switch to {Target} refused: {Refusal}")]
     private partial void LogRefused(string target, SwitchRefusal refusal);

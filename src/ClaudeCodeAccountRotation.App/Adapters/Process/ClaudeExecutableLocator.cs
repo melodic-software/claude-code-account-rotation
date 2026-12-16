@@ -52,7 +52,8 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
     /// How every invocation of the CLI is started: never a shell, never a
     /// joined command line except the one the interpreter forces for an npm
     /// shim, without the tool's own credential and session variables, and
-    /// under <paramref name="configDirectory"/> when one is given so a command
+    /// under <paramref name="configDirectory"/>, or the CLI's default folder when
+    /// it is null and never one the tool inherited, so a command
     /// can only ever see one account's config root. Standard output
     /// and error are redirected; a caller that also writes to the child
     /// redirects standard input itself.
@@ -87,6 +88,7 @@ internal sealed record ClaudeExecutable(string FileName, IReadOnlyList<string> A
             startInfo.Environment.Remove(variable);
         }
 
+        startInfo.Environment.Remove("CLAUDE_CONFIG_DIR");
         if (configDirectory is not null)
         {
             startInfo.Environment["CLAUDE_CONFIG_DIR"] = configDirectory;

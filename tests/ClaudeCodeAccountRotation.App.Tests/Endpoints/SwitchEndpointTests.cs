@@ -66,6 +66,20 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
+    public async Task ASwitchAfterWhichTheCliNamesNoAccountSaysSo()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.Cli.Email = null;
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["cliError"]!.GetValue<string>().ShouldBe("claude auth status names no account");
+    }
+
+    [Fact]
     public async Task ASwitchRestartsARunningRemoteControlTask()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
@@ -395,8 +409,32 @@ public sealed class SwitchEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
-        body["remoteControlWarning"]!.GetValue<string>().ShouldContain("did not report b@example.com");
+        body["remoteControlWarning"]!.GetValue<string>().ShouldContain("did not report a login for b@example.com");
         factory.RemoteControl.Restarts.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RemoteControlIsNotRestartedWhenTheCliNamesTheAccountButReportsNoLogin()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.RemoteControl.Running = true;
+        factory.Overrides = static services => services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(new LoggedOutAs("b@example.com")));
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["cliError"]!.GetValue<string>().ShouldBe("claude auth status reports no login");
+        body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
+        body["remoteControlWarning"]!.GetValue<string>().ShouldContain("was not restarted");
+        factory.RemoteControl.Restarts.ShouldBe(0);
+    }
+
+    private sealed class LoggedOutAs(string email) : IClaudeCliAuthStatus
+    {
+        public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(false, email, "none", null, null, null)));
     }
 
     [Fact]

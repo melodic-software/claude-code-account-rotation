@@ -488,6 +488,12 @@ account, the tool restarts the task:
   found; one found stopped is not started, and the result says so.
 - A second switch sent while the first one's restart is running is refused (`MutationInProgress`).
 - A switch of the WSL side, and any switch on Linux, restarts nothing.
+- The task runs with its own environment, not the tool's. When `stateFilePath` in `config.json` is
+  inside `liveConfigDirectory`, even if that folder is `~/.claude`, set `CLAUDE_CONFIG_DIR` to the
+  full path of `liveConfigDirectory` inside the task's own command, before
+  `claude remote-control` (in PowerShell, `$env:CLAUDE_CONFIG_DIR='<full path>'; claude remote-control`),
+  then restart the task. When `stateFilePath` is `~/.claude.json`, leave the variable unset there.
+  Otherwise the result can say Remote Control restarted under X while it uses another folder's account.
 - A restart that fails never fails the switch. A process that cannot be ended stops the restart
   before the task runs again, so two servers never run. The leader's log records each restart,
   each server ended after its parent exited, and why a restart failed. A running task whose processes cannot be

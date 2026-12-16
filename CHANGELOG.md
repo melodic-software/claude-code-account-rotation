@@ -16,17 +16,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- **No inherited variable replaces the login of the folder a `claude` command runs under.** Status,
-  login, logout and `setup-token` no longer inherit `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
-  `ANTHROPIC_AUTH_TOKEN` or the variables of a Claude Code session the tool was started from, as
-  the live usage read already did not. No command, the usage read included, inherits a refresh
-  token, an Anthropic profile or its folder, a federation rule or a cloud provider selection any
-  more.
+- **No documented credential variable replaces the login of the folder a `claude` command runs
+  under.** Status, login, logout and `setup-token` no longer inherit `CLAUDE_CODE_OAUTH_TOKEN`,
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or the variables of a Claude Code session the tool was
+  started from, as the live usage read already did not. No command, the usage read included,
+  inherits a refresh token, an Anthropic profile or its folder, a federation rule or a cloud
+  provider selection any more.
 - **A folder with no login reads as logged out instead of as a failed command.** `claude auth
   status` answers that with exit code 1, which the tool took for an error. Every other non-zero
   exit is still a failure, and a switch that ends with no login writes a warning to the log.
-- **A missing repository lane switch no longer reads as stopped.** Check roles shows
-  `AUTOMATION_LANES_REPO_ENABLED` as `not set, or not visible to this sign-in`, as a warning. To
+- **A switch the CLI did not confirm shows as a warning with the reason.** With Remote Control not
+  running, the page reported a plain success even when the CLI answered that nobody is logged in or
+  named no account. The log warns about a login with no account too.
+- **The check after a switch reads the live folder the configuration names.** It ran under whatever
+  `CLAUDE_CONFIG_DIR` the tool was started with, so with `liveConfigDirectory` set it could report
+  on another folder.
+- **Remote Control restarts after a switch only when the CLI reports a login for the new account.**
+  Before, the address alone was enough.
+- **Check roles shows a missing repository lane switch as its own state.**
+  `AUTOMATION_LANES_REPO_ENABLED` shows as `not set, or not visible to this sign-in`, as a warning. To
   stop a repository, set it to `false`.
 - **A switch with any value other than `true` or `false` shows `unexpected value`,** as a warning, and
   an organization switch then offers only Stop. Use lowercase `true` or `false`.
