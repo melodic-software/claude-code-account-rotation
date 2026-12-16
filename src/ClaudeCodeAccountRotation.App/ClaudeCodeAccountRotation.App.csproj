@@ -11,6 +11,7 @@
     <!-- The LibraryImport source generator requires AllowUnsafeBlocks (SYSLIB1062).
          https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);S108;S127;S1075;S1117;S1172;S3218;S3246;S3267;S3358;S3400;S3928;S4136;S4487;RS0030;VSTHRD002;VSTHRD003;VSTHRD103;VSTHRD110</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

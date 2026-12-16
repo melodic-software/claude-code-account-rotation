@@ -53,9 +53,12 @@ public static class CostGate
         ArgumentNullException.ThrowIfNull(answer);
         if (answer.AutoReload == CostSetting.On || answer.ExtraUsage == CostSetting.On)
         {
-            string which = answer.AutoReload == CostSetting.On && answer.ExtraUsage == CostSetting.On ? "auto-reload and extra usage are"
-                : answer.AutoReload == CostSetting.On ? "auto-reload is"
-                : "extra usage is";
+            string which = (answer.AutoReload, answer.ExtraUsage) switch
+            {
+                (CostSetting.On, CostSetting.On) => "auto-reload and extra usage are",
+                (CostSetting.On, _) => "auto-reload is",
+                _ => "extra usage is",
+            };
             return new CostGateRefusal(
                 SettingOn,
                 which + " on for " + email.Value + ", so its key was not sent. Turn it off first: no lane key may run on an account that can charge beyond its credits.");

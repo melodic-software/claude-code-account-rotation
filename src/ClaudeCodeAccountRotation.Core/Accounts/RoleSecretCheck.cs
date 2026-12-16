@@ -126,14 +126,27 @@ public static class RoleSecretCheck
             null => (RoleSecretVerdict.Missing, null),
             { UpdatedAt: not DateTimeOffset } => (RoleSecretVerdict.Unknown, UnknownReason.NoListedTime),
             { UpdatedAt: DateTimeOffset updated } when setAt is DateTimeOffset at =>
-                updated > at + ClockSkew ? (RoleSecretVerdict.ChangedOutsideTool, null)
-                    : updated < at - ClockSkew ? (RoleSecretVerdict.Unknown, UnknownReason.OlderThanWrite)
-                    : (RoleSecretVerdict.Ok, (UnknownReason?)null),
+                CompareToWriteInstant(updated, at),
             { UpdatedAt: DateTimeOffset updated } =>
                 DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(updated, zone).DateTime) > setOn
                     ? (RoleSecretVerdict.ChangedOutsideTool, null)
                     : (RoleSecretVerdict.Unknown, UnknownReason.NoInstant),
         };
         return new ClaimedHalf(holder, role, half, secretName, verdict, reason);
+    }
+
+    private static (RoleSecretVerdict Verdict, UnknownReason? Reason) CompareToWriteInstant(DateTimeOffset updated, DateTimeOffset written)
+    {
+        if (updated > written + ClockSkew)
+        {
+            return (RoleSecretVerdict.ChangedOutsideTool, null);
+        }
+
+        if (updated < written - ClockSkew)
+        {
+            return (RoleSecretVerdict.Unknown, UnknownReason.OlderThanWrite);
+        }
+
+        return (RoleSecretVerdict.Ok, null);
     }
 }
