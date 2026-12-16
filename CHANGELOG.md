@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- **Canonical switch catalog and fail-closed review gate.** Removed retired `legacyAliases` and
+  `invertedLegacyAliases` fields from embedded `switches.json`, and updated
+  `.github/workflows/on-pull-request-review.yml` to require
+  `AUTOMATION_LANES_REPO_ENABLED == 'true'` instead of `!= 'false'` (Check roles still warns
+  `not set, or not visible to this sign-in` when GitHub answers 404).
+
 ### Fixed
 
 - **No documented credential variable replaces the login of the folder a `claude` command runs
@@ -27,11 +35,11 @@ All notable changes to this project are documented in this file. The format foll
   Before, the address alone was enough.
 - **Check roles shows a missing repository lane switch as its own state.**
   `AUTOMATION_LANES_REPO_ENABLED` shows as `not set, or not visible to this sign-in`, as a warning. To
-  stop a repository, set it to `false`, and `FACTORY_LANES_REPO_ENABLED` too where that exists.
+  stop a repository, set it to `false`.
 - **A switch with any value other than `true` or `false` shows `unexpected value`,** as a warning, and
   an organization switch then offers only Stop. Use lowercase `true` or `false`.
 - `/api/roles/check` and `/api/kill-switches` have a new `state` value, `unexpected value`.
-  `/api/roles/check` also has `not set`, for the repository switch.
+  `/api/roles/check` also has `not set`, for `AUTOMATION_LANES_REPO_ENABLED`.
 
 ## [3.6.0] - 2026-12-09
 
