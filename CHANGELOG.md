@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- **Canonical switch catalog and fail-closed review gate.** Removed retired `legacyAliases` and
+  `invertedLegacyAliases` fields from embedded `switches.json`, and updated
+  `.github/workflows/on-pull-request-review.yml` to require
+  `AUTOMATION_LANES_REPO_ENABLED == 'true'` instead of `!= 'false'` (Check roles still warns
+  `not set, or not visible to this sign-in` when GitHub answers 404).
+
 ### Fixed
 
 - **A missing repository lane switch no longer reads as stopped.** Check roles shows
