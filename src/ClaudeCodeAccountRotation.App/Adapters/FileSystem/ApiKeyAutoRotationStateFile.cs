@@ -11,10 +11,9 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 /// Persisted state for unattended CI Console API key rotation: which
 /// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>)
 /// by auto-rotation (so manual operator disables are never overridden), which
-/// records of an earlier version could not be kept, which organizations were
-/// already notified of an unexpected switch value, how many passes in a row could
-/// not read the switch for a disable, plus the last check timestamp, summary, and
-/// error.
+/// records can't be used any more, which organizations were already notified of an
+/// unexpected switch value, in how many passes in a row a disable failed, plus the
+/// last check timestamp, summary, and error.
 /// </summary>
 internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
@@ -23,7 +22,7 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     string? LastError,
     ImmutableHashSet<string>? DroppedRecords = null,
     ImmutableHashSet<string>? UnexpectedValueNotified = null,
-    ImmutableDictionary<string, int>? UnreadStopPasses = null)
+    ImmutableDictionary<string, int>? FailedStopPasses = null)
 {
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -44,6 +43,11 @@ internal sealed record ApiKeyAutoRotationSnapshot(
         DroppedRecords = DroppedRecords?.Remove(organization),
     };
 
+    public ApiKeyAutoRotationSnapshot WithRecordDropped(string organization) => WithoutAutoDisabled(organization) with
+    {
+        DroppedRecords = (DroppedRecords ?? ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase)).Add(organization),
+    };
+
     public bool IsRecordDropped(string organization) => DroppedRecords?.Contains(organization) == true;
 
     public bool IsUnexpectedValueNotified(string organization) => UnexpectedValueNotified?.Contains(organization) == true;
@@ -54,12 +58,12 @@ internal sealed record ApiKeyAutoRotationSnapshot(
         return this with { UnexpectedValueNotified = notified ? current.Add(organization) : current.Remove(organization) };
     }
 
-    public int UnreadStopPassesFor(string organization) => UnreadStopPasses?.GetValueOrDefault(organization) ?? 0;
+    public int FailedStopPassesFor(string organization) => FailedStopPasses?.GetValueOrDefault(organization) ?? 0;
 
-    public ApiKeyAutoRotationSnapshot WithUnreadStopPasses(string organization, int passes)
+    public ApiKeyAutoRotationSnapshot WithFailedStopPasses(string organization, int passes)
     {
-        ImmutableDictionary<string, int> current = UnreadStopPasses ?? ImmutableDictionary.Create<string, int>(StringComparer.OrdinalIgnoreCase);
-        return this with { UnreadStopPasses = passes == 0 ? current.Remove(organization) : current.SetItem(organization, passes) };
+        ImmutableDictionary<string, int> current = FailedStopPasses ?? ImmutableDictionary.Create<string, int>(StringComparer.OrdinalIgnoreCase);
+        return this with { FailedStopPasses = passes == 0 ? current.Remove(organization) : current.SetItem(organization, passes) };
     }
 }
 
@@ -115,7 +119,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         ["disabledOrganizations"] = ToJson(snapshot.DisabledOrganizations),
         ["droppedRecords"] = ToJson(snapshot.DroppedRecords),
         ["unexpectedValueNotified"] = ToJson(snapshot.UnexpectedValueNotified),
-        ["unreadStopPasses"] = new JsonObject((snapshot.UnreadStopPasses ?? ImmutableDictionary<string, int>.Empty)
+        ["failedStopPasses"] = new JsonObject((snapshot.FailedStopPasses ?? ImmutableDictionary<string, int>.Empty)
             .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(static pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
         ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
@@ -190,9 +194,9 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
                 lastError,
                 Organizations(root["droppedRecords"]).Union(recorded.Except(disabled)),
                 Organizations(root["unexpectedValueNotified"]),
-                Counts(root["unreadStopPasses"]));
+                Counts(root["failedStopPasses"]));
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             return ApiKeyAutoRotationSnapshot.Empty;
         }

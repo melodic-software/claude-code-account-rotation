@@ -1108,12 +1108,10 @@ public sealed class ApiKeyAutoRotationTests
         switches[Metered].ShouldBe("false");
     }
 
-    [Theory]
-    [InlineData("false")]
-    [InlineData("True")]
-    public async Task ASwitchSetOnThePageAfterTheToolDisabledKeysEndsItsOwnership(string metered)
+    [Fact]
+    public async Task ASwitchSetOnThePageAfterTheToolDisabledKeysEndsItsOwnership()
     {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchAsync(metered, creditLeft: true, withSpare: true, disabledByTheTool: true);
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, _, _, _) = await StartWithSwitchAsync("false", creditLeft: true, withSpare: true, disabledByTheTool: true);
         await using AppFactory app = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -1137,7 +1135,7 @@ public sealed class ApiKeyAutoRotationTests
     [InlineData("true", false)]
     public async Task AChangeMadeBeforeAKeyIsPushedToTurnKeysBackOnWins(string duringThePass, bool stoppedOnThePage)
     {
-        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchAsync("false", creditLeft: true, withSpare: true, disabledByTheTool: true);
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync("false", creditLeft: true, withSpare: true, disabledByTheTool: true);
         await using AppFactory app = factory;
         ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
         await MarkHolderExhaustedAsync(factory);
@@ -1152,18 +1150,27 @@ public sealed class ApiKeyAutoRotationTests
             return Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
         };
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsReenabled.ShouldBe(0);
         pass.Error.ShouldNotBeNull().ShouldContain("METERED_API_KEYS_ENABLED was changed during this check");
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
+
+        reader.OnGet[KeySecretPath] = static () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
+        switches[Metered] = "false";
+        ApiKeyAutoRotationPassResult correctedPass = await coordinator.RunPassAsync(Token);
+
+        correctedPass.OrganizationsReenabled.ShouldBe(0);
         secretWriter.Writes.ShouldBeEmpty();
         variableWriter.Writes.ShouldBeEmpty();
+        notifier.Shown.Select(static shown => shown.Title).ShouldBe(duringThePass == "False" ? ["API keys need a manual start"] : []);
     }
 
     [Theory]
     [InlineData("false", true)]
     [InlineData("False", false)]
-    public async Task AStopMadeAfterTheKeyPushAndBeforeTheSwitchIsTurnedOnWins(string duringThePass, bool stoppedOnThePage)
+    public async Task AStopMadeBeforeTheSwitchIsTurnedOnWins(string duringThePass, bool stoppedOnThePage)
     {
         (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchAsync("false", creditLeft: true, disabledByTheTool: true);
         await using AppFactory app = factory;
@@ -1344,7 +1351,7 @@ public sealed class ApiKeyAutoRotationTests
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsDisabled.ShouldBe(0);
-        pass.Summary.ShouldBe("Did not disable API keys in octo: METERED_API_KEYS_ENABLED could not be read. The next check tries again.");
+        pass.Summary.ShouldBe("Did not disable API keys in octo: see the error. The next check tries again.");
         variableWriter.Writes.ShouldBeEmpty();
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
         notifier.Shown.ShouldBeEmpty();
@@ -1355,7 +1362,7 @@ public sealed class ApiKeyAutoRotationTests
 
         nextPass.OrganizationsDisabled.ShouldBe(1);
         switches[Metered].ShouldBe("false");
-        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(0);
+        coordinator.State.FailedStopPassesFor("octo").ShouldBe(0);
     }
 
     [Theory]
@@ -1382,14 +1389,62 @@ public sealed class ApiKeyAutoRotationTests
 
         (string title, string body) = notifier.Shown.ShouldHaveSingleItem();
         title.ShouldBe("API keys not disabled");
-        body.ShouldBe("octo: no credit was left, but METERED_API_KEYS_ENABLED could not be read in two checks in a row, so the disable is not done. The tool keeps trying. If there is still no credit, set it to lowercase false by hand.");
+        body.ShouldBe("octo: no credit was left, but METERED_API_KEYS_ENABLED could not be turned off in two checks in a row. The tool keeps trying. If there is still no credit, set it to lowercase false by hand.");
         variableWriter.Writes.ShouldBeEmpty();
         using ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>());
-        reloaded.Snapshot.UnreadStopPassesFor("octo").ShouldBe(2);
+        reloaded.Snapshot.FailedStopPassesFor("octo").ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("true", false)]
+    [InlineData("True", false)]
+    [InlineData("true", true)]
+    public async Task ADisableThatCannotBeWrittenTwiceInARowNotifiesOnce(string metered, bool recordCannotBeSaved)
+    {
+        (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync(metered, creditLeft: false);
+        await using AppFactory app = factory;
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        if (recordCannotBeSaved)
+        {
+            string stateDirectory = Path.Combine(factory.AppData, "state");
+            if (Directory.Exists(stateDirectory))
+            {
+                Directory.Delete(stateDirectory, recursive: true);
+            }
+
+            await File.WriteAllBytesAsync(stateDirectory, [], Token);
+        }
+        else
+        {
+            variableWriter.FailNames.Add(Metered);
+        }
+
+        _ = await coordinator.RunPassAsync(Token);
+        notifier.Shown.ShouldBeEmpty();
+        _ = await coordinator.RunPassAsync(Token);
+        _ = await coordinator.RunPassAsync(Token);
+
+        notifier.Shown.ShouldHaveSingleItem().Title.ShouldBe("API keys not disabled");
+        switches[Metered].ShouldBe(metered);
+        coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
     }
 
     [Fact]
-    public async Task APassThatReadsTheSwitchStartsTheCountOfUnreadDisablesAgain()
+    public async Task AStateFileThatRepeatsAKeyLoadsAsEmpty()
+    {
+        (AppFactory factory, _, _, _, _, _, _) = await StartWithSwitchAsync(
+            "false",
+            creditLeft: true,
+            stateFile: """{ "disabledOrganizations": ["octo"], "disabledOrganizations": ["octo"] }""");
+        await using AppFactory app = factory;
+
+        using ApiKeyAutoRotationStateFile stateFile = new(factory.Services.GetRequiredService<SwitchOptions>());
+
+        stateFile.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task APassThatDisablesStartsTheCountOfFailedDisablesAgain()
     {
         (AppFactory factory, ScriptedReader reader, _, _, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync("true", creditLeft: false);
         await using AppFactory app = factory;
@@ -1408,11 +1463,11 @@ public sealed class ApiKeyAutoRotationTests
         _ = await coordinator.RunPassAsync(Token);
 
         notifier.Shown.ShouldHaveSingleItem().Title.ShouldBe("API keys disabled");
-        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+        coordinator.State.FailedStopPassesFor("octo").ShouldBe(1);
     }
 
     [Fact]
-    public async Task OnlyAPendingDisableCountsUnreadChecksAndARateLimitKeepsTheCount()
+    public async Task OnlyAPendingDisableCountsFailedChecksAndARateLimitKeepsTheCount()
     {
         (AppFactory factory, ScriptedReader reader, _, _, _, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync("true", creditLeft: false);
         await using AppFactory app = factory;
@@ -1422,17 +1477,17 @@ public sealed class ApiKeyAutoRotationTests
 
         startPass();
         _ = await coordinator.RunPassAsync(Token);
-        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(0);
+        coordinator.State.FailedStopPassesFor("octo").ShouldBe(0);
 
         failingRead = 2;
         startPass();
         _ = await coordinator.RunPassAsync(Token);
-        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+        coordinator.State.FailedStopPassesFor("octo").ShouldBe(1);
 
         Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[MeteredPath];
         reader.OnGet[MeteredPath] = static () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true));
         _ = await coordinator.RunPassAsync(Token);
-        coordinator.State.UnreadStopPassesFor("octo").ShouldBe(1);
+        coordinator.State.FailedStopPassesFor("octo").ShouldBe(1);
         notifier.Shown.ShouldBeEmpty();
 
         reader.OnGet[MeteredPath] = read;

@@ -891,10 +891,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 - **Changes during a pass:** The leader reads the switch and its own record again before each key it
   pushes and before it turns the switch on. If one changed or can't be read, it stops there and reports
   it. A disable is recorded as its own only if the switch could be read again, nothing had changed, and
-  the record was saved.
-- **A switch that can't be read:** If the leader can't read the visibility of
-  `METERED_API_KEYS_ENABLED` for a disable, it writes nothing and tries again on the next check. A
-  desktop notification appears once if that check fails the same way, or can't read the switch at all.
+  the record was saved. If that can't be confirmed, the disable is still written, and keys have to be
+  turned back on by hand. If the record can't be saved, nothing is written.
+- **A disable that fails:** If the leader can't read or write `METERED_API_KEYS_ENABLED`, or can't save
+  its record, it tries again on the next check. A desktop notification appears once if that check fails
+  too.
 
 ## Build
 

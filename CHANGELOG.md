@@ -16,10 +16,11 @@ All notable changes to this project are documented in this file. The format foll
   a rotation was held back. Use lowercase `true` or `false`.
 - **Hardening: API key auto-rotation gives way to a change made during its pass.** It reads the switch
   again before each key it pushes and before it turns the switch on, and stops when it changed. It
-  records a disable as its own only when nothing changed and the record was saved.
+  records a disable as its own only when nothing changed and the record was saved. A disable it can't
+  confirm is still written, and keys then have to be turned back on by hand.
 - **Hardening: API key auto-rotation notifies when keys need attention.** A desktop notification appears
-  when a second check in a row can't read the switch for a disable, and when the record of an earlier
-  disable can't be used, so keys have to be turned back on by hand.
+  when a disable fails in two checks in a row, and when the record of an earlier disable can't be used,
+  so keys have to be turned back on by hand.
 - **A missing repository lane switch no longer reads as stopped.** Check roles shows
   `AUTOMATION_LANES_REPO_ENABLED` and its legacy alias `FACTORY_LANES_REPO_ENABLED` as
   `not set, or not visible to this sign-in`, as a warning, and no longer leaves a missing alias out.
