@@ -133,7 +133,7 @@ internal static class AppComposition
         }
 
         int bindPort = arguments.Port == 0 ? 0 : configuration.ListenPort;
-        string listenUrl = "http://127.0.0.1:" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string listenUrl = Uri.UriSchemeHttp + "://" + IPAddress.Loopback + ":" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Result<InstanceLock, string> instance = InstanceLock.TryAcquire(configuration.AppDataDirectory, listenUrl);
         if (instance.IsFailure)
         {
@@ -264,10 +264,19 @@ internal static class AppComposition
             gate: provider.GetRequiredService<CredentialMutationGate>(),
             gateTimeout: provider.GetRequiredService<SwitchOptions>().MutationGateTimeout,
             marks: provider.GetRequiredService<KeyCreditMarks>()));
-        services.AddSingleton<ISecretStore>(
-            OperatingSystem.IsWindows() ? new WindowsCredentialStore()
-            : OperatingSystem.IsLinux() ? LibsecretStore.ForCurrentProcess()
-            : new UnavailableSecretStore("this platform has no OS secret store this tool supports"));
+        ISecretStore secretStore;
+        if (OperatingSystem.IsWindows())
+        {
+            secretStore = new WindowsCredentialStore();
+        }
+        else
+        {
+            secretStore = OperatingSystem.IsLinux()
+                ? LibsecretStore.ForCurrentProcess()
+                : new UnavailableSecretStore("this platform has no OS secret store this tool supports");
+        }
+
+        services.AddSingleton<ISecretStore>(secretStore);
         services.AddSingleton<LiveDirectorySwitch>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<LiveDirectorySwitch>());
         services.AddSingleton<IRemoteControlTask>(provider => OperatingSystem.IsWindows() && configuration.RemoteControlTask is string remoteControlTask

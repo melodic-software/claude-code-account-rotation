@@ -125,11 +125,19 @@ internal sealed partial class RosterFile : IDisposable
         return new JsonObject { ["accounts"] = accounts };
     }
 
-    private static JsonObject? SecretToJson(CiTokenSecret? secret) => secret is null ? null : new JsonObject
+    private static JsonObject? SecretToJson(CiTokenSecret? secret)
     {
-        ["name"] = secret.Name,
-        [secret.Scope == CiSecretScope.Repository ? "repository" : "organization"] = secret.Owner,
-    };
+        if (secret is null)
+        {
+            return null;
+        }
+
+        return new JsonObject
+        {
+            ["name"] = secret.Name,
+            [secret.Scope == CiSecretScope.Repository ? "repository" : "organization"] = secret.Owner,
+        };
+    }
 
     private static JsonNode RoleToJson(CiRoleAssignment assignment)
     {
@@ -233,14 +241,14 @@ internal sealed partial class RosterFile : IDisposable
 
         DateOnly? tokenSetOn = ParseCiTokenDate(Text(role, "tokenSetOn"));
         DateOnly? keySetOn = parsed.Value.HasKeyHalf ? ParseCiTokenDate(Text(role, "keySetOn")) : null;
-        return tokenSetOn is null && keySetOn is null
-            ? null
-            : new CiRoleAssignment(
-                parsed.Value,
-                tokenSetOn,
-                tokenSetOn is null ? null : ParseInstant(Text(role, "tokenSetAt")),
-                keySetOn,
-                keySetOn is null ? null : ParseInstant(Text(role, "keySetAt")));
+        if (tokenSetOn is null && keySetOn is null)
+        {
+            return null;
+        }
+
+        DateTimeOffset? tokenSetAt = tokenSetOn is null ? null : ParseInstant(Text(role, "tokenSetAt"));
+        DateTimeOffset? keySetAt = keySetOn is null ? null : ParseInstant(Text(role, "keySetAt"));
+        return new CiRoleAssignment(parsed.Value, tokenSetOn, tokenSetAt, keySetOn, keySetAt);
     }
 
     private static DateOnly? ParseCiTokenDate(string? value) =>

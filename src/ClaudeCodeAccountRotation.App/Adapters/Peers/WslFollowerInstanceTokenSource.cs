@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Configuration;
@@ -320,28 +321,25 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         }
     }
 
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Drains child-process stdout/stderr read tasks started by the caller after killing the process; this host has no SynchronizationContext.")]
     private static async Task DrainAsync(Task<string> stdout, Task<string> stderr)
     {
         try
         {
             await stdout;
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or IOException)
         {
-        }
-        catch (IOException)
-        {
+            _ = exception;
         }
 
         try
         {
             await stderr;
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or IOException)
         {
-        }
-        catch (IOException)
-        {
+            _ = exception;
         }
     }
 
@@ -356,6 +354,7 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         }
         catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or NotSupportedException)
         {
+            _ = exception;
         }
     }
 

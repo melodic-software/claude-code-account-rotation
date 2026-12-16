@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -901,8 +902,9 @@ public sealed class ConfigurationTests : IDisposable
                 Note(output, dashboard, line);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
+            _ = exception;
         }
     }
 
@@ -933,6 +935,7 @@ public sealed class ConfigurationTests : IDisposable
         }
     }
 
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test helper awaits a TaskCompletionSource signaled by the concurrent stdout reader task; no UI SynchronizationContext exists.")]
     private static async Task<string?> WaitForDashboardAsync(Process process, TaskCompletionSource<string> dashboard, CancellationToken cancellationToken)
     {
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));

@@ -72,8 +72,9 @@ internal static class CiUsageTrigger
             {
                 message = JsonNode.Parse(reason)?["message"]?.GetValue<string>();
             }
-            catch (System.Text.Json.JsonException)
+            catch (System.Text.Json.JsonException exception)
             {
+                _ = exception;
             }
 
             return Result<CiUsageReport, string>.Failure("the instance refused the read (" + (int)response.StatusCode + ")" + (message is null ? string.Empty : ": " + message));

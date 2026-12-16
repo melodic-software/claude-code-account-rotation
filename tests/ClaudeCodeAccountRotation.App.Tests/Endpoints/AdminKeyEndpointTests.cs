@@ -144,7 +144,7 @@ public sealed class AdminKeyEndpointTests
     [InlineData("expired", "expired")]
     public async Task TheCheckFindsTheStoredKeyByItsHintAndShowsItsStatus(string status, string flag)
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
@@ -163,7 +163,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task AnActiveKeyNearItsExpiryIsFlaggedExpiresSoon()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
@@ -179,7 +179,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task ANullHintIsCannotTell()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
@@ -199,7 +199,7 @@ public sealed class AdminKeyEndpointTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task A401Or403ShowsTheAdminApiIsUnavailableForThisAccount(HttpStatusCode status)
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
@@ -216,7 +216,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task WithNoAdminKeyStoredTheCheckIsRefusedAndCallsNothing()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage put = await client.PutAsJsonAsync(Route(Parked, "/api-key"), new { key = ConsoleKey }, TestContext.Current.CancellationToken))
@@ -250,7 +250,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task TheAdminKeyIsSentAsXApiKeyAndNeverReachesAResponseLogLineOrFile()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         List<string> seen = await StoreBothAsync(client);

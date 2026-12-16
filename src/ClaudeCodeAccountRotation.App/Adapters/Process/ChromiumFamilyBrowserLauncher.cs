@@ -142,12 +142,10 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
                 : Result<string, string>.Failure("the configured browserExecutables." + key + " does not exist: " + full);
         }
 
-        foreach (string candidate in KnownInstallPaths(browser))
+        string? existing = KnownInstallPaths(browser).FirstOrDefault(_fileExists);
+        if (existing is not null)
         {
-            if (_fileExists(candidate))
-            {
-                return Result<string, string>.Success(candidate);
-            }
+            return Result<string, string>.Success(existing);
         }
 
         return Result<string, string>.Failure(

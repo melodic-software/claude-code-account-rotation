@@ -256,8 +256,9 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
             {
                 reason = JsonNode.Parse(body) is JsonObject error ? error["error"]?.GetValue<string>() : null;
             }
-            catch (JsonException)
+            catch (JsonException exception)
             {
+                _ = exception;
             }
 
             return Result<TOut, string>.Failure(reason ?? (route + " answered " + (int)response.StatusCode));

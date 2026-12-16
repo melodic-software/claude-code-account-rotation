@@ -40,9 +40,19 @@ internal static class SecretWrites
                 refusal = refused.Error;
             }
 
-            Result<Unit, string> set = rateLimited ? Result<Unit, string>.Failure(RateLimitStop)
-                : refusal is not null ? Result<Unit, string>.Failure(refusal)
-                : await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None);
+            Result<Unit, string> set;
+            if (rateLimited)
+            {
+                set = Result<Unit, string>.Failure(RateLimitStop);
+            }
+            else if (refusal is not null)
+            {
+                set = Result<Unit, string>.Failure(refusal);
+            }
+            else
+            {
+                set = await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None);
+            }
             if (set.IsSuccess)
             {
                 onSet(item, secret);

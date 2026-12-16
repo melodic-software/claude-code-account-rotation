@@ -34,7 +34,8 @@ internal sealed record StartupArguments(string? ConfigPath, int? Port, bool Open
         bool emails = false;
         bool allAccounts = false;
 
-        for (int index = 0; index < arguments.Count; index++)
+        int index = 0;
+        while (index < arguments.Count)
         {
             switch (arguments[index])
             {
@@ -70,6 +71,8 @@ internal sealed record StartupArguments(string? ConfigPath, int? Port, bool Open
                 default:
                     break;
             }
+
+            index++;
         }
 
         if (emails && !readCiUsage)

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
@@ -159,6 +160,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     }
 
     [Fact]
+    [SuppressMessage("Reliability", "S1215:GC.Collect should not be called", Justification = "Explicitly forces finalization to verify that killed child-process pipe reads do not surface UnobservedTaskException.")]
     public async Task ATimedOutChildReturnsATimeoutAndThePipesAreDrainedIntoTheLog()
     {
         const string sentinel = "TIMEOUT_STDERR_SENTINEL_9f2e";

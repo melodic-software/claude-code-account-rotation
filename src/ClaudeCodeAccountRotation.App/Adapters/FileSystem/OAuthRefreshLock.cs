@@ -114,6 +114,7 @@ internal sealed partial class OAuthRefreshLock
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            _ = exception;
         }
     }
 
@@ -168,11 +169,9 @@ internal sealed partial class OAuthRefreshLock
         {
             Directory.Delete(lockDirectory);
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            _ = exception;
         }
     }
 
@@ -250,6 +249,7 @@ internal sealed partial class OAuthRefreshLock
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                _ = exception;
             }
         }
 

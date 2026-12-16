@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -135,6 +136,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         _marks = marks;
     }
 
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump started in this method; this host has no SynchronizationContext.")]
     public async Task<Result<LoginSession, string>> StartAsync(CiTokenRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -195,6 +197,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         return Result<LoginSession, string>.Success(Snapshot(session));
     }
 
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Finished TaskCompletionSource signaled by the background pump; this host has no SynchronizationContext.")]
     public async Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken)
     {
         EvictFinishedSessions();
@@ -287,6 +290,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     internal int SessionCount => _sessions.Count;
 
+    [SuppressMessage("Usage", "VSTHRD002:Avoid problematic synchronous waits", Justification = "Synchronous IDisposable.Dispose performs a bounded teardown wait on thread-pool pump tasks after canceling sessions; this host has no SynchronizationContext.")]
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -424,6 +428,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException)
         {
+            _ = exception;
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
@@ -562,9 +567,19 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             : [(role, false, role.Token)]))
         {
             string? value = isKey ? key : token;
-            Result<Unit, string> written = stop is not null ? Result<Unit, string>.Failure(stop)
-                : value is null ? Result<Unit, string>.Failure(keyError!)
-                : await _secrets.SetAsync(target.Secret, target.Visibility, target.Repositories, value, CancellationToken.None);
+            Result<Unit, string> written;
+            if (stop is not null)
+            {
+                written = Result<Unit, string>.Failure(stop);
+            }
+            else if (value is null)
+            {
+                written = Result<Unit, string>.Failure(keyError!);
+            }
+            else
+            {
+                written = await _secrets.SetAsync(target.Secret, target.Visibility, target.Repositories, value, CancellationToken.None);
+            }
             if (written.IsSuccess)
             {
                 LogSecretSet(request.Email.Value, target.Secret.Name);
@@ -744,8 +759,13 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     private async Task<(string? Key, string? Error)> ReadKeyAsync(AccountEmail email)
     {
         Result<string?, string> read = await _keys.ReadAsync(SecretKind.ConsoleApiKey, email, CancellationToken.None);
-        return read.IsFailure ? (null, "the OS store could not read this account's Console key: " + read.Error)
-            : read.Value is null ? (null, "this account has no Console key in the OS store; paste it with Set API key")
+        if (read.IsFailure)
+        {
+            return (null, "the OS store could not read this account's Console key: " + read.Error);
+        }
+
+        return read.Value is null
+            ? (null, "this account has no Console key in the OS store; paste it with Set API key")
             : (read.Value, null);
     }
 
@@ -843,8 +863,9 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         {
             await signal.WaitAsync(linked.Token);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
+            _ = exception;
         }
     }
 
@@ -864,6 +885,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            _ = exception;
         }
     }
 

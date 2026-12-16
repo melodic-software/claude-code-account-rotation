@@ -105,7 +105,7 @@ internal sealed partial class LiveOwnerRecord
             return new LiveOwner(record.Email, named, FingerprintMatched: true);
         }
 
-        if (named?.ProfileFetchedAt is DateTimeOffset fetchedAt && record.At is DateTimeOffset writtenAt && fetchedAt > writtenAt)
+        if (named?.ProfileFetchedAt is DateTimeOffset fetchedAt && record.RecordedAt is DateTimeOffset writtenAt && fetchedAt > writtenAt)
         {
             LogOwnerReleased(record.Email.Value, named.Email?.Value ?? "(none)");
             await DeleteAsync(cancellationToken);
@@ -170,7 +170,7 @@ internal sealed partial class LiveOwnerRecord
     private static string? Text(JsonObject? record, string name) =>
         record?[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    private sealed record Recorded(RefreshTokenFingerprint Fingerprint, AccountEmail Email, DateTimeOffset? At, OAuthAccountBlock? Account);
+    private sealed record Recorded(RefreshTokenFingerprint Fingerprint, AccountEmail Email, DateTimeOffset? RecordedAt, OAuthAccountBlock? Account);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "live owner record re-bound to the rotated pair {Fingerprint} for {Owner}")]
     private partial void LogOwnerRebound(string owner, string fingerprint);

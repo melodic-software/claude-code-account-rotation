@@ -102,11 +102,9 @@ internal sealed class ProcessLoginChild : ILoginChild
             await Task.WhenAll(PipeAsync(_process.StandardOutput), PipeAsync(_process.StandardError));
             await _process.WaitForExitAsync();
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
         {
-        }
-        catch (InvalidOperationException)
-        {
+            _ = exception;
         }
         finally
         {
@@ -140,11 +138,9 @@ internal static class ChildProcess
         {
             process.Kill(entireProcessTree: true);
         }
-        catch (InvalidOperationException)
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
+            _ = exception;
         }
     }
 }

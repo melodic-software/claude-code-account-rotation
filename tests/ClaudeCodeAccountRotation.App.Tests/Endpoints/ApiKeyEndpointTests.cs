@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -424,7 +425,8 @@ public sealed class ApiKeyEndpointTests
 
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task Run()
+        [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test synchronization helper returns its own Release TaskCompletionSource.Task to pause the first secret write until the test releases it.")]
+        public Task RunAsync()
         {
             if (Interlocked.Exchange(ref _used, 1) != 0)
             {
@@ -450,7 +452,7 @@ public sealed class ApiKeyEndpointTests
         (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         Hold hold = new();
-        store.DuringWrite = hold.Run;
+        store.DuringWrite = hold.RunAsync;
         using HttpClient client = factory.CreateMutatingClient();
 
         Task<HttpResponseMessage> put = client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
@@ -472,7 +474,7 @@ public sealed class ApiKeyEndpointTests
         (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         Hold hold = new();
-        store.DuringDelete = hold.Run;
+        store.DuringDelete = hold.RunAsync;
         using HttpClient client = factory.CreateMutatingClient();
 
         Task<HttpResponseMessage> removal = client.DeleteAsync(Account(Parked), TestContext.Current.CancellationToken);

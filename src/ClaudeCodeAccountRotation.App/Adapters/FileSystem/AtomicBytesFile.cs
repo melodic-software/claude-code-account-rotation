@@ -95,6 +95,8 @@ internal static class AtomicBytesFile
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1849:Call async methods when in an async method", Justification = "FlushAsync does not reach the device; Flush(flushToDisk: true) is the fsync this durability step exists for and has no asynchronous form.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "VSTHRD103:Call async methods when in an async method", Justification = "FlushAsync does not reach the device; Flush(flushToDisk: true) is the fsync this durability step exists for and has no asynchronous form.")]
     private static async Task WriteTemporaryFileAsync(string temporaryPath, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
         FileStream stream = CreateOwnerOnly(temporaryPath);
@@ -102,11 +104,7 @@ internal static class AtomicBytesFile
         {
             await stream.WriteAsync(content, cancellationToken);
             await stream.FlushAsync(cancellationToken);
-            // The durability step: FlushAsync has no flush-to-disk overload, and the
-            // fsync must complete before the rename makes the file visible.
-#pragma warning disable CA1849 // Call async methods when in an async method
             stream.Flush(flushToDisk: true);
-#pragma warning restore CA1849
         }
     }
 

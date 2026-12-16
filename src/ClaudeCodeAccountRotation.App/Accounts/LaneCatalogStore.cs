@@ -67,11 +67,14 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
     public async Task<Result<Func<CiRole, bool>, string>> KeyedForWriteAsync(CancellationToken cancellationToken)
     {
         Result<WriteKeying, string> keying = await KeyingForWriteAsync(cancellationToken);
-        return keying.IsFailure
-            ? Result<Func<CiRole, bool>, string>.Failure(keying.Error)
-            : keying.Value.KeyHalfRefusal is string refused
-                ? Result<Func<CiRole, bool>, string>.Failure(refused)
-                : Result<Func<CiRole, bool>, string>.Success(keying.Value.IsKeyed);
+        if (keying.IsFailure)
+        {
+            return Result<Func<CiRole, bool>, string>.Failure(keying.Error);
+        }
+
+        return keying.Value.KeyHalfRefusal is string refused
+            ? Result<Func<CiRole, bool>, string>.Failure(refused)
+            : Result<Func<CiRole, bool>, string>.Success(keying.Value.IsKeyed);
     }
 
     /// <summary>

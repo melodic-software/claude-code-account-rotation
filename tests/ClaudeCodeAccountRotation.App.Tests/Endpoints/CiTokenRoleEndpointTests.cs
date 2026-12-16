@@ -617,7 +617,7 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task TheOldBodyNamingARolesTokenSecretLeavesTheOtherAccountItsKeyHalf()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
+        (AppFactory factory, _) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
         DateOnly before = new(2026, 6, 1);
         await SeedAsync(factory, new RosterEntry(Parse(Previous)).ClaimingToken(_prUnblock, before, null).ClaimingKey(_prUnblock, before, null));

@@ -205,6 +205,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
         catch (Exception exception) when (exception is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
         {
+            _ = exception;
         }
     }
 

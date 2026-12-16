@@ -755,18 +755,57 @@ internal static partial class RosterEndpoints
         Result<DateOnly?, string> keySetOn = ParseDate(item, "keySetOn");
         Result<DateTimeOffset?, string> tokenSetAt = ParseInstant(item, "tokenSetAt");
         Result<DateTimeOffset?, string> keySetAt = ParseInstant(item, "keySetAt");
-        string? invalid = tokenSetOn.IsFailure ? tokenSetOn.Error
-            : keySetOn.IsFailure ? keySetOn.Error
-            : tokenSetAt.IsFailure ? tokenSetAt.Error
-            : keySetAt.IsFailure ? keySetAt.Error
-            : tokenSetAt.Value is not null && tokenSetOn.Value is null ? "a token half needs the date its token was set (tokenSetOn)"
-            : keySetAt.Value is not null && keySetOn.Value is null ? "a key half needs the date its key was set (keySetOn)"
-            : keySetOn.Value is not null && !role.Value.HasKeyHalf ? role.Value + " has a token secret only"
-            : tokenSetOn.Value is null && keySetOn.Value is null ? role.Value + " names neither half (tokenSetOn or keySetOn)"
-            : null;
+        string? invalid = ValidateCiRoleHalves(role.Value, tokenSetOn, keySetOn, tokenSetAt, keySetAt);
         return invalid is not null
             ? Result<CiRoleAssignment, string>.Failure(invalid)
             : Result<CiRoleAssignment, string>.Success(new CiRoleAssignment(role.Value, tokenSetOn.Value, tokenSetAt.Value, keySetOn.Value, keySetAt.Value));
+    }
+
+    private static string? ValidateCiRoleHalves(
+        CiRole role,
+        Result<DateOnly?, string> tokenSetOn,
+        Result<DateOnly?, string> keySetOn,
+        Result<DateTimeOffset?, string> tokenSetAt,
+        Result<DateTimeOffset?, string> keySetAt)
+    {
+        if (tokenSetOn.IsFailure)
+        {
+            return tokenSetOn.Error;
+        }
+
+        if (keySetOn.IsFailure)
+        {
+            return keySetOn.Error;
+        }
+
+        if (tokenSetAt.IsFailure)
+        {
+            return tokenSetAt.Error;
+        }
+
+        if (keySetAt.IsFailure)
+        {
+            return keySetAt.Error;
+        }
+
+        if (tokenSetAt.Value is not null && tokenSetOn.Value is null)
+        {
+            return "a token half needs the date its token was set (tokenSetOn)";
+        }
+
+        if (keySetAt.Value is not null && keySetOn.Value is null)
+        {
+            return "a key half needs the date its key was set (keySetOn)";
+        }
+
+        if (keySetOn.Value is not null && !role.HasKeyHalf)
+        {
+            return role + " has a token secret only";
+        }
+
+        return tokenSetOn.Value is null && keySetOn.Value is null
+            ? role + " names neither half (tokenSetOn or keySetOn)"
+            : null;
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

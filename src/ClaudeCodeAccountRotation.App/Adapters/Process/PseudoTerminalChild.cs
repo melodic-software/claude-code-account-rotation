@@ -198,6 +198,7 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
+            _ = exception;
         }
         finally
         {
@@ -221,6 +222,7 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
         {
+            _ = exception;
         }
         finally
         {

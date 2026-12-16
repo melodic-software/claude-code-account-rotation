@@ -105,12 +105,12 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     {
         await CredentialFiles.WriteAsync(Folder("b"), "refresh-b", TestContext.Current.CancellationToken);
         string parkedPath = Path.Combine(Folder("b"), CredentialFiles.FileName);
-        File.SetLastWriteTimeUtc(parkedPath, DateTime.UtcNow.AddHours(-1));
+        File.SetLastWriteTimeUtc(parkedPath, TimeProvider.System.GetUtcNow().UtcDateTime.AddHours(-1));
 
         await _store.MoveParkedToLiveAsync(Folder("b"), TestContext.Current.CancellationToken);
 
         DateTime liveWriteTime = File.GetLastWriteTimeUtc(Path.Combine(_liveDirectory, CredentialFiles.FileName));
-        (DateTime.UtcNow - liveWriteTime).ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        (TimeProvider.System.GetUtcNow().UtcDateTime - liveWriteTime).ShouldBeLessThan(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_liveDirectory, "daemon.lock"), "", TestContext.Current.CancellationToken);
         string oldLock = Path.Combine(_liveDirectory, "old.lock");
         await File.WriteAllTextAsync(oldLock, "", TestContext.Current.CancellationToken);
-        File.SetLastWriteTimeUtc(oldLock, DateTime.UtcNow.AddMinutes(-2));
+        File.SetLastWriteTimeUtc(oldLock, TimeProvider.System.GetUtcNow().UtcDateTime.AddMinutes(-2));
 
         _store.FreshLockFileName(TimeSpan.FromSeconds(60)).ShouldBeNull();
 

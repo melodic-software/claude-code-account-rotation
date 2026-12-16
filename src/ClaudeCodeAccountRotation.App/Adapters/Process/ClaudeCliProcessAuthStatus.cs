@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -176,6 +177,7 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
     /// so the bound is a new source. A read that faults or does not finish is
     /// observed here; its text is not.
     /// </summary>
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Drains child-process stdout/stderr read tasks started by the caller after killing the process; this host has no SynchronizationContext.")]
     private static async Task<string> PrintedAfterKillAsync(Task<string> standardOutput, Task<string> standardError)
     {
         using CancellationTokenSource bound = new(_pipeDrainAfterKill);
@@ -185,20 +187,16 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         return printed[0] + printed[1];
     }
 
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits a child-process pipe read task started by the caller after confirming completion; this host has no SynchronizationContext.")]
     private static async Task<string> DrainPipeAsync(Task<string> read, CancellationToken bound)
     {
         try
         {
             return await read.WaitAsync(bound);
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException or IOException or InvalidOperationException)
         {
-        }
-        catch (IOException)
-        {
-        }
-        catch (InvalidOperationException)
-        {
+            _ = exception;
         }
 
         if (read.IsCompletedSuccessfully)

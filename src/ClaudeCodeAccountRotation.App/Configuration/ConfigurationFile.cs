@@ -235,16 +235,22 @@ internal static class ConfigurationFile
     /// and an optional <c>ref</c> string, blank for the default branch; null
     /// for any other shape. The validator holds each part to GitHub's rules.
     /// </summary>
-    private static LaneCatalogSource? LaneCatalog(JsonNode node) =>
-        node is JsonObject source
-        && source["repository"] is JsonValue repository && repository.TryGetValue(out string? repositoryText)
-        && source["path"] is JsonValue path && path.TryGetValue(out string? pathText)
-        && (source["ref"] is null || (source["ref"] is JsonValue reference && reference.TryGetValue(out string? _)))
-            ? new LaneCatalogSource(
-                repositoryText.Trim(),
-                pathText.Trim(),
-                source["ref"]?.GetValue<string>().Trim() is { Length: > 0 } text ? text : null)
-            : null;
+    private static LaneCatalogSource? LaneCatalog(JsonNode node)
+    {
+        if (node is not JsonObject source
+            || source["repository"] is not JsonValue repository || !repository.TryGetValue(out string? repositoryText)
+            || source["path"] is not JsonValue path || !path.TryGetValue(out string? pathText)
+            || (source["ref"] is not null && !(source["ref"] is JsonValue reference && reference.TryGetValue(out string? _))))
+        {
+            return null;
+        }
+
+        string? refText = source["ref"]?.GetValue<string>().Trim();
+        return new LaneCatalogSource(
+            repositoryText.Trim(),
+            pathText.Trim(),
+            string.IsNullOrEmpty(refText) ? null : refText);
+    }
 
     /// <summary>
     /// <c>laneRepositories</c>: <c>owner/name</c> entries, trimmed, blanks

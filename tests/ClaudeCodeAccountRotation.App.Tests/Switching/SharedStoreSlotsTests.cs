@@ -47,13 +47,12 @@ public sealed class SharedStoreSlotsTests : IDisposable
         return folder;
     }
 
-    private string Transit(string email, string suffix = "")
+    private void Transit(string email, string suffix = "")
     {
         string mailbox = FileSystemCredentialPairStore.MailboxPath(_profilesRoot, SideName.Wsl);
         Directory.CreateDirectory(mailbox);
         string path = Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email) + suffix);
         File.WriteAllText(path, string.Empty);
-        return path;
     }
 
     [Fact]
@@ -107,9 +106,9 @@ public sealed class SharedStoreSlotsTests : IDisposable
     }
 
     /// <summary>A runner that owns one folder, which is all the staleness rule asks it.</summary>
-    private sealed class LoginRunningAgainst(string folderPath) : ILoginSessionRunner
+    private sealed class LoginRunningAgainst(string targetFolder) : ILoginSessionRunner
     {
-        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folder, CancellationToken cancellationToken) =>
+        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
@@ -117,7 +116,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
 
         public LoginSession? Status(LoginSessionId id) => null;
 
-        public bool IsRunningAgainst(string folder) => string.Equals(folder, folderPath, StringComparison.Ordinal);
+        public bool IsRunningAgainst(string folderPath) => string.Equals(folderPath, targetFolder, StringComparison.Ordinal);
     }
 
     [Fact]

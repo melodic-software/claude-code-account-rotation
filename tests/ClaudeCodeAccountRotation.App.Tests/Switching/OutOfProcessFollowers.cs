@@ -17,4 +17,8 @@ namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 public sealed class OutOfProcessFollowers
 {
     public const string Name = "out-of-process followers";
+
+    private OutOfProcessFollowers()
+    {
+    }
 }

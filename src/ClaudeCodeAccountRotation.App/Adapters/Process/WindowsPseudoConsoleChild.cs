@@ -222,8 +222,9 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
                 members.ForEach(static member => member.Dispose());
             }
         }
-        catch (ObjectDisposedException)
+        catch (ObjectDisposedException exception)
         {
+            _ = exception;
         }
         finally
         {
@@ -365,6 +366,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
+            _ = exception;
         }
         finally
         {

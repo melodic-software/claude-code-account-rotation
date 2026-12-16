@@ -787,8 +787,8 @@ public sealed class FollowerImportTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (!condition() && DateTime.UtcNow < deadline)
+        DateTimeOffset deadline = TimeProvider.System.GetUtcNow().AddSeconds(5);
+        while (!condition() && TimeProvider.System.GetUtcNow() < deadline)
         {
             await Task.Delay(10, Token);
         }

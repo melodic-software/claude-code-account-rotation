@@ -95,6 +95,15 @@ internal sealed partial class DashboardAssembler(
 
         DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
         DateTimeOffset? resetsAt = ApiCreditPool.NextResetIfExhausted(entry, reference);
+        CiTokenSecretView? ciTokenSecret = null;
+        if (entry.CiTokenSecret is CiTokenSecret secret)
+        {
+            ciTokenSecret = new CiTokenSecretView(
+                secret.Name,
+                secret.Scope == CiSecretScope.Repository ? secret.Owner : null,
+                secret.Scope == CiSecretScope.Organization ? secret.Owner : null);
+        }
+
         return new RosterEntryView(
             entry.Email.Value,
             entry.Alias,
@@ -103,12 +112,7 @@ internal sealed partial class DashboardAssembler(
             entry.Paused,
             entry.Notes,
             entry.CiTokenGeneratedOn,
-            entry.CiTokenSecret is CiTokenSecret secret
-                ? new CiTokenSecretView(
-                    secret.Name,
-                    secret.Scope == CiSecretScope.Repository ? secret.Owner : null,
-                    secret.Scope == CiSecretScope.Organization ? secret.Owner : null)
-                : null,
+            ciTokenSecret,
             [.. entry.CiRoles.Select(assignment => new CiRoleView(
                 assignment.Role.Name,
                 assignment.Role.Prefix,
@@ -215,15 +219,16 @@ internal sealed partial class DashboardAssembler(
                     && !quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint)));
         }
 
-        foreach (RosterEntry entry in roster.Entries
-            .Where(entry => !built.Exists(pair => string.Equals(pair.Card.Email, entry.Email.Value, StringComparison.Ordinal))))
+        foreach (AccountEmail email in roster.Entries
+            .Where(entry => !built.Exists(pair => string.Equals(pair.Card.Email, entry.Email.Value, StringComparison.Ordinal)))
+            .Select(static entry => entry.Email))
         {
-            string folder = profiles.FolderPathFor(entry.Email);
+            string folder = profiles.FolderPathFor(email);
             built.Add(Card(
-                entry.Email, isLive: false, hasCredentials: false, folder, observed: null, note: null, roster, capturedAt,
+                email, isLive: false, hasCredentials: false, folder, observed: null, note: null, roster, capturedAt,
                 loginExpiresAt: null,
                 loggedInAt: null,
-                slot: await SlotAsync(entry.Email, folder, slotHoldsPair: false, hold, warnings, cancellationToken),
+                slot: await SlotAsync(email, folder, slotHoldsPair: false, hold, warnings, cancellationToken),
                 sides,
                 cliLoggedOut));
         }
@@ -326,14 +331,6 @@ internal sealed partial class DashboardAssembler(
         : [.. catalog.Roles
             .Where(role => catalog.IsKeyed(new CiRole(role.Prefix, CiSecretScope.Organization, catalog.Organization)) == false)
             .Select(static role => role.Prefix)];
-
-    /// <summary>An alert's level as the page spells it.</summary>
-    private static string Wire(AlertLevel level) => level switch
-    {
-        AlertLevel.Warning => "warning",
-        AlertLevel.Critical => "critical",
-        _ => throw new ArgumentOutOfRangeException(nameof(level)),
-    };
 
     /// <summary>
     /// The first-run sentence, or null once the roster holds an account the
@@ -456,23 +453,23 @@ internal sealed partial class DashboardAssembler(
         RosterEntry? entry = roster.Find(email);
         RefreshStateView refresh = Refresh(email, folder);
         bool stranded = refresh.State == Kebab(RefreshOutcomeKind.Stranded);
-        if (stranded)
+        if (!stranded)
         {
-        }
-        else if (liveOn is not null && loginDead)
-        {
-            refresh = refresh with { Message = RefreshMessages.LoginDeadLiveOn(liveOn) };
-        }
-        else if (liveOn is not null && loginPaused)
-        {
-            refresh = refresh with { Message = RefreshMessages.LoginPausedLiveOn(liveOn) };
-        }
-        else if (loginPaused)
-        {
-            refresh = new RefreshStateView(
-                Kebab(RefreshOutcomeKind.LoginDead),
-                entry is { Paused: true } ? RefreshMessages.LoginPausedOnRoster : RefreshMessages.LoginPresumedDead,
-                RetryAt: null);
+            if (liveOn is not null && loginDead)
+            {
+                refresh = refresh with { Message = RefreshMessages.LoginDeadLiveOn(liveOn) };
+            }
+            else if (liveOn is not null && loginPaused)
+            {
+                refresh = refresh with { Message = RefreshMessages.LoginPausedLiveOn(liveOn) };
+            }
+            else if (loginPaused)
+            {
+                refresh = new RefreshStateView(
+                    Kebab(RefreshOutcomeKind.LoginDead),
+                    entry is { Paused: true } ? RefreshMessages.LoginPausedOnRoster : RefreshMessages.LoginPresumedDead,
+                    RetryAt: null);
+            }
         }
 
         bool usable = hasCredentials
@@ -488,6 +485,18 @@ internal sealed partial class DashboardAssembler(
         string? browserProfileWarning = sharedProfileWith.Count > 0
             ? "Shares browser profile with " + string.Join(", ", sharedProfileWith.Select(static other => other.Value)) + "; change one in Edit."
             : null;
+        string? cliLoggedOutText;
+        if (isLive)
+        {
+            cliLoggedOutText = cliLoggedOutSentence;
+        }
+        else
+        {
+            cliLoggedOutText = loggedOutOn is null
+                ? null
+                : "The CLI on " + loggedOutOn + " logged out of this account; log in again.";
+        }
+
         return (
             new AccountCardView(
                 email.Value,
@@ -510,9 +519,7 @@ internal sealed partial class DashboardAssembler(
                 OfferedTo: [.. sides
                     .Where(side => usable && side.Online && slot?.State == SlotState.Parked && side.LiveAccount != email)
                     .Select(static side => side.Side.Value)],
-                CliLoggedOut: isLive
-                    ? cliLoggedOutSentence
-                    : loggedOutOn is null ? null : "The CLI on " + loggedOutOn + " logged out of this account; log in again.",
+                CliLoggedOut: cliLoggedOutText,
                 LoggedOutOn: loggedOutOn,
                 BrowserProfileWarning: browserProfileWarning),
             new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway));
@@ -524,10 +531,15 @@ internal sealed partial class DashboardAssembler(
     /// for both the held and the in-transit states, because the claim writes it
     /// before the pair leaves.
     /// </summary>
-    private static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides) =>
-        slot?.Record is HolderRecord record
-            ? sides.FirstOrDefault(side => side.Side == record.Side)
-            : sides.Count == 1 ? sides[0] : null;
+    private static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides)
+    {
+        if (slot?.Record is HolderRecord record)
+        {
+            return sides.FirstOrDefault(side => side.Side == record.Side);
+        }
+
+        return sides.Count == 1 ? sides[0] : null;
+    }
 
     /// <summary>
     /// The side a slot's pair is with, named: the record's own word first,
@@ -768,12 +780,9 @@ internal sealed partial class DashboardAssembler(
         }
 
         List<(UsageSnapshot? Source, UsageLimit Limit)> rows = [.. merged.Rows.Select(static row => ((UsageSnapshot?)row.Source, row.Limit))];
-        foreach (UsageLimit bucket in UsageBuckets.Always)
+        foreach (UsageLimit bucket in UsageBuckets.Always.Where(bucket => !rows.Exists(row => row.Limit.Kind == bucket.Kind)))
         {
-            if (!rows.Exists(row => row.Limit.Kind == bucket.Kind))
-            {
-                rows.Add((null, bucket));
-            }
+            rows.Add((null, bucket));
         }
 
         UsageSnapshot? sessionless = merged.SessionlessRead;
@@ -834,6 +843,14 @@ internal sealed partial class DashboardAssembler(
         LimitKind.WeeklyAll => 1,
         LimitKind.WeeklyScoped => 2,
         _ => 3,
+    };
+
+    /// <summary>An alert's level as the page spells it.</summary>
+    private static string Wire(AlertLevel level) => level switch
+    {
+        AlertLevel.Warning => "warning",
+        AlertLevel.Critical => "critical",
+        _ => throw new ArgumentOutOfRangeException(nameof(level)),
     };
 
     /// <summary>A source as the page spells it. No JSON enum converter is configured, so every enum crosses the wire as a word.</summary>
@@ -936,14 +953,14 @@ internal sealed partial class DashboardAssembler(
     {
         foreach (WslSideState side in sides)
         {
-            if (side.Usage is not StatuslineSnapshot tee || tee.Account is not AccountEmail named)
+            if (side.Usage is not StatuslineSnapshot sideTee || sideTee.Account is not AccountEmail named)
             {
                 continue;
             }
 
             if (published.SidePreSwitchWindows?.GetValueOrDefault(side.Side) is PreSwitchWindows before)
             {
-                if (before.FiveHourResetsAt == tee.FiveHourResetsAt && before.SevenDayResetsAt == tee.SevenDayResetsAt)
+                if (before.FiveHourResetsAt == sideTee.FiveHourResetsAt && before.SevenDayResetsAt == sideTee.SevenDayResetsAt)
                 {
                     continue;
                 }
@@ -954,7 +971,7 @@ internal sealed partial class DashboardAssembler(
                 }
             }
 
-            quota.RecordObservation(UsageSnapshot.FromStatusline(tee, named));
+            quota.RecordObservation(UsageSnapshot.FromStatusline(sideTee, named));
         }
     }
 

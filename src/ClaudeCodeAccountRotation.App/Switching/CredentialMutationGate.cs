@@ -47,8 +47,9 @@ internal sealed class CredentialMutationGate : IDisposable
             {
                 permit.Release();
             }
-            catch (ObjectDisposedException)
+            catch (ObjectDisposedException exception)
             {
+                _ = exception;
             }
         }
     }

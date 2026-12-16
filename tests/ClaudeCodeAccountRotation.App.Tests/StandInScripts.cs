@@ -14,6 +14,10 @@ public sealed class StandInScripts
 {
     public const string Name = "stand-in scripts";
 
+    private StandInScripts()
+    {
+    }
+
     /// <summary>
     /// A shell expression for the monotonic clock in nanoseconds, the clock the
     /// write gate spaces by. <c>date +%s%N</c> reads the wall clock, which time

@@ -58,8 +58,13 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
 
                 Result<string?, string> read = api.Lookup(ProbeKind, probe, cancellable);
                 Result<Unit, string> cleared = ClearConfirmed(api, ProbeKind, probe, cancellable);
-                return read.IsFailure ? Result<Unit, string>.Failure(read.Error)
-                    : read.Value != token ? Result<Unit, string>.Failure("the Secret Service did not return the item it was given")
+                if (read.IsFailure)
+                {
+                    return Result<Unit, string>.Failure(read.Error);
+                }
+
+                return read.Value != token
+                    ? Result<Unit, string>.Failure("the Secret Service did not return the item it was given")
                     : cleared;
             },
             cancellationToken);
@@ -105,8 +110,13 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         }
 
         Result<bool, string> found = stillStored();
-        return found.IsFailure ? Result<Unit, string>.Failure(found.Error)
-            : found.Value ? Result<Unit, string>.Failure(StillStored)
+        if (found.IsFailure)
+        {
+            return Result<Unit, string>.Failure(found.Error);
+        }
+
+        return found.Value
+            ? Result<Unit, string>.Failure(StillStored)
             : Result<Unit, string>.Success(Unit.Value);
     }
 
@@ -193,7 +203,7 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         _ => "the Secret Service refused (" + message + ")",
     };
 
-    private unsafe delegate T NativeCall<T>(nint schema, nint attributes, nint* error);
+    private unsafe delegate T NativeCall<out T>(nint schema, nint attributes, nint* error);
 
     /// <summary>The libsecret, GLib and GIO entry points, resolved once.</summary>
     private sealed unsafe class Api
@@ -276,8 +286,13 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                     using Utf8 labelText = new(label);
                     return _store(schema, attributes, null, labelText.Pointer, (byte*)secretAddress, cancellable, error) != 0;
                 });
-                return stored.IsFailure ? Result<Unit, string>.Failure(stored.Error)
-                    : stored.Value ? Result<Unit, string>.Success(Unit.Value)
+                if (stored.IsFailure)
+                {
+                    return Result<Unit, string>.Failure(stored.Error);
+                }
+
+                return stored.Value
+                    ? Result<Unit, string>.Success(Unit.Value)
                     : Result<Unit, string>.Failure("the Secret Service did not store the key and gave no reason");
             }
             finally

@@ -3,7 +3,6 @@
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>ClaudeCodeAccountRotation.App.Tests</RootNamespace>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);RS0030;S108;S1118;S1121;S1144;S1215;S1481;S3218;S3241;S3358;S3869;S3878;S927;VSTHRD003;VSTHRD200</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

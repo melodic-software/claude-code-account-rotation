@@ -99,8 +99,9 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             {
                 await run.CancelAsync();
             }
-            catch (ObjectDisposedException)
+            catch (ObjectDisposedException exception)
             {
+                _ = exception;
             }
         }
 

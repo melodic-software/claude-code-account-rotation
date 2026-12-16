@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -95,7 +96,7 @@ public sealed class UsageResetScheduleTests
         (await running.Ticks.AskedAsync()).ShouldBe(TimeSpan.FromMinutes(1));
         running.Ticks.Release();
         await running.Ticks.AskedAsync();
-        await harness.State.CurrentRun;
+        await WaitForCurrentRunAsync(harness);
 
         harness.Usage.Calls.ShouldBe(1);
         harness.OutcomeFor(Unassigned)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
@@ -122,7 +123,7 @@ public sealed class UsageResetScheduleTests
         harness.Clock.Advance(untilReset);
         running.Ticks.Release();
         await running.Ticks.AskedAsync();
-        await harness.State.CurrentRun;
+        await WaitForCurrentRunAsync(harness);
 
         harness.Usage.Calls.ShouldBe(1);
     }
@@ -142,7 +143,7 @@ public sealed class UsageResetScheduleTests
         await running.Ticks.AskedAsync();
         running.Ticks.Release();
         await running.Ticks.AskedAsync();
-        await harness.State.CurrentRun;
+        await WaitForCurrentRunAsync(harness);
 
         harness.Usage.Calls.ShouldBe(1);
         harness.OutcomeFor(Unassigned)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
@@ -181,7 +182,7 @@ public sealed class UsageResetScheduleTests
         await running.Ticks.AskedAsync();
         running.Ticks.Release();
         await running.Ticks.AskedAsync();
-        await harness.State.CurrentRun;
+        await WaitForCurrentRunAsync(harness);
 
         harness.Usage.Calls.ShouldBe(0);
         harness.OutcomeFor(Unassigned)!.Kind.ShouldBe(RefreshOutcomeKind.BudgetRefused);
@@ -193,6 +194,9 @@ public sealed class UsageResetScheduleTests
         harness.State.InProgress.ShouldBeFalse();
         harness.Usage.Calls.ShouldBe(0);
     }
+
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test synchronization helper awaits QuotaState.CurrentRun to wait for the background refresh worker; no UI SynchronizationContext exists.")]
+    private static Task WaitForCurrentRunAsync(RefreshHarness harness) => harness.State.CurrentRun;
 
     private static async Task OnRosterAsync(RefreshHarness harness, string email)
     {
@@ -220,7 +224,7 @@ public sealed class UsageResetScheduleTests
         private readonly Channel<TimeSpan> _asked = Channel.CreateUnbounded<TimeSpan>();
         private readonly SemaphoreSlim _released = new(0);
 
-        public async Task Delay(TimeSpan wait, CancellationToken cancellationToken)
+        public async Task DelayAsync(TimeSpan wait, CancellationToken cancellationToken)
         {
             _asked.Writer.TryWrite(wait);
             await _released.WaitAsync(cancellationToken);
@@ -242,7 +246,7 @@ public sealed class UsageResetScheduleTests
         private Running(RefreshHarness harness)
         {
             _worker = new QuotaRefreshWorker(harness.Engine, harness.State, NullLogger<QuotaRefreshWorker>.Instance);
-            _schedule = new UsageResetSchedule(_worker, harness.State, harness.Roster, harness.Clock, Ticks.Delay, NullLogger<UsageResetSchedule>.Instance);
+            _schedule = new UsageResetSchedule(_worker, harness.State, harness.Roster, harness.Clock, Ticks.DelayAsync, NullLogger<UsageResetSchedule>.Instance);
         }
 
         public Ticks Ticks { get; } = new();

@@ -118,11 +118,9 @@ internal sealed class InstanceLock : IDisposable
         {
             File.Delete(_urlFilePath);
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            _ = exception;
         }
 
         _stream.Dispose();

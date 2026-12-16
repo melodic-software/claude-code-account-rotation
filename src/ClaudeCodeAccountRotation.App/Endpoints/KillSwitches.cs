@@ -119,18 +119,34 @@ internal sealed record KillSwitchView(
 
         bool running = kill.Running(read.Value);
         bool unexpected = read.Value is not (null or "true" or "false");
-        string? toggleValue = kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null
-            ? (running || unexpected ? !kill.RunningValue : kill.RunningValue) ? "true" : "false"
-            : null;
+        string? toggleValue = null;
+        if (kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null)
+        {
+            bool nextValue = running || unexpected ? !kill.RunningValue : kill.RunningValue;
+            toggleValue = nextValue ? "true" : "false";
+        }
+
+        string status;
+        if (read.Value is null && kill.NeedsExplicitValue)
+        {
+            status = "not set";
+        }
+        else if (unexpected)
+        {
+            status = "unexpected value";
+        }
+        else
+        {
+            status = running ? "running" : "stopped";
+        }
+
         return new KillSwitchView(
             kill.Name,
             scope,
             owner,
             read.Value is not null,
             read.Value,
-            read.Value is null && kill.NeedsExplicitValue ? "not set"
-                : unexpected ? "unexpected value"
-                : running ? "running" : "stopped",
+            status,
             kill.Writable,
             null,
             toggleValue,

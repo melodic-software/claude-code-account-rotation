@@ -171,9 +171,19 @@ public sealed partial class PostureContractTests
         List<string> violations = [];
         foreach (Type hostedService in hostedServices)
         {
-            Type[] allowedByReadmePosture = hostedService == typeof(StartupReconciliation) ? _switchingServices
-                : hostedService == typeof(ApiKeyAutoRotationSchedule) ? [typeof(ICiSecretWriter), typeof(AssignJobs)]
-                : [];
+            Type[] allowedByReadmePosture;
+            if (hostedService == typeof(StartupReconciliation))
+            {
+                allowedByReadmePosture = _switchingServices;
+            }
+            else if (hostedService == typeof(ApiKeyAutoRotationSchedule))
+            {
+                allowedByReadmePosture = [typeof(ICiSecretWriter), typeof(AssignJobs)];
+            }
+            else
+            {
+                allowedByReadmePosture = [];
+            }
             Type[] forbidden = [.. _switchingServices.Concat(_secretMutationServices).Except(allowedByReadmePosture)];
             violations.AddRange(FindReachableServices(hostedService, forbidden, production, edgesThatOnlyRepairStaleIdentity));
         }

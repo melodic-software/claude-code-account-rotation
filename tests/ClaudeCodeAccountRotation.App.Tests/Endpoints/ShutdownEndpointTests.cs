@@ -370,8 +370,9 @@ public sealed class ShutdownEndpointTests
             {
                 await Task.Delay(_applicationStoppingGrace, wait.Token);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
             {
+                _ = exception;
             }
         }
 
