@@ -4,20 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
-    # A fork PR is never contract-only: its token is read-only, so it cannot record lane state.
-    # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
   contents: read
 
-# A contract-only run takes its own run_id group: a pending run is evicted whatever cancel-in-progress says.
-# https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 concurrency:
   group: >-
     ${{ (github.event.pull_request.head.repo.full_name == github.repository &&
-    (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) ||
-    (github.event.action == 'edited' && !github.event.changes.base)))
+    contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null)))
     && format('ci-contract-{0}-{1}', github.event.pull_request.number, github.run_id)
     || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: true
@@ -25,7 +20,7 @@ concurrency:
 jobs:
   build-and-test:
     name: "Build And Test (${{ matrix.os }})"
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
+    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,11 +29,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - name: Restore (locked mode)
@@ -62,33 +57,25 @@ jobs:
 
   check-repository:
     name: Check Repository
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
+    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Download standards
         id: standards
         uses: melodic-software/ci-workflows/.github/actions/download-standards@main
-      # The image's shellcheck predates --rcfile (shellcheck 0.10.0), so the rc file goes where its upward search finds it.
-      # https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md
       - name: shellcheck (zero findings)
         env:
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
-        run: |
-          cp -- "$STANDARDS_PATH/.shellcheckrc" .shellcheckrc
-          git ls-files -z -- '*.sh' | xargs -0 shellcheck
-          shellcheck --shell=sh src/ClaudeCodeAccountRotation.App/follower-log
-          rm -f -- .shellcheckrc
+        run: bash eng/check-shellcheck.sh
       - name: Page script tests
         run: node --test tests/js/*.test.js
-      # No npm cache: hashFiles reads only the workspace, and the standards download sits outside it.
-      # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#hashfiles
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - name: Install pinned runner-policy dependencies
@@ -113,46 +100,20 @@ jobs:
 
   run-checks:
     name: Run Checks
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
+    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
     permissions:
       contents: read
       pull-requests: read
     uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@main
     with:
       runner: ubuntu-24.04
-      config-path: automation.json
-      timeout-minutes: 15
-      typos: false
-      gitleaks: true
-      editorconfig: false
-      markdown: false
-      shellcheck: false
-      actionlint: true
-      exec-bit: false
-      machine-specific-paths: true
-      eol-renormalize: true
-      comment-hygiene: false
-      comment-lint: true
-      lychee-offline: true
-      max-file-lines: true
-      policy-ratchets: true
-      check-jsonschema: true
-      check-jsonschema-files: .github/dependabot.yml
-      check-jsonschema-builtin-schema: vendor.dependabot
-      osv-scanner: true
-      biome: true
-      ast-grep: true
-      ruff: false
-      golangci: false
-      knip: false
-      vulture: false
       filters: |
         all:
           **/*
 
   pr-audit-workflows:
     name: PR Audit Workflows
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) || (github.event.action == 'edited' && !github.event.changes.base))) }}
+    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
     permissions:
       contents: read
     uses: melodic-software/ci-workflows/.github/workflows/pr-audit-workflows.yml@main
@@ -163,8 +124,6 @@ jobs:
 
   ci-status:
     name: CI Status
-    # always(), never a success guard: a skipped required check reports success to branch protection.
-    # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
     if: always()
     needs:
       - build-and-test
@@ -185,8 +144,8 @@ jobs:
         with:
           step-name: Aggregate lane results
           results: ${{ join(needs.*.result, ' ') }}
-          exempt-authors: 'dependabot[bot],melodic-standards-sync[bot]'
           draft: allow
+          options-json: '{"exempt-authors":"dependabot[bot],melodic-standards-sync[bot]"}'
       - name: Fail on the contract or draft policy
         if: ${{ !cancelled() && (steps.report.outputs.contract != 'success' || steps.report.outputs.draft != 'success') }}
         run: |
