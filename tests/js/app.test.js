@@ -1085,15 +1085,15 @@ function usageOf(email, limits) {
   return { email: email, usage: { source: "refresh", limits: limits } };
 }
 
-function usageLimit(kind, label, percent, severity, resetsAt, windowReset) {
-  return { kind: kind, label: label, percent: percent, severity: severity, resetsAt: resetsAt || null, known: true, windowReset: !!windowReset };
+function usageLimit(kind, label, percent, severity, options = {}) {
+  return { kind: kind, label: label, percent: percent, severity: severity, resetsAt: options.resetsAt || null, known: true, windowReset: !!options.windowReset };
 }
 
 test("an account moved off at a critical 5-hour or 7-day figure is named with the figure and its reset, and asks", async () => {
   const resets = "2026-10-23T08:00:00+00:00";
   const accounts = [
-    usageOf("a@example.com", [usageLimit("session", "5-hour", 40, "normal"), usageLimit("weekly_all", "7-day", 93, "critical", resets)]),
-    usageOf("b@example.com", [usageLimit("session", "5-hour", 97, "critical", resets), usageLimit("weekly_all", "7-day", 50, "normal")])
+    usageOf("a@example.com", [usageLimit("session", "5-hour", 40, "normal"), usageLimit("weekly_all", "7-day", 93, "critical", { resetsAt: resets })]),
+    usageOf("b@example.com", [usageLimit("session", "5-hour", 97, "critical", { resetsAt: resets }), usageLimit("weekly_all", "7-day", 50, "normal")])
   ];
   const asked = [];
   assert.strictEqual(await limitStopGate(["a@example.com", "b@example.com"], accounts, (lines) => { asked.push(lines.map((line) => line.text)); return Promise.resolve(true); }), true);
@@ -1114,7 +1114,7 @@ test("no account moved off near a limit moves at once without asking", async () 
 
 test("a window that already reset and a model-scoped figure do not warn", () => {
   const accounts = [usageOf("a@example.com", [
-    usageLimit("session", "5-hour", null, null, null, true),
+    usageLimit("session", "5-hour", null, null, { windowReset: true }),
     usageLimit("weekly_all", "7-day", 40, "normal"),
     usageLimit("weekly_scoped", "Fable", 99, "critical")
   ])];
@@ -1122,7 +1122,7 @@ test("a window that already reset and a model-scoped figure do not warn", () => 
 });
 
 test("an account whose windows both reset since its last read moves without asking", () => {
-  const accounts = [usageOf("a@example.com", [usageLimit("session", "5-hour", null, null, null, true), usageLimit("weekly_all", "7-day", null, null, null, true)])];
+  const accounts = [usageOf("a@example.com", [usageLimit("session", "5-hour", null, null, { windowReset: true }), usageLimit("weekly_all", "7-day", null, null, { windowReset: true })])];
   assert.strictEqual(limitStopNotice(["a@example.com"], accounts), null);
 });
 
@@ -1350,7 +1350,7 @@ test("a duration wraps as one word, and other text is left alone", () => {
   assert.strictEqual(unbroken("Fable 55%, resets in 2 d 1 h"), "Fable 55%, resets in 2\u00a0d\u00a01\u00a0h");
   assert.strictEqual(unbroken("resets in 22 h 14 min"), "resets in 22\u00a0h\u00a014\u00a0min");
   assert.strictEqual(unbroken("logged in 9 d ago"), "logged in 9\u00a0d ago");
-  assert.strictEqual(unbroken("chrome / Ines (Profile 3)"), "chrome / Ines (Profile 3)");
+  assert.strictEqual(unbroken("chrome / Iris (Profile 3)"), "chrome / Iris (Profile 3)");
 });
 
 test("a reset sentence counts down in days and hours", () => {
@@ -1358,7 +1358,7 @@ test("a reset sentence counts down in days and hours", () => {
   assert.strictEqual(sentence(account, NOW).text, "Exhausted, usable in 2 d 1 h");
 });
 
-test("the stored view falls back to the defaults on anything it does not recognise, and keeps only its own keys", () => {
+test("the stored view falls back to the defaults on anything it does not recognize, and keeps only its own keys", () => {
   assert.deepStrictEqual(parseView(null), DEFAULT_VIEW);
   assert.deepStrictEqual(parseView("{not json"), DEFAULT_VIEW);
   assert.deepStrictEqual(parseView("\"name\""), DEFAULT_VIEW);

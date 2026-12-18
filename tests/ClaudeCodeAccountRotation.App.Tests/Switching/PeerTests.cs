@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
@@ -182,11 +183,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperKeepsThePreviousFollowerLogAndRefusesASymlink()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -262,11 +258,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperRunsTheNamedFollowerRatherThanASibling()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -312,11 +303,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOmittedOrNullAppDataDirectoryUsesThePlatformDefault()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -374,11 +360,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnEscapedAppDataDirectoryIsDecoded()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -417,11 +398,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASecondStartLeavesTheFirstLogsBytesInThePreviousFile()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -454,11 +430,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ShiftingDropsTheOldestOnceThePreviousChainIsFull()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -514,11 +485,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOversizedPreviousFileIsRemovedWhileTheLogJustRotatedRemains()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         const int OneMebibyte = 1048576;
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         try
@@ -609,11 +575,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASymlinkAtFollowerLogOrAPreviousGenerationIsRefused()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -665,11 +626,6 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ALiveFollowerKeepsItsLogAndADeadLockIsTaken()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         Process? holding = null;
         try
@@ -733,14 +689,10 @@ public sealed class PeerTests
     /// create a directory. A second start that sees such a <c>mkdir</c> must still
     /// find the live follower's lock and leave it alone.
     /// </summary>
+    [UnsupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AMkdirThatReportsSuccessOnAHeldLockDoesNotTakeIt()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            return;
-        }
-
         PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         try
         {

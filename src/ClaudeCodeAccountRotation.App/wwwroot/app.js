@@ -657,8 +657,8 @@
     return button;
   }
 
-  function takeButton(label, target, at, primary, blocked, onClick) {
-    var button = actionButton("", "lg " + (primary ? "primary" : "secondary"), onClick);
+  function takeButton(label, target, at, options) {
+    var button = actionButton("", "lg " + (options.primary ? "primary" : "secondary"), options.onClick);
     button.setAttribute("data-target", target.email);
     button.appendChild(element("span", null, label)).title = label;
     var weekly = target.usage.limits.filter(function (limit) { return limit.kind === "weekly_all"; })[0];
@@ -666,7 +666,7 @@
       var reset = resetLine(weekly, at);
       button.appendChild(element("small", null, "7-day at " + reading(weekly) + (reset ? ", " + reset : "")));
     }
-    return blockable(button, blocked);
+    return blockable(button, options.blocked);
   }
 
   function nowStrip(side, account, at) {
@@ -735,8 +735,11 @@
     if (!side) {
       var here = recommended(lastAccounts, takesHere, at);
       if (here) {
-        go.appendChild(takeButton(wording ? wording.button : "Switch to " + uniqueName(here, lastAccounts), here, at, urgent,
-          switchBlocked(here, lastDashboard, false), function () { switchTo(here.email); }));
+        go.appendChild(takeButton(wording ? wording.button : "Switch to " + uniqueName(here, lastAccounts), here, at, {
+          primary: urgent,
+          blocked: switchBlocked(here, lastDashboard, false),
+          onClick: function () { switchTo(here.email); }
+        }));
       } else {
         refreshInstead(takesHere);
       }
@@ -746,8 +749,11 @@
       }
       var there = recommended(lastAccounts, takesOn(side.side), at);
       if (there) {
-        go.appendChild(takeButton(wording ? wording.button : "Switch " + sideLabel(name) + " to " + uniqueName(there, lastAccounts), there, at, urgent,
-          blocked, function () { switchSide(side.side, there.email); }));
+        go.appendChild(takeButton(wording ? wording.button : "Switch " + sideLabel(name) + " to " + uniqueName(there, lastAccounts), there, at, {
+          primary: urgent,
+          blocked: blocked,
+          onClick: function () { switchSide(side.side, there.email); }
+        }));
       } else {
         refreshInstead(takesOn(side.side));
       }
@@ -987,9 +993,9 @@
         if (!answered.error) { body.costSettings = answered.costSettings; }
       }
       var go = function () { startCiToken(account.email, body, form, status, panel); };
-      var froms = limitStopSources(picked, lastAccounts, account.email);
-      if (!froms.length) { go(); return; }
-      checkLimitStops(froms, panel, status, go);
+      var sources = limitStopSources(picked, lastAccounts, account.email);
+      if (!sources.length) { go(); return; }
+      checkLimitStops(sources, panel, status, go);
     });
     panel.appendChild(form);
     panel.appendChild(status);
@@ -1059,7 +1065,7 @@
     return box;
   }
 
-  function checkLimitStops(froms, panel, status, go) {
+  function checkLimitStops(sources, panel, status, go) {
     var existing = panel.querySelector(".limit-stops");
     if (existing) { existing.parentNode.removeChild(existing); }
     var ask = function (notice) {
@@ -1075,7 +1081,7 @@
         box.scrollIntoView({ block: "nearest" });
       });
     };
-    return limitStopGate(froms, lastAccounts, ask).then(function (proceed) {
+    return limitStopGate(sources, lastAccounts, ask).then(function (proceed) {
       if (proceed) { go(); }
     });
   }
@@ -1242,12 +1248,12 @@
           .catch(function (error) { status.textContent = "Request failed: " + error; })
           .then(function () { busy = false; setButtonsDisabled(false); });
       };
-      var froms = [];
+      var sources = [];
       picked.forEach(function (choice) {
-        if (choice.holder && choice.holder !== account.email && froms.indexOf(choice.holder) < 0) { froms.push(choice.holder); }
+        if (choice.holder && choice.holder !== account.email && sources.indexOf(choice.holder) < 0) { sources.push(choice.holder); }
       });
-      if (!froms.length) { go(); return; }
-      checkLimitStops(froms, panel, status, go);
+      if (!sources.length) { go(); return; }
+      checkLimitStops(sources, panel, status, go);
     });
     panel.appendChild(form);
     if (!admin && !roster.adminKeySetOn) {
@@ -1487,9 +1493,9 @@
             say("Request failed: " + error, "crit");
           });
       };
-      var froms = limitStopSources([role.item], lastAccounts, account.email);
-      if (!froms.length) { go(); return; }
-      checkLimitStops(froms, panel, status, go);
+      var sources = limitStopSources([role.item], lastAccounts, account.email);
+      if (!sources.length) { go(); return; }
+      checkLimitStops(sources, panel, status, go);
     });
     panel.appendChild(form);
     panel.appendChild(status);
@@ -1574,7 +1580,7 @@
         codeForm.appendChild(submit);
         codeForm.addEventListener("submit", function (event) {
           event.preventDefault();
-          submitCiTokenCode(session.id, email, code, status, panel, codeForm);
+          submitCiTokenCode(session.id, email, { field: code, status: status, panel: panel, codeForm: codeForm });
         });
         panel.appendChild(codeForm);
         code.focus();
@@ -1583,23 +1589,23 @@
       .then(function () { busy = false; setButtonsDisabled(false); });
   }
 
-  function submitCiTokenCode(id, email, field, status, panel, codeForm) {
-    var code = field.value.trim();
+  function submitCiTokenCode(id, email, ui) {
+    var code = ui.field.value.trim();
     if (!code) { return Promise.resolve(); }
     busy = true;
     setButtonsDisabled(true);
-    status.textContent = "Checking that code and setting the secret...";
+    ui.status.textContent = "Checking that code and setting the secret...";
     return send("/api/ci-token-sessions/" + encodeURIComponent(id) + "/code", "POST", { code: code })
       .then(function (result) {
-        field.value = "";
+        ui.field.value = "";
         if (!result.ok) {
-          status.textContent = refused(result.body);
+          ui.status.textContent = refused(result.body);
           return null;
         }
-        codeForm.parentNode.removeChild(codeForm);
-        return settleCiToken(id, email, result.body, status, panel);
+        ui.codeForm.parentNode.removeChild(ui.codeForm);
+        return settleCiToken(id, email, result.body, ui.status, ui.panel);
       })
-      .catch(function (error) { status.textContent = "Request failed: " + error; })
+      .catch(function (error) { ui.status.textContent = "Request failed: " + error; })
       .then(function () { busy = false; setButtonsDisabled(false); });
   }
 
@@ -2275,25 +2281,25 @@
       return (secret + "@" + (role.repository || role.organization || "")).toLowerCase();
     }
     var wanted = (picked || []).map(key);
-    var froms = [];
+    var sources = [];
     (accounts || []).forEach(function (other) {
-      if (other.email === email || froms.indexOf(other.email) >= 0) { return; }
+      if (other.email === email || sources.indexOf(other.email) >= 0) { return; }
       var holds = ((other.roster && other.roster.ciRoles) || []).some(function (role) {
         return (role.tokenSetOn || role.keySetOn) && wanted.indexOf(key(role)) >= 0;
       });
-      if (holds) { froms.push(other.email); }
+      if (holds) { sources.push(other.email); }
     });
-    return froms;
+    return sources;
   }
 
-  function limitStopGate(froms, accounts, confirm) {
-    var notice = limitStopNotice(froms, accounts);
+  function limitStopGate(sources, accounts, confirm) {
+    var notice = limitStopNotice(sources, accounts);
     return Promise.resolve(notice ? confirm(notice) : true);
   }
 
-  function limitStopNotice(froms, accounts) {
+  function limitStopNotice(sources, accounts) {
     var lines = [];
-    froms.forEach(function (from) {
+    sources.forEach(function (from) {
       var account = (accounts || []).filter(function (other) { return other.email === from; })[0];
       var known = ((account && account.usage && account.usage.limits) || []).filter(function (limit) {
         return (limit.kind === "session" || limit.kind === "weekly_all") && limit.known && (limit.windowReset || typeof limit.percent === "number");

@@ -29,49 +29,49 @@ public sealed class PseudoTerminalChildTests : IDisposable
         let pasting = false;
         let pending = "";
         process.stdin.on("data", (chunk) => {
-          let text = pending + chunk.toString("utf8");
-          pending = "";
-          if (!pasting && !text.includes("\x1b[") && text.length >= 64) {
-            code += text.replace(/[\r\n]/g, "");
-            process.stdout.write("*".repeat(text.length));
-            return;
-          }
-          // The paste markers, matched across reads: a marker cut at the end of
-          // one read waits for the rest of it in the next.
-          while (text.length > 0) {
-            const marker = pasting ? "\x1b[201~" : "\x1b[200~";
-            const at = text.indexOf(marker);
-            const plain = at < 0 ? text : text.slice(0, at);
-            let cut = 0;
-            for (let n = marker.length - 1; at < 0 && n > 0 && cut === 0; n--) {
-              if (plain.endsWith(marker.slice(0, n))) cut = n;
+            let text = pending + chunk.toString("utf8");
+            pending = "";
+            if (!pasting && !text.includes("\x1b[") && text.length >= 64) {
+                code += text.replace(/[\r\n]/g, "");
+                process.stdout.write("*".repeat(text.length));
+                return;
             }
-            pending = plain.slice(plain.length - cut);
-            take(plain.slice(0, plain.length - cut));
-            if (at < 0) break;
-            pasting = !pasting;
-            text = text.slice(at + marker.length);
-          }
+            // The paste markers, matched across reads: a marker cut at the end of
+            // one read waits for the rest of it in the next.
+            while (text.length > 0) {
+                const marker = pasting ? "\x1b[201~" : "\x1b[200~";
+                const at = text.indexOf(marker);
+                const plain = at < 0 ? text : text.slice(0, at);
+                let cut = 0;
+                for (let n = marker.length - 1; at < 0 && n > 0 && cut === 0; n--) {
+                    if (plain.endsWith(marker.slice(0, n))) cut = n;
+                }
+                pending = plain.slice(plain.length - cut);
+                take(plain.slice(0, plain.length - cut));
+                if (at < 0) break;
+                pasting = !pasting;
+                text = text.slice(at + marker.length);
+            }
         });
         function take(text) {
-          if (pasting) {
-            code += text;
-            process.stdout.write("*".repeat(text.length));
-            return;
-          }
-          for (const ch of text) {
-            if (ch === "\r" || ch === "\n") {
-              if (code === "bad") {
-                process.stdout.write("\n OAuth error: Request failed with status code 400\n\n Press Enter to retry.\n");
-              } else {
-                process.stdout.write("\n Your OAuth token (valid for 1 year):\n\n sk-ant-" + "oat01-" + "Q".repeat(60) + code.replace(/[^A-Za-z0-9_-]/g, "") + "AA\n\n Store this token securely.\n");
-              }
-              code = "";
-            } else {
-              code += ch;
-              process.stdout.write("*");
+            if (pasting) {
+                code += text;
+                process.stdout.write("*".repeat(text.length));
+                return;
             }
-          }
+            for (const ch of text) {
+                if (ch === "\r" || ch === "\n") {
+                    if (code === "bad") {
+                        process.stdout.write("\n OAuth error: Request failed with status code 400\n\n Press Enter to retry.\n");
+                    } else {
+                        process.stdout.write("\n Your OAuth token (valid for 1 year):\n\n sk-ant-" + "oat01-" + "Q".repeat(60) + code.replace(/[^A-Za-z0-9_-]/g, "") + "AA\n\n Store this token securely.\n");
+                    }
+                    code = "";
+                } else {
+                    code += ch;
+                    process.stdout.write("*");
+                }
+            }
         }
         """;
 
@@ -228,8 +228,11 @@ public sealed class PseudoTerminalChildTests : IDisposable
     public async Task KillEndsTheChildAndItsOutput()
     {
         LoginChildFactory start = PseudoTerminalChild.Factory(ProbeExecutable());
-        using ILoginChild child = start(["setup-token"], _root).Value;
-        _ = await ReadUntilAsync(child, static text => text.Contains("Paste code", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        Result<ILoginChild, string> started = start(["setup-token"], _root);
+        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
+        using ILoginChild child = started.Value;
+        string screen = await ReadUntilAsync(child, static text => text.Contains("Paste code", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        screen.ShouldContain("Paste code");
 
         child.Kill();
 
@@ -238,6 +241,8 @@ public sealed class PseudoTerminalChildTests : IDisposable
         {
             _ = chunk;
         }
+
+        (await child.ReadAsync(timeout.Token)).ShouldBeNull();
     }
 
     /// <summary>
