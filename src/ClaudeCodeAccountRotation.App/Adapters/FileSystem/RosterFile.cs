@@ -33,7 +33,7 @@ internal sealed partial class RosterFile : IDisposable
         _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
         _clock = clock ?? TimeProvider.System;
         _logger = logger ?? NullLogger<RosterFile>.Instance;
-        History = new LaneHistoryFile(appDataDirectory);
+        History = new LaneHistoryFile(appDataDirectory, _logger);
     }
 
     /// <summary>The record of which account backed which role half, appended to by every update.</summary>

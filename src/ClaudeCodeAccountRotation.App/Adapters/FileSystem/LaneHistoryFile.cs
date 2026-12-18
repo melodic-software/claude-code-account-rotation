@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
@@ -74,17 +76,32 @@ internal static class LaneVia
 /// account backed which half of which role, and when. One JSON object per line.
 /// A missing file reads as empty and a line that does not parse is skipped, so
 /// a write cut short costs that line and no other.
+/// <para>
+/// Bounded at two files: an append that finds the file at <see cref="MaxBytes"/>
+/// or more first renames it to <see cref="PreviousFileName"/>, replacing the one
+/// before, and reads cover both, oldest first.
+/// </para>
 /// </summary>
-internal sealed class LaneHistoryFile
+internal sealed partial class LaneHistoryFile
 {
     public const string FileName = "lane-history.jsonl";
 
-    private readonly string _path;
+    public const string PreviousFileName = FileName + ".1";
 
-    public LaneHistoryFile(string appDataDirectory)
+    /// <summary>The same 1 MiB the follower-log wrapper caps <c>follower.log</c> generations at.</summary>
+    public const long MaxBytes = 1_048_576;
+
+    private readonly string _path;
+    private readonly string _previousPath;
+    private readonly ILogger _logger;
+
+    public LaneHistoryFile(string appDataDirectory, ILogger? logger = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-        _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
+        string directory = Path.GetFullPath(appDataDirectory);
+        _path = Path.Combine(directory, FileName);
+        _previousPath = Path.Combine(directory, PreviousFileName);
+        _logger = logger ?? NullLogger.Instance;
     }
 
     /// <summary>
@@ -135,6 +152,7 @@ internal sealed class LaneHistoryFile
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        RotateIfFull();
         FileStream stream = new(_path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1, useAsync: true);
         await using (stream)
         {
@@ -156,32 +174,64 @@ internal sealed class LaneHistoryFile
     /// <summary>The entries at or after <paramref name="since"/> (all when null), oldest first.</summary>
     public async Task<IReadOnlyList<LaneHistoryEntry>> ReadAsync(DateTimeOffset? since, CancellationToken cancellationToken)
     {
-        if (!File.Exists(_path))
-        {
-            return [];
-        }
-
-        byte[] bytes;
-        try
-        {
-            bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
-        }
-        catch (FileNotFoundException)
-        {
-            return [];
-        }
-
         List<LaneHistoryEntry> entries = [];
-        foreach (string line in Encoding.UTF8.GetString(bytes).Split('\n'))
+        foreach (string path in new[] { _previousPath, _path })
         {
-            if (Parse(line) is LaneHistoryEntry entry && (since is null || entry.At >= since))
+            if (!File.Exists(path))
             {
-                entries.Add(entry);
+                continue;
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
+            }
+            catch (FileNotFoundException)
+            {
+                continue;
+            }
+
+            foreach (string line in Encoding.UTF8.GetString(bytes).Split('\n'))
+            {
+                if (Parse(line) is LaneHistoryEntry entry && (since is null || entry.At >= since))
+                {
+                    entries.Add(entry);
+                }
             }
         }
 
         return entries;
     }
+
+    /// <summary>
+    /// A rename that fails leaves the file where it is, so the entries still land
+    /// and the next append tries again: history outranks the size bound.
+    /// </summary>
+    private void RotateIfFull()
+    {
+        FileInfo current = new(_path);
+        if (!current.Exists || current.Length < MaxBytes)
+        {
+            return;
+        }
+
+        try
+        {
+            File.Move(_path, _previousPath, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogRotateFailed(FileName, PreviousFileName, exception.GetType().Name);
+            LogRotateFailedDetail(FileName, exception);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not rotate {File} to {Previous}: {ExceptionType}")]
+    private partial void LogRotateFailed(string file, string previous, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "the rotation of {File} failed")]
+    private partial void LogRotateFailedDetail(string file, Exception exception);
 
     private static IEnumerable<CiRole> Roles(Roster roster) =>
         roster.Entries.SelectMany(static entry => entry.CiRoles).Select(static assignment => assignment.Role);

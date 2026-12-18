@@ -16,6 +16,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **Lane history no longer grows without bound.** An append that finds `lane-history.jsonl` at
+  1 MiB or more first renames it to `lane-history.jsonl.1`, replacing the one before, so the history
+  takes at most two files. `GET /api/lane-history` and the History disclosure read both, oldest
+  first. A rename that fails is logged as a warning and the entry is still appended.
 - **Hardening: API key auto-rotation reports an unexpected switch value.** When
   `METERED_API_KEYS_ENABLED` holds anything other than `true` or `false`, the pass records an error for
   that organization. It can still disable keys when no credit is left, but it does not rotate keys. It
@@ -274,7 +278,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- **Role history reads as a record.** Its lines were drawn in the warning colour; they are body
+- **Role history reads as a record.** Its lines were drawn in the warning color; they are body
   text on the page's surface, and each time says it is UTC.
 - **A duration no longer breaks across lines.** In Detailed rows `2 d 1 h` and `19 d` wrap as one
   word, and the reset line under the model-weekly and 5-hour meters wraps instead of being cut
@@ -658,7 +662,7 @@ Org usage from an Admin key's Cost Report is not in this release; it is deferred
 
 - **The limit-stop check says how far back it read.** Its answer carries `coverage` per lane
   repository and the `calls` it made, and a check that stopped early names, for each repository
-  it did not finish, "checked in part, covered back to <time>" or "not reached".
+  it did not finish, "checked in part, covered back to `<time>`" or "not reached".
 - **The limit-stop check reads the lane-outcome JSON record.** It reads the record after
   `lane-outcome` and a space in an annotation, and the legacy `class=` and `credential=` tokens from older
   ci-workflows. `credit-stop` counts as a limit stop beside `rate-limit`.

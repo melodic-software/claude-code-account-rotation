@@ -853,7 +853,9 @@ request sends, so taking off the newest role lowers it and taking off the last o
 Every change of which account backs a role half is appended to `lane-history.jsonl` under the app
 data directory: one JSON line with the time, the role, `token` or `key`, the account and the
 previous account (or null), and the route (`assign`, `push`, `edit` or `delete`). It holds names
-and dates only, never a secret value, and a line that does not parse is skipped.
+and dates only, never a secret value, and a line that does not parse is skipped. Once the file
+reaches 1 MiB, the next change renames it to `lane-history.jsonl.1` (replacing the one before) and
+starts a new file, so the history keeps at most two files and reads cover both.
 `GET /api/lane-history?since=<date or ISO time>` returns the entries, and the page's History
 disclosure reads the last 30 days when you open it, one line per entry naming the role and its
 organization or repository.
