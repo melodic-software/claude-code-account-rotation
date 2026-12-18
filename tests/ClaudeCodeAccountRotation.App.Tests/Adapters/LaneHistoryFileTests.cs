@@ -227,6 +227,83 @@ public sealed class LaneHistoryFileTests : IDisposable
         entries.Single().Account.ShouldBe("b@example.com");
     }
 
+    private const long FollowerLogCapBytes = 1_048_576;
+
+    private string PreviousPath => Path.Combine(_appData, LaneHistoryFile.PreviousFileName);
+
+    private async Task PadHistoryToAsync(long bytes)
+    {
+        Directory.CreateDirectory(_appData);
+        long existing = File.Exists(HistoryPath) ? new FileInfo(HistoryPath).Length : 0;
+        await File.AppendAllTextAsync(HistoryPath, new string('x', checked((int)(bytes - existing))), TestContext.Current.CancellationToken);
+        new FileInfo(HistoryPath).Length.ShouldBe(bytes, "the padding should leave the history at exactly the size under test");
+    }
+
+    [Fact]
+    public async Task AHistoryOneByteUnderTheCapIsAppendedToInPlace()
+    {
+        using RosterFile file = new(_appData, _clock);
+        await PadHistoryToAsync(FollowerLogCapBytes - 1);
+
+        await file.UpdateAsync(roster => roster.With(Holding("a@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+
+        File.Exists(PreviousPath).ShouldBeFalse("a history under the cap is not rotated");
+        new FileInfo(HistoryPath).Length.ShouldBeGreaterThan(FollowerLogCapBytes);
+        (await file.History.ReadAsync(since: null, TestContext.Current.CancellationToken)).Single().Account.ShouldBe("a@example.com");
+    }
+
+    [Fact]
+    public async Task AHistoryAtTheCapMovesAsideAndTheNewEntryStartsAFreshFile()
+    {
+        using RosterFile file = new(_appData, _clock);
+        await PadHistoryToAsync(FollowerLogCapBytes);
+
+        await file.UpdateAsync(roster => roster.With(Holding("a@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+
+        new FileInfo(PreviousPath).Length.ShouldBe(FollowerLogCapBytes, "the full history moves whole to the .1 file");
+        string[] lines = await LinesAsync();
+        lines.Length.ShouldBe(1);
+        JsonNode.Parse(lines[0])!.AsObject()["account"]!.GetValue<string>().ShouldBe("a@example.com");
+    }
+
+    [Fact]
+    public async Task ReadsCoverThePreviousFileOldestFirstAndASecondRotationReplacesIt()
+    {
+        using RosterFile file = new(_appData, _clock);
+        await file.UpdateAsync(roster => roster.With(Holding("a@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+        await PadHistoryToAsync(FollowerLogCapBytes);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await file.UpdateAsync(roster => roster.With(Holding("b@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+
+        IReadOnlyList<LaneHistoryEntry> afterOne = await file.History.ReadAsync(since: null, TestContext.Current.CancellationToken);
+        IReadOnlyList<LaneHistoryEntry> sinceSecond = await file.History.ReadAsync(new DateTimeOffset(2026, 10, 2, 0, 0, 0, TimeSpan.Zero), TestContext.Current.CancellationToken);
+        await PadHistoryToAsync(FollowerLogCapBytes);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await file.UpdateAsync(roster => roster.With(Holding("c@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+        IReadOnlyList<LaneHistoryEntry> afterTwo = await file.History.ReadAsync(since: null, TestContext.Current.CancellationToken);
+
+        afterOne.Select(static entry => entry.Account).ShouldBe(["a@example.com", "b@example.com"]);
+        sinceSecond.Select(static entry => entry.Account).ShouldBe(["b@example.com"]);
+        afterTwo.Select(static entry => entry.Account).ShouldBe(["b@example.com", "c@example.com"]);
+        Directory.GetFiles(_appData, LaneHistoryFile.FileName + "*").Length.ShouldBe(2, "the history is bounded at the file and one before it");
+    }
+
+    [Fact]
+    public async Task ARotationThatFailsStillAppendsTheEntryAndLogsAWarning()
+    {
+        RecordingLogger<RosterFile> logger = new();
+        using RosterFile file = new(_appData, _clock, logger);
+        await PadHistoryToAsync(FollowerLogCapBytes);
+        Directory.CreateDirectory(Path.Combine(PreviousPath, "blocker"));
+
+        await file.UpdateAsync(roster => roster.With(Holding("a@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
+
+        (await file.History.ReadAsync(since: null, TestContext.Current.CancellationToken)).Single().Account.ShouldBe("a@example.com");
+        string warning = logger.Warnings.Single();
+        warning.ShouldContain(LaneHistoryFile.PreviousFileName);
+        logger.Lines.ShouldAllBe(static line => !line.Contains("a@example.com"));
+    }
+
     [Fact]
     public async Task AnUpdateWithoutAViaIsRecordedAsAnEdit()
     {
