@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -764,6 +765,7 @@ public sealed class FollowerImportTests : IDisposable
     /// hand the CLI's own owner-only credential file a world-readable mode on
     /// every import. One leg runs per machine; CI runs both.
     /// </summary>
+    [UnsupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnUnix), Skip = "File modes are a Unix behavior")]
     public async Task TheStagedAndSwappedPairsAreOwnerOnlyOnUnix()
     {
@@ -772,17 +774,11 @@ public sealed class FollowerImportTests : IDisposable
 
         await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
 
-        if (!OperatingSystem.IsWindows())
-        {
-            File.GetUnixFileMode(_roots.StagingPath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+        File.GetUnixFileMode(_roots.StagingPath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
 
-        if (!OperatingSystem.IsWindows())
-        {
-            File.GetUnixFileMode(_roots.LivePath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+        File.GetUnixFileMode(_roots.LivePath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

@@ -18,17 +18,25 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task AssigningAKeyAnswersBeforeTheResetPatchFinishes()
     {
-        await AnswersBeforeThePatchAsync(client => AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "key"));
+        (HttpStatusCode statusCode, string body, bool finishedAtAnswer) =
+            await SendWhileResetPatchIsHeldAsync(client => AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "key"));
+
+        statusCode.ShouldBe(HttpStatusCode.OK, body);
+        finishedAtAnswer.ShouldBeFalse("an answer that waited for the PATCH arrives only after the writer lets it finish");
     }
 
     [Fact]
     public async Task PushingAKeyAnswersBeforeTheResetPatchFinishes()
     {
-        await AnswersBeforeThePatchAsync(client => PushAsync(client, new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }));
+        (HttpStatusCode statusCode, string body, bool finishedAtAnswer) =
+            await SendWhileResetPatchIsHeldAsync(client => PushAsync(client, new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }));
+
+        statusCode.ShouldBe(HttpStatusCode.OK, body);
+        finishedAtAnswer.ShouldBeFalse("an answer that waited for the PATCH arrives only after the writer lets it finish");
     }
 
     /// <summary>A rostered account with its key stored and every variable PATCH held open until the test lets it go.</summary>
-    private static async Task AnswersBeforeThePatchAsync(Func<HttpClient, Task<HttpResponseMessage>> send)
+    private static async Task<(HttpStatusCode StatusCode, string Body, bool FinishedAtAnswer)> SendWhileResetPatchIsHeldAsync(Func<HttpClient, Task<HttpResponseMessage>> send)
     {
         AppFactory factory = new();
         await using AppFactory host = factory;
@@ -57,10 +65,10 @@ public sealed partial class CiTokenRoleEndpointTests
         {
             using HttpResponseMessage answered = await send(client).WaitAsync(HeldVariableWriter.HeldFor * 2, TestContext.Current.CancellationToken);
             bool finishedAtAnswer = held.Finished;
+            string body = await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
-            answered.StatusCode.ShouldBe(HttpStatusCode.OK, await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            finishedAtAnswer.ShouldBeFalse("an answer that waited for the PATCH arrives only after the writer lets it finish");
             await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            return (answered.StatusCode, body, finishedAtAnswer);
         }
         finally
         {

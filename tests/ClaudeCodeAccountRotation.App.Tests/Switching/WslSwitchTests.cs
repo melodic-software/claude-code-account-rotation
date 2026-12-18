@@ -216,6 +216,8 @@ public sealed class WslSwitchTests
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
+        result.IsFailure.ShouldBeTrue();
+        result.Error.ShouldBe(SwitchRefusal.ExportNotVerified);
         await AssertGateRefusedAsync(harness, result, incoming);
     }
 

@@ -43,10 +43,6 @@ else
 fi
 credential_file=".credentials.json"
 
-fingerprint() {
-  jq -j '.claudeAiOauth.refreshToken // empty' -- "$1" 2>/dev/null | sha256sum | cut -c1-64
-}
-
 collect_temps() {
   local dir="$1" pattern="${2:-.*.tmp}" entry
   local -n target="${3:-files}"
@@ -114,8 +110,7 @@ declare -A holders=()
 duplicates=0
 unreadable=0
 for file in "${files[@]}"; do
-  # shellcheck disable=SC2310
-  if ! hash="$(fingerprint "$file")"; then
+  if ! hash="$(jq -j '.claudeAiOauth.refreshToken // empty' -- "$file" 2>/dev/null | sha256sum | cut -c1-64)"; then
     echo "unreadable $file" >&2
     unreadable=$((unreadable + 1))
     continue

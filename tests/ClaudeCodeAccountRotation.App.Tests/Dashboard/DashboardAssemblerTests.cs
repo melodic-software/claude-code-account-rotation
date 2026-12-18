@@ -1201,6 +1201,7 @@ public sealed class DashboardAssemblerTests
 
         JsonElement card = await CardAsync(factory, HeldEmail);
 
+        Usage(card).GetProperty("source").ValueKind.ShouldBe(JsonValueKind.Null);
         ShouldBeAllUnknown(card);
     }
 

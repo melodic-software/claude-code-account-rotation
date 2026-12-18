@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -187,14 +188,10 @@ public sealed class OAuthRefreshLockTests : IDisposable
     /// reach the same branch.
     /// </para>
     /// </summary>
+    [SupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Access control lists are a Windows behavior")]
     public async Task RefusesWithinTheBoundWhenTheLockDirectoryCannotBeCreated()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         SecurityIdentifier user = WindowsIdentity.GetCurrent().User!;
         FileSystemAccessRule deny = new(user, FileSystemRights.CreateDirectories, AccessControlType.Deny);
         DirectoryInfo directory = new(_liveDirectory);

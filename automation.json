@@ -1,133 +1,156 @@
 {
-	"$schema": "https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json",
-	"schemaVersion": 1,
-	"compute": {
-		"agentRunner": "ubuntu-24.04",
-		"controlRunner": "ubuntu-slim",
-		"tokenBrokerRunner": "ubuntu-slim"
-	},
-	"checks": {
-		"languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
-		"affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
-		"runChecks": {
-			"typos": false,
-			"gitleaks": true,
-			"editorconfig": false,
-			"markdown": false,
-			"shellcheck": false,
-			"actionlint": true,
-			"execBit": false,
-			"machineSpecificPaths": true,
-			"eolRenormalize": true,
-			"commentHygiene": false,
-			"commentLint": true,
-			"lycheeOffline": true,
-			"maxFileLines": true,
-			"policyRatchets": true,
-			"checkJsonschema": true,
-			"checkJsonschemaFiles": ".github/dependabot.yml",
-			"checkJsonschemaBuiltinSchema": "vendor.dependabot",
-			"osvScanner": true,
-			"biome": true,
-			"astGrep": true,
-			"ruff": false,
-			"golangci": false,
-			"knip": false,
-			"vulture": false
-		},
-		"ratchets": {
-			"mode": "auto",
-			"bidiUnicode": "error",
-			"bidiUnicodeExclude": [
-				"src/ClaudeCodeAccountRotation.App/Adapters/Peers/WslDistributionPeerHost.cs"
-			],
-			"contextBudgetsKb": {
-				"AGENTS.md": 1
-			}
-		}
-	},
-	"execution": {
-		"defaultHarness": "claude-code",
-		"policy": {
-			"blockedCapabilityTiers": ["fast"]
-		},
-		"stages": {
-			"code-review": {
-				"profile": {
-					"workType": "review",
-					"capabilityTier": "frontier"
-				},
-				"effort": "medium",
-				"maxTurns": 25
-			},
-			"security-review": {
-				"profile": {
-					"workType": "security",
-					"capabilityTier": "frontier"
-				},
-				"effort": "high",
-				"maxTurns": 25
-			}
-		}
-	},
-	"stages": {
-		"code-review": {
-			"enabled": true
-		},
-		"security-review": {
-			"enabled": true
-		},
-		"merge-risk": {
-			"enabled": true
-		},
-		"specVerify": {
-			"enabled": false,
-			"mode": "off"
-		},
-		"pull-request-unblocking": {
-			"enabled": false
-		},
-		"pull-request-merging": {
-			"enabled": false
-		}
-	},
-	"capabilities": {
-		"run-checks": {
-			"enabled": true,
-			"allowedEffects": ["read-only"]
-		},
-		"verify-trigger": {
-			"enabled": true,
-			"allowedEffects": ["read-only"]
-		},
-		"review-pull-request": {
-			"enabled": true,
-			"allowedEffects": [
-				"read-only",
-				"comment",
-				"label",
-				"issue-write",
-				"pull-request-write"
-			]
-		},
-		"unblock-pull-request": {
-			"enabled": false,
-			"allowedEffects": [
-				"read-only",
-				"comment",
-				"label",
-				"branch-push",
-				"pull-request-write"
-			]
-		},
-		"merge-pull-request": {
-			"enabled": false,
-			"allowedEffects": ["read-only", "merge-queue"]
-		}
-	},
-	"telemetry": {
-		"otel": true,
-		"stepSummary": true,
-		"sink": "jsonl-artifact"
-	}
+  "$schema": "https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json",
+  "schemaVersion": 1,
+  "compute": {
+    "agentRunner": "ubuntu-24.04",
+    "controlRunner": "ubuntu-slim",
+    "tokenBrokerRunner": "ubuntu-slim"
+  },
+  "checks": {
+    "languages": [
+      "dotnet",
+      "javascript",
+      "shell",
+      "markdown",
+      "yaml"
+    ],
+    "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
+    "runChecks": {
+      "typos": false,
+      "gitleaks": true,
+      "editorconfig": false,
+      "markdown": false,
+      "shellcheck": false,
+      "actionlint": true,
+      "execBit": false,
+      "machineSpecificPaths": true,
+      "eolRenormalize": true,
+      "commentHygiene": false,
+      "commentLint": true,
+      "lycheeOffline": true,
+      "maxFileLines": true,
+      "policyRatchets": true,
+      "checkJsonschema": true,
+      "checkJsonschemaFiles": ".github/dependabot.yml",
+      "checkJsonschemaBuiltinSchema": "vendor.dependabot",
+      "osvScanner": true,
+      "biome": true,
+      "astGrep": true,
+      "ruff": false,
+      "golangci": false,
+      "knip": false,
+      "vulture": false
+    },
+    "ratchets": {
+      "mode": "enforcing",
+      "maxInlineRunLines": 3,
+      "maxInlineScriptLines": 3,
+      "maxParams": 5,
+      "bidiUnicode": "error",
+      "noDeepParentTraversal": "error",
+      "cantFailTests": "error",
+      "banEnvScripts": "error",
+      "maxIfOperators": 4,
+      "maxWorkflowInputs": 7,
+      "maxActionInputs": 7,
+      "zeroWorkflowComments": "error",
+      "maxWorkflowLines": 500,
+      "contextBudgetsKb": {
+        "AGENTS.md": 1
+      }
+    }
+  },
+  "execution": {
+    "defaultHarness": "claude-code",
+    "policy": {
+      "blockedCapabilityTiers": [
+        "fast"
+      ]
+    },
+    "stages": {
+      "code-review": {
+        "profile": {
+          "workType": "review",
+          "capabilityTier": "frontier"
+        },
+        "effort": "medium",
+        "maxTurns": 25
+      },
+      "security-review": {
+        "profile": {
+          "workType": "security",
+          "capabilityTier": "frontier"
+        },
+        "effort": "high",
+        "maxTurns": 25
+      }
+    }
+  },
+  "stages": {
+    "code-review": {
+      "enabled": true
+    },
+    "security-review": {
+      "enabled": true
+    },
+    "merge-risk": {
+      "enabled": true
+    },
+    "specVerify": {
+      "enabled": false,
+      "mode": "off"
+    },
+    "pull-request-unblocking": {
+      "enabled": false
+    },
+    "pull-request-merging": {
+      "enabled": false
+    }
+  },
+  "capabilities": {
+    "run-checks": {
+      "enabled": true,
+      "allowedEffects": [
+        "read-only"
+      ]
+    },
+    "verify-trigger": {
+      "enabled": true,
+      "allowedEffects": [
+        "read-only"
+      ]
+    },
+    "review-pull-request": {
+      "enabled": true,
+      "allowedEffects": [
+        "read-only",
+        "comment",
+        "label",
+        "issue-write",
+        "pull-request-write"
+      ]
+    },
+    "unblock-pull-request": {
+      "enabled": false,
+      "allowedEffects": [
+        "read-only",
+        "comment",
+        "label",
+        "branch-push",
+        "pull-request-write"
+      ]
+    },
+    "merge-pull-request": {
+      "enabled": false,
+      "allowedEffects": [
+        "read-only",
+        "merge-queue"
+      ]
+    }
+  },
+  "telemetry": {
+    "otel": true,
+    "stepSummary": true,
+    "sink": "jsonl-artifact"
+  }
 }

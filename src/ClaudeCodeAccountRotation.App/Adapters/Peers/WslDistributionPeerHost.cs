@@ -191,7 +191,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         ArgumentNullException.ThrowIfNull(output);
         return output.Replace("\0", string.Empty, StringComparison.Ordinal)
             .Split('\n')
-            .Any(line => string.Equals(line.Trim('\r', ' ', '\t', '﻿'), distribution, StringComparison.OrdinalIgnoreCase));
+            .Any(line => string.Equals(line.Trim('\r', ' ', '\t', '\uFEFF'), distribution, StringComparison.OrdinalIgnoreCase));
     }
 
     private static void TryKill(System.Diagnostics.Process process)
