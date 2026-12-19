@@ -338,17 +338,17 @@
   }
 
   function oldCredentialSize(bytes) {
-    return bytes < 1024 ? bytes + " B" : Math.round(bytes / 1024) + " KB";
+    return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
   }
 
   function oldCredentialLine(entry) {
-    return entry.path + " \u00b7 " + (OLD_CREDENTIAL_AREAS[entry.area] || entry.area)
-      + " \u00b7 " + span(entry.ageSeconds) + " old \u00b7 " + oldCredentialSize(entry.sizeBytes);
+    const area = OLD_CREDENTIAL_AREAS[entry.area] || entry.area;
+    return `${entry.path} \u00b7 ${area} \u00b7 ${span(entry.ageSeconds)} old \u00b7 ${oldCredentialSize(entry.sizeBytes)}`;
   }
 
   function oldCredentialQuestion(paths) {
-    return "Delete " + paths.length + " old credential file" + (paths.length === 1 ? "" : "s") + "? This cannot be undone.\n\n"
-      + paths.join("\n");
+    const plural = paths.length === 1 ? "" : "s";
+    return `Delete ${paths.length} old credential file${plural}? This cannot be undone.\n\n${paths.join("\n")}`;
   }
 
   function historyReadLines(read) {
@@ -4288,57 +4288,62 @@
     cards.parentNode.appendChild(panel);
   }
 
+  function oldCredentialItem(entry) {
+    const item = element("li");
+    const label = element("label");
+    const box = element("input");
+    box.type = "checkbox";
+    box.value = entry.path;
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(` ${oldCredentialLine(entry)}`));
+    item.appendChild(label);
+    return item;
+  }
+
+  function oldCredentialReadLine(entries) {
+    if (!Array.isArray(entries)) {
+      return `Could not read the old credentials${typeof entries.failed === "number" ? ` (HTTP ${entries.failed})` : ""}`;
+    }
+    return entries.length ? null : "No old credentials are kept.";
+  }
+
   function mountOldCredentials() {
     if (document.querySelector("details.old-credentials")) { return; }
-    var panel = element("details", "history old-credentials");
+    const panel = element("details", "history old-credentials");
     panel.appendChild(element("summary", null, "Old credentials"));
-    var list = element("ul", "history-list");
-    var remove = element("button", "btn secondary sm", "Delete selected");
+    const list = element("ul", "history-list");
+    const remove = element("button", "btn secondary sm", "Delete selected");
     remove.type = "button";
     panel.appendChild(list);
     panel.appendChild(remove);
-    function load() {
-      return fetch("/api/old-credentials", { headers: withBearer({ "Accept": "application/json" }) })
-        .then(function (response) {
-          if (response.status === 401) { loseToken(); return null; }
-          return response.ok ? response.json() : { failed: response.status };
-        })
-        .catch(function () { return { failed: true }; })
-        .then(function (entries) {
-          if (entries === null) { return; }
-          list.innerHTML = "";
-          if (!Array.isArray(entries)) {
-            list.appendChild(element("li", null, "Could not read the old credentials"
-              + (typeof entries.failed === "number" ? " (HTTP " + entries.failed + ")" : "")));
-          } else if (!entries.length) {
-            list.appendChild(element("li", null, "No old credentials are kept."));
-          }
-          (Array.isArray(entries) ? entries : []).forEach(function (entry) {
-            var item = element("li");
-            var label = element("label");
-            var box = element("input");
-            box.type = "checkbox";
-            box.value = entry.path;
-            label.appendChild(box);
-            label.appendChild(document.createTextNode(" " + oldCredentialLine(entry)));
-            item.appendChild(label);
-            list.appendChild(item);
-          });
-          remove.hidden = !Array.isArray(entries) || !entries.length;
-        });
-    }
-    panel.addEventListener("toggle", function () { if (panel.open) { load(); } });
-    remove.addEventListener("click", function () {
-      var paths = Array.prototype.map.call(list.querySelectorAll("input:checked"), function (box) { return box.value; });
+    const show = (entries) => {
+      if (entries === null) { return; }
+      list.innerHTML = "";
+      const line = oldCredentialReadLine(entries);
+      if (line) { list.appendChild(element("li", null, line)); }
+      (Array.isArray(entries) ? entries : []).forEach((entry) => { list.appendChild(oldCredentialItem(entry)); });
+      remove.hidden = !Array.isArray(entries) || !entries.length;
+    };
+    const load = () => fetch("/api/old-credentials", { headers: withBearer({ "Accept": "application/json" }) })
+      .then((response) => {
+        if (response.status === 401) { loseToken(); return null; }
+        return response.ok ? response.json() : { failed: response.status };
+      })
+      .catch(() => ({ failed: true }))
+      .then(show)
+      .catch(() => null);
+    panel.addEventListener("toggle", () => { if (panel.open) { load().catch(() => null); } });
+    remove.addEventListener("click", () => {
+      const paths = Array.prototype.map.call(list.querySelectorAll("input:checked"), (box) => box.value);
       if (!paths.length) { showToast("Select the files to delete first.", "error"); return; }
       if (!window.confirm(oldCredentialQuestion(paths))) { return; }
       remove.disabled = true;
-      mutate("/api/old-credentials/delete", "POST", { paths: paths, confirm: true }, function (result) {
+      mutate("/api/old-credentials/delete", "POST", { paths: paths, confirm: true }, (result) => {
         if (!result.ok) { showToast(refused(result.body), "error"); return null; }
-        var kept = result.body.refused.length;
-        showToast("Deleted " + result.body.deleted.length + (kept ? "; " + kept + " could not be deleted" : "") + ".", kept ? "error" : "");
+        const kept = result.body.refused.length;
+        showToast(`Deleted ${result.body.deleted.length}${kept ? `; ${kept} could not be deleted` : ""}.`, kept ? "error" : "");
         return null;
-      }).then(function () { remove.disabled = false; return load(); });
+      }).then(() => { remove.disabled = false; return load(); }).catch(() => null);
     });
     cards.parentNode.appendChild(panel);
   }
