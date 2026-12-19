@@ -25,7 +25,7 @@ public sealed class AlertLatch
     }
 
     /// <summary>What to keep across a restart.</summary>
-    public IReadOnlyList<LatchedAlert> Entries => [.. _latched.Values];
+    public IReadOnlyList<LatchedAlert> Snapshot() => [.. _latched.Values];
 
     /// <summary>The alerts not yet fired for their window at their level, latching them.</summary>
     public IReadOnlyList<UsageAlert> Admit(IReadOnlyList<UsageAlert> alerts, DateTimeOffset now)

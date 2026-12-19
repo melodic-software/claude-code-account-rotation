@@ -54,7 +54,7 @@ internal sealed partial class UsageAlertNotifier
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            await AtomicJsonFile.WriteAsync(_path, ToJson(_latch.Entries), cancellationToken);
+            await AtomicJsonFile.WriteAsync(_path, ToJson(_latch.Snapshot()), cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
