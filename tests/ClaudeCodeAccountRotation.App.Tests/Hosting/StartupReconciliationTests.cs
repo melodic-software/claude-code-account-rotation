@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net.Http.Json;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -68,17 +67,10 @@ public sealed class StartupReconciliationTests
     [Fact]
     public async Task AHeldMutationGateDoesNotStopStartup()
     {
+        using CredentialMutationGate gate = new();
         await using AppFactory factory = new();
-        StrongBox<IDisposable?> permit = new();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(_ =>
-            {
-                CredentialMutationGate gate = new();
-                permit.Value = gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
-                return gate;
-            }));
-        };
+        IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(gate));
 
         try
         {
@@ -90,13 +82,14 @@ public sealed class StartupReconciliationTests
         }
         finally
         {
-            permit.Value?.Dispose();
+            permit.Dispose();
         }
     }
 
     [Fact]
     public async Task AHeldMutationGateLeavesAStrandedPairWhereItIs()
     {
+        using CredentialMutationGate gate = new();
         await using AppFactory factory = new();
         string folder = await factory.ParkedProfileAsync("a@example.com", "refresh-stranded", TestContext.Current.CancellationToken);
         string recovery = Path.Combine(factory.AppData, "recovery");
@@ -109,16 +102,8 @@ public sealed class StartupReconciliationTests
         };
         string recoveryFile = Path.Combine(recovery, "a@example.com.credentials.json");
         await File.WriteAllTextAsync(recoveryFile, envelope.ToJsonString(), TestContext.Current.CancellationToken);
-        StrongBox<IDisposable?> permit = new();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(_ =>
-            {
-                CredentialMutationGate gate = new();
-                permit.Value = gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
-                return gate;
-            }));
-        };
+        IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(gate));
 
         try
         {
@@ -133,7 +118,7 @@ public sealed class StartupReconciliationTests
         }
         finally
         {
-            permit.Value?.Dispose();
+            permit.Dispose();
         }
     }
 

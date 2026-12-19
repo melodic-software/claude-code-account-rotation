@@ -361,9 +361,9 @@ public sealed partial class CiTokenRoleEndpointTests
         }
 
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        factory.Secrets.SetErrorFor = _ =>
+        factory.Secrets.SetErrorForAsync = async _ =>
         {
-            rosterFile.UpdateAsync(roster => roster.Without(Parse(Email)), CancellationToken.None).GetAwaiter().GetResult();
+            await rosterFile.UpdateAsync(roster => roster.Without(Parse(Email)), CancellationToken.None);
             return null;
         };
 

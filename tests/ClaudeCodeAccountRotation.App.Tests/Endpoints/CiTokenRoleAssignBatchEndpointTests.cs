@@ -538,11 +538,11 @@ public sealed partial class CiTokenRoleEndpointTests
 
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY");
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        hooked.OnRead = path =>
+        hooked.OnRead = async path =>
         {
             if (path == "orgs/octo/actions/secrets/PR_UNBLOCK_CLAUDE_API_KEY")
             {
-                rosterFile.UpdateAsync(roster => roster.With(roster.Find(Parse(Email))! with { CostSettingsConfirmedOn = null }), CancellationToken.None).GetAwaiter().GetResult();
+                await rosterFile.UpdateAsync(roster => roster.With(roster.Find(Parse(Email))! with { CostSettingsConfirmedOn = null }), CancellationToken.None);
             }
         };
 
@@ -633,12 +633,16 @@ public sealed partial class CiTokenRoleEndpointTests
     /// <summary>A <see cref="PathReader"/> that runs <see cref="OnRead"/> on each path before answering it.</summary>
     private sealed class HookedReader(PathReader inner) : IGhApiReader
     {
-        public Action<string>? OnRead { get; set; }
+        public Func<string, Task>? OnRead { get; set; }
 
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
+        public async Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
         {
-            OnRead?.Invoke(path);
-            return inner.GetAsync(path, cancellationToken);
+            if (OnRead is not null)
+            {
+                await OnRead(path);
+            }
+
+            return await inner.GetAsync(path, cancellationToken);
         }
     }
 

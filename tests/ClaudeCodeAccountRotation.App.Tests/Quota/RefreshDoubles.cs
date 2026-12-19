@@ -77,7 +77,7 @@ internal sealed class ScriptedLiveUsage : ILiveUsageReader
     public Queue<Result<LiveUsageAnswer, string>> Answers { get; } = new();
 
     /// <summary>Runs inside the read, before it answers: the seam a test uses to switch the live account mid-run.</summary>
-    public Action? BeforeAnswer { get; set; }
+    public Func<Task>? BeforeAnswer { get; set; }
 
     public int Calls { get; private set; }
 
@@ -89,16 +89,20 @@ internal sealed class ScriptedLiveUsage : ILiveUsageReader
     /// <summary>When set, the read throws it instead of answering.</summary>
     public Exception? Throws { get; set; }
 
-    public Task<Result<LiveUsageAnswer, string>> ReadAsync(CancellationToken cancellationToken)
+    public async Task<Result<LiveUsageAnswer, string>> ReadAsync(CancellationToken cancellationToken)
     {
         Calls++;
-        BeforeAnswer?.Invoke();
+        if (BeforeAnswer is not null)
+        {
+            await BeforeAnswer();
+        }
+
         if (Throws is not null)
         {
             throw Throws;
         }
 
-        return Task.FromResult(Answers.Count > 0 ? Answers.Dequeue() : Result<LiveUsageAnswer, string>.Failure(NoCli));
+        return Answers.Count > 0 ? Answers.Dequeue() : Result<LiveUsageAnswer, string>.Failure(NoCli);
     }
 }
 

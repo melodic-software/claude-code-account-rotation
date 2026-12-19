@@ -75,7 +75,7 @@ public sealed class LiveUsageReadTests
     {
         using RefreshHarness harness = await LiveAsync();
         harness.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(harness.Clock.GetUtcNow(), percent: 99));
-        harness.LiveUsage.BeforeAnswer = () => harness.WriteLiveIdentityAsync("other@example.com", Token).GetAwaiter().GetResult();
+        harness.LiveUsage.BeforeAnswer = () => harness.WriteLiveIdentityAsync("other@example.com", Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("live@example.com")), Token);
