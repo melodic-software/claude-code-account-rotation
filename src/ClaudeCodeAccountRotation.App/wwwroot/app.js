@@ -4264,7 +4264,7 @@
   }
 
   function mountHistory() {
-    if (document.querySelector("details.history")) { return; }
+    if (document.querySelector("details.history:not(.old-credentials)")) { return; }
     var panel = element("details", "history");
     panel.appendChild(element("summary", null, "Role history · last 30 days"));
     var list = element("ul", "history-list");
@@ -4308,7 +4308,8 @@
           if (entries === null) { return; }
           list.innerHTML = "";
           if (!Array.isArray(entries)) {
-            list.appendChild(element("li", null, "Could not read the old credentials"));
+            list.appendChild(element("li", null, "Could not read the old credentials"
+              + (typeof entries.failed === "number" ? " (HTTP " + entries.failed + ")" : "")));
           } else if (!entries.length) {
             list.appendChild(element("li", null, "No old credentials are kept."));
           }
@@ -4331,14 +4332,13 @@
       var paths = Array.prototype.map.call(list.querySelectorAll("input:checked"), function (box) { return box.value; });
       if (!paths.length) { showToast("Select the files to delete first.", "error"); return; }
       if (!window.confirm(oldCredentialQuestion(paths))) { return; }
-      send("/api/old-credentials/delete", "POST", { paths: paths, confirm: true })
-        .then(function (result) {
-          if (!result.ok) { showToast(refused(result.body), "error"); return; }
-          var kept = result.body.refused.length;
-          showToast("Deleted " + result.body.deleted.length + (kept ? "; " + kept + " could not be deleted" : "") + ".", kept ? "error" : "");
-        })
-        .catch(function (error) { showToast("Request failed: " + error, "error"); })
-        .then(load);
+      remove.disabled = true;
+      mutate("/api/old-credentials/delete", "POST", { paths: paths, confirm: true }, function (result) {
+        if (!result.ok) { showToast(refused(result.body), "error"); return null; }
+        var kept = result.body.refused.length;
+        showToast("Deleted " + result.body.deleted.length + (kept ? "; " + kept + " could not be deleted" : "") + ".", kept ? "error" : "");
+        return null;
+      }).then(function () { remove.disabled = false; return load(); });
     });
     cards.parentNode.appendChild(panel);
   }

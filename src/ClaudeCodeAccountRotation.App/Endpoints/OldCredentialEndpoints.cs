@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -39,10 +40,15 @@ internal static class OldCredentialEndpoints
                 return EndpointRefusals.Refused("NothingNamed", "Nothing was deleted: the request named no file.");
             }
 
-            OldCredentialDeletion? deletion = await files.DeleteAsync(names, cancellationToken);
-            return deletion is null
-                ? EndpointRefusals.Refused("MutationInProgress", "Another credential change is in progress; try again in a moment.")
-                : Results.Ok(deletion);
+            Result<OldCredentialDeletion, string> deletion = await files.DeleteAsync(names, cancellationToken);
+            if (deletion.IsSuccess)
+            {
+                return Results.Ok(deletion.Value);
+            }
+
+            return deletion.Error == OldCredentialFiles.SwitchInFlight
+                ? EndpointRefusals.Refused(deletion.Error, "Nothing was deleted: a switch or hand-off is still open; let it finish, then try again.")
+                : EndpointRefusals.Refused(deletion.Error, "Another credential change is in progress; try again in a moment.");
         });
     }
 }

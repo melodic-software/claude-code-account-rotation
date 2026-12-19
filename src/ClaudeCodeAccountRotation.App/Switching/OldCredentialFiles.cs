@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.Core;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -14,12 +15,14 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 /// a response or a log line. A name is deleted only when it is in the listing
 /// taken under the gate, which is what keeps a request from reaching anything
 /// outside the three folders: the listing never leaves them and never follows a
-/// link out of them.
+/// link, whether inside an area or on the way from app data to it.
 /// </para>
 /// </summary>
 internal sealed partial class OldCredentialFiles(
     SwitchOptions options,
     CredentialMutationGate gate,
+    SwitchJournal switchJournal,
+    WslSwitchJournal wslJournal,
     TimeProvider timeProvider,
     ILogger<OldCredentialFiles> logger)
 {
@@ -42,28 +45,55 @@ internal sealed partial class OldCredentialFiles(
     public IReadOnlyList<OldCredentialView> List()
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
-        return [.. Listed().Select(entry => View(entry, now)).OrderBy(static view => view.Path, StringComparer.Ordinal)];
+        return [.. Listed().Select(entry => View(entry, now)).OfType<OldCredentialView>().OrderBy(static view => view.Path, StringComparer.Ordinal)];
     }
+
+    public const string MutationInProgress = "MutationInProgress";
+    public const string SwitchInFlight = "SwitchInFlight";
 
     /// <summary>
     /// Deletes each named file that is in the current listing and refuses every
-    /// other name. Null when another credential change holds the gate.
+    /// other name. Fails, deleting nothing, while another credential change holds
+    /// the gate or a switch or hand-off journal is open: a resumed hand-off reads
+    /// a superseded file's presence as proof its quarantine step already ran.
     /// </summary>
-    public async Task<OldCredentialDeletion?> DeleteAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
+    public async Task<Result<OldCredentialDeletion, string>> DeleteAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
         using IDisposable? permit = await TryAcquireAsync(cancellationToken);
         if (permit is null)
         {
-            return null;
+            return Result<OldCredentialDeletion, string>.Failure(MutationInProgress);
         }
 
-        var listed = Listed().ToDictionary(static entry => entry.FullPath, _pathComparer);
+        if (await switchJournal.ReadOpenAsync(cancellationToken) is not null
+            || await wslJournal.ReadOpenAsync(cancellationToken) is not null)
+        {
+            return Result<OldCredentialDeletion, string>.Failure(SwitchInFlight);
+        }
+
+        IGrouping<string, ListedFile>[] byPath = [.. Listed().GroupBy(static entry => entry.FullPath, _pathComparer)];
+        var listed = byPath.Where(static group => group.Count() == 1).ToDictionary(static group => group.Key, static group => group.First(), _pathComparer);
+        HashSet<string> ambiguous = new(byPath.Where(static group => group.Count() > 1).Select(static group => group.Key), _pathComparer);
+
         List<string> deleted = [];
+        HashSet<string> deletedPaths = new(_pathComparer);
         List<OldCredentialRefusal> refused = [];
         foreach (string name in names.Distinct(StringComparer.Ordinal))
         {
-            if (!listed.TryGetValue(Resolve(name), out ListedFile? entry))
+            string resolved = Resolve(name);
+            if (deletedPaths.Contains(resolved))
+            {
+                continue;
+            }
+
+            if (ambiguous.Contains(resolved))
+            {
+                refused.Add(new OldCredentialRefusal(name, "Ambiguous"));
+                continue;
+            }
+
+            if (!listed.TryGetValue(resolved, out ListedFile? entry))
             {
                 refused.Add(new OldCredentialRefusal(name, "NotListed"));
                 continue;
@@ -73,18 +103,28 @@ internal sealed partial class OldCredentialFiles(
             {
                 long size = new FileInfo(entry.FullPath).Length;
                 File.Delete(entry.FullPath);
-                RemoveEmptyParents(entry);
                 LogDeleted(entry.RelativePath, size);
                 deleted.Add(entry.RelativePath);
+                deletedPaths.Add(entry.FullPath);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 LogNotDeleted(entry.RelativePath, exception.GetType().Name);
                 refused.Add(new OldCredentialRefusal(name, "DeleteFailed"));
+                continue;
+            }
+
+            try
+            {
+                RemoveEmptyParents(entry);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                LogEntryFolderKept(entry.RelativePath, exception.GetType().Name);
             }
         }
 
-        return new OldCredentialDeletion(deleted, refused);
+        return Result<OldCredentialDeletion, string>.Success(new OldCredentialDeletion(deleted, refused));
     }
 
     private async Task<IDisposable?> TryAcquireAsync(CancellationToken cancellationToken)
@@ -111,12 +151,12 @@ internal sealed partial class OldCredentialFiles(
         string superseded = options.SupersededQuarantineDirectory + Path.DirectorySeparatorChar;
         foreach ((string area, string root) in Areas())
         {
-            if (!Directory.Exists(root) || IsLink(root))
+            if (!Directory.Exists(root) || LinkedOnTheWay(root))
             {
                 continue;
             }
 
-            foreach (string path in Directory.EnumerateFiles(root, "*", _walk))
+            foreach (string path in FilesUnder(root))
             {
                 if (area == QuarantineArea && path.StartsWith(superseded, StringComparison.OrdinalIgnoreCase))
                 {
@@ -125,6 +165,19 @@ internal sealed partial class OldCredentialFiles(
 
                 yield return new ListedFile(area, root, path, Relative(path));
             }
+        }
+    }
+
+    /// <summary>An area folder removed after the existence check lists as empty, not as a failure.</summary>
+    private static IEnumerable<string> FilesUnder(string root)
+    {
+        try
+        {
+            return [.. Directory.EnumerateFiles(root, "*", _walk)];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
         }
     }
 
@@ -161,18 +214,43 @@ internal sealed partial class OldCredentialFiles(
         }
     }
 
-    private static bool IsLink(string directory) =>
-        new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint);
+    /// <summary>
+    /// Whether the area's folder, or any folder between it and the app data
+    /// directory, is a link, which would take the listing outside app data.
+    /// </summary>
+    private bool LinkedOnTheWay(string root)
+    {
+        for (string? directory = Path.TrimEndingDirectorySeparator(root);
+            directory is not null && !_pathComparer.Equals(directory, Path.TrimEndingDirectorySeparator(_appData));
+            directory = Path.GetDirectoryName(directory))
+        {
+            if (new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private string Relative(string path) =>
         Path.GetRelativePath(_appData, path).Replace(Path.DirectorySeparatorChar, '/');
 
-    private static OldCredentialView View(ListedFile entry, DateTimeOffset now)
+    /// <summary>Null for a file a switch moved away after the walk found it.</summary>
+    private static OldCredentialView? View(ListedFile entry, DateTimeOffset now)
     {
-        FileInfo file = new(entry.FullPath);
-        DateTimeOffset modified = new(file.LastWriteTimeUtc, TimeSpan.Zero);
-        long ageSeconds = Math.Max(0, (long)(now - modified).TotalSeconds);
-        return new OldCredentialView(entry.RelativePath, entry.Area, file.Length, modified, ageSeconds);
+        try
+        {
+            FileInfo file = new(entry.FullPath);
+            long size = file.Length;
+            DateTimeOffset modified = new(file.LastWriteTimeUtc, TimeSpan.Zero);
+            long ageSeconds = Math.Max(0, (long)(now - modified).TotalSeconds);
+            return new OldCredentialView(entry.RelativePath, entry.Area, size, modified, ageSeconds);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "deleted old credential file {Path} ({Bytes} bytes) on operator confirmation")]
@@ -180,6 +258,9 @@ internal sealed partial class OldCredentialFiles(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "could not delete old credential file {Path}: {Reason}")]
     private partial void LogNotDeleted(string path, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "deleted old credential file {Path} but kept its folder: {Reason}")]
+    private partial void LogEntryFolderKept(string path, string reason);
 
     private sealed record ListedFile(string Area, string Root, string FullPath, string RelativePath);
 }
