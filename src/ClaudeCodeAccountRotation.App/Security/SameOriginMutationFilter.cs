@@ -73,6 +73,7 @@ internal sealed class LoopbackOrigins
     public bool Allows(string origin) =>
         Volatile.Read(ref _ownOrigins).Contains(origin, StringComparer.OrdinalIgnoreCase);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S5332:Using clear-text protocols is security-sensitive", Justification = "These are this app's own loopback origins, compared against the Origin header; Kestrel listens on plain HTTP on loopback only, so no request is sent in clear text over a network.")]
     private static string[] ForPort(int port)
     {
         string suffix = ":" + port.ToString(CultureInfo.InvariantCulture);

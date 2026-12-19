@@ -150,6 +150,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         return html[..at] + element + html[(at + Placeholder.Length)..];
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S2092:Creating cookies without the secure flag is security-sensitive", Justification = "The dashboard is served over plain HTTP on loopback only (LoopbackHostMiddleware); there is no HTTPS endpoint, so a Secure cookie would not be sent back.")]
     private static void SetCookie(HttpResponse response, string token) =>
         response.Cookies.Append(CookieName, token, new CookieOptions
         {
@@ -159,6 +160,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
             Secure = false,
         });
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S2092:Creating cookies without the secure flag is security-sensitive", Justification = "Deletes the cookie SetCookie wrote; the attributes must match it, and the loopback dashboard has no HTTPS endpoint.")]
     private static void ClearCookie(HttpResponse response) =>
         response.Cookies.Delete(CookieName, new CookieOptions
         {

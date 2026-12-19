@@ -203,9 +203,11 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         _ => "the Secret Service refused (" + message + ")",
     };
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Shape of the libsecret calls, which report failure through a GError** out pointer.")]
     private unsafe delegate T NativeCall<out T>(nint schema, nint attributes, nint* error);
 
     /// <summary>The libsecret, GLib and GIO entry points, resolved once.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Holds the libsecret, GLib and GIO exports as unmanaged function pointers resolved with NativeLibrary.GetExport; calling them requires unsafe code.")]
     private sealed unsafe class Api
     {
         private const string GLib = "libglib-2.0.so.0";
@@ -394,6 +396,7 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     }
 
     /// <summary>A NUL-terminated UTF-8 copy of a string that is not a secret, freed on dispose.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Owns a NUL-terminated UTF-8 buffer that libsecret receives as a native char pointer.")]
     private readonly unsafe struct Utf8 : IDisposable
     {
         public Utf8(string text) => Pointer = (byte*)Marshal.StringToCoTaskMemUTF8(text);
