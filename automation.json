@@ -104,7 +104,7 @@
       "enabled": false
     },
     "pull-request-merging": {
-      "enabled": false
+      "enabled": true
     }
   },
   "capabilities": {
@@ -141,11 +141,17 @@
       ]
     },
     "merge-pull-request": {
-      "enabled": false,
+      "enabled": true,
       "allowedEffects": [
         "read-only",
         "merge-queue"
-      ]
+      ],
+      "activities": {
+        "merge": {
+          "enabled": true,
+          "effect": "merge-queue"
+        }
+      }
     }
   },
   "telemetry": {
