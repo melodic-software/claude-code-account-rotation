@@ -207,7 +207,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
         else if (quarantineBlocks)
         {
-            banner = "A duplicate credential lineage was quarantined under " + _quarantineDirectory + "; delete or restore those files before switching.";
+            banner = "A duplicate credential lineage was quarantined under " + _quarantineDirectory + "; delete them under Old credentials, or restore them, before switching.";
         }
         else
         {

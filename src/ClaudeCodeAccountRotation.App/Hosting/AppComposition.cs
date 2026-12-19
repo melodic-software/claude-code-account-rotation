@@ -405,6 +405,7 @@ internal static class AppComposition
         ConsolePageEndpoints.Map(app);
         RoleEndpoints.Map(app);
         KeyCreditEndpoints.Map(app);
+        OldCredentialEndpoints.Map(app);
         ShutdownEndpoints.Map(app);
         ShutdownEndpoints.MapStop(app);
     }
@@ -599,6 +600,7 @@ internal static class AppComposition
         services.AddSingleton<QuotaState>();
         services.AddSingleton<UsageSnapshotCache>();
         services.AddSingleton<RecoveryFiles>();
+        services.AddSingleton<OldCredentialFiles>();
         services.AddSingleton(provider => new RefreshBudget(provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<Func<IUsageEndpointClient>>(static provider => provider.GetRequiredService<IUsageEndpointClient>);
         services.AddSingleton<Func<ITokenRefreshClient>>(static provider => provider.GetRequiredService<ITokenRefreshClient>);

@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Old credentials can be deleted from the page.** An Old credentials disclosure lists the files
+  in `quarantine/`, `quarantine/superseded/` and `recovery/stale/` by name, age and size, and
+  deletes the ones you tick once you confirm. `GET /api/old-credentials` returns the same list, and
+  `POST /api/old-credentials/delete` deletes only the listed files its `paths` name, and only with
+  `"confirm": true`. Nothing else under the app data directory can be deleted this way, and a
+  file's contents are never read or shown. Nothing deletes these files on its own.
+
 ### Changed
 
 - **Canonical switch catalog and fail-closed review gate.** Removed retired `legacyAliases` and

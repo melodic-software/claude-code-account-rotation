@@ -2048,3 +2048,24 @@ test("apiCreditNotice formats exhausted accounts with their UTC reset date", () 
   assert.strictEqual(apiCreditNotice({ apiCreditExhausted: true, apiCreditResetsAt: "2026-12-15T00:00:00Z" }), "API credit spent · resets 2026-12-15 UTC");
   assert.strictEqual(apiCreditNotice({ apiCreditExhausted: true, apiCreditResetsAt: null }), "API credit spent");
 });
+
+test("oldCredentialLine names the file, its area, its age and its size, never its contents", () => {
+  const { oldCredentialLine } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(
+    oldCredentialLine({ path: "recovery/stale/acct.20260801T000000000Z.credentials.json", area: "recovery-stale", ageSeconds: 37 * 86400, sizeBytes: 2048 }),
+    "recovery/stale/acct.20260801T000000000Z.credentials.json \u00b7 stale recovery file \u00b7 37 d old \u00b7 2 KB"
+      + " \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since");
+  assert.strictEqual(
+    oldCredentialLine({ path: "quarantine/superseded/acct-abc/.credentials.json", area: "superseded", ageSeconds: 3 * 3600, sizeBytes: 512 }),
+    "quarantine/superseded/acct-abc/.credentials.json \u00b7 superseded family \u00b7 3 h 0 min old \u00b7 512 B");
+});
+
+test("oldCredentialQuestion lists every file and warns on each stale recovery file", () => {
+  const { oldCredentialQuestion } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  assert.strictEqual(oldCredentialQuestion([{ path: "a", area: "quarantine" }]), "Delete 1 old credential file? This cannot be undone.\n\na");
+  assert.strictEqual(
+    oldCredentialQuestion([{ path: "a", area: "superseded" }, { path: "b", area: "recovery-stale" }, { path: "c", area: "recovery-stale" }]),
+    "Delete 3 old credential files? This cannot be undone.\n\na"
+      + "\nb \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since"
+      + "\nc \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since");
+});
