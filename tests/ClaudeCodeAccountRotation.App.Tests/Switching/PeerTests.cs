@@ -88,7 +88,7 @@ public sealed class PeerTests
             "2.1.0+abc",
             inherited);
 
-        start.FileName.ShouldBe("wsl.exe");
+        start.FileName.ShouldBe(Path.Combine(Environment.SystemDirectory, "wsl.exe"));
         start.Environment[FollowerUpgrade.LeaderVersionVariable].ShouldBe("2.1.0+abc");
         start.Environment["WSLENV"].ShouldBe(expected);
     }
@@ -100,7 +100,7 @@ public sealed class PeerTests
         // https://learn.microsoft.com/en-us/windows/wsl/basic-commands#list-installed-linux-distributions
         ProcessStartInfo start = WslDistributionPeerHost.RunningListStartInfo();
 
-        start.FileName.ShouldBe("wsl.exe");
+        start.FileName.ShouldBe(Path.Combine(Environment.SystemDirectory, "wsl.exe"));
         start.ArgumentList.ShouldBe(["--list", "--running", "--quiet"]);
         start.Environment["WSL_UTF8"].ShouldBe("1");
     }

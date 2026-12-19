@@ -30,7 +30,7 @@ public sealed class RecoveryFilesTests
         harness.Recovery.HasRecoveryFor(torn).ShouldBeTrue();
         harness.Recovery.HasRecoveryFor(sound).ShouldBeFalse();
         (await RefreshHarness.ParkedOAuthAsync(sound, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-b2");
-        harness.State.RecoveryWarnings.ShouldBe([RefreshMessages.RestoreKept]);
+        harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreKept]);
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class RecoveryFilesTests
         Directory.GetFiles(StaleDirectory(harness)).Length.ShouldBe(1);
         (await RefreshHarness.ParkedOAuthAsync(other, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-b");
         (await RefreshHarness.ParkedOAuthAsync(owner, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
-        harness.State.RecoveryWarnings.ShouldBe([RefreshMessages.RestoreMisfiled]);
+        harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreMisfiled]);
     }
 
     [Fact]
@@ -88,14 +88,14 @@ public sealed class RecoveryFilesTests
         string folder = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2", Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
         await harness.Recovery.RestoreAllAsync(Token);
-        harness.State.RecoveryWarnings.ShouldBe([RefreshMessages.RestoreKept]);
+        harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreKept]);
 
         harness.Store.ThrowOnWriteWith = null;
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
         (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
-        harness.State.RecoveryWarnings.ShouldBeEmpty();
+        harness.State.RecoveryWarnings().ShouldBeEmpty();
     }
 
     private static string StaleDirectory(RefreshHarness harness) =>

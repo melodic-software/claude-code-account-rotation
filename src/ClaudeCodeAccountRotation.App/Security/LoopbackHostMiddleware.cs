@@ -18,7 +18,7 @@ internal sealed class LoopbackHostMiddleware(RequestDelegate next)
         if (!_loopbackHosts.Contains(host, StringComparer.OrdinalIgnoreCase))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            return context.Response.WriteAsJsonAsync(new { error = "this page answers loopback requests only" });
+            return context.Response.WriteAsJsonAsync(new { error = "this page answers loopback requests only" }, context.RequestAborted);
         }
 
         return next(context);

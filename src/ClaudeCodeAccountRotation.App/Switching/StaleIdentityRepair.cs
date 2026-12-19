@@ -110,7 +110,7 @@ internal sealed partial class StaleIdentityRepair
             return IdentityRepair.NoProfileBlock;
         }
 
-        await _stateFile.PatchAccountBlockAsync(block!, CancellationToken.None);
+        await _stateFile.PatchAccountBlockAsync(block, CancellationToken.None);
         LogRepatched(owner.Email.Value, named?.Email?.Value ?? "(none)");
         return IdentityRepair.Repatched;
     }

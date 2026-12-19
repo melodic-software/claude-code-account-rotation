@@ -315,7 +315,7 @@ public sealed class QuotaRefreshTests
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(harness.AppData, "recovery", "stale")).Length.ShouldBe(1);
         (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a3");
-        harness.State.RecoveryWarnings.ShouldContain(warning => warning.Contains("a@example.com", StringComparison.Ordinal));
+        harness.State.RecoveryWarnings().ShouldContain(warning => warning.Contains("a@example.com", StringComparison.Ordinal));
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
     }
 
@@ -1026,7 +1026,7 @@ public sealed class QuotaRefreshTests
         [
             .. harness.RefreshLog.Lines,
             .. harness.RecoveryLog.Lines,
-            .. harness.State.RecoveryWarnings,
+            .. harness.State.RecoveryWarnings(),
             harness.OutcomeFor("a@example.com")!.Message,
             harness.OutcomeFor("b@example.com")!.Message,
         ];

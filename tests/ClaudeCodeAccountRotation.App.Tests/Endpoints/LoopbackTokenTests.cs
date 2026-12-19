@@ -286,7 +286,7 @@ public sealed class LoopbackTokenTests
     private static string Challenge(HttpResponseMessage response)
     {
         response.Headers.TryGetValues("WWW-Authenticate", out IEnumerable<string>? values).ShouldBeTrue();
-        return string.Join(',', values!);
+        return string.Join(',', values);
     }
 
     private static int CountOf(string text, string value)

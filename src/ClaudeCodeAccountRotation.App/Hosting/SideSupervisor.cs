@@ -275,7 +275,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
             _waits.Add(peer.Side, wait);
             LogWaitingForDistribution(peer.Side.Value, exitCode, _distributionPoll.TotalSeconds);
             _pending.RemoveAll(static task => task.IsCompleted);
-            _pending.Add(Task.Run(() => WaitForDistributionAsync(peer, host, token)));
+            _pending.Add(Task.Run(() => WaitForDistributionAsync(peer, host, token), token));
         }
     }
 
@@ -352,7 +352,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
             }
 
             _pending.RemoveAll(static task => task.IsCompleted);
-            _pending.Add(Task.Run(() => RunAsync(peer, reason)));
+            _pending.Add(Task.Run(() => RunAsync(peer, reason), _stopping));
         }
     }
 

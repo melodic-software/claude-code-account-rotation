@@ -108,7 +108,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.Headers.CacheControl = "no-store";
-            await context.Response.WriteAsync("the dashboard page is missing its instance token element");
+            await context.Response.WriteAsync("the dashboard page is missing its instance token element", context.RequestAborted);
             return;
         }
 
@@ -124,7 +124,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store";
-        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(html));
+        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(html), context.RequestAborted);
     }
 
     /// <summary>
@@ -174,7 +174,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Append(HeaderNames.WWWAuthenticate, "Bearer");
         context.Response.ContentType = "application/json";
-        return context.Response.Body.WriteAsync(_unauthorizedBody).AsTask();
+        return context.Response.Body.WriteAsync(_unauthorizedBody, context.RequestAborted).AsTask();
     }
 
     private readonly record struct Presented(bool IsPresent, string Value)

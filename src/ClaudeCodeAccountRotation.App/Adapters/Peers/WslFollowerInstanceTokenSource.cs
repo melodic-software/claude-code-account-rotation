@@ -266,7 +266,7 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
     private static async Task<Result<CommandOutput, string>> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         using System.Diagnostics.Process process = new();
-        process.StartInfo = new System.Diagnostics.ProcessStartInfo("wsl.exe")
+        process.StartInfo = new System.Diagnostics.ProcessStartInfo(WslDistributionPeerHost.WslExecutable)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

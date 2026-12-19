@@ -38,7 +38,7 @@ public sealed class StartupReconciliationTests
         HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
 
         health.IsSuccessStatusCode.ShouldBeTrue();
-        factory.Services.GetRequiredService<QuotaState>().RecoveryWarnings.ShouldNotBeEmpty();
+        factory.Services.GetRequiredService<QuotaState>().RecoveryWarnings().ShouldNotBeEmpty();
         File.Exists(Path.Combine(recovery, "a@example.com.credentials.json")).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(recovery, "stale")).Length.ShouldBe(1);
     }
