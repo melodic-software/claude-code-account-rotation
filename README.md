@@ -871,8 +871,8 @@ ones you tick after you confirm. `GET /api/old-credentials` returns the list; ea
 `path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt` and `ageSeconds`.
 `POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}` deletes each listed
 file it names and returns `deleted` and `refused`. Without `"confirm": true` it deletes nothing
-(409), a name not in the list is refused as `NotListed`, and the route never reads a file's
-contents. A `*.credentials.json` directly under `recovery/` is never listed: it can be the only
+(409), while a switch or hand-off journal is open it deletes nothing (409 `SwitchInFlight`), a
+name not in the list is refused as `NotListed`, and the route never reads a file's contents. A `*.credentials.json` directly under `recovery/` is never listed: it can be the only
 working lineage.
 
 ### Opt-in CI API key auto-rotation
