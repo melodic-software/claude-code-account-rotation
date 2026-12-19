@@ -24,6 +24,7 @@
     "superseded": "superseded family",
     "recovery-stale": "stale recovery file"
   };
+  var STALE_RECOVERY_WARNING = "may be the only remaining copy of this login; delete only if you have signed in to it since";
 
   if (typeof document === "undefined") {
     module.exports = {
@@ -341,14 +342,20 @@
     return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
   }
 
-  function oldCredentialLine(entry) {
-    const area = OLD_CREDENTIAL_AREAS[entry.area] || entry.area;
-    return `${entry.path} \u00b7 ${area} \u00b7 ${span(entry.ageSeconds)} old \u00b7 ${oldCredentialSize(entry.sizeBytes)}`;
+  function oldCredentialWarning(entry) {
+    return entry.area === "recovery-stale" ? ` \u2014 ${STALE_RECOVERY_WARNING}` : "";
   }
 
-  function oldCredentialQuestion(paths) {
-    const plural = paths.length === 1 ? "" : "s";
-    return `Delete ${paths.length} old credential file${plural}? This cannot be undone.\n\n${paths.join("\n")}`;
+  function oldCredentialLine(entry) {
+    const area = OLD_CREDENTIAL_AREAS[entry.area] || entry.area;
+    const facts = `${span(entry.ageSeconds)} old \u00b7 ${oldCredentialSize(entry.sizeBytes)}`;
+    return `${entry.path} \u00b7 ${area} \u00b7 ${facts}${oldCredentialWarning(entry)}`;
+  }
+
+  function oldCredentialQuestion(entries) {
+    const plural = entries.length === 1 ? "" : "s";
+    const lines = entries.map((entry) => `${entry.path}${oldCredentialWarning(entry)}`);
+    return `Delete ${entries.length} old credential file${plural}? This cannot be undone.\n\n${lines.join("\n")}`;
   }
 
   function historyReadLines(read) {
@@ -4294,6 +4301,7 @@
     const box = element("input");
     box.type = "checkbox";
     box.value = entry.path;
+    box.dataset.area = entry.area;
     label.appendChild(box);
     label.appendChild(document.createTextNode(` ${oldCredentialLine(entry)}`));
     item.appendChild(label);
@@ -4334,9 +4342,10 @@
       .catch(() => null);
     panel.addEventListener("toggle", () => { if (panel.open) { load().catch(() => null); } });
     remove.addEventListener("click", () => {
-      const paths = Array.prototype.map.call(list.querySelectorAll("input:checked"), (box) => box.value);
+      const chosen = Array.prototype.map.call(list.querySelectorAll("input:checked"), (box) => ({ path: box.value, area: box.dataset.area }));
+      const paths = chosen.map((entry) => entry.path);
       if (!paths.length) { showToast("Select the files to delete first.", "error"); return; }
-      if (!window.confirm(oldCredentialQuestion(paths))) { return; }
+      if (!window.confirm(oldCredentialQuestion(chosen))) { return; }
       remove.disabled = true;
       mutate("/api/old-credentials/delete", "POST", { paths: paths, confirm: true }, (result) => {
         if (!result.ok) { showToast(refused(result.body), "error"); return null; }
