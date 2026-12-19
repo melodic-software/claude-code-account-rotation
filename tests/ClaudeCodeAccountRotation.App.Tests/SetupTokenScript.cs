@@ -132,6 +132,9 @@ internal sealed class RecordingSecretWriter : ICiSecretWriter
     /// <summary>A failure for one secret only, before <see cref="SetError"/> is consulted; null lets it through.</summary>
     public Func<CiTokenSecret, string?>? SetErrorFor { get; set; }
 
+    /// <summary>The awaited form of <see cref="SetErrorFor"/>, consulted after it and before <see cref="SetError"/>.</summary>
+    public Func<CiTokenSecret, Task<string?>>? SetErrorForAsync { get; set; }
+
     public List<(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories, string Value)> Sets { get; } = [];
 
     public int Checks { get; private set; }
@@ -142,7 +145,7 @@ internal sealed class RecordingSecretWriter : ICiSecretWriter
         return Task.FromResult(CheckError is string error ? Result<Unit, string>.Failure(error) : Result<Unit, string>.Success(Unit.Value));
     }
 
-    public Task<Result<Unit, string>> SetAsync(
+    public async Task<Result<Unit, string>> SetAsync(
         CiTokenSecret secret,
         OrgSecretVisibility? visibility,
         IReadOnlyList<string> repositories,
@@ -150,8 +153,14 @@ internal sealed class RecordingSecretWriter : ICiSecretWriter
         CancellationToken cancellationToken)
     {
         Sets.Add((secret, visibility, repositories, value));
-        string? failure = SetErrorFor?.Invoke(secret) ?? SetError;
-        return Task.FromResult(failure is string error ? Result<Unit, string>.Failure(error) : Result<Unit, string>.Success(Unit.Value));
+        string? failure = SetErrorFor?.Invoke(secret);
+        if (failure is null && SetErrorForAsync is not null)
+        {
+            failure = await SetErrorForAsync(secret);
+        }
+
+        failure ??= SetError;
+        return failure is string error ? Result<Unit, string>.Failure(error) : Result<Unit, string>.Success(Unit.Value);
     }
 }
 

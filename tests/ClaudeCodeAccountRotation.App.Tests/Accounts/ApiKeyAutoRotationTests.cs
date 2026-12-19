@@ -1146,12 +1146,12 @@ public sealed class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
         await MarkHolderExhaustedAsync(factory);
-        reader.OnGet[KeySecretPath] = () =>
+        reader.OnGetAsync[KeySecretPath] = async () =>
         {
             switches[Metered] = duringThePass;
             if (stoppedOnThePage)
             {
-                stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token).GetAwaiter().GetResult();
+                await stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token);
             }
 
             return Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
@@ -1164,6 +1164,7 @@ public sealed class ApiKeyAutoRotationTests
         pass.Error.ShouldNotBeNull().ShouldContain("METERED_API_KEYS_ENABLED was changed during this check");
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
 
+        reader.OnGetAsync.Remove(KeySecretPath);
         reader.OnGet[KeySecretPath] = static () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
         switches[Metered] = "false";
         ApiKeyAutoRotationPassResult correctedPass = await coordinator.RunPassAsync(Token);
@@ -1183,7 +1184,8 @@ public sealed class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
         ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
-        variableWriter.OnSet = (_, name, written, _) =>
+        variableWriter.OnSet = null;
+        variableWriter.OnSetAsync = async (_, name, written, _) =>
         {
             switches[name] = written;
             if (name == "KEY_CREDIT_RESET_AT")
@@ -1191,7 +1193,7 @@ public sealed class ApiKeyAutoRotationTests
                 switches[Metered] = duringThePass;
                 if (stoppedOnThePage)
                 {
-                    stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token).GetAwaiter().GetResult();
+                    await stateFile.UpdateAsync(static snapshot => snapshot.WithoutAutoDisabled("octo"), Token);
                 }
             }
         };
@@ -1506,14 +1508,22 @@ public sealed class ApiKeyAutoRotationTests
     private sealed class ScriptedReader : IGhApiReader
     {
         public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Awaited handlers, consulted before <see cref="OnGet"/>.</summary>
+        public Dictionary<string, Func<Task<Result<JsonNode, GhApiFailure>>>> OnGetAsync { get; } = new(StringComparer.Ordinal);
         public List<string> RequestedPaths { get; } = [];
 
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
+        public async Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
         {
             RequestedPaths.Add(path);
-            return Task.FromResult(OnGet.TryGetValue(path, out Func<Result<JsonNode, GhApiFailure>>? handler)
+            if (OnGetAsync.TryGetValue(path, out Func<Task<Result<JsonNode, GhApiFailure>>>? asyncHandler))
+            {
+                return await asyncHandler();
+            }
+
+            return OnGet.TryGetValue(path, out Func<Result<JsonNode, GhApiFailure>>? handler)
                 ? handler()
-                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("unexpected path " + path, RateLimited: false, 404)));
+                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("unexpected path " + path, RateLimited: false, 404));
         }
     }
 
@@ -1545,11 +1555,14 @@ public sealed class ApiKeyAutoRotationTests
 
         public Action<string, string, string, VariableVisibility>? OnSet { get; set; }
 
+        /// <summary>The awaited form of <see cref="OnSet"/>, run after it.</summary>
+        public Func<string, string, string, VariableVisibility, Task>? OnSetAsync { get; set; }
+
         public Result<Unit, GhApiFailure>? NextResult { get; set; }
 
         public HashSet<string> FailNames { get; } = new(StringComparer.Ordinal);
 
-        public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(
+        public async Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(
             string organization,
             string name,
             string value,
@@ -1559,11 +1572,16 @@ public sealed class ApiKeyAutoRotationTests
             Writes.Add((organization, name, value, visibility));
             if (FailNames.Contains(name))
             {
-                return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500)));
+                return Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500));
             }
 
             OnSet?.Invoke(organization, name, value, visibility);
-            return Task.FromResult(NextResult ?? Result<Unit, GhApiFailure>.Success(Unit.Value));
+            if (OnSetAsync is not null)
+            {
+                await OnSetAsync(organization, name, value, visibility);
+            }
+
+            return NextResult ?? Result<Unit, GhApiFailure>.Success(Unit.Value);
         }
     }
 

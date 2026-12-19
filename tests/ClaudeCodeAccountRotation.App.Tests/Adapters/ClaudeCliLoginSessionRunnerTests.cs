@@ -58,6 +58,23 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         clock ?? TimeProvider.System,
         logger ?? NullLogger<ClaudeCliLoginSessionRunner>.Instance);
 
+    /// <summary>
+    /// Probes the gate without waiting: a zero timeout settles the acquire before
+    /// it returns, so the answer reflects the gate at the moment of the call.
+    /// </summary>
+    private async Task<bool> GateIsFreeAsync()
+    {
+        try
+        {
+            using IDisposable permit = await _gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
     private async Task WriteStateFileAsync(string email) =>
         await File.WriteAllTextAsync(
             _stateFilePath,
@@ -101,24 +118,17 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     [Fact]
     public async Task TheMutationGateIsHeldWhileTheChildIsSpawned()
     {
-        bool gateWasHeld = false;
+        Task<bool>? gateFreeAtSpawn = null;
         using ClaudeCliLoginSessionRunner runner = Runner((arguments, folder) =>
         {
-            try
-            {
-                using IDisposable permit = _gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
-            }
-            catch (TimeoutException)
-            {
-                gateWasHeld = true;
-            }
-
+            gateFreeAtSpawn = GateIsFreeAsync();
             return _script.Start(arguments, folder);
         });
 
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
 
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        bool gateWasHeld = !await gateFreeAtSpawn.ShouldNotBeNull();
         gateWasHeld.ShouldBeTrue();
     }
 
@@ -135,29 +145,22 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         using ClaudeCliLoginSessionRunner runner = Runner(logger: logger);
         Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
-        bool? gateFreeAtOutcome = null;
+        Task<bool>? gateFreeProbe = null;
         logger.OnLog = () =>
         {
-            if (gateFreeAtOutcome is not null || runner.Status(started.Value.Id)?.State != LoginSessionState.Failed)
+            if (gateFreeProbe is not null || runner.Status(started.Value.Id)?.State != LoginSessionState.Failed)
             {
                 return;
             }
 
-            try
-            {
-                using IDisposable permit = _gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
-                gateFreeAtOutcome = true;
-            }
-            catch (TimeoutException)
-            {
-                gateFreeAtOutcome = false;
-            }
+            gateFreeProbe = GateIsFreeAsync();
         };
 
         _script.Last.Exit();
         await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        gateFreeAtOutcome.ShouldBe(true, "the gate was still held when the session first showed Failed");
+        bool gateFreeAtOutcome = await gateFreeProbe.ShouldNotBeNull("the session never showed Failed while logging");
+        gateFreeAtOutcome.ShouldBeTrue("the gate was still held when the session first showed Failed");
     }
 
     [Fact]
