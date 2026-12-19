@@ -71,7 +71,7 @@ public sealed class AlertLatchTests
         AlertLatch latch = new();
         latch.Admit([Alert(AlertLevel.Warning)], _now);
 
-        AlertLatch restored = new(latch.Entries);
+        AlertLatch restored = new(latch.Snapshot());
 
         restored.Admit([Alert(AlertLevel.Warning)], _now.AddMinutes(15)).ShouldBeEmpty();
         restored.Admit([Alert(AlertLevel.Critical)], _now.AddMinutes(15)).Count.ShouldBe(1);
