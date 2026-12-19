@@ -159,13 +159,16 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
 
     private static readonly TimeSpan _runningListBound = TimeSpan.FromSeconds(10);
 
+    /// <summary><c>wsl.exe</c> by full path, never resolved through the working directory or PATH.</summary>
+    internal static string WslExecutable { get; } = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+
     /// <summary>
     /// The list command, separated so a test can assert it without spawning
     /// anything. <c>wsl.exe</c> writes UTF-16 unless <c>WSL_UTF8=1</c>.
     /// </summary>
     public static ProcessStartInfo RunningListStartInfo()
     {
-        ProcessStartInfo start = new("wsl.exe")
+        ProcessStartInfo start = new(WslExecutable)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -271,7 +274,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
     public static ProcessStartInfo StartInfo(PeerLaunch launch, string leaderVersion, string? inheritedWslEnv)
     {
         ArgumentNullException.ThrowIfNull(launch);
-        ProcessStartInfo start = new("wsl.exe")
+        ProcessStartInfo start = new(WslExecutable)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

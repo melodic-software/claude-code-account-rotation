@@ -100,6 +100,7 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
         : "Credential Manager refused (Win32 error " + error.ToString(CultureInfo.InvariantCulture) + ")";
 
     /// <summary><c>CredWriteW</c>; 0, or the Win32 error it set.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "CredWriteW takes CREDENTIALW by pointer, with the target, user and blob pinned for the call.")]
     [SupportedOSPlatform("windows")]
     internal static unsafe int WriteCredential(CredentialArguments arguments, ReadOnlySpan<byte> blob)
     {
@@ -125,6 +126,7 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
     /// copied out, the copy Windows allocated is zeroed before it is freed,
     /// and the caller owns (and zeroes) <paramref name="blob"/>.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "CredReadW returns CREDENTIALW by pointer; the blob is copied out and Windows' copy is zeroed before CredFree.")]
     [SupportedOSPlatform("windows")]
     internal static unsafe int ReadCredential(string target, out byte[]? blob, out uint persist)
     {
@@ -173,6 +175,7 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
         public nint UserName;
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "LibraryImport signature for a Win32 API that takes a native struct pointer; the source generator requires the unsafe modifier.")]
     [LibraryImport("advapi32.dll", EntryPoint = "CredWriteW", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [SupportedOSPlatform("windows")]

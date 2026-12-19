@@ -60,7 +60,7 @@ internal sealed partial class DashboardAssembler(
     /// A stuck file must not log on every ten-second poll. A later successful
     /// read removes the folder, so a new failure warns once.
     /// </summary>
-    private readonly object _unreadableWarningGate = new();
+    private readonly Lock _unreadableWarningGate = new();
 
     private readonly HashSet<string> _unreadableFoldersWarned = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -268,7 +268,7 @@ internal sealed partial class DashboardAssembler(
 
         warnings.AddRange(QuarantinedFamilies());
 
-        warnings.AddRange(quota.RecoveryWarnings);
+        warnings.AddRange(quota.RecoveryWarnings());
 
         ApiKeyAutoRotationView? autoRotationView = null;
         if (apiKeyAutoRotation is not null)

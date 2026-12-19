@@ -116,7 +116,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
             Assert.Skip(name + " is not on PATH");
         }
 
-        return path!;
+        return path;
     }
 
     private ClaudeExecutable ProbeExecutable()

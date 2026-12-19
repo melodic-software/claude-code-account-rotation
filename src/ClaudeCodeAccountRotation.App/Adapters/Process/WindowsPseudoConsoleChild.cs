@@ -56,6 +56,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         _ = Task.Factory.StartNew(CloseWhenExited, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "CreateProcessW takes STARTUPINFOEX, PROCESS_INFORMATION and the pinned command line and environment block by pointer; the unsafe block is confined to that call.")]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Every handle is disposed in the finally unless the start succeeds, when ownership transfers to the child returned in the result.")]
     public static Result<ILoginChild, string> Start(ProcessStartInfo cli)
     {
@@ -236,6 +237,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     }
 
     /// <summary>A waitable handle to each process in the job, opened before it is terminated so no handle can name a reused process ID.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "QueryInformationJobObject fills a JOBOBJECT_BASIC_PROCESS_ID_LIST into a stack buffer that is read back by pointer.")]
     private static unsafe List<SafeWaitHandle> OpenMembers(SafeWaitHandle job)
     {
         List<SafeWaitHandle> members = [];
@@ -399,6 +401,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "SetInformationJobObject takes JOBOBJECT_EXTENDED_LIMIT_INFORMATION by pointer.")]
     private static bool KillJobOnClose(SafeWaitHandle job)
     {
         JobObjectExtendedLimitInformation limits = default;
@@ -539,6 +542,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial void DeleteProcThreadAttributeList(nint list);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "LibraryImport signature for a Win32 API that takes a native struct pointer; the source generator requires the unsafe modifier.")]
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -571,6 +575,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial SafeWaitHandle CreateJobObjectW(nint attributes, string? name);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "LibraryImport signature for a Win32 API that takes a native struct pointer; the source generator requires the unsafe modifier.")]
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -586,6 +591,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool TerminateJobObject(SafeWaitHandle job, uint exitCode);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "LibraryImport signature for a Win32 API that takes a native struct pointer; the source generator requires the unsafe modifier.")]
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -108,7 +108,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.Headers.CacheControl = "no-store";
-            await context.Response.WriteAsync("the dashboard page is missing its instance token element");
+            await context.Response.WriteAsync("the dashboard page is missing its instance token element", context.RequestAborted);
             return;
         }
 
@@ -124,7 +124,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store";
-        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(html));
+        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(html), context.RequestAborted);
     }
 
     /// <summary>
@@ -150,6 +150,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         return html[..at] + element + html[(at + Placeholder.Length)..];
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S2092:Creating cookies without the secure flag is security-sensitive", Justification = "The dashboard is served over plain HTTP on loopback only (LoopbackHostMiddleware); there is no HTTPS endpoint, so a Secure cookie would not be sent back.")]
     private static void SetCookie(HttpResponse response, string token) =>
         response.Cookies.Append(CookieName, token, new CookieOptions
         {
@@ -159,6 +160,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
             Secure = false,
         });
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S2092:Creating cookies without the secure flag is security-sensitive", Justification = "Deletes the cookie SetCookie wrote; the attributes must match it, and the loopback dashboard has no HTTPS endpoint.")]
     private static void ClearCookie(HttpResponse response) =>
         response.Cookies.Delete(CookieName, new CookieOptions
         {
@@ -174,7 +176,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Append(HeaderNames.WWWAuthenticate, "Bearer");
         context.Response.ContentType = "application/json";
-        return context.Response.Body.WriteAsync(_unauthorizedBody).AsTask();
+        return context.Response.Body.WriteAsync(_unauthorizedBody, context.RequestAborted).AsTask();
     }
 
     private readonly record struct Presented(bool IsPresent, string Value)

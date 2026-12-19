@@ -400,7 +400,7 @@ public sealed class WslReleaseTests
         quarantined.IsSuccess.ShouldBeTrue(quarantined.IsFailure ? quarantined.Error.ToString() : string.Empty);
         quarantined.Value.ParkedAs.ShouldBeNull();
         quarantined.Value.QuarantinedAt.ShouldNotBeNull();
-        (await FingerprintAtAsync(quarantined.Value.QuarantinedAt!)).ShouldBe(held);
+        (await FingerprintAtAsync(quarantined.Value.QuarantinedAt)).ShouldBe(held);
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(CredentialFiles.Pair("refresh-fresh").Fingerprint);
         harness.MailboxFiles().ShouldBeEmpty();
     }

@@ -122,14 +122,11 @@ internal sealed class QuotaState
     }
 
     /// <summary>Every recovery warning still standing, one sentence per folder, for the page's warning list.</summary>
-    public IReadOnlyList<string> RecoveryWarnings
+    public IReadOnlyList<string> RecoveryWarnings()
     {
-        get
+        lock (_mutex)
         {
-            lock (_mutex)
-            {
-                return [.. _recoveryWarnings.Values];
-            }
+            return [.. _recoveryWarnings.Values];
         }
     }
 

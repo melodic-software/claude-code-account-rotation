@@ -114,7 +114,7 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
         Environment.SetEnvironmentVariable("FAKE_ANSWER", answer);
         Environment.SetEnvironmentVariable("FAKE_RECORD", RecordPath);
         return new ClaudeCliUsageReader(
-            new ClaudeExecutable(node!, [script]),
+            new ClaudeExecutable(node, [script]),
             LiveDirectory,
             Path.Combine(LiveDirectory, ".claude.json"),
             _root,

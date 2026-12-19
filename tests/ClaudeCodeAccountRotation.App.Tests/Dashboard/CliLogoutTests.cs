@@ -278,7 +278,7 @@ public sealed class CliLogoutTests
         [.. factory.Logs.Lines.Where(static line => line.Contains("the CLI logged out", StringComparison.Ordinal))];
 
     private static async Task<JsonElement> DashboardAsync(HttpClient client, CancellationToken cancellationToken) =>
-        (await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), cancellationToken))!;
+        (await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), cancellationToken));
 
     private static JsonElement Card(JsonElement dashboard, string email) =>
         dashboard.GetProperty("accounts").EnumerateArray().Single(card => card.GetProperty("email").GetString() == email);
