@@ -19,6 +19,11 @@
     { value: "key", label: "Key only" }
   ];
   var ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
+  var OLD_CREDENTIAL_AREAS = {
+    "quarantine": "quarantined",
+    "superseded": "superseded family",
+    "recovery-stale": "stale recovery file"
+  };
 
   if (typeof document === "undefined") {
     module.exports = {
@@ -67,6 +72,8 @@
     module.exports.keyStoredWords = keyStoredWords;
     module.exports.browserLine = browserLine;
     module.exports.roleWhere = roleWhere;
+    module.exports.oldCredentialLine = oldCredentialLine;
+    module.exports.oldCredentialQuestion = oldCredentialQuestion;
     module.exports.apiKeyCheckToast = apiKeyCheckToast;
     module.exports.killSwitchRows = killSwitchRows;
     module.exports.toggleKillSwitch = toggleKillSwitch;
@@ -328,6 +335,20 @@
       var moved = (entry.previous || "no account") + " \u2192 " + (entry.account || "no account");
       return String(entry.at).slice(0, 16).replace("T", " ") + " UTC \u00b7 " + name + " " + entry.half + ": " + moved + " (" + entry.via + ")";
     });
+  }
+
+  function oldCredentialSize(bytes) {
+    return bytes < 1024 ? bytes + " B" : Math.round(bytes / 1024) + " KB";
+  }
+
+  function oldCredentialLine(entry) {
+    return entry.path + " \u00b7 " + (OLD_CREDENTIAL_AREAS[entry.area] || entry.area)
+      + " \u00b7 " + span(entry.ageSeconds) + " old \u00b7 " + oldCredentialSize(entry.sizeBytes);
+  }
+
+  function oldCredentialQuestion(paths) {
+    return "Delete " + paths.length + " old credential file" + (paths.length === 1 ? "" : "s") + "? This cannot be undone.\n\n"
+      + paths.join("\n");
   }
 
   function historyReadLines(read) {
@@ -4221,6 +4242,7 @@
     var loading = cards.querySelector(".loading");
     if (loading) { loading.hidden = false; }
     mountHistory();
+    mountOldCredentials();
     fetch("/api/browser-profiles", { headers: withBearer({ "Accept": "application/json" }) })
       .then(function (response) {
         if (response.status === 401) { loseToken(); return null; }
@@ -4262,6 +4284,61 @@
           list.innerHTML = "";
           historyReadLines(read).forEach(function (line) { list.appendChild(element("li", null, line)); });
         });
+    });
+    cards.parentNode.appendChild(panel);
+  }
+
+  function mountOldCredentials() {
+    if (document.querySelector("details.old-credentials")) { return; }
+    var panel = element("details", "history old-credentials");
+    panel.appendChild(element("summary", null, "Old credentials"));
+    var list = element("ul", "history-list");
+    var remove = element("button", "btn secondary sm", "Delete selected");
+    remove.type = "button";
+    panel.appendChild(list);
+    panel.appendChild(remove);
+    function load() {
+      return fetch("/api/old-credentials", { headers: withBearer({ "Accept": "application/json" }) })
+        .then(function (response) {
+          if (response.status === 401) { loseToken(); return null; }
+          return response.ok ? response.json() : { failed: response.status };
+        })
+        .catch(function () { return { failed: true }; })
+        .then(function (entries) {
+          if (entries === null) { return; }
+          list.innerHTML = "";
+          if (!Array.isArray(entries)) {
+            list.appendChild(element("li", null, "Could not read the old credentials"));
+          } else if (!entries.length) {
+            list.appendChild(element("li", null, "No old credentials are kept."));
+          }
+          (Array.isArray(entries) ? entries : []).forEach(function (entry) {
+            var item = element("li");
+            var label = element("label");
+            var box = element("input");
+            box.type = "checkbox";
+            box.value = entry.path;
+            label.appendChild(box);
+            label.appendChild(document.createTextNode(" " + oldCredentialLine(entry)));
+            item.appendChild(label);
+            list.appendChild(item);
+          });
+          remove.hidden = !Array.isArray(entries) || !entries.length;
+        });
+    }
+    panel.addEventListener("toggle", function () { if (panel.open) { load(); } });
+    remove.addEventListener("click", function () {
+      var paths = Array.prototype.map.call(list.querySelectorAll("input:checked"), function (box) { return box.value; });
+      if (!paths.length) { showToast("Select the files to delete first.", "error"); return; }
+      if (!window.confirm(oldCredentialQuestion(paths))) { return; }
+      send("/api/old-credentials/delete", "POST", { paths: paths, confirm: true })
+        .then(function (result) {
+          if (!result.ok) { showToast(refused(result.body), "error"); return; }
+          var kept = result.body.refused.length;
+          showToast("Deleted " + result.body.deleted.length + (kept ? "; " + kept + " could not be deleted" : "") + ".", kept ? "error" : "");
+        })
+        .catch(function (error) { showToast("Request failed: " + error, "error"); })
+        .then(load);
     });
     cards.parentNode.appendChild(panel);
   }

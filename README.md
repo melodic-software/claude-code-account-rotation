@@ -860,6 +860,21 @@ starts a new file, so the history keeps at most two files and reads cover both.
 disclosure reads the last 30 days when you open it, one line per entry naming the role and its
 organization or repository.
 
+### Old credentials
+
+The tool sets credentials aside without ever deleting them: `quarantine/` holds duplicate
+lineages and stranded temporaries, `quarantine/superseded/` holds older families and dead parked
+logins, and `recovery/stale/` holds recovery files a folder no longer matched. A file in
+`quarantine/` outside `superseded/` blocks every switch until it is gone. The page's Old
+credentials disclosure lists these files by name, age and size when you open it, and deletes the
+ones you tick after you confirm. `GET /api/old-credentials` returns the list; each entry has
+`path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt` and `ageSeconds`.
+`POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}` deletes each listed
+file it names and returns `deleted` and `refused`. Without `"confirm": true` it deletes nothing
+(409), a name not in the list is refused as `NotListed`, and the route never reads a file's
+contents. A `*.credentials.json` directly under `recovery/` is never listed: it can be the only
+working lineage.
+
 ### Opt-in CI API key auto-rotation
 
 To avoid repeated CI `credit-stop` runs when a subscriber account exhausts its monthly Console API
