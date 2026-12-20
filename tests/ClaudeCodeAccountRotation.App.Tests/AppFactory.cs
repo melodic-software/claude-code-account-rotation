@@ -255,7 +255,11 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ClaudeCodeAccountRotation:ConfigPath", ConfigPath);
-        builder.ConfigureLogging(logging => logging.AddProvider(Logs));
+        builder.ConfigureLogging(logging =>
+        {
+            logging.ClearProviders();
+            logging.AddProvider(Logs);
+        });
         builder.ConfigureTestServices(services =>
         {
             if (!_stateFileWatcher)

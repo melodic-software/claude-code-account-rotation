@@ -14,7 +14,14 @@ import {
 import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
-import { alertLines, alertRole, arrange, bestSpareActions, filterCounts } from "../roles.js";
+import {
+  alertLines,
+  alertRole,
+  arrange,
+  bestSpareActions,
+  filterCounts,
+  roleTitle,
+} from "../roles.js";
 
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
@@ -67,7 +74,10 @@ function buildFleetSummaryBar(dashboard) {
 
   const taken = figuresAsOf(accounts);
   if (taken) {
-    const stamp = new Date(taken).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const stamp = new Date(taken).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
     const asOfLine = el(
       "span",
       "figures-asof",
@@ -104,8 +114,10 @@ function buildAlertsRibbon(dashboard, api) {
     if (actions.length) {
       const roles = el("div", "alert-roles");
       for (const action of actions) {
-        const btn = actionButton(`Move ${alertRole(action.label)}`, "btn secondary sm", () =>
-          api.assignToBestSpare(action),
+        const btn = actionButton(
+          `Move ${roleTitle(alertRole(action.label))}`,
+          "btn secondary sm",
+          () => api.assignToBestSpare(action),
         );
         btn.title = action.label;
         btn.setAttribute("aria-label", action.label);

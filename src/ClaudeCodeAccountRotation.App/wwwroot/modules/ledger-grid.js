@@ -39,7 +39,11 @@ const PAGE_SIZES = [5, 8, 13, "all"];
 
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
-    return icon("alertCircle", { size: 15, className: "glyph crit", title: "Critical issue" });
+    return icon("alertCircle", {
+      size: 15,
+      className: "glyph crit",
+      title: "Critical issue",
+    });
   }
   if (tone === "warn" || tone === "high") {
     return icon("alertTriangle", {
@@ -56,7 +60,11 @@ function statusGlyph(tone, burnNow, isPaused) {
     });
   }
   if (isPaused) {
-    return icon("pause", { size: 14, className: "glyph paused", title: "Paused" });
+    return icon("pause", {
+      size: 14,
+      className: "glyph paused",
+      title: "Paused",
+    });
   }
   const dot = el("span", `dot ${tone || "ok"}`);
   dot.setAttribute("aria-hidden", "true");
@@ -248,11 +256,21 @@ function buildRowBadges(options) {
   return badgeRow;
 }
 
+function formatHolderChip(chip) {
+  const match = /^in use by ([^(\s]+)(\s*\([^)]+\))?$/i.exec(chip.trim());
+  if (!match) {
+    return chip;
+  }
+  const side =
+    match[1].toLowerCase() === "wsl" ? "WSL" : match[1].charAt(0).toUpperCase() + match[1].slice(1);
+  return `Desktop \u00b7 ${side}${match[2] || ""}`;
+}
+
 function appendHolderBadge(badgeRow, account) {
   if (account.isLive && !account.cliLoggedOut) {
     badgeRow.appendChild(el("span", "badge live", "Desktop \u00b7 Win"));
   } else if (account.chip && account.chip !== "parked") {
-    badgeRow.appendChild(el("span", "badge live", account.chip));
+    badgeRow.appendChild(el("span", "badge live", formatHolderChip(account.chip)));
   }
 }
 
@@ -433,7 +451,14 @@ function buildAccountRow(ctx) {
   openBtn.appendChild(el("span", "account-name", displayName(account)));
   openBtn.addEventListener("click", () => onInspect(account.email));
   nameRow.appendChild(openBtn);
-  const badgeRow = buildRowBadges({ account, accounts, at, state, isNext, burnNow });
+  const badgeRow = buildRowBadges({
+    account,
+    accounts,
+    at,
+    state,
+    isNext,
+    burnNow,
+  });
   if (badgeRow.children.length) {
     nameRow.appendChild(badgeRow);
   }
@@ -549,7 +574,12 @@ function buildLedgerBody(ctx) {
     empty.appendChild(el("p", null, "No accounts match the active filters."));
     empty.appendChild(
       actionButton("Reset filters", "btn secondary sm", () =>
-        onStateChange({ statusFilter: "all", locationFilter: "all", search: "", page: 1 }),
+        onStateChange({
+          statusFilter: "all",
+          locationFilter: "all",
+          search: "",
+          page: 1,
+        }),
       ),
     );
     body.appendChild(empty);

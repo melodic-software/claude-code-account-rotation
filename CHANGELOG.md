@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.7.1] - 2026-12-20
+
+### Fixed
+
+- **Consistent casing in holder badges and alert move buttons.** Ledger holder pills now render
+  peer-held accounts as `Desktop · WSL` (matching `Desktop · Win`) rather than lowercase
+  `in use by wsl`, and usage-alert move buttons format role names through `roleTitle` (e.g.
+  `Move Issue lane`).
+- **Eliminated console log noise in `AppFactory` integration tests.** Cleared default console
+  logging providers before attaching the in-memory test log provider in `AppFactory`, cutting test
+  stdout noise by ~99.5% while preserving full `Logs` capture.
+
 ## [3.7.0] - 2026-12-20
 
 ### Added
