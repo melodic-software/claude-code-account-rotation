@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -13,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -709,6 +711,8 @@ public sealed class PeerV2SecurityRegressionTests
 
         string incomingRoot = await desktop.ParkedProfileAsync(Incoming, "refresh-primary", Token);
         File.Delete(Path.Combine(incomingRoot, FileSystemCredentialPairStore.FileName));
+        await CredentialFiles.WriteAsync(desktop.LiveDirectory, "refresh-primary", Token);
+        await desktop.WriteStateFileAsync(Incoming, Token);
         await HolderRecordFile.WriteAsync(
             incomingRoot,
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-primary").Fingerprint, desktop.Clock.GetUtcNow(), _peerA),
@@ -749,6 +753,25 @@ public sealed class PeerV2SecurityRegressionTests
         parkedBack.ShouldNotBeNull();
         parkedBack.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
         (await HolderRecordFile.ReadAsync(secondarySlot, Token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task EveryPeerV2EndpointDeclaresRequiredPeerCapabilityMetadata()
+    {
+        await using AppFactory app = new();
+        _ = app.CreateClient();
+        EndpointDataSource dataSource = app.Services.GetRequiredService<EndpointDataSource>();
+        List<RouteEndpoint> peerRoutes = [.. dataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(static endpoint =>
+                endpoint.RoutePattern.RawText is string raw
+                && raw.StartsWith("/api/peer/v2", StringComparison.Ordinal))];
+
+        peerRoutes.Count.ShouldBeGreaterThanOrEqualTo(9);
+        foreach (RouteEndpoint route in peerRoutes)
+        {
+            route.Metadata.GetMetadata<RequiredPeerCapability>().ShouldNotBeNull(route.RoutePattern.RawText);
+        }
     }
 
     private sealed class DropCommitReplyTransport(IPeerTransport inner) : IPeerTransport

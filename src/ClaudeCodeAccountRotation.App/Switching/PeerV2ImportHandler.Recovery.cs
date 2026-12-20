@@ -119,25 +119,38 @@ internal sealed partial class PeerV2ImportHandler
             return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(committed.Error);
         }
 
-        StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
-        if (active.ChildExportPath is string exportPath)
+        try
         {
-            StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
-        }
+            StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
+            if (active.ChildExportPath is string exportPath)
+            {
+                StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+            }
 
-        _lastCompleted = new CompletedImport(
-            active.Email,
-            active.Side,
-            active.IncomingFingerprint,
-            committed.Value.Outgoing ?? active.Outgoing,
-            committed.Value.OutgoingFingerprint ?? active.OutgoingFingerprint)
+            _lastCompleted = new CompletedImport(
+                active.Email,
+                active.Side,
+                active.IncomingFingerprint,
+                committed.Value.Outgoing ?? active.Outgoing,
+                committed.Value.OutgoingFingerprint ?? active.OutgoingFingerprint)
+            {
+                Caller = active.Caller,
+                OutgoingAccount = (committed.Value.OutgoingAccount ?? active.OutgoingAccount)?.DeepClone().AsObject(),
+            };
+            try
+            {
+                await RecordReceiptAsync(_lastCompleted);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _ = exception;
+            }
+        }
+        finally
         {
-            Caller = active.Caller,
-            OutgoingAccount = (committed.Value.OutgoingAccount ?? active.OutgoingAccount)?.DeepClone().AsObject(),
-        };
-        await RecordReceiptAsync(_lastCompleted);
-        active.TimeoutTimer?.Dispose();
-        active.Permit.Dispose();
+            active.TimeoutTimer?.Dispose();
+            active.Permit.Dispose();
+        }
 
         return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
         {

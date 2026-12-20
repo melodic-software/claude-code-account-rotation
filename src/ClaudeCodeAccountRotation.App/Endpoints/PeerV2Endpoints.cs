@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -24,6 +25,18 @@ internal static class PeerV2Endpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder peer = routes.MapGroup("/api/peer/v2");
+        peer.AddEndpointFilter(static async (context, next) =>
+        {
+            RequiredPeerCapability? required = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<RequiredPeerCapability>();
+            if (required is null)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            PeerRequestAuthenticator authenticator = context.HttpContext.RequestServices.GetRequiredService<PeerRequestAuthenticator>();
+            PeerCapabilityFilter filter = new(authenticator, required.Capability);
+            return await filter.InvokeAsync(context, next);
+        });
 
         MapTelemetryRoutes(peer);
         MapSingleSlotRoutes(peer);
@@ -36,7 +49,7 @@ internal static class PeerV2Endpoints
             PeerV2ImportHandler handler,
             CancellationToken cancellationToken) =>
                 Results.Ok(await handler.ReadDashboardAsync(cancellationToken)))
-            .AddEndpointFilter(Filter(PeerCapability.ReportTelemetry));
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.ReportTelemetry));
     }
 
     private static void MapSingleSlotRoutes(RouteGroupBuilder peer)
@@ -76,7 +89,7 @@ internal static class PeerV2Endpoints
             return answer.Match(
                 static done => Results.Ok(done),
                 static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
-        }).AddEndpointFilter(Filter(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
 
         peer.MapPost("/import/commit", static async (
             HttpContext http,
@@ -106,7 +119,7 @@ internal static class PeerV2Endpoints
                     statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
                         ? StatusCodes.Status403Forbidden
                         : StatusCodes.Status409Conflict));
-        }).AddEndpointFilter(Filter(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
 
         peer.MapPost("/import/abort", static async (
             HttpContext http,
@@ -135,7 +148,7 @@ internal static class PeerV2Endpoints
                     statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
                         ? StatusCodes.Status403Forbidden
                         : StatusCodes.Status409Conflict));
-        }).AddEndpointFilter(Filter(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
 
         peer.MapGet("/import-status", static async (
             HttpContext http,
@@ -177,7 +190,7 @@ internal static class PeerV2Endpoints
                     statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
                         ? StatusCodes.Status403Forbidden
                         : StatusCodes.Status503ServiceUnavailable));
-        }).AddEndpointFilter(Filter(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
     }
 
     private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide) =>
@@ -198,7 +211,7 @@ internal static class PeerV2Endpoints
             return result.Ready
                 ? Results.Ok(result)
                 : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
-        }).AddEndpointFilter(Filter(PeerCapability.ControlPlane));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
 
         peer.MapPost("/drain/commit", static async (
             HttpContext http,
@@ -218,7 +231,7 @@ internal static class PeerV2Endpoints
             return result.Stopped
                 ? Results.Ok(result)
                 : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
-        }).AddEndpointFilter(Filter(PeerCapability.ControlPlane));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
 
         peer.MapPost("/drain/cancel", static async (
             HttpContext http,
@@ -229,7 +242,7 @@ internal static class PeerV2Endpoints
                 await ReadBodyAsync<PeerV2Protocol.PeerV2DrainTokenBody>(http.Request, cancellationToken);
             bool cancelled = await coordinator.CancelAsync(body?.Token ?? string.Empty, cancellationToken);
             return Results.Ok(new { cancelled });
-        }).AddEndpointFilter(Filter(PeerCapability.ControlPlane));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
 
         peer.MapGet("/roster", static async (
             RosterFile rosterFile,
@@ -237,10 +250,10 @@ internal static class PeerV2Endpoints
         {
             Roster roster = await rosterFile.ReadAsync(cancellationToken);
             return Results.Ok(roster.Entries.Select(static entry => new { email = entry.Email.Value, alias = entry.Alias, paused = entry.Paused }));
-        }).AddEndpointFilter(Filter(PeerCapability.ReadRoster));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
 
         peer.MapPost("/ci-secrets/check", static () => Results.Ok(new { permitted = true }))
-            .AddEndpointFilter(Filter(PeerCapability.CiSecrets));
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.CiSecrets));
     }
 
     private static async Task<T?> ReadBodyAsync<T>(HttpRequest request, CancellationToken cancellationToken)
@@ -255,13 +268,7 @@ internal static class PeerV2Endpoints
             return default;
         }
     }
-
-    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Filter(PeerCapability capability) =>
-        async (context, next) =>
-        {
-            var authenticator =
-                (PeerRequestAuthenticator)context.HttpContext.RequestServices.GetService(typeof(PeerRequestAuthenticator))!;
-            PeerCapabilityFilter filter = new(authenticator, capability);
-            return await filter.InvokeAsync(context, next);
-        };
 }
+
+/// <summary>Declares the peer capability enforced by the group-level fail-closed filter.</summary>
+internal sealed record RequiredPeerCapability(PeerCapability Capability);

@@ -100,8 +100,7 @@ internal static class LoginEndpoints
                 }
 
                 RemotePeerSwitch remoteCoordinator = httpRequest.HttpContext.RequestServices.GetRequiredService<RemotePeerSwitch>();
-                RemotePeerRegistry peerRegistry = httpRequest.HttpContext.RequestServices.GetRequiredService<RemotePeerRegistry>();
-                HolderAvailability availability = await CheckHolderAvailabilityAsync(held, slots, coordinator, remoteCoordinator, peerRegistry, cancellationToken);
+                HolderAvailability availability = await CheckHolderAvailabilityAsync(held, slots, coordinator, remoteCoordinator, cancellationToken);
                 if (availability == HolderAvailability.Online)
                 {
                     return Refused("SideIsOnline", holderLocation + " is answering, so switch that account away there instead; superseding it would make a second token family for no reason.");
@@ -171,16 +170,10 @@ internal static class LoginEndpoints
         SharedStoreSlots slots,
         WslSwitch localCoordinator,
         RemotePeerSwitch remoteCoordinator,
-        RemotePeerRegistry peerRegistry,
         CancellationToken cancellationToken)
     {
         if (!slots.IsLocalMachineHolder(held) && held.Machine is MachineId remoteMachine)
         {
-            if (peerRegistry.ForMachine(remoteMachine) is null)
-            {
-                return HolderAvailability.Offline;
-            }
-
             Result<RemoteMachineStatus, string> status = await remoteCoordinator.ReadDashboardAsync(remoteMachine, cancellationToken);
             if (status.IsFailure)
             {

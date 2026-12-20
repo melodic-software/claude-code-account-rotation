@@ -134,7 +134,9 @@ internal sealed partial class RemotePeerSwitch
         OAuthAccountBlock? stateBlock = await new ClaudeStateFile(_storage.Options.StateFilePath).ReadAccountBlockAsync(cancellationToken);
         LiveOwner? liveOwner = await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
             .ResolveAsync(localLive.Fingerprint, stateBlock, cancellationToken);
-        return (liveOwner?.Email ?? stateBlock?.Email) == outgoing.Email;
+        SessionFamilyId outgoingFamily = SessionFamilyStore.FamilyIdFor(_storage.Options.ProfilesRoot, outgoing.FolderPath);
+        SessionFamilyId liveFamily = liveOwner?.EffectiveSessionFamily ?? SessionFamilyId.Default;
+        return (liveOwner?.Email ?? stateBlock?.Email) == outgoing.Email && liveFamily == outgoingFamily;
     }
 
     private static async Task DeleteMatchingHolderAsync(TargetId target, string folderPath, CancellationToken cancellationToken)
