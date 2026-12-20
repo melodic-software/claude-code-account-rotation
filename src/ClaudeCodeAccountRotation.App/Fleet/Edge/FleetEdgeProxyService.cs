@@ -35,7 +35,6 @@ internal sealed class FleetEdgeProxyService : IDisposable
     private readonly ClaudeCodeAccountRotationConfiguration _configuration;
     private readonly TravelReserveCoordinator _reserve;
     private readonly TimeProvider _clock;
-    private readonly ClaudeStateFile _stateFile;
     private readonly Lock _stateGate = new();
     private readonly SemaphoreSlim _reserveTransferGate = new(1, 1);
 
@@ -60,7 +59,6 @@ internal sealed class FleetEdgeProxyService : IDisposable
         _reserve = reserve;
         _configuration = configuration;
         _clock = clock;
-        _stateFile = new ClaudeStateFile(configuration.StateFilePath);
     }
 
     public MachineId? PrimaryMachine => SelectPrimaryPeer()?.Machine;
@@ -99,13 +97,13 @@ internal sealed class FleetEdgeProxyService : IDisposable
                     {
                         UpdateConnectionState(EdgeConnectionMode.OnlineProxied, syncedAt, "connected to primary " + primaryId.Value);
                         IReadOnlyList<AccountEmail> reserveSlots = await _reserve.ListLocalReserveSlotsAsync(cancellationToken);
-                        OAuthAccountBlock? localLive = await _stateFile.ReadAccountBlockAsync(cancellationToken);
+                        AccountEmail? localLive = await _reserve.ResolveLiveEmailWithStateFallbackAsync(cancellationToken);
                         EdgeStatus status = await GetStatusAsync(cancellationToken);
                         JsonObject view = parsed.DeepClone().AsObject();
                         view["edgeStatus"] = BuildEdgeStatusJson(
                             status,
                             readOnly: false,
-                            localLive?.Email?.Value,
+                            localLive?.Value,
                             [.. reserveSlots.Select(static email => email.Value)]);
                         return view;
                     }
@@ -363,7 +361,7 @@ internal sealed class FleetEdgeProxyService : IDisposable
         UpdateConnectionState(EdgeConnectionMode.OfflineDegraded, syncedAt, detail);
 
         IReadOnlyList<AccountEmail> reserveSlots = await _reserve.ListLocalReserveSlotsAsync(cancellationToken);
-        OAuthAccountBlock? localLive = await _stateFile.ReadAccountBlockAsync(cancellationToken);
+        AccountEmail? localLive = await _reserve.ResolveLiveEmailWithStateFallbackAsync(cancellationToken);
         EdgeStatus status = await GetStatusAsync(cancellationToken);
 
         JsonObject dashboard = cached?.Dashboard.DeepClone().AsObject()
@@ -371,7 +369,7 @@ internal sealed class FleetEdgeProxyService : IDisposable
         dashboard["edgeStatus"] = BuildEdgeStatusJson(
             status,
             readOnly: true,
-            localLive?.Email?.Value,
+            localLive?.Value,
             [.. reserveSlots.Select(static email => email.Value)]);
         return dashboard;
     }

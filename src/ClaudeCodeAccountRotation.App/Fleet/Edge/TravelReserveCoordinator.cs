@@ -404,8 +404,7 @@ internal sealed partial class TravelReserveCoordinator
             return Result<Unit, string>.Failure("travel reserve is disabled on this edge host (maxSlots is 0)");
         }
 
-        OAuthAccountBlock? liveAccount = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-        if (liveAccount?.Email == email)
+        if (await ResolveLiveEmailWithStateFallbackAsync(cancellationToken) == email)
         {
             return Result<Unit, string>.Failure(email.Value + " is already live on this edge host");
         }
@@ -684,8 +683,7 @@ internal sealed partial class TravelReserveCoordinator
                 return Result<EdgePreparedCheckin, string>.Failure("another credential change is in progress");
             }
 
-            OAuthAccountBlock? live = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-            if (live?.Email == email)
+            if (await ResolveLiveEmailWithStateFallbackAsync(cancellationToken) == email)
             {
                 return Result<EdgePreparedCheckin, string>.Failure(email.Value + " is currently live on this edge host; switch away before checkin");
             }
@@ -906,8 +904,7 @@ internal sealed partial class TravelReserveCoordinator
 
     private async Task<SlotState> ResolveSlotStateAsync(AccountEmail email, string folder, CancellationToken cancellationToken)
     {
-        OAuthAccountBlock? live = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-        if (live?.Email == email)
+        if (await ResolveLiveEmailWithStateFallbackAsync(cancellationToken) == email)
         {
             return SlotState.HeldHere;
         }

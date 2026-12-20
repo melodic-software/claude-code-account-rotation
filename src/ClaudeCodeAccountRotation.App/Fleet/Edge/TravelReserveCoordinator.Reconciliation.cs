@@ -494,6 +494,20 @@ internal sealed partial class TravelReserveCoordinator
         return cleaned;
     }
 
+    internal async Task<AccountEmail?> ResolveLiveEmailWithStateFallbackAsync(CancellationToken cancellationToken)
+    {
+        OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        string livePath = Path.Combine(_storage.Options.LiveConfigDirectory, FileSystemCredentialPairStore.FileName);
+        CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(livePath, cancellationToken);
+        if (livePair is null)
+        {
+            return stateBlock?.Email;
+        }
+
+        LiveOwner? recorded = await _liveOwner.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
+        return recorded?.Email ?? stateBlock?.Email;
+    }
+
     private async Task<AccountEmail?> ResolveActiveEdgeLiveEmailAsync(CancellationToken cancellationToken)
     {
         string livePath = Path.Combine(_storage.Options.LiveConfigDirectory, FileSystemCredentialPairStore.FileName);
