@@ -70,7 +70,7 @@ export function tier(percent) {
 }
 
 export function meterTone(limit) {
-  if (limit.notApplicable === true) {
+  if (limit.notApplicable) {
     return "muted";
   }
   if (!limit.known || limit.windowReset || limit.percent === null) {
@@ -87,7 +87,7 @@ export function barWidth(limit) {
 }
 
 export function reading(limit) {
-  if (limit.notApplicable === true) {
+  if (limit.notApplicable) {
     return "n/a";
   }
   if (!limit.known) {
@@ -244,7 +244,7 @@ export function oldCredentialQuestion(entries) {
 }
 
 export function cellReading(limit) {
-  if (!limit || limit.notApplicable === true) {
+  if (!limit || limit.notApplicable) {
     return { text: "\u2013", title: "not on this plan", muted: true };
   }
   if (!limit.known || limit.percent === null) {

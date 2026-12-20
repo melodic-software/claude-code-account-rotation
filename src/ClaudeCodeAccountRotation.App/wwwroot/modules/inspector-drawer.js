@@ -243,18 +243,8 @@ function buildEditForm(account, dashboard, api, onSaved) {
   return form;
 }
 
-function buildTelemetrySection(account, dashboard, at, profiles) {
-  const sec = el("section", "drawer-section");
-  sec.appendChild(el("h4", "section-label", "Usage and status"));
-
-  const say = sentence(account, at);
-  sec.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
-  if (account.cliLoggedOut) {
-    sec.appendChild(el("p", "cli-logout", account.cliLoggedOut));
-  }
-
-  const list = el("dl", "kv-list");
-  for (const limit of account.usage.limits) {
+function appendUsageLimitRows(list, limits, at) {
+  for (const limit of limits) {
     if (!limit.known && limit.kind !== "session" && limit.kind !== "weekly_all") {
       continue;
     }
@@ -266,6 +256,9 @@ function buildTelemetrySection(account, dashboard, at, profiles) {
       dd.title = resetTitle(limit.resetsAt);
     }
   }
+}
+
+function appendAccountMetaRows(list, account, dashboard, at, profiles) {
   if (account.usage.credits) {
     list.appendChild(el("dt", null, "Extra usage"));
     list.appendChild(el("dd", null, creditsLine(account.usage.credits)));
@@ -283,6 +276,10 @@ function buildTelemetrySection(account, dashboard, at, profiles) {
       dd.title = new Date(account.loginExpiresAt).toLocaleString();
     }
   }
+  appendRosterMetaRows(list, account, dashboard, profiles);
+}
+
+function appendRosterMetaRows(list, account, dashboard, profiles) {
   const roster = account.roster;
   if (roster?.browser) {
     const profileName = roster.browserProfileDirectory
@@ -300,48 +297,319 @@ function buildTelemetrySection(account, dashboard, at, profiles) {
     list.appendChild(el("dt", null, "Notes"));
     list.appendChild(el("dd", null, roster.notes));
   }
-  sec.appendChild(list);
+}
 
-  if (account.browserProfileWarning) {
-    sec.appendChild(el("p", "say warn", account.browserProfileWarning));
-  }
-  const creditNotice = apiCreditNotice(roster);
-  if (creditNotice) {
-    sec.appendChild(el("p", "say warn", creditNotice));
-  }
-  for (const expiry of ciTokenExpiries(roster, at, dashboard.accounts, account.email)) {
-    sec.appendChild(el("p", `say ${expiry.tone}`, ciExpirySentence(expiry)));
-  }
-
+function appendTelemetryBadges(sec, account, dashboard, at) {
+  const roster = account.roster;
   const badges = el("div", "drawer-badges");
   for (const b of ciRoleBadges(roster, at, dashboard.accounts, account.email)) {
     const pill = badges.appendChild(el("span", `badge ci ${b.kind}`, b.text));
     pill.title = b.title;
   }
-  const tokB = ciTokenBadge(roster);
-  if (tokB) {
-    const pill = badges.appendChild(el("span", "badge stored", tokB.text));
-    pill.title = tokB.title;
-  }
-  const keyB = apiKeyBadge(roster);
-  if (keyB) {
-    const pill = badges.appendChild(el("span", "badge stored", keyB.text));
-    pill.title = keyB.title;
+  for (const storedBadge of [ciTokenBadge(roster), apiKeyBadge(roster)]) {
+    if (storedBadge) {
+      const pill = badges.appendChild(el("span", "badge stored", storedBadge.text));
+      pill.title = storedBadge.title;
+    }
   }
   if (badges.children.length) {
     sec.appendChild(badges);
   }
+}
+
+function buildTelemetrySection(account, dashboard, at, profiles) {
+  const sec = el("section", "drawer-section");
+  sec.appendChild(el("h4", "section-label", "Usage and status"));
+
+  const say = sentence(account, at);
+  sec.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
+  if (account.cliLoggedOut) {
+    sec.appendChild(el("p", "cli-logout", account.cliLoggedOut));
+  }
+
+  const list = el("dl", "kv-list");
+  appendUsageLimitRows(list, account.usage.limits, at);
+  appendAccountMetaRows(list, account, dashboard, at, profiles);
+  sec.appendChild(list);
+
+  if (account.browserProfileWarning) {
+    sec.appendChild(el("p", "say warn", account.browserProfileWarning));
+  }
+  const creditNotice = apiCreditNotice(account.roster);
+  if (creditNotice) {
+    sec.appendChild(el("p", "say warn", creditNotice));
+  }
+  for (const expiry of ciTokenExpiries(account.roster, at, dashboard.accounts, account.email)) {
+    sec.appendChild(el("p", `say ${expiry.tone}`, ciExpirySentence(expiry)));
+  }
+  appendTelemetryBadges(sec, account, dashboard, at);
   return sec;
+}
+
+function toggleApiCreditExhausted(account, api) {
+  const next = !account.roster.apiCreditExhausted;
+  const verb = next ? "Marked API credit spent for " : "Cleared API credit stop for ";
+  void api.mutate(
+    `/api/accounts/${encodeURIComponent(account.email)}`,
+    "PATCH",
+    { apiCreditExhausted: next },
+    (result) => {
+      api.showToast(
+        result.ok ? `${verb}${account.email}` : refused(result.body),
+        result.ok ? "ok" : "error",
+      );
+    },
+  );
+}
+
+function buildLoginQuickButton(account, at, api, onLoginSession) {
+  const roster = account.roster;
+  if (!roster) {
+    return null;
+  }
+  if (!account.isLive && (loginOffered(account, at) || !account.hasCredentials)) {
+    return actionButton(
+      account.hasCredentials ? "Log in again" : "Log in",
+      "btn secondary sm fix",
+      () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
+    );
+  }
+  if (account.loggedOutOn) {
+    return actionButton(`Log in on ${sideLabel(account.loggedOutOn)}`, "btn secondary sm fix", () =>
+      api.loginFromSide(account.loggedOutOn, account.email, (session) =>
+        onLoginSession(account.email, session),
+      ),
+    );
+  }
+  if (!account.isLive) {
+    return actionButton("Re-login", "btn quiet sm", () =>
+      api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
+    );
+  }
+  return null;
+}
+
+function buildQuickActionsSection(ctx, at, onLoginSession) {
+  const { account, dashboard, sides, api } = ctx;
+  const roster = account.roster;
+  const paused = Boolean(roster?.paused);
+  const quick = el("section", "drawer-section");
+  quick.appendChild(el("h4", "section-label", "Quick actions"));
+  const quickBtns = el("div", "action-grid");
+
+  if (!account.isLive) {
+    const sw = actionButton("Switch to Win", "btn primary sm", () => api.switchTo(account.email));
+    sw.disabled = switchBlocked(account, dashboard, api.isBusy());
+    quickBtns.appendChild(sw);
+  }
+  for (const side of sides || []) {
+    if (side.liveAccount === account.email) {
+      continue;
+    }
+    const refusedSide = !(account.offeredTo || []).includes(side.side);
+    const swSide = actionButton(`Switch ${shortSideLabel(side.side)}`, "btn secondary sm", () =>
+      api.switchSide(side.side, account.email),
+    );
+    swSide.disabled = refusedSide || Boolean(dashboard.banner) || api.isBusy();
+    quickBtns.appendChild(swSide);
+  }
+  quickBtns.appendChild(
+    actionButton("Refresh usage", "btn secondary sm", () => api.refreshAccount(account.email)),
+  );
+  if (!roster && account.isLive) {
+    quickBtns.appendChild(
+      actionButton("Adopt onto roster", "btn primary sm", () => api.adopt(account.email)),
+    );
+  }
+  const loginBtn = buildLoginQuickButton(account, at, api, onLoginSession);
+  if (loginBtn) {
+    quickBtns.appendChild(loginBtn);
+  }
+  if (roster) {
+    quickBtns.appendChild(
+      actionButton("Open claude.ai", "btn quiet sm", () =>
+        api.openAccountPage(account.email, "claude-ai", "claude.ai"),
+      ),
+    );
+    quickBtns.appendChild(
+      actionButton("Open Console", "btn quiet sm", () =>
+        api.openAccountPage(account.email, "keys", "the Console's API keys page"),
+      ),
+    );
+    quickBtns.appendChild(
+      actionButton(paused ? "Resume rotation" : "Pause rotation", "btn quiet sm", () =>
+        api.setPaused(account.email, !paused),
+      ),
+    );
+  }
+  quick.appendChild(quickBtns);
+  return quick;
+}
+
+function buildCiSecretsSection(account, api, openSubpanel) {
+  const roster = account.roster;
+  const ciSec = el("section", "drawer-section");
+  ciSec.appendChild(el("h4", "section-label", "CI tokens and API keys"));
+  const ciBtns = el("div", "action-grid");
+  if (roster.ciTokenStoredOn || roster.consoleApiKeySetOn) {
+    ciBtns.appendChild(
+      actionButton("Assign to role", "btn secondary sm", () => openSubpanel("quick-assign")),
+    );
+  }
+  ciBtns.appendChild(
+    actionButton("Generate CI token", "btn secondary sm", () => openSubpanel("generate-ci")),
+  );
+  ciBtns.appendChild(
+    actionButton(
+      roster.ciTokenStoredOn ? "Replace CI token" : "Store CI token",
+      "btn quiet sm",
+      () => openSubpanel("store-ci"),
+    ),
+  );
+  ciBtns.appendChild(
+    actionButton(
+      roster.consoleApiKeySetOn ? "API key and roles" : "Set API key",
+      "btn secondary sm",
+      () => openSubpanel("api-key"),
+    ),
+  );
+  if (roster.consoleApiKeySetOn) {
+    ciBtns.appendChild(
+      actionButton(
+        roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
+        "btn quiet sm",
+        () => toggleApiCreditExhausted(account, api),
+      ),
+    );
+  }
+  if (roster.adminKeySetOn) {
+    ciBtns.appendChild(
+      actionButton("Replace Admin key", "btn quiet sm", () => openSubpanel("admin-key")),
+    );
+    if (roster.consoleApiKeySetOn) {
+      ciBtns.appendChild(
+        actionButton("Check API key", "btn quiet sm", () => api.checkApiKey(account.email)),
+      );
+    }
+  }
+  ciSec.appendChild(ciBtns);
+  return ciSec;
+}
+
+function buildDangerZoneSection(account, api) {
+  const roster = account.roster;
+  const dangerBtns = [];
+  if (roster?.ciTokenStoredOn) {
+    dangerBtns.push(
+      actionButton("Delete CI token", "btn danger sm", () => api.clearCiTokenValue(account.email)),
+    );
+  }
+  if (roster?.consoleApiKeySetOn) {
+    dangerBtns.push(
+      actionButton("Delete API key", "btn danger sm", () => api.clearApiKey(account.email, false)),
+    );
+  }
+  if (roster?.adminKeySetOn) {
+    dangerBtns.push(
+      actionButton("Delete Admin key", "btn danger sm", () => api.clearApiKey(account.email, true)),
+    );
+  }
+  if (!account.isLive) {
+    const rem = actionButton("Remove account", "btn danger sm", () =>
+      api.removeAccount(account.email),
+    );
+    rem.disabled = Boolean(account.heldAway) || api.isBusy();
+    dangerBtns.push(rem);
+  }
+  if (!dangerBtns.length) {
+    return null;
+  }
+  const dangerSec = el("section", "drawer-section danger-zone");
+  dangerSec.appendChild(el("h4", "section-label", "Danger zone"));
+  const row = el("div", "action-grid");
+  for (const b of dangerBtns) {
+    row.appendChild(b);
+  }
+  dangerSec.appendChild(row);
+  return dangerSec;
+}
+
+function buildActiveSubpanel(options) {
+  const { subpanel, loginSession, ctx, onCloseSubpanel, onRerender, onSwitchToAdmin } = options;
+  const { account, dashboard, api } = ctx;
+  if (subpanel === "login" && loginSession?.email === account.email) {
+    return buildLoginCodePanel(account.email, loginSession.session, api, onCloseSubpanel);
+  }
+  if (subpanel === "generate-ci") {
+    return buildGenerateCiTokenPanel({
+      account,
+      dashboard,
+      api,
+      onClose: onCloseSubpanel,
+      onRerender,
+    });
+  }
+  if (subpanel === "store-ci") {
+    return buildStoreCiTokenPanel(account, api, onCloseSubpanel);
+  }
+  if (subpanel === "api-key" || subpanel === "admin-key") {
+    return buildApiKeyPanel({
+      account,
+      admin: subpanel === "admin-key",
+      dashboard,
+      api,
+      onClose: onCloseSubpanel,
+      onRerender,
+      onSwitchToAdmin,
+    });
+  }
+  if (subpanel === "quick-assign") {
+    return buildQuickAssignPanel({
+      account,
+      dashboard,
+      api,
+      onClose: onCloseSubpanel,
+      onRerender,
+    });
+  }
+  return null;
+}
+
+function applyRenameResult(account, alias, showName, api, res) {
+  if (res.ok && account.roster) {
+    account.roster.alias = alias;
+  }
+  showName();
+  api.showToast(res.ok ? `${account.email} renamed` : refused(res.body), res.ok ? "ok" : "error");
+}
+
+function buildAddDrawerHeader(onClose) {
+  const head = el("header", "drawer-head");
+  const titles = el("div", "drawer-titles");
+  titles.appendChild(el("h2", "drawer-title", "Add an account"));
+  titles.appendChild(
+    el("p", "drawer-email", "Add a roster entry, then sign in from its inspector."),
+  );
+  head.appendChild(titles);
+  const closeBtn = el("button", "btn quiet icon-btn");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close drawer");
+  closeBtn.appendChild(icon("x", { size: 16 }));
+  closeBtn.addEventListener("click", onClose);
+  head.appendChild(closeBtn);
+  return head;
 }
 
 export function createInspectorDrawer(host) {
   let currentSubpanel = null;
   let activeLoginSession = null;
   let lastCtx = null;
+  let lastRenderedEmail = null;
 
   function close() {
     currentSubpanel = null;
     activeLoginSession = null;
+    lastRenderedEmail = null;
     if (lastCtx?.onClose) {
       lastCtx.onClose();
     }
@@ -398,16 +666,12 @@ export function createInspectorDrawer(host) {
           showName();
           return;
         }
+        input.blur?.();
         void api.mutate(
           `/api/accounts/${encodeURIComponent(account.email)}`,
           "PATCH",
           { alias },
-          (res) => {
-            api.showToast(
-              res.ok ? `${account.email} renamed` : refused(res.body),
-              res.ok ? "ok" : "error",
-            );
-          },
+          (res) => applyRenameResult(account, alias, showName, api, res),
         );
       }
       input.addEventListener("keydown", (event) => {
@@ -439,291 +703,77 @@ export function createInspectorDrawer(host) {
   }
 
   function renderAccountBody(ctx) {
-    const { account, dashboard, sides, api } = ctx;
+    const { account, dashboard, api } = ctx;
     const at = new Date(dashboard.capturedAt).getTime();
-    const roster = account.roster;
-    const paused = Boolean(roster?.paused);
     const body = el("div", "drawer-body");
 
-    if (currentSubpanel === "login" && activeLoginSession?.email === account.email) {
-      body.appendChild(
-        buildLoginCodePanel(account.email, activeLoginSession.session, api, () => {
-          currentSubpanel = null;
+    const subpanelNode = buildActiveSubpanel({
+      subpanel: currentSubpanel,
+      loginSession: activeLoginSession,
+      ctx,
+      onCloseSubpanel: () => {
+        if (currentSubpanel === "login") {
           activeLoginSession = null;
-          render(ctx);
-        }),
-      );
-    } else if (currentSubpanel === "generate-ci") {
-      body.appendChild(
-        buildGenerateCiTokenPanel({
-          account,
-          dashboard,
-          api,
-          onClose: () => {
-            currentSubpanel = null;
-            render(ctx);
-          },
-          onRerender: () => render(ctx),
-        }),
-      );
-    } else if (currentSubpanel === "store-ci") {
-      body.appendChild(
-        buildStoreCiTokenPanel(account, api, () => {
-          currentSubpanel = null;
-          render(ctx);
-        }),
-      );
-    } else if (currentSubpanel === "api-key" || currentSubpanel === "admin-key") {
-      body.appendChild(
-        buildApiKeyPanel({
-          account,
-          admin: currentSubpanel === "admin-key",
-          dashboard,
-          api,
-          onClose: () => {
-            currentSubpanel = null;
-            render(ctx);
-          },
-          onRerender: () => render(ctx),
-          onSwitchToAdmin: () => {
-            currentSubpanel = "admin-key";
-            render(ctx);
-          },
-        }),
-      );
-    } else if (currentSubpanel === "quick-assign") {
-      body.appendChild(
-        buildQuickAssignPanel({
-          account,
-          dashboard,
-          api,
-          onClose: () => {
-            currentSubpanel = null;
-            render(ctx);
-          },
-          onRerender: () => render(ctx),
-        }),
-      );
+        }
+        currentSubpanel = null;
+        render(ctx);
+      },
+      onRerender: () => render(ctx),
+      onSwitchToAdmin: () => {
+        currentSubpanel = "admin-key";
+        render(ctx);
+      },
+    });
+    if (subpanelNode) {
+      body.appendChild(subpanelNode);
     }
 
-    const quick = el("section", "drawer-section");
-    quick.appendChild(el("h4", "section-label", "Quick actions"));
-    const quickBtns = el("div", "action-grid");
-
-    if (!account.isLive) {
-      const sw = actionButton("Switch to Win", "btn primary sm", () => api.switchTo(account.email));
-      sw.disabled = switchBlocked(account, dashboard, api.isBusy());
-      quickBtns.appendChild(sw);
-    }
-    for (const side of sides || []) {
-      if (side.liveAccount === account.email) {
-        continue;
-      }
-      const refusedSide = !(account.offeredTo || []).includes(side.side);
-      const swSide = actionButton(`Switch ${shortSideLabel(side.side)}`, "btn secondary sm", () =>
-        api.switchSide(side.side, account.email),
-      );
-      swSide.disabled = refusedSide || Boolean(dashboard.banner) || api.isBusy();
-      quickBtns.appendChild(swSide);
-    }
-    quickBtns.appendChild(
-      actionButton("Refresh usage", "btn secondary sm", () => api.refreshAccount(account.email)),
-    );
-    if (!roster && account.isLive) {
-      quickBtns.appendChild(
-        actionButton("Adopt onto roster", "btn primary sm", () => api.adopt(account.email)),
-      );
-    }
-    if (roster && !account.isLive && (loginOffered(account, at) || !account.hasCredentials)) {
-      quickBtns.appendChild(
-        actionButton(
-          account.hasCredentials ? "Log in again" : "Log in",
-          "btn secondary sm fix",
-          () =>
-            api.startLogin(account.email, (session) => openLoginSession(account.email, session)),
-        ),
-      );
-    } else if (roster && account.loggedOutOn) {
-      quickBtns.appendChild(
-        actionButton(`Log in on ${sideLabel(account.loggedOutOn)}`, "btn secondary sm fix", () =>
-          api.loginFromSide(account.loggedOutOn, account.email, (session) =>
-            openLoginSession(account.email, session),
-          ),
-        ),
-      );
-    } else if (roster && !account.isLive) {
-      quickBtns.appendChild(
-        actionButton("Re-login", "btn quiet sm", () =>
-          api.startLogin(account.email, (session) => openLoginSession(account.email, session)),
-        ),
-      );
-    }
-    if (roster) {
-      quickBtns.appendChild(
-        actionButton("Open claude.ai", "btn quiet sm", () =>
-          api.openAccountPage(account.email, "claude-ai", "claude.ai"),
-        ),
-      );
-      quickBtns.appendChild(
-        actionButton("Open Console", "btn quiet sm", () =>
-          api.openAccountPage(account.email, "keys", "the Console's API keys page"),
-        ),
-      );
-      quickBtns.appendChild(
-        actionButton(paused ? "Resume rotation" : "Pause rotation", "btn quiet sm", () =>
-          api.setPaused(account.email, !paused),
-        ),
-      );
-    }
-    quick.appendChild(quickBtns);
-    body.appendChild(quick);
-
+    body.appendChild(buildQuickActionsSection(ctx, at, openLoginSession));
     body.appendChild(buildTelemetrySection(account, dashboard, at, api.getProfiles()));
 
-    if (roster) {
-      const ciSec = el("section", "drawer-section");
-      ciSec.appendChild(el("h4", "section-label", "CI tokens and API keys"));
-      const ciBtns = el("div", "action-grid");
-      if (roster.ciTokenStoredOn || roster.consoleApiKeySetOn) {
-        ciBtns.appendChild(
-          actionButton("Assign to role", "btn secondary sm", () => {
-            currentSubpanel = "quick-assign";
-            render(ctx);
-          }),
-        );
-      }
-      ciBtns.appendChild(
-        actionButton("Generate CI token", "btn secondary sm", () => {
-          currentSubpanel = "generate-ci";
+    if (account.roster) {
+      body.appendChild(
+        buildCiSecretsSection(account, api, (name) => {
+          currentSubpanel = name;
           render(ctx);
         }),
       );
-      ciBtns.appendChild(
-        actionButton(
-          roster.ciTokenStoredOn ? "Replace CI token" : "Store CI token",
-          "btn quiet sm",
-          () => {
-            currentSubpanel = "store-ci";
-            render(ctx);
-          },
-        ),
-      );
-      ciBtns.appendChild(
-        actionButton(
-          roster.consoleApiKeySetOn ? "API key and roles" : "Set API key",
-          "btn secondary sm",
-          () => {
-            currentSubpanel = "api-key";
-            render(ctx);
-          },
-        ),
-      );
-      if (roster.consoleApiKeySetOn) {
-        ciBtns.appendChild(
-          actionButton(
-            roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
-            "btn quiet sm",
-            () => {
-              const next = !roster.apiCreditExhausted;
-              void api.mutate(
-                `/api/accounts/${encodeURIComponent(account.email)}`,
-                "PATCH",
-                { apiCreditExhausted: next },
-                (result) => {
-                  const verb = next
-                    ? "Marked API credit spent for "
-                    : "Cleared API credit stop for ";
-                  api.showToast(
-                    result.ok ? `${verb}${account.email}` : refused(result.body),
-                    result.ok ? "ok" : "error",
-                  );
-                },
-              );
-            },
-          ),
-        );
-      }
-      if (roster.adminKeySetOn) {
-        ciBtns.appendChild(
-          actionButton("Replace Admin key", "btn quiet sm", () => {
-            currentSubpanel = "admin-key";
-            render(ctx);
-          }),
-        );
-        if (roster.consoleApiKeySetOn) {
-          ciBtns.appendChild(
-            actionButton("Check API key", "btn quiet sm", () => api.checkApiKey(account.email)),
-          );
-        }
-      }
-      ciSec.appendChild(ciBtns);
-      body.appendChild(ciSec);
-
       const editDetails = el("details", "drawer-accordion");
       editDetails.appendChild(el("summary", null, "Edit roster settings and notes"));
       editDetails.appendChild(buildEditForm(account, dashboard, api, () => render(ctx)));
       body.appendChild(editDetails);
     }
 
-    const dangerBtns = [];
-    if (roster?.ciTokenStoredOn) {
-      dangerBtns.push(
-        actionButton("Delete CI token", "btn danger sm", () =>
-          api.clearCiTokenValue(account.email),
-        ),
-      );
-    }
-    if (roster?.consoleApiKeySetOn) {
-      dangerBtns.push(
-        actionButton("Delete API key", "btn danger sm", () =>
-          api.clearApiKey(account.email, false),
-        ),
-      );
-    }
-    if (roster?.adminKeySetOn) {
-      dangerBtns.push(
-        actionButton("Delete Admin key", "btn danger sm", () =>
-          api.clearApiKey(account.email, true),
-        ),
-      );
-    }
-    if (!account.isLive) {
-      const rem = actionButton("Remove account", "btn danger sm", () =>
-        api.removeAccount(account.email),
-      );
-      rem.disabled = Boolean(account.heldAway) || api.isBusy();
-      dangerBtns.push(rem);
-    }
-    if (dangerBtns.length) {
-      const dangerSec = el("section", "drawer-section danger-zone");
-      dangerSec.appendChild(el("h4", "section-label", "Danger zone"));
-      const row = el("div", "action-grid");
-      for (const b of dangerBtns) {
-        row.appendChild(b);
-      }
-      dangerSec.appendChild(row);
+    const dangerSec = buildDangerZoneSection(account, api);
+    if (dangerSec) {
       body.appendChild(dangerSec);
     }
-
     return body;
+  }
+
+  function syncSubpanelTarget(mode, email) {
+    if (mode === "account" && email === lastRenderedEmail) {
+      return;
+    }
+    currentSubpanel = null;
+    if (activeLoginSession?.email !== email) {
+      activeLoginSession = null;
+    }
+    lastRenderedEmail = mode === "account" ? email || null : null;
   }
 
   function render(ctx) {
     lastCtx = ctx;
     const { mode, email, dashboard, api } = ctx;
     if (!mode) {
+      currentSubpanel = null;
+      activeLoginSession = null;
+      lastRenderedEmail = null;
       host.hidden = true;
       host.replaceChildren();
       return;
     }
-
-    host.hidden = false;
-    const backdrop = el("div", "drawer-backdrop");
-    backdrop.addEventListener("click", (event) => {
-      if (event.target === backdrop) {
-        close();
-      }
-    });
+    syncSubpanelTarget(mode, email);
 
     const panel = el("aside", "drawer-panel");
     panel.setAttribute("role", "dialog");
@@ -731,20 +781,7 @@ export function createInspectorDrawer(host) {
     panel.appendChild(el("div", "sheet-handle"));
 
     if (mode === "add") {
-      const head = el("header", "drawer-head");
-      const titles = el("div", "drawer-titles");
-      titles.appendChild(el("h2", "drawer-title", "Add an account"));
-      titles.appendChild(
-        el("p", "drawer-email", "Add a roster entry, then sign in from its inspector."),
-      );
-      head.appendChild(titles);
-      const closeBtn = el("button", "btn quiet icon-btn");
-      closeBtn.type = "button";
-      closeBtn.setAttribute("aria-label", "Close drawer");
-      closeBtn.appendChild(icon("x", { size: 16 }));
-      closeBtn.addEventListener("click", close);
-      head.appendChild(closeBtn);
-      panel.appendChild(head);
+      panel.appendChild(buildAddDrawerHeader(close));
       panel.appendChild(buildAddAccountBody(api, close));
     } else {
       const account = (dashboard?.accounts || []).find((candidate) => candidate.email === email);
@@ -756,6 +793,13 @@ export function createInspectorDrawer(host) {
       panel.appendChild(renderAccountBody({ ...ctx, account }));
     }
 
+    host.hidden = false;
+    const backdrop = el("div", "drawer-backdrop");
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) {
+        close();
+      }
+    });
     backdrop.appendChild(panel);
     host.replaceChildren(backdrop);
   }

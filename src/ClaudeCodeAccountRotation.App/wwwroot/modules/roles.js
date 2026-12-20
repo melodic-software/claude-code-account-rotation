@@ -137,6 +137,41 @@ function splitPartner(role, accounts, email) {
   return found ? found.email : null;
 }
 
+function splitBadgePart(role, email, partner) {
+  if (partner === null) {
+    return "";
+  }
+  const tokenFrom = role.tokenSetOn ? email : partner;
+  const keyFrom = role.keySetOn ? email : partner;
+  const hint = role.keySetOn
+    ? "; Generate CI token re-sends the token. "
+    : "; Push API key re-sends the key. ";
+  return `split: token from ${tokenFrom}, key from ${keyFrom}${hint}`;
+}
+
+function buildCiRoleBadge(role, at, accounts, email) {
+  const where = roleWhere(role);
+  const halves = [role.tokenSetOn ? "token" : null, role.keySetOn ? "key" : null]
+    .filter(Boolean)
+    .join("+");
+  const partner = splitPartner(role, accounts, email);
+  const split = partner !== null;
+  const text = `${ciRoleLabel(role)} \u00b7 ${halves}${split ? " \u00b7 split" : ""}`;
+  const keyPart = role.keySetOn ? `Key set ${role.keySetOn}. ` : "";
+  const splitPart = splitBadgePart(role, email, partner);
+  const secrets = `${role.tokenSecret}${role.keySecret ? ` and ${role.keySecret}` : ""}`;
+  const title = `${secrets} in ${where}. ${keyPart}${splitPart}`;
+  const badge = (role.tokenSetOn && tokenExpiry(text, role.tokenSetOn, title, at)) || {
+    kind: "ok",
+    text,
+    title: title.trim(),
+  };
+  if (split && badge.kind === "ok") {
+    badge.kind = "warn";
+  }
+  return badge;
+}
+
 export function ciRoleBadges(roster, at, accounts, email) {
   if (!roster) {
     return [];
@@ -151,29 +186,7 @@ export function ciRoleBadges(roster, at, accounts, email) {
     }
     return marker ? [marker] : [];
   }
-  return roles.map((role) => {
-    const where = roleWhere(role);
-    const halves = [role.tokenSetOn ? "token" : null, role.keySetOn ? "key" : null]
-      .filter(Boolean)
-      .join("+");
-    const partner = splitPartner(role, accounts, email);
-    const split = partner !== null;
-    const text = `${ciRoleLabel(role)} \u00b7 ${halves}${split ? " \u00b7 split" : ""}`;
-    const keyPart = role.keySetOn ? `Key set ${role.keySetOn}. ` : "";
-    const splitPart = split
-      ? `split: token from ${role.tokenSetOn ? email : partner}, key from ${role.keySetOn ? email : partner}${role.keySetOn ? "; Generate CI token re-sends the token. " : "; Push API key re-sends the key. "}`
-      : "";
-    const title = `${role.tokenSecret}${role.keySecret ? ` and ${role.keySecret}` : ""} in ${where}. ${keyPart}${splitPart}`;
-    const badge = (role.tokenSetOn && tokenExpiry(text, role.tokenSetOn, title, at)) || {
-      kind: "ok",
-      text,
-      title: title.trim(),
-    };
-    if (split && badge.kind === "ok") {
-      badge.kind = "warn";
-    }
-    return badge;
-  });
+  return roles.map((role) => buildCiRoleBadge(role, at, accounts, email));
 }
 
 export function ciTokenExpiries(roster, at, accounts, email) {
@@ -358,6 +371,44 @@ export function keyStoredWords(view, admin) {
   return `${stored} ${target}`;
 }
 
+function findRoleHolder(accounts, role) {
+  const key = `${role.tokenSecret}@${role.organization}`.toLowerCase();
+  const backer = (accounts || []).find((account) =>
+    (account.roster?.ciRoles || []).some(
+      (held) => `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
+    ),
+  );
+  return backer ? backer.email : null;
+}
+
+function catalogRoleRecord(role) {
+  const extra = role.category === "extra";
+  return {
+    name: extra ? role.tokenSecret : role.prefix,
+    prefix: extra ? "" : role.prefix,
+    repository: null,
+    organization: role.organization,
+    tokenSecret: role.tokenSecret,
+    keySecret: role.keySecret,
+  };
+}
+
+function buildAssignableRole(role, holder) {
+  const where = role.repository || role.organization;
+  const item = { tokenSecret: role.tokenSecret };
+  item[role.repository ? "repository" : "organization"] = where;
+  const kindTag = role.keySecret ? "token+key" : "token only";
+  const holderTag = holder ? `backed by ${holder}` : "no holder";
+  return {
+    item,
+    holder,
+    keyed: Boolean(role.keySecret),
+    name: ciRoleLabel(role),
+    where: roleWhere(role),
+    label: `${ciRoleLabel(role)} in ${roleWhere(role)} \u00b7 ${kindTag} \u00b7 ${holderTag}`,
+  };
+}
+
 export function assignableRoles(accounts, check, catalog) {
   const cataloged = catalog?.roles?.length ? catalog.roles : null;
   const seen = {};
@@ -369,42 +420,10 @@ export function assignableRoles(accounts, check, catalog) {
       return;
     }
     seen[key] = true;
-    const item = { tokenSecret: role.tokenSecret };
-    item[role.repository ? "repository" : "organization"] = where;
-    const kindTag = role.keySecret ? "token+key" : "token only";
-    const holderTag = holder ? `backed by ${holder}` : "no holder";
-    roles.push({
-      item,
-      holder,
-      keyed: Boolean(role.keySecret),
-      name: ciRoleLabel(role),
-      where: roleWhere(role),
-      label: `${ciRoleLabel(role)} in ${roleWhere(role)} \u00b7 ${kindTag} \u00b7 ${holderTag}`,
-    });
-  }
-  function holderOf(role) {
-    const key = `${role.tokenSecret}@${role.organization}`.toLowerCase();
-    const backer = (accounts || []).find((account) =>
-      (account.roster?.ciRoles || []).some(
-        (held) =>
-          `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
-      ),
-    );
-    return backer ? backer.email : null;
+    roles.push(buildAssignableRole(role, holder));
   }
   for (const role of cataloged || []) {
-    const extra = role.category === "extra";
-    add(
-      {
-        name: extra ? role.tokenSecret : role.prefix,
-        prefix: extra ? "" : role.prefix,
-        repository: null,
-        organization: role.organization,
-        tokenSecret: role.tokenSecret,
-        keySecret: role.keySecret,
-      },
-      holderOf(role),
-    );
+    add(catalogRoleRecord(role), findRoleHolder(accounts, role));
   }
   for (const account of accounts || []) {
     for (const role of account.roster?.ciRoles || []) {
@@ -591,33 +610,40 @@ export function limitStopSources(picked, accounts, email) {
   return sources;
 }
 
+function accountLimitStopLines(from, account) {
+  const known = (account?.usage?.limits || []).filter(
+    (limit) =>
+      (limit.kind === "session" || limit.kind === "weekly_all") &&
+      limit.known &&
+      (limit.windowReset || typeof limit.percent === "number"),
+  );
+  if (!known.length) {
+    return [
+      {
+        kind: "warn",
+        text: `${from}: no usage read yet, so its limits were not checked.`,
+      },
+    ];
+  }
+  const lines = [];
+  for (const limit of known) {
+    if (limit.windowReset || limit.percent < 90) {
+      continue;
+    }
+    const reset = limit.resetsAt ? `, resets ${new Date(limit.resetsAt).toLocaleString()}` : "";
+    lines.push({
+      kind: "crit",
+      text: `${from}: at ${limit.percent}% of its ${limit.label} limit${reset}.`,
+    });
+  }
+  return lines;
+}
+
 export function limitStopNotice(sources, accounts) {
   const lines = [];
   for (const from of sources) {
     const account = (accounts || []).find((other) => other.email === from);
-    const known = (account?.usage?.limits || []).filter(
-      (limit) =>
-        (limit.kind === "session" || limit.kind === "weekly_all") &&
-        limit.known &&
-        (limit.windowReset || typeof limit.percent === "number"),
-    );
-    if (!known.length) {
-      lines.push({
-        kind: "warn",
-        text: `${from}: no usage read yet, so its limits were not checked.`,
-      });
-      continue;
-    }
-    for (const limit of known) {
-      if (limit.windowReset || limit.percent < 90) {
-        continue;
-      }
-      const reset = limit.resetsAt ? `, resets ${new Date(limit.resetsAt).toLocaleString()}` : "";
-      lines.push({
-        kind: "crit",
-        text: `${from}: at ${limit.percent}% of its ${limit.label} limit${reset}.`,
-      });
-    }
+    lines.push(...accountLimitStopLines(from, account));
   }
   if (lines.length) {
     lines.push({ kind: "warn", text: "Credit stops on Console keys are not checked." });
@@ -729,50 +755,64 @@ function windowReset(account, kind) {
   return limit?.resetsAt && !limit.windowReset ? limit.resetsAt : null;
 }
 
+function orderResetAt(account, order) {
+  if (order === "reset7") {
+    return windowReset(account, "weekly_all");
+  }
+  if (order === "reset5") {
+    return windowReset(account, "session");
+  }
+  return account.nextResetAt || null;
+}
+
+function orderRank(account, order, resetAt) {
+  if (order === "reset7" || order === "reset5") {
+    return resetAt ? Date.parse(resetAt) : null;
+  }
+  if (order === "left") {
+    const room = headroom(account);
+    return room === null ? null : -room;
+  }
+  if (order === "name") {
+    return `${displayName(account).toLowerCase()}\u0000${account.email}`;
+  }
+  return null;
+}
+
+function compareRank(left, right) {
+  if (left === right) {
+    return 0;
+  }
+  if (left === null) {
+    return 1;
+  }
+  if (right === null) {
+    return -1;
+  }
+  return left < right ? -1 : 1;
+}
+
 export function arrange(accounts, view, at) {
   const order = view.order || view.sort || "burn";
   const show = view.show || view.statusFilter || "all";
-  const group = view.group !== false;
+  const group = !(typeof view.group === "boolean" && !view.group);
   const runs = [];
   const rows = accounts.map((account, index) => {
     const key = groupOf(account);
     if (!runs.length || runs[runs.length - 1].key !== key) {
       runs.push({ key, model: account.limitedModel || null, count: 0 });
     }
-    const resetAt =
-      order === "reset7"
-        ? windowReset(account, "weekly_all")
-        : order === "reset5"
-          ? windowReset(account, "session")
-          : account.nextResetAt || null;
-    const room = order === "left" ? headroom(account) : null;
-    let rank = null;
-    if (order === "reset7" || order === "reset5") {
-      rank = resetAt ? Date.parse(resetAt) : null;
-    } else if (order === "left") {
-      rank = room === null ? null : -room;
-    } else if (order === "name") {
-      rank = `${displayName(account).toLowerCase()}\u0000${account.email}`;
-    }
+    const resetAt = orderResetAt(account, order);
+    const rank = orderRank(account, order, resetAt);
     const hidden = !shows(account, show, at, accounts);
     if (!hidden) {
       runs[runs.length - 1].count += 1;
     }
     return { account, index, run: runs.length - 1, rank, hidden, resetAt };
   });
-  function byRank(left, right) {
-    if (left === right) {
-      return 0;
-    }
-    if (left === null) {
-      return 1;
-    }
-    if (right === null) {
-      return -1;
-    }
-    return left < right ? -1 : 1;
-  }
-  rows.sort((a, b) => (group ? a.run - b.run : 0) || byRank(a.rank, b.rank) || a.index - b.index);
+  rows.sort(
+    (a, b) => (group ? a.run - b.run : 0) || compareRank(a.rank, b.rank) || a.index - b.index,
+  );
   const items = [];
   let last = -1;
   for (const row of rows) {
@@ -789,29 +829,35 @@ export function arrange(accounts, view, at) {
   return items;
 }
 
+function staleUsageNotices(account, at) {
+  const age = usageAge(account, at);
+  if (age === null || age <= STALE_SECONDS) {
+    return [];
+  }
+  const dated = [];
+  if (account.usage.source && stale(account.usage.capturedAt, at)) {
+    dated.push(asOf(account.usage.capturedAt, account.usage.source, at));
+  }
+  for (const limit of account.usage.limits) {
+    if (limit.source && stale(limit.capturedAt, at)) {
+      dated.push(`${limit.label} ${asOf(limit.capturedAt, limit.source, at)}`);
+    }
+  }
+  return dated.length ? dated : [`read ${span(age)} ago, may be out of date`];
+}
+
 export function rowNotices(account, dashboard, at, accounts) {
   const notices = [];
   if (account.cliLoggedOut) {
     notices.push(account.cliLoggedOut);
   }
-  const age = usageAge(account, at);
-  if (age !== null && age > STALE_SECONDS) {
-    const dated = [];
-    if (account.usage.source && stale(account.usage.capturedAt, at)) {
-      dated.push(asOf(account.usage.capturedAt, account.usage.source, at));
-    }
-    for (const limit of account.usage.limits) {
-      if (limit.source && stale(limit.capturedAt, at)) {
-        dated.push(`${limit.label} ${asOf(limit.capturedAt, limit.source, at)}`);
-      }
-    }
-    notices.push(...(dated.length ? dated : [`read ${span(age)} ago, may be out of date`]));
-  }
+  notices.push(...staleUsageNotices(account, at));
   if (isRefreshError(account)) {
     notices.push(refreshState(account, dashboard));
   }
-  if (loginSoon(account, at) && loginLine(account, at)) {
-    notices.push(loginLine(account, at));
+  const loginText = loginSoon(account, at) ? loginLine(account, at) : null;
+  if (loginText) {
+    notices.push(loginText);
   }
   if (account.browserProfileWarning) {
     notices.push(account.browserProfileWarning);

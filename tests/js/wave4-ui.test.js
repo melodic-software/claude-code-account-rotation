@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
 
@@ -277,6 +278,11 @@ test("liveHoldersMap and smartFillAssignments detect overlap and guard live hold
     "wsl@example.com": ["WSL"],
   });
 
+  const sharedLiveSides = [{ side: "wsl", online: true, liveAccount: "win@example.com" }];
+  assert.deepEqual(liveHoldersMap([winLive], sharedLiveSides), {
+    "win@example.com": ["Win", "WSL"],
+  });
+
   const catalog = {
     configured: true,
     roles: [
@@ -364,15 +370,45 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "views/accounts-view.js",
   ];
   for (const mod of mods) {
-    const loaded = await import(path.join(WWWROOT, "modules", mod));
+    const loaded = await import(pathToFileURL(path.join(WWWROOT, "modules", mod)).href);
     assert.ok(Object.keys(loaded).length > 0, `module ${mod} must export symbols`);
   }
 });
 
+function matchesSimpleSelector(node, selector) {
+  const focusMatch = /^\[data-focus-key="([^"]+)"\]$/.exec(selector);
+  if (focusMatch) {
+    return (
+      node.dataset?.focusKey === focusMatch[1] ||
+      node.attributes?.["data-focus-key"] === focusMatch[1]
+    );
+  }
+  if (selector === "details.settings-flyout[open]") {
+    return (
+      node.tagName === "DETAILS" &&
+      String(node.className || "").includes("settings-flyout") &&
+      Boolean(node.open)
+    );
+  }
+  if (selector === "#view-root .loading") {
+    return String(node.className || "").includes("loading");
+  }
+  const metaMatch = /^meta\[name="([^"]+)"\]$/.exec(selector);
+  if (metaMatch) {
+    return node.tagName === "META" && node.attributes?.name === metaMatch[1];
+  }
+  return false;
+}
+
 function createFakeDom() {
+  let activeElement = null;
+  const elementsById = {};
+  const docListeners = {};
+
   class FakeNode {
     constructor(tagName) {
       this.tagName = tagName;
+      this.parentNode = null;
       this.children = [];
       this.attributes = {};
       this.dataset = {};
@@ -381,31 +417,95 @@ function createFakeDom() {
       this.textContent = "";
       this.hidden = false;
       this.disabled = false;
+      this.open = false;
       this.value = "";
       this.checked = false;
+      this.selectionStart = null;
+      this.selectionEnd = null;
+      this.selectionDirection = "none";
       this.listeners = {};
+      this._id = "";
       this.classList = {
         toggle: () => {},
         contains: () => false,
       };
     }
+    get id() {
+      return this._id;
+    }
+    set id(val) {
+      this._id = String(val || "");
+      if (this._id) {
+        elementsById[this._id] = this;
+      }
+    }
+    get firstChild() {
+      return this.children[0] || null;
+    }
     appendChild(child) {
+      if (child && typeof child === "object") {
+        child.parentNode = this;
+        if (this.tagName === "SELECT" && child.tagName === "OPTION" && !this.children.length) {
+          this.value = child.value;
+        }
+      }
       this.children.push(child);
       return child;
     }
     insertBefore(child) {
+      if (child && typeof child === "object") {
+        child.parentNode = this;
+      }
       this.children.unshift(child);
       return child;
     }
     replaceChildren(...nodes) {
+      for (const old of this.children) {
+        if (old && typeof old === "object") {
+          old.parentNode = null;
+        }
+      }
       this.children = nodes;
+      for (const node of nodes) {
+        if (node && typeof node === "object") {
+          node.parentNode = this;
+        }
+      }
+      if (activeElement && !fakeDocument.body.contains(activeElement)) {
+        activeElement = null;
+      }
     }
-    remove() {}
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    }
+    contains(target) {
+      if (!target) {
+        return false;
+      }
+      if (target === this) {
+        return true;
+      }
+      for (const child of this.children) {
+        if (typeof child.contains === "function" && child.contains(target)) {
+          return true;
+        }
+      }
+      return false;
+    }
     setAttribute(k, v) {
       this.attributes[k] = String(v);
+      if (k === "id") {
+        this.id = v;
+      }
     }
     getAttribute(k) {
       return this.attributes[k] ?? null;
+    }
+    removeAttribute(k) {
+      delete this.attributes[k];
     }
     toggleAttribute(k, force) {
       if (force) {
@@ -423,14 +523,29 @@ function createFakeDom() {
         fn(event);
       }
     }
-    querySelector() {
-      return null;
+    querySelector(selector) {
+      return this.findAll((node) => matchesSimpleSelector(node, selector))[0] || null;
     }
-    querySelectorAll() {
-      return [];
+    querySelectorAll(selector) {
+      return this.findAll((node) => matchesSimpleSelector(node, selector));
     }
-    focus() {}
-    select() {}
+    focus() {
+      activeElement = this;
+    }
+    blur() {
+      if (activeElement === this) {
+        activeElement = null;
+      }
+    }
+    select() {
+      this.selectionStart = 0;
+      this.selectionEnd = this.value.length;
+    }
+    setSelectionRange(start, end, direction = "none") {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+      this.selectionDirection = direction;
+    }
     collectText() {
       const parts = [];
       if (this.textContent) {
@@ -459,11 +574,28 @@ function createFakeDom() {
     }
   }
 
-  const docListeners = {};
+  const documentElement = new FakeNode("HTML");
+  const head = new FakeNode("HEAD");
+  const body = new FakeNode("BODY");
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+
   const fakeDocument = {
+    documentElement,
+    head,
+    body,
+    get activeElement() {
+      return activeElement;
+    },
+    set activeElement(node) {
+      activeElement = node;
+    },
     createElement: (tag) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_ns, tag) => new FakeNode(tag.toLowerCase()),
     createTextNode: (text) => ({ textContent: String(text) }),
+    getElementById: (id) => elementsById[id] || null,
+    querySelector: (selector) => documentElement.querySelector(selector),
+    querySelectorAll: (selector) => documentElement.querySelectorAll(selector),
     addEventListener: (type, fn) => {
       docListeners[type] = docListeners[type] || [];
       docListeners[type].push(fn);
@@ -475,6 +607,105 @@ function createFakeDom() {
     },
   };
   return { FakeNode, fakeDocument };
+}
+
+function makeStubApi(overrides = {}) {
+  let hooks = null;
+  const toasts = [];
+  const api = {
+    isBusy: () => false,
+    getLastRoleCheck: () => null,
+    getProfiles: () => [],
+    showToast: (text, kind) => toasts.push({ text, kind }),
+    switchTo: () => {},
+    switchSide: () => {},
+    releaseSide: () => {},
+    startSide: () => {},
+    startLogin: () => {},
+    loginFromSide: () => {},
+    adopt: () => {},
+    refreshAll: () => {},
+    refreshAccount: () => {},
+    openAccountPage: () => {},
+    setPaused: () => {},
+    removeAccount: () => {},
+    clearApiKey: () => {},
+    clearCiTokenValue: () => {},
+    stopService: () => {},
+    checkApiKey: () => {},
+    mutate: () => Promise.resolve(),
+    send: () => Promise.resolve({ ok: true, body: {} }),
+    refresh: () => Promise.resolve(),
+    setHooks: (nextHooks) => {
+      hooks = nextHooks;
+    },
+    getHooks: () => hooks,
+    toasts,
+    ...overrides,
+  };
+  return api;
+}
+
+function mountShellDom(fakeDocument) {
+  const shell = fakeDocument.createElement("div");
+  shell.id = "app-shell";
+  shell.hidden = true;
+  const primaryNav = fakeDocument.createElement("aside");
+  primaryNav.id = "primary-nav";
+  const banner = fakeDocument.createElement("div");
+  banner.id = "banner";
+  const viewStatus = fakeDocument.createElement("p");
+  viewStatus.id = "view-status";
+  const viewRoot = fakeDocument.createElement("main");
+  viewRoot.id = "view-root";
+  const loading = fakeDocument.createElement("p");
+  loading.className = "loading";
+  loading.textContent = "Loading accounts...";
+  viewRoot.appendChild(loading);
+  const bottomTabs = fakeDocument.createElement("nav");
+  bottomTabs.id = "bottom-tabs";
+  shell.appendChild(primaryNav);
+  shell.appendChild(banner);
+  shell.appendChild(viewStatus);
+  shell.appendChild(viewRoot);
+  shell.appendChild(bottomTabs);
+  const inspectorHost = fakeDocument.createElement("div");
+  inspectorHost.id = "inspector-host";
+  inspectorHost.hidden = true;
+  const toast = fakeDocument.createElement("div");
+  toast.id = "toast";
+  toast.hidden = true;
+  fakeDocument.body.appendChild(shell);
+  fakeDocument.body.appendChild(inspectorHost);
+  fakeDocument.body.appendChild(toast);
+  return { shell, primaryNav, banner, viewStatus, viewRoot, bottomTabs, inspectorHost, toast };
+}
+
+function makeSampleDashboard(accounts) {
+  return {
+    capturedAt: new Date(NOW).toISOString(),
+    version: "2.0.0",
+    accounts,
+    alerts: [],
+    warnings: [],
+    setup: null,
+    banner: null,
+    refresh: { inProgress: false, summary: "All up to date" },
+    alertThresholds: [80, 90],
+    laneCatalog: {
+      configured: true,
+      organization: "octo",
+      roles: [
+        {
+          prefix: "REVIEWS",
+          organization: "octo",
+          tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN",
+          keySecret: null,
+          keyed: false,
+        },
+      ],
+    },
+  };
 }
 
 test("all 4 views and inspector drawer render cleanly with sentence-case copy, versionDrift badge, and Escape close", async () => {
@@ -489,11 +720,11 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
       { createAccountsView },
       { createInspectorDrawer },
     ] = await Promise.all([
-      import(path.join(WWWROOT, "modules/views/burn-view.js")),
-      import(path.join(WWWROOT, "modules/views/assign-view.js")),
-      import(path.join(WWWROOT, "modules/views/fleet-view.js")),
-      import(path.join(WWWROOT, "modules/views/accounts-view.js")),
-      import(path.join(WWWROOT, "modules/inspector-drawer.js")),
+      import(pathToFileURL(path.join(WWWROOT, "modules/views/burn-view.js")).href),
+      import(pathToFileURL(path.join(WWWROOT, "modules/views/assign-view.js")).href),
+      import(pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href),
+      import(pathToFileURL(path.join(WWWROOT, "modules/views/accounts-view.js")).href),
+      import(pathToFileURL(path.join(WWWROOT, "modules/inspector-drawer.js")).href),
     ]);
 
     const accounts = [
@@ -637,6 +868,401 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
     assert.equal(dtLabels.filter((label) => label === "Opus weekly").length, 1);
     fakeDocument.dispatch("keydown", { key: "Escape" });
     assert.equal(closed, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("onOpenLoginSession renders inspector from cold start and when switching from another account", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { inspectorHost } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const accounts = [
+      makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } }),
+      makeAccount("beta@example.com", { roster: { alias: "Beta", ciRoles: [] } }),
+    ];
+    const api = makeStubApi();
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard(accounts),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const hooks = api.getHooks();
+    hooks.onOpenLoginSession("beta@example.com", {
+      id: "sess-1",
+      signInUrl: "https://example.com/login-1",
+    });
+    assert.equal(inspectorHost.hidden, false);
+    assert.match(inspectorHost.collectText(), /Signing beta@example\.com in/);
+
+    hooks.onOpenLoginSession("alpha@example.com", {
+      id: "sess-2",
+      signInUrl: "https://example.com/login-2",
+    });
+    assert.equal(inspectorHost.hidden, false);
+    const secondText = inspectorHost.collectText();
+    assert.match(secondText, /Signing alpha@example\.com in/);
+    assert.equal(secondText.includes("Signing beta@example.com in"), false);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("open inspector updates after dashboard refresh, preserves focused drawer edits, closes on removal, and restores header after rename", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { viewRoot, inspectorHost, primaryNav } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", paused: false, ciRoles: [] },
+    });
+    const beta = makeAccount("beta@example.com", {
+      roster: { alias: "Beta", paused: false, ciRoles: [] },
+    });
+    let failRename = true;
+    const api = makeStubApi({
+      mutate: (_path, _method, _body, onDone) => {
+        if (onDone) {
+          onDone(failRename ? { ok: false, body: { message: "denied" } } : { ok: true, body: {} });
+        }
+        return Promise.resolve();
+      },
+    });
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard([alpha, beta]),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
+    openBtn.dispatch("click");
+    assert.equal(inspectorHost.hidden, false);
+    assert.match(inspectorHost.collectText(), /Pause rotation/);
+
+    const renameBtn = inspectorHost.findAll((n) => n.title === "Rename this account")[0];
+    renameBtn.dispatch("click");
+    const renameInput = inspectorHost.findAll((n) => n.className === "rename-input")[0];
+    renameInput.value = "Alpha New";
+    renameInput.dispatch("keydown", {
+      key: "Enter",
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    assert.equal(inspectorHost.findAll((n) => n.className === "rename-input").length, 0);
+    assert.match(inspectorHost.collectText(), /Alpha/);
+
+    failRename = false;
+    const updatedAlpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha Renamed", paused: true, ciRoles: [] },
+    });
+    const hooks = api.getHooks();
+    hooks.onDashboard(makeSampleDashboard([updatedAlpha, beta]), [], null);
+    const refreshedText = inspectorHost.collectText();
+    assert.match(refreshedText, /Alpha Renamed/);
+    assert.match(refreshedText, /Resume rotation/);
+
+    const notesArea = inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0];
+    notesArea.value = "in-progress draft";
+    notesArea.focus();
+    const pollAlpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Poll Ignored While Typing", paused: true, ciRoles: [] },
+    });
+    hooks.onDashboard(makeSampleDashboard([pollAlpha, beta]), [], null);
+    assert.equal(fakeDocument.activeElement, notesArea);
+    assert.equal(notesArea.value, "in-progress draft");
+
+    notesArea.blur();
+    const flyout = primaryNav.findAll((n) => n.className === "settings-flyout")[0];
+    flyout.open = true;
+    hooks.onDashboard(makeSampleDashboard([beta]), [], null);
+    assert.equal(inspectorHost.hidden, true);
+    assert.equal(flyout.open, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("search input focus, selection, and filtered group counts survive input-triggered renders", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { viewRoot, primaryNav } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const { buildArrangedItems } = await import(
+      pathToFileURL(path.join(WWWROOT, "modules/views/burn-view.js")).href
+    );
+    const accounts = [
+      makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } }),
+      makeAccount("beta@example.com", { roster: { alias: "Beta", ciRoles: [] } }),
+    ];
+    const api = makeStubApi();
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard(accounts),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const burnSearch = viewRoot.querySelector('[data-focus-key="burn-search"]');
+    assert.ok(burnSearch);
+    burnSearch.focus();
+    burnSearch.value = "al";
+    burnSearch.setSelectionRange(2, 2, "forward");
+    burnSearch.dispatch("input");
+
+    const burnSearchAfter = viewRoot.querySelector('[data-focus-key="burn-search"]');
+    assert.ok(burnSearchAfter);
+    assert.notEqual(burnSearchAfter, burnSearch);
+    assert.equal(fakeDocument.activeElement, burnSearchAfter);
+    assert.equal(burnSearchAfter.value, "al");
+    assert.equal(burnSearchAfter.selectionStart, 2);
+    assert.equal(burnSearchAfter.selectionEnd, 2);
+    assert.equal(burnSearchAfter.selectionDirection, "forward");
+
+    const arranged = buildArrangedItems(
+      accounts,
+      { ...DEFAULT_VIEW_V2, search: "al", locationFilter: "all" },
+      NOW,
+    );
+    const visibleItems = arranged.filter((item) => !item.hidden);
+    assert.equal(visibleItems.length, 1);
+    assert.equal(visibleItems[0].groupHeading.count, 1);
+
+    const assignTab = primaryNav.findAll((n) => n.dataset?.tab === "assign")[0];
+    assignTab.dispatch("click");
+    const assignSearch = viewRoot.querySelector('[data-focus-key="assign-search"]');
+    assert.ok(assignSearch);
+    assignSearch.focus();
+    assignSearch.value = "rev";
+    assignSearch.setSelectionRange(3, 3, "forward");
+    assignSearch.dispatch("input");
+    const assignSearchAfter = viewRoot.querySelector('[data-focus-key="assign-search"]');
+    assert.equal(fakeDocument.activeElement, assignSearchAfter);
+    assert.equal(assignSearchAfter.selectionStart, 3);
+
+    const accountsTab = primaryNav.findAll((n) => n.dataset?.tab === "accounts")[0];
+    accountsTab.dispatch("click");
+    const accountsSearch = viewRoot.querySelector('[data-focus-key="accounts-search"]');
+    assert.ok(accountsSearch);
+    accountsSearch.focus();
+    accountsSearch.value = "be";
+    accountsSearch.setSelectionRange(2, 2, "forward");
+    accountsSearch.dispatch("input");
+    const accountsSearchAfter = viewRoot.querySelector('[data-focus-key="accounts-search"]');
+    assert.equal(fakeDocument.activeElement, accountsSearchAfter);
+    assert.equal(accountsSearchAfter.selectionStart, 2);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("app.js unhides app-shell after 401 reauthentication and schedules retry on non-401 bootstrap failure", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { shell, viewRoot } = mountShellDom(fakeDocument);
+    const meta = fakeDocument.createElement("meta");
+    meta.setAttribute("name", "ccar-instance-token");
+    meta.setAttribute("content", "tok-1");
+    fakeDocument.head.appendChild(meta);
+
+    let authMode = "ok";
+    let dashboardFetches = 0;
+    const scheduledRetries = [];
+    const pollCallbacks = [];
+
+    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
+    const appSource = fs
+      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
+      .replace('import("/modules/boot.js")', `import(${JSON.stringify(bootHref)})`);
+    const runApp = new Function(
+      "document",
+      "window",
+      "fetch",
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout",
+      appSource,
+    );
+    const fakeWin = {
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState: () => {} },
+      confirm: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const fakeFetch = async (url) => {
+      if (authMode === "401") {
+        return { ok: false, status: 401, json: async () => ({ error: "unauthorized" }) };
+      }
+      if (authMode === "500") {
+        return { ok: false, status: 500, json: async () => ({ error: "server down" }) };
+      }
+      if (url === "/api/dashboard") {
+        dashboardFetches += 1;
+        const acct = makeAccount("reauth@example.com", {
+          roster: { alias: `Pass ${dashboardFetches}`, ciRoles: [] },
+        });
+        return { ok: true, status: 200, json: async () => makeSampleDashboard([acct]) };
+      }
+      if (url === "/api/remote-control") {
+        return { ok: true, status: 200, json: async () => ({ running: false }) };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    };
+    const fakeSetInterval = (fn) => {
+      pollCallbacks.push(fn);
+      return 1;
+    };
+    const fakeSetTimeout = (fn, ms) => {
+      if (ms === 10000) {
+        scheduledRetries.push(fn);
+      }
+      return 1;
+    };
+
+    runApp(
+      fakeDocument,
+      fakeWin,
+      fakeFetch,
+      fakeSetInterval,
+      () => {},
+      fakeSetTimeout,
+      () => {},
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const fetchesBeforeReauth = dashboardFetches;
+    assert.equal(shell.hidden, false);
+    assert.match(viewRoot.collectText(), new RegExp(`Pass ${fetchesBeforeReauth}`));
+    assert.equal(pollCallbacks.length, 1);
+
+    authMode = "401";
+    pollCallbacks[0]();
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const tokenForm = fakeDocument.getElementById("instance-token");
+    assert.ok(tokenForm);
+    assert.equal(shell.hidden, true);
+    assert.equal(tokenForm.hidden, false);
+
+    authMode = "ok";
+    const tokenInput = tokenForm.findAll((n) => n.tagName === "INPUT")[0];
+    tokenInput.value = "tok-2";
+    tokenForm.dispatch("submit", { preventDefault: () => {} });
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(shell.hidden, false);
+    assert.equal(tokenForm.hidden, true);
+    assert.equal(dashboardFetches, fetchesBeforeReauth + 1);
+    assert.match(viewRoot.collectText(), new RegExp(`Pass ${dashboardFetches}`));
+
+    authMode = "500";
+    const { fakeDocument: retryDoc } = createFakeDom();
+    const retryDom = mountShellDom(retryDoc);
+    const retryMeta = retryDoc.createElement("meta");
+    retryMeta.setAttribute("name", "ccar-instance-token");
+    retryMeta.setAttribute("content", "tok-3");
+    retryDoc.head.appendChild(retryMeta);
+    runApp(
+      retryDoc,
+      fakeWin,
+      fakeFetch,
+      fakeSetInterval,
+      () => {},
+      fakeSetTimeout,
+      () => {},
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(retryDom.shell.hidden, false);
+    assert.match(retryDom.toast.textContent, /Dashboard unavailable/);
+    assert.equal(scheduledRetries.length >= 1, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("inspector resets subpanel across account switches and quick-assign toasts job summary", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const [{ createInspectorDrawer }, { buildQuickAssignPanel }] = await Promise.all([
+      import(pathToFileURL(path.join(WWWROOT, "modules/inspector-drawer.js")).href),
+      import(pathToFileURL(path.join(WWWROOT, "modules/drawer-secrets.js")).href),
+    ]);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
+    });
+    const beta = makeAccount("beta@example.com", {
+      roster: { alias: "Beta", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
+    });
+    const dashboard = makeSampleDashboard([alpha, beta]);
+    const api = makeStubApi({
+      send: async () => ({
+        ok: true,
+        body: { id: "job-1", done: true, failedRows: 0, rows: [{ state: "sent", message: "ok" }] },
+      }),
+      followAssignJob: async (job, show) => {
+        show(job);
+        return job;
+      },
+    });
+    const host = fakeDocument.createElement("div");
+    const drawer = createInspectorDrawer(host);
+    drawer.render({ mode: "account", email: "alpha@example.com", dashboard, sides: [], api });
+    const storeBtn = host.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent.includes("CI token"),
+    )[1];
+    storeBtn.dispatch("click");
+    assert.match(host.collectText(), /Store CI token for alpha@example\.com/);
+
+    drawer.render({ mode: "account", email: "beta@example.com", dashboard, sides: [], api });
+    assert.equal(host.collectText().includes("Store CI token for beta@example.com"), false);
+
+    const panel = buildQuickAssignPanel({
+      account: alpha,
+      dashboard,
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    const form = panel.findAll((n) => n.tagName === "FORM")[0];
+    form.dispatch("submit", { preventDefault: () => {} });
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(api.toasts.length, 1);
+    assert.match(api.toasts[0].text, /Applied 1 role change/);
+    assert.equal(api.toasts[0].kind, "ok");
   } finally {
     globalThis.document = prevDoc;
   }

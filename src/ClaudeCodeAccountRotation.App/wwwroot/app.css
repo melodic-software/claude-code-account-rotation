@@ -81,8 +81,10 @@
     --high-fill: #d16b2c;
     --warn: #7c560d;
     --warn-fill: #c59333;
+    --on-warn: #ffffff;
     --crit: #a73930;
     --crit-fill: #c74b40;
+    --on-crit: #ffffff;
     --track: #eae8df;
     --hover: #efede5;
     --focus: #2d5e91;
@@ -178,8 +180,10 @@
       --high-fill: #e08045;
       --warn: #e0b557;
       --warn-fill: #d4a644;
+      --on-warn: #141413;
       --crit: #ee7972;
       --crit-fill: #df635c;
+      --on-crit: #141413;
       --track: #2e2c28;
       --hover: #2a2926;
       --focus: #7fb0de;
@@ -207,8 +211,10 @@
     --high-fill: #e08045;
     --warn: #e0b557;
     --warn-fill: #d4a644;
+    --on-warn: #141413;
     --crit: #ee7972;
     --crit-fill: #df635c;
+    --on-crit: #141413;
     --track: #2e2c28;
     --hover: #2a2926;
     --focus: #7fb0de;
@@ -651,11 +657,11 @@
   }
   .toast.warn {
     background: var(--warn);
-    color: #ffffff;
+    color: var(--on-warn);
   }
   .toast.error {
     background: var(--crit);
-    color: #ffffff;
+    color: var(--on-crit);
   }
 }
 

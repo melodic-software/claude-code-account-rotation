@@ -117,78 +117,85 @@ function machineLabel(side, dashboard) {
   return `${host} \u00b7 ${sideText}`;
 }
 
-function buildCardActions(ctx) {
-  const { side, account, dashboard, accounts, at, api, wording, urgent } = ctx;
-  const go = el("div", "side-actions");
-  const blocked = Boolean(dashboard.banner);
+function appendRefreshFallback(go, ctx, takes) {
+  const { accounts, at, api, wording, urgent } = ctx;
+  const old = unverified(accounts, takes, at);
+  if (!old) {
+    return;
+  }
+  if (!wording) {
+    go.appendChild(el("p", "prompt", unverifiedLine(old, accounts, at)));
+  }
+  go.appendChild(
+    actionButton("Refresh usage", `btn lg ${urgent ? "primary" : "secondary"}`, () =>
+      api.refreshAll(),
+    ),
+  );
+}
 
-  function addRefreshFallback(takes) {
-    const old = unverified(accounts, takes, at);
-    if (!old) {
-      return;
-    }
-    if (!wording) {
-      go.appendChild(el("p", "prompt", unverifiedLine(old, accounts, at)));
-    }
+function buildLocalActions(go, ctx) {
+  const { dashboard, accounts, at, api, wording, urgent } = ctx;
+  const here = recommended(accounts, takesHere, at);
+  if (!here) {
+    appendRefreshFallback(go, ctx, takesHere);
+    return;
+  }
+  const label = wording ? wording.button : `Switch to ${uniqueName(here, accounts)}`;
+  go.appendChild(
+    buildTakeButton(label, here, at, {
+      primary: urgent,
+      blocked: switchBlocked(here, dashboard, false),
+      busy: api.isBusy(),
+      onClick: () => api.switchTo(here.email),
+    }),
+  );
+}
+
+function buildOnlinePeerActions(go, ctx) {
+  const { side, account, dashboard, accounts, at, api, wording, urgent } = ctx;
+  if (account?.roster && account.loggedOutOn === side.side) {
     go.appendChild(
-      actionButton("Refresh usage", `btn lg ${urgent ? "primary" : "secondary"}`, () =>
-        api.refreshAll(),
+      actionButton(`Log in again on ${sideLabel(side.side)}`, "btn secondary lg fix", () =>
+        api.loginFromSide(side.side, account.email),
       ),
     );
   }
+  const there = recommended(accounts, takesOn(side.side), at);
+  if (there) {
+    const label = wording
+      ? wording.button
+      : `Switch ${sideLabel(side.side)} to ${uniqueName(there, accounts)}`;
+    go.appendChild(
+      buildTakeButton(label, there, at, {
+        primary: urgent,
+        blocked: Boolean(dashboard.banner),
+        busy: api.isBusy(),
+        onClick: () => api.switchSide(side.side, there.email),
+      }),
+    );
+  } else {
+    appendRefreshFallback(go, ctx, takesOn(side.side));
+  }
+  if (side.liveAccount) {
+    go.appendChild(
+      actionButton("Release", "btn quiet sm hand-back", () =>
+        api.releaseSide(side.side, side.liveAccount),
+      ),
+    );
+  }
+}
 
+function buildCardActions(ctx) {
+  const { side, api } = ctx;
+  const go = el("div", "side-actions");
   if (!side) {
-    const here = recommended(accounts, takesHere, at);
-    if (here) {
-      const label = wording ? wording.button : `Switch to ${uniqueName(here, accounts)}`;
-      go.appendChild(
-        buildTakeButton(label, here, at, {
-          primary: urgent,
-          blocked: switchBlocked(here, dashboard, false),
-          busy: api.isBusy(),
-          onClick: () => api.switchTo(here.email),
-        }),
-      );
-    } else {
-      addRefreshFallback(takesHere);
-    }
+    buildLocalActions(go, ctx);
     return go;
   }
-
   if (side.online) {
-    if (account?.roster && account.loggedOutOn === side.side) {
-      go.appendChild(
-        actionButton(`Log in again on ${sideLabel(side.side)}`, "btn secondary lg fix", () =>
-          api.loginFromSide(side.side, account.email),
-        ),
-      );
-    }
-    const there = recommended(accounts, takesOn(side.side), at);
-    if (there) {
-      const label = wording
-        ? wording.button
-        : `Switch ${sideLabel(side.side)} to ${uniqueName(there, accounts)}`;
-      go.appendChild(
-        buildTakeButton(label, there, at, {
-          primary: urgent,
-          blocked,
-          busy: api.isBusy(),
-          onClick: () => api.switchSide(side.side, there.email),
-        }),
-      );
-    } else {
-      addRefreshFallback(takesOn(side.side));
-    }
-    if (side.liveAccount) {
-      go.appendChild(
-        actionButton("Release", "btn quiet sm hand-back", () =>
-          api.releaseSide(side.side, side.liveAccount),
-        ),
-      );
-    }
+    buildOnlinePeerActions(go, ctx);
     return go;
   }
-
   if (side.canStart) {
     go.appendChild(
       actionButton(`Start ${sideLabel(side.side)} side`, "btn secondary sm", () =>
@@ -199,19 +206,36 @@ function buildCardActions(ctx) {
   return go;
 }
 
-function buildSideCard(ctx) {
-  const { side, account, dashboard, accounts, sides, at, showPaceTick, onInspect } = ctx;
-  const name = side ? side.side : null;
-  const say = account ? sentence(account, at) : null;
-  const prompt = switchPrompts(accounts, sides, at).find((candidate) => candidate.side === name);
-  const wording = prompt ? promptWording(prompt, accounts, at) : null;
-  const urgent = Boolean(wording) || say?.kind === "crit";
-  const online = !side || side.online;
-  const active = Boolean(account && online && !account.cliLoggedOut);
+function buildSideIdentity(ctx) {
+  const { side, account, onInspect } = ctx;
+  const frag = [];
+  if (!account) {
+    const emptyText =
+      side && !side.online ? "Not answering" : side?.liveAccount || "Holding nothing";
+    frag.push(el("h3", "side-empty", emptyText));
+    return frag;
+  }
+  const nameBtn = el("button", "side-account-btn");
+  nameBtn.type = "button";
+  nameBtn.title = `Inspect ${displayName(account)}`;
+  nameBtn.appendChild(el("span", "side-account-name", displayName(account)));
+  nameBtn.appendChild(icon("chevronRight", { size: 14, className: "side-chevron" }));
+  nameBtn.addEventListener("click", () => onInspect(account.email));
+  frag.push(nameBtn);
 
-  const card = el("section", `side-card${urgent ? " attention" : ""}${online ? "" : " offline"}`);
-  card.setAttribute("aria-label", machineLabel(side, dashboard));
+  const addr = el("div", "side-email");
+  addr.title = account.email;
+  addr.appendChild(wrappableEmail(account.email));
+  const tag = ciTag(account.roster);
+  if (tag) {
+    addr.appendChild(el("span", "badge ci-tag", tag));
+  }
+  frag.push(addr);
+  return frag;
+}
 
+function buildSideHeader(ctx, say, active) {
+  const { side, account, dashboard } = ctx;
   const head = el("div", "side-head");
   const who = el("div", "side-who");
   const where = el("div", "side-where");
@@ -230,28 +254,8 @@ function buildSideCard(ctx) {
     detail.title = side.detail;
   }
   who.appendChild(where);
-
-  if (account) {
-    const nameBtn = el("button", "side-account-btn");
-    nameBtn.type = "button";
-    nameBtn.title = `Inspect ${displayName(account)}`;
-    nameBtn.appendChild(el("span", "side-account-name", displayName(account)));
-    nameBtn.appendChild(icon("chevronRight", { size: 14, className: "side-chevron" }));
-    nameBtn.addEventListener("click", () => onInspect(account.email));
-    who.appendChild(nameBtn);
-
-    const addr = el("div", "side-email");
-    addr.title = account.email;
-    addr.appendChild(wrappableEmail(account.email));
-    const tag = ciTag(account.roster);
-    if (tag) {
-      addr.appendChild(el("span", "badge ci-tag", tag));
-    }
-    who.appendChild(addr);
-  } else {
-    const emptyText =
-      side && !side.online ? "Not answering" : side?.liveAccount || "Holding nothing";
-    who.appendChild(el("h3", "side-empty", emptyText));
+  for (const node of buildSideIdentity(ctx)) {
+    who.appendChild(node);
   }
   head.appendChild(who);
 
@@ -262,46 +266,62 @@ function buildSideCard(ctx) {
     figure.appendChild(el("span", "n-sub", "left"));
     head.appendChild(figure);
   }
-  card.appendChild(head);
+  return head;
+}
 
-  if (account) {
-    const sayEl = el("p", `say ${say.kind}`, unbroken(say.text));
-    card.appendChild(sayEl);
-    if (account.cliLoggedOut) {
-      card.appendChild(el("p", "cli-logout", account.cliLoggedOut));
-    }
-    const meters = el("div", "side-meters");
-    for (const limit of account.usage.limits) {
-      if (limit.known || limit.kind === "session" || limit.kind === "weekly_all") {
-        const ticks =
-          limit.kind === "weekly_all" ? meterTicks(account, dashboard.alertThresholds) : [];
-        meters.appendChild(renderMeter(limit, at, ticks, showPaceTick));
-      }
-    }
-    card.appendChild(meters);
-    for (const limit of account.usage.limits) {
-      if (limit.source && stale(limit.capturedAt, at)) {
-        const staleEl = card.appendChild(
-          el(
-            "p",
-            "source stale",
-            `${limit.label} read ${ago(limit.capturedAt, at)}, may be out of date`,
-          ),
-        );
-        staleEl.title = `${limit.label} ${asOf(limit.capturedAt, limit.source, at)}`;
-      }
+function appendAccountTelemetry(card, ctx, say) {
+  const { account, dashboard, at, showPaceTick } = ctx;
+  card.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
+  if (account.cliLoggedOut) {
+    card.appendChild(el("p", "cli-logout", account.cliLoggedOut));
+  }
+  const meters = el("div", "side-meters");
+  for (const limit of account.usage.limits) {
+    if (limit.known || limit.kind === "session" || limit.kind === "weekly_all") {
+      const ticks =
+        limit.kind === "weekly_all" ? meterTicks(account, dashboard.alertThresholds) : [];
+      meters.appendChild(renderMeter(limit, at, ticks, showPaceTick));
     }
   }
+  card.appendChild(meters);
+  for (const limit of account.usage.limits) {
+    if (limit.source && stale(limit.capturedAt, at)) {
+      const staleEl = card.appendChild(
+        el(
+          "p",
+          "source stale",
+          `${limit.label} read ${ago(limit.capturedAt, at)}, may be out of date`,
+        ),
+      );
+      staleEl.title = `${limit.label} ${asOf(limit.capturedAt, limit.source, at)}`;
+    }
+  }
+}
 
+function buildSideCard(ctx) {
+  const { side, account, dashboard, accounts, sides, at } = ctx;
+  const name = side ? side.side : null;
+  const say = account ? sentence(account, at) : null;
+  const prompt = switchPrompts(accounts, sides, at).find((candidate) => candidate.side === name);
+  const wording = prompt ? promptWording(prompt, accounts, at) : null;
+  const urgent = Boolean(wording) || say?.kind === "crit";
+  const online = !side || side.online;
+  const active = Boolean(account && online && !account.cliLoggedOut);
+
+  const card = el("section", `side-card${urgent ? " attention" : ""}${online ? "" : " offline"}`);
+  card.setAttribute("aria-label", machineLabel(side, dashboard));
+  card.appendChild(buildSideHeader(ctx, say, active));
+
+  if (account) {
+    appendAccountTelemetry(card, ctx, say);
+  }
   if (wording) {
     card.appendChild(el("p", "prompt", wording.text));
   }
-
   const actions = buildCardActions({ ...ctx, wording, urgent });
   if (actions.children.length) {
     card.appendChild(actions);
   }
-
   return card;
 }
 

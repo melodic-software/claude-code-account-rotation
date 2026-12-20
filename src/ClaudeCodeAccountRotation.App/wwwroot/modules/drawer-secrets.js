@@ -18,6 +18,7 @@ import {
   ciTokenValueBody,
   costSettingsBody,
   jobRowView,
+  jobSummary,
   keyRoleChoices,
   keyStoredWords,
   limitStopSources,
@@ -182,6 +183,51 @@ function buildInlineRoleCheck(api, onReload) {
   return box;
 }
 
+function resolveGenerateCiPayload(options) {
+  const { roles, boxes, prefix, where, cost, account, dashboard, api } = options;
+  const keyedPicked = roles.some((role, index) => boxes[index].checked && role.keyed);
+  const picked = roles.filter((_, index) => boxes[index].checked).map((role) => role.item);
+  const created = newRoleItem(
+    prefix.value,
+    where.value,
+    api.getLastRoleCheck(),
+    dashboard.tokenOnlyRolePrefixes,
+  );
+  if (created?.error) {
+    return { error: created.error };
+  }
+  if (created) {
+    if (!window.confirm(created.confirm)) {
+      return { cancelled: true };
+    }
+    picked.push(created.item);
+  }
+  if (!picked.length) {
+    return { error: "Pick at least one role." };
+  }
+  const body = { roles: picked };
+  if (cost && (keyedPicked || created)) {
+    const reading = cost.read();
+    const answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
+    if (answered.error && keyedPicked) {
+      return { error: answered.error };
+    }
+    if (!answered.error) {
+      body.costSettings = answered.costSettings;
+    }
+  }
+  return { body, picked };
+}
+
+function runWithLimitStopCheck(options) {
+  const { sources, accounts, host, anchor, onProceed } = options;
+  if (!sources.length) {
+    onProceed();
+    return;
+  }
+  void checkLimitStops({ sources, accounts, host, anchor, onProceed });
+}
+
 export function buildGenerateCiTokenPanel(ctx) {
   const { account, dashboard, api, onClose, onRerender } = ctx;
   const panel = el("section", "drawer-subpanel");
@@ -234,6 +280,7 @@ export function buildGenerateCiTokenPanel(ctx) {
 
   function syncCost() {
     if (!cost) {
+      start.disabled = false;
       return;
     }
     const keyedChecked = roles.some((role, index) => boxes[index].checked && role.keyed);
@@ -353,58 +400,37 @@ export function buildGenerateCiTokenPanel(ctx) {
     } catch (error) {
       status.textContent = `Request failed: ${error}`;
     } finally {
-      start.disabled = false;
+      syncCost();
     }
   }
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const keyedPicked = roles.some((role, index) => boxes[index].checked && role.keyed);
-    const picked = roles.filter((_, index) => boxes[index].checked).map((role) => role.item);
-    const created = newRoleItem(
-      prefix.value,
-      where.value,
-      api.getLastRoleCheck(),
-      dashboard.tokenOnlyRolePrefixes,
-    );
-    if (created?.error) {
-      status.textContent = created.error;
+    const resolved = resolveGenerateCiPayload({
+      roles,
+      boxes,
+      prefix,
+      where,
+      cost,
+      account,
+      dashboard,
+      api,
+    });
+    if (resolved.cancelled) {
       return;
     }
-    if (created) {
-      if (!window.confirm(created.confirm)) {
-        return;
-      }
-      picked.push(created.item);
-    }
-    if (!picked.length) {
-      status.textContent = "Pick at least one role.";
+    if (resolved.error) {
+      status.textContent = resolved.error;
       return;
     }
-    const body = { roles: picked };
-    if (cost && (keyedPicked || created)) {
-      const reading = cost.read();
-      const answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
-      if (answered.error && keyedPicked) {
-        status.textContent = answered.error;
-        return;
-      }
-      if (!answered.error) {
-        body.costSettings = answered.costSettings;
-      }
-    }
-    const sources = limitStopSources(picked, dashboard.accounts, account.email);
-    if (!sources.length) {
-      void startSession(body);
-      return;
-    }
-    void checkLimitStops({
+    const sources = limitStopSources(resolved.picked, dashboard.accounts, account.email);
+    runWithLimitStopCheck({
       sources,
       accounts: dashboard.accounts,
       host: panel,
       anchor: status,
       onProceed: () => {
-        void startSession(body);
+        void startSession(resolved.body);
       },
     });
   });
@@ -463,6 +489,93 @@ export function buildStoreCiTokenPanel(account, api, onClose) {
   panel.appendChild(status);
   queueMicrotask(() => field.focus());
   return panel;
+}
+
+function resolveApiKeySubmission(options) {
+  const { choices, boxes, cost, field, stored, email } = options;
+  const picked = choices.filter((_, index) => boxes[index].checked);
+  const reading = cost && !cost.container.hidden ? cost.read() : null;
+  const answered = reading ? costSettingsBody(reading.autoReload, reading.extraUsage, email) : null;
+  if (picked.length && answered?.error) {
+    return { error: answered.error };
+  }
+  const body = apiKeyBody(field.value);
+  if (body && answered?.costSettings) {
+    body.costSettings = answered.costSettings;
+  }
+  if (!body && !stored) {
+    return { error: "Paste the key first." };
+  }
+  if (!body && !picked.length) {
+    return { error: "Paste a new key, or pick a role to send the stored one to." };
+  }
+  return { picked, body, costSettings: answered?.costSettings };
+}
+
+function apiKeyLimitSources(picked, email) {
+  const sources = [];
+  for (const choice of picked) {
+    if (choice.holder && choice.holder !== email && !sources.includes(choice.holder)) {
+      sources.push(choice.holder);
+    }
+  }
+  return sources;
+}
+
+async function executeApiKeySubmit(options) {
+  const {
+    account,
+    admin,
+    key,
+    body,
+    picked,
+    costSettings,
+    field,
+    save,
+    status,
+    api,
+    onClose,
+    syncCost,
+  } = options;
+  field.value = "";
+  save.disabled = true;
+  const said = [];
+  try {
+    const saved = body
+      ? await api.send(`/api/accounts/${encodeURIComponent(account.email)}${key.path}`, "PUT", body)
+      : { ok: true, body: null };
+    if (!saved.ok) {
+      status.textContent = refused(saved.body);
+      return;
+    }
+    if (saved.body) {
+      said.push(keyStoredWords(saved.body, admin));
+    }
+    const allOk = await pushSelectedApiKeyRoles(account.email, picked, costSettings, api, said);
+    api.showToast(said.join(" "), allOk ? "ok" : "warn");
+    onClose();
+    await api.refresh(true);
+  } catch (error) {
+    status.textContent = `Request failed: ${error}`;
+  } finally {
+    syncCost();
+  }
+}
+
+async function pushSelectedApiKeyRoles(email, picked, costSettings, api, said) {
+  if (!picked.length) {
+    return true;
+  }
+  const pushed = await api.send(`/api/accounts/${encodeURIComponent(email)}/api-key/push`, "POST", {
+    roles: picked.map((choice) => choice.item),
+    costSettings,
+  });
+  if (!pushed.ok) {
+    said.push(refused(pushed.body));
+    return false;
+  }
+  said.push(pushed.body.message);
+  return !pushed.body.failed;
 }
 
 export function buildApiKeyPanel(ctx) {
@@ -548,90 +661,39 @@ export function buildApiKeyPanel(ctx) {
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const picked = choices.filter((_, index) => boxes[index].checked);
-    const reading = cost && !cost.container.hidden ? cost.read() : null;
-    const answered = reading
-      ? costSettingsBody(reading.autoReload, reading.extraUsage, account.email)
-      : null;
-    if (picked.length && answered?.error) {
-      status.textContent = answered.error;
+    const resolved = resolveApiKeySubmission({
+      choices,
+      boxes,
+      cost,
+      field,
+      stored,
+      email: account.email,
+    });
+    if (resolved.error) {
+      status.textContent = resolved.error;
       return;
     }
-    const body = apiKeyBody(field.value);
-    if (body && answered?.costSettings) {
-      body.costSettings = answered.costSettings;
-    }
-    if (!body && !stored) {
-      status.textContent = "Paste the key first.";
-      return;
-    }
-    if (!body && !picked.length) {
-      status.textContent = "Paste a new key, or pick a role to send the stored one to.";
-      return;
-    }
-    const go = async () => {
-      field.value = "";
-      save.disabled = true;
-      const said = [];
-      try {
-        const saved = body
-          ? await api.send(
-              `/api/accounts/${encodeURIComponent(account.email)}${key.path}`,
-              "PUT",
-              body,
-            )
-          : { ok: true, body: null };
-        if (!saved.ok) {
-          status.textContent = refused(saved.body);
-          return;
-        }
-        if (saved.body) {
-          said.push(keyStoredWords(saved.body, admin));
-        }
-        let allOk = true;
-        if (picked.length) {
-          const pushed = await api.send(
-            `/api/accounts/${encodeURIComponent(account.email)}/api-key/push`,
-            "POST",
-            {
-              roles: picked.map((choice) => choice.item),
-              costSettings: answered.costSettings,
-            },
-          );
-          if (pushed.ok) {
-            said.push(pushed.body.message);
-            allOk = !pushed.body.failed;
-          } else {
-            said.push(refused(pushed.body));
-            allOk = false;
-          }
-        }
-        api.showToast(said.join(" "), allOk ? "ok" : "warn");
-        onClose();
-        await api.refresh(true);
-      } catch (error) {
-        status.textContent = `Request failed: ${error}`;
-      } finally {
-        save.disabled = false;
-      }
-    };
-    const sources = [];
-    for (const choice of picked) {
-      if (choice.holder && choice.holder !== account.email && !sources.includes(choice.holder)) {
-        sources.push(choice.holder);
-      }
-    }
-    if (!sources.length) {
-      void go();
-      return;
-    }
-    void checkLimitStops({
+    const sources = apiKeyLimitSources(resolved.picked, account.email);
+    runWithLimitStopCheck({
       sources,
       accounts: dashboard.accounts,
       host: panel,
       anchor: status,
       onProceed: () => {
-        void go();
+        void executeApiKeySubmit({
+          account,
+          admin,
+          key,
+          body: resolved.body,
+          picked: resolved.picked,
+          costSettings: resolved.costSettings,
+          field,
+          save,
+          status,
+          api,
+          onClose,
+          syncCost,
+        });
       },
     });
   });
@@ -749,11 +811,15 @@ export function buildQuickAssignPanel(ctx) {
           status.className = "panel-status say crit";
           return;
         }
-        await api.followAssignJob(res.body, (job) => {
+        const done = await api.followAssignJob(res.body, (job) => {
           const view = jobRowView(job.rows[0]);
           status.textContent = view.title || view.text;
           status.className = `panel-status say ${view.tone}`;
         });
+        if (done) {
+          const summary = jobSummary(done);
+          api.showToast(summary.text, summary.tone);
+        }
       } catch (error) {
         status.textContent = `Request failed: ${error}`;
         status.className = "panel-status say crit";

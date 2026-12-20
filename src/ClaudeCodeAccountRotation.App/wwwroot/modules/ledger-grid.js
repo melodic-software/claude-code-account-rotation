@@ -84,73 +84,256 @@ function buildBurnBar(limit, at, ticks, showPaceTick) {
   return track;
 }
 
+function buildLocalSwitchButton(account, dashboard, name, api) {
+  const isLiveHere = account.isLive && !account.cliLoggedOut;
+  const btn = el("button", `seg-opt${isLiveHere ? " active" : ""}`, "Win");
+  btn.type = "button";
+  btn.setAttribute("aria-pressed", String(isLiveHere));
+  btn.setAttribute("aria-label", `Switch this machine to ${name}`);
+  if (isLiveHere) {
+    btn.disabled = true;
+    btn.title = "Live on this machine";
+    return btn;
+  }
+  btn.disabled = switchBlocked(account, dashboard, api.isBusy());
+  if (dashboard.banner) {
+    btn.title = "Switching is off";
+  } else if (!account.canSwitchHere) {
+    btn.title = "Unavailable on this machine";
+  }
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    api.switchTo(account.email);
+  });
+  return btn;
+}
+
+function buildPeerSwitchButton(options) {
+  const { account, side, label, dashboard, name, api } = options;
+  const isLiveThere = side.liveAccount === account.email;
+  const btn = el("button", `seg-opt${isLiveThere ? " active" : ""}`, label);
+  btn.type = "button";
+  btn.setAttribute("aria-pressed", String(isLiveThere));
+  btn.setAttribute("aria-label", `Switch ${sideLabel(side.side)} to ${name}`);
+  if (isLiveThere) {
+    btn.disabled = true;
+    btn.title = `Live on ${sideLabel(side.side)}`;
+    return btn;
+  }
+  const refused = !(account.offeredTo || []).includes(side.side);
+  btn.disabled = refused || Boolean(dashboard.banner) || api.isBusy();
+  if (dashboard.banner) {
+    btn.title = "Switching is off";
+  } else if (refused) {
+    btn.title = `Unavailable on ${sideLabel(side.side)}`;
+  }
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    api.switchSide(side.side, account.email);
+  });
+  return btn;
+}
+
 function buildSwitchSegment(account, dashboard, sides, accounts, api) {
   const seg = el("div", "seg-switch");
-  const targets = [{ side: null, label: "Win" }].concat(
-    (sides || []).map((side) => ({ side, label: shortSideLabel(side.side) })),
-  );
-  seg.dataset.cols = String(targets.length);
+  const peers = sides || [];
+  seg.dataset.cols = String(1 + peers.length);
   const name = uniqueName(account, accounts);
-
-  for (const target of targets) {
-    if (!target.side) {
-      const isLiveHere = account.isLive && !account.cliLoggedOut;
-      const btn = el("button", `seg-opt${isLiveHere ? " active" : ""}`, target.label);
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", String(isLiveHere));
-      btn.setAttribute("aria-label", `Switch this machine to ${name}`);
-      if (isLiveHere) {
-        btn.disabled = true;
-        btn.title = "Live on this machine";
-      } else {
-        const blocked = switchBlocked(account, dashboard, api.isBusy());
-        btn.disabled = blocked;
-        if (dashboard.banner) {
-          btn.title = "Switching is off";
-        } else if (!account.canSwitchHere) {
-          btn.title = "Unavailable on this machine";
-        }
-        btn.addEventListener("click", (event) => {
-          event.stopPropagation();
-          api.switchTo(account.email);
-        });
-      }
-      seg.appendChild(btn);
-      continue;
-    }
-
-    const isLiveThere = target.side.liveAccount === account.email;
-    const btn = el("button", `seg-opt${isLiveThere ? " active" : ""}`, target.label);
-    btn.type = "button";
-    btn.setAttribute("aria-pressed", String(isLiveThere));
-    btn.setAttribute("aria-label", `Switch ${sideLabel(target.side.side)} to ${name}`);
-    if (isLiveThere) {
-      btn.disabled = true;
-      btn.title = `Live on ${sideLabel(target.side.side)}`;
-    } else {
-      const refused = !(account.offeredTo || []).includes(target.side.side);
-      const blocked = refused || Boolean(dashboard.banner) || api.isBusy();
-      btn.disabled = blocked;
-      if (dashboard.banner) {
-        btn.title = "Switching is off";
-      } else if (refused) {
-        btn.title = `Unavailable on ${sideLabel(target.side.side)}`;
-      }
-      btn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        api.switchSide(target.side.side, account.email);
-      });
-    }
-    seg.appendChild(btn);
+  seg.appendChild(buildLocalSwitchButton(account, dashboard, name, api));
+  for (const side of peers) {
+    seg.appendChild(
+      buildPeerSwitchButton({
+        account,
+        side,
+        label: shortSideLabel(side.side),
+        dashboard,
+        name,
+        api,
+      }),
+    );
   }
   return seg;
 }
 
-function buildAccountRow(ctx) {
-  const { item, dashboard, sides, accounts, at, state, api, nextEmail, show5h, onInspect } = ctx;
-  const account = item.account;
+function computeRowTone(account, say, alerted, at) {
+  let tone = say.kind === "ok" && loginSoon(account, at) ? "warn" : say.kind;
+  if (tone === "ok" && alerted) {
+    tone = alerted.level === "critical" ? "crit" : "warn";
+  }
+  if (account.standing === "usable" && credentialBlocked(account, at) && tone === "ok") {
+    tone = "warn";
+  }
+  return tone;
+}
+
+function buildRowBadges(options) {
+  const { account, accounts, at, state, isNext, burnNow } = options;
+  const badgeRow = el("span", "account-badges");
+  if (isNext) {
+    badgeRow.appendChild(el("span", "badge next", "Next up"));
+  }
+  if (burnNow && !isNext) {
+    badgeRow.appendChild(el("span", "badge burn-now", "Burn now"));
+  }
+  if (state.showHolder) {
+    appendHolderBadge(badgeRow, account);
+  }
+  const chip = stateChip(account, at);
+  if (chip && !["live", "ready", "paused"].includes(chip)) {
+    badgeRow.appendChild(el("span", `badge ${chip.replace(/ /g, "-")}`, chip));
+  }
+  if (!account.roster) {
+    badgeRow.appendChild(el("span", "badge off-roster", "Not on roster"));
+  }
+  if (state.showRoles) {
+    const ciBadges = ciRoleBadges(account.roster, at, accounts, account.email);
+    const ciChip = ciSummary(account.roster, ciBadges);
+    if (ciChip) {
+      const pill = badgeRow.appendChild(el("span", `badge ci ${ciChip.kind}`, ciChip.text));
+      pill.title = ciChip.title;
+    }
+  }
+  return badgeRow;
+}
+
+function appendHolderBadge(badgeRow, account) {
+  if (account.isLive && !account.cliLoggedOut) {
+    badgeRow.appendChild(el("span", "badge live", "Desktop \u00b7 Win"));
+  } else if (account.chip && account.chip !== "parked") {
+    badgeRow.appendChild(el("span", "badge live", account.chip));
+  }
+}
+
+function resolveRowSubline(account, brief, notices, alerted, at) {
+  if (brief.text) {
+    return { text: brief.text, kind: brief.kind };
+  }
+  if (notices.length) {
+    const kind = account.cliLoggedOut || loginExpired(account, at) ? "crit" : "warn";
+    return { text: compactNotice(notices[0]), kind };
+  }
+  if (alerted) {
+    return {
+      text: `Past ${alerted.window} alert \u00b7 ${percentText(alerted.threshold)}`,
+      kind: alerted.level === "critical" ? "crit" : "warn",
+    };
+  }
+  return { text: account.email, kind: "muted" };
+}
+
+function buildWeeklyCell(account, dashboard, at, showPaceTick) {
+  const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
+  const weeklyCell = el("div", "cell cell-7d");
+  weeklyCell.setAttribute("role", "cell");
+  const weeklyRead = cellReading(weekly);
+  const weeklyWrap = el("div", "pace-wrap");
+  if (!weeklyRead.muted || weekly?.windowReset) {
+    weeklyWrap.appendChild(
+      buildBurnBar(weekly, at, meterTicks(account, dashboard.alertThresholds), showPaceTick),
+    );
+  }
+  const weeklyPct = weeklyWrap.appendChild(
+    el("span", `pct ${weeklyRead.muted ? "muted" : meterTone(weekly)}`, weeklyRead.text),
+  );
+  if (weekly?.resetsAt) {
+    const rLine = resetLine(weekly, at);
+    weeklyPct.title = [weeklyRead.title, rLine, resetTitle(weekly.resetsAt)]
+      .filter(Boolean)
+      .join("\n");
+  }
+  weeklyCell.appendChild(weeklyWrap);
+  return weeklyCell;
+}
+
+function buildSessionCell(account) {
+  const session = account.usage.limits.find((limit) => limit.kind === "session");
+  const h5Cell = el("div", "cell cell-5h");
+  h5Cell.setAttribute("role", "cell");
+  const h5Read = cellReading(session);
+  const h5Pct = h5Cell.appendChild(
+    el("span", `pct ${h5Read.muted ? "muted" : meterTone(session)}`, h5Read.text),
+  );
+  if (h5Read.title) {
+    h5Pct.title = h5Read.title;
+  }
+  return h5Cell;
+}
+
+function buildResetCell(item, sort, account, at) {
+  const resetCellEl = el("div", "cell cell-reset");
+  resetCellEl.setAttribute("role", "cell");
+  const resetWindow = resetWindowOf(sort, account);
+  if (item.resetAt && Date.parse(item.resetAt) > at) {
+    const when = resetCellEl.appendChild(
+      el("span", "reset-when", unbroken(countdown(secondsUntil(item.resetAt, at)))),
+    );
+    when.title = `${resetWindow} reset, ${resetTitle(item.resetAt)}`;
+  } else {
+    const none = resetCellEl.appendChild(el("span", "reset-when muted", "\u2013"));
+    none.title = "No reset scheduled";
+  }
+  return resetCellEl;
+}
+
+function appendRowFixAction(actCell, account, at, api) {
   const roster = account.roster;
-  const paused = Boolean(roster?.paused);
+  if (roster && !account.isLive && loginOffered(account, at)) {
+    actCell.appendChild(
+      actionButton(
+        account.hasCredentials ? "Log in" : "Sign in",
+        "btn secondary sm fix",
+        (event) => {
+          event.stopPropagation();
+          api.startLogin(account.email);
+        },
+      ),
+    );
+    return;
+  }
+  if (roster && account.loggedOutOn) {
+    actCell.appendChild(
+      actionButton("Log in", "btn secondary sm fix", (event) => {
+        event.stopPropagation();
+        api.loginFromSide(account.loggedOutOn, account.email);
+      }),
+    );
+    return;
+  }
+  if (!roster && account.isLive) {
+    actCell.appendChild(
+      actionButton("Adopt", "btn secondary sm", (event) => {
+        event.stopPropagation();
+        api.adopt(account.email);
+      }),
+    );
+  }
+}
+
+function buildRowActionsCell(ctx) {
+  const { item, dashboard, sides, accounts, at, api, onInspect } = ctx;
+  const account = item.account;
+  const actCell = el("div", "cell cell-actions");
+  actCell.setAttribute("role", "cell");
+  appendRowFixAction(actCell, account, at, api);
+  actCell.appendChild(buildSwitchSegment(account, dashboard, sides, accounts, api));
+
+  const inspectBtn = el("button", "btn quiet icon-btn");
+  inspectBtn.type = "button";
+  inspectBtn.setAttribute("aria-label", `Inspect ${uniqueName(account, accounts)}`);
+  inspectBtn.title = "Account details and actions";
+  inspectBtn.appendChild(icon("chevronRight", { size: 15 }));
+  inspectBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onInspect(account.email);
+  });
+  actCell.appendChild(inspectBtn);
+  return actCell;
+}
+
+function buildAccountRow(ctx) {
+  const { item, dashboard, accounts, at, state, nextEmail, show5h, onInspect } = ctx;
+  const account = item.account;
+  const paused = Boolean(account.roster?.paused);
   const say = sentence(account, at);
   const brief = rowStatus(account, at);
   const burnNow = isBurnNow(account, at);
@@ -159,14 +342,7 @@ function buildAccountRow(ctx) {
     (text) => text !== brief.text && text !== say.text,
   );
   const alerted = (dashboard.alerts || []).find((alert) => alert.account === account.email);
-
-  let tone = say.kind === "ok" && loginSoon(account, at) ? "warn" : say.kind;
-  if (tone === "ok" && alerted) {
-    tone = alerted.level === "critical" ? "crit" : "warn";
-  }
-  if (account.standing === "usable" && credentialBlocked(account, at) && tone === "ok") {
-    tone = "warn";
-  }
+  const tone = computeRowTone(account, say, alerted, at);
   const hasAttention =
     tone === "crit" ||
     tone === "warn" ||
@@ -198,7 +374,6 @@ function buildAccountRow(ctx) {
 
   const idCell = el("div", "cell cell-account");
   idCell.setAttribute("role", "cell");
-
   const nameRow = el("div", "account-name-row");
   const openBtn = el("button", "account-open-btn");
   openBtn.type = "button";
@@ -206,155 +381,23 @@ function buildAccountRow(ctx) {
   openBtn.appendChild(el("span", "account-name", displayName(account)));
   openBtn.addEventListener("click", () => onInspect(account.email));
   nameRow.appendChild(openBtn);
-
-  const badgeRow = el("span", "account-badges");
-  if (isNext) {
-    badgeRow.appendChild(el("span", "badge next", "Next up"));
-  }
-  if (burnNow && !isNext) {
-    badgeRow.appendChild(el("span", "badge burn-now", "Burn now"));
-  }
-  if (state.showHolder) {
-    if (account.isLive && !account.cliLoggedOut) {
-      badgeRow.appendChild(el("span", "badge live", "Desktop \u00b7 Win"));
-    } else if (account.chip && account.chip !== "parked") {
-      badgeRow.appendChild(el("span", "badge live", account.chip));
-    }
-  }
-  const chip = stateChip(account, at);
-  if (chip && !["live", "ready", "paused"].includes(chip)) {
-    badgeRow.appendChild(el("span", `badge ${chip.replace(/ /g, "-")}`, chip));
-  }
-  if (!roster) {
-    badgeRow.appendChild(el("span", "badge off-roster", "Not on roster"));
-  }
-  if (state.showRoles) {
-    const ciBadges = ciRoleBadges(roster, at, accounts, account.email);
-    const ciChip = ciSummary(roster, ciBadges);
-    if (ciChip) {
-      const pill = badgeRow.appendChild(el("span", `badge ci ${ciChip.kind}`, ciChip.text));
-      pill.title = ciChip.title;
-    }
-  }
+  const badgeRow = buildRowBadges({ account, accounts, at, state, isNext, burnNow });
   if (badgeRow.children.length) {
     nameRow.appendChild(badgeRow);
   }
   idCell.appendChild(nameRow);
 
-  const subText =
-    brief.text ||
-    (notices.length ? compactNotice(notices[0]) : "") ||
-    (alerted ? `Past ${alerted.window} alert \u00b7 ${percentText(alerted.threshold)}` : "") ||
-    account.email;
-  const subKind = brief.text
-    ? brief.kind
-    : notices.length
-      ? account.cliLoggedOut || loginExpired(account, at)
-        ? "crit"
-        : "warn"
-      : alerted
-        ? alerted.level === "critical"
-          ? "crit"
-          : "warn"
-        : "muted";
-  const sub = idCell.appendChild(el("p", `account-sub ${subKind}`, unbroken(subText)));
+  const subline = resolveRowSubline(account, brief, notices, alerted, at);
+  const sub = idCell.appendChild(el("p", `account-sub ${subline.kind}`, unbroken(subline.text)));
   sub.title = notices.length ? notices.join(" \u00b7 ") : account.email;
   rowEl.appendChild(idCell);
 
-  const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
-  const weeklyCell = el("div", "cell cell-7d");
-  weeklyCell.setAttribute("role", "cell");
-  const weeklyRead = cellReading(weekly);
-  const weeklyWrap = el("div", "pace-wrap");
-  if (!weeklyRead.muted || weekly?.windowReset) {
-    weeklyWrap.appendChild(
-      buildBurnBar(weekly, at, meterTicks(account, dashboard.alertThresholds), state.showPaceTick),
-    );
-  }
-  const weeklyPct = weeklyWrap.appendChild(
-    el("span", `pct ${weeklyRead.muted ? "muted" : meterTone(weekly)}`, weeklyRead.text),
-  );
-  if (weekly?.resetsAt) {
-    const rLine = resetLine(weekly, at);
-    weeklyPct.title = [weeklyRead.title, rLine, resetTitle(weekly.resetsAt)]
-      .filter(Boolean)
-      .join("\n");
-  }
-  weeklyCell.appendChild(weeklyWrap);
-  rowEl.appendChild(weeklyCell);
-
+  rowEl.appendChild(buildWeeklyCell(account, dashboard, at, state.showPaceTick));
   if (show5h) {
-    const session = account.usage.limits.find((limit) => limit.kind === "session");
-    const h5Cell = el("div", "cell cell-5h");
-    h5Cell.setAttribute("role", "cell");
-    const h5Read = cellReading(session);
-    const h5Pct = h5Cell.appendChild(
-      el("span", `pct ${h5Read.muted ? "muted" : meterTone(session)}`, h5Read.text),
-    );
-    if (h5Read.title) {
-      h5Pct.title = h5Read.title;
-    }
-    rowEl.appendChild(h5Cell);
+    rowEl.appendChild(buildSessionCell(account));
   }
-
-  const resetCellEl = el("div", "cell cell-reset");
-  resetCellEl.setAttribute("role", "cell");
-  const resetWindow = resetWindowOf(state.sort, account);
-  if (item.resetAt && Date.parse(item.resetAt) > at) {
-    const when = resetCellEl.appendChild(
-      el("span", "reset-when", unbroken(countdown(secondsUntil(item.resetAt, at)))),
-    );
-    when.title = `${resetWindow} reset, ${resetTitle(item.resetAt)}`;
-  } else {
-    const none = resetCellEl.appendChild(el("span", "reset-when muted", "\u2013"));
-    none.title = "No reset scheduled";
-  }
-  rowEl.appendChild(resetCellEl);
-
-  const actCell = el("div", "cell cell-actions");
-  actCell.setAttribute("role", "cell");
-
-  const needsLogin = loginOffered(account, at);
-  if (roster && !account.isLive && needsLogin) {
-    actCell.appendChild(
-      actionButton(
-        account.hasCredentials ? "Log in" : "Sign in",
-        "btn secondary sm fix",
-        (event) => {
-          event.stopPropagation();
-          api.startLogin(account.email);
-        },
-      ),
-    );
-  } else if (roster && account.loggedOutOn) {
-    actCell.appendChild(
-      actionButton("Log in", "btn secondary sm fix", (event) => {
-        event.stopPropagation();
-        api.loginFromSide(account.loggedOutOn, account.email);
-      }),
-    );
-  } else if (!roster && account.isLive) {
-    actCell.appendChild(
-      actionButton("Adopt", "btn secondary sm", (event) => {
-        event.stopPropagation();
-        api.adopt(account.email);
-      }),
-    );
-  }
-
-  actCell.appendChild(buildSwitchSegment(account, dashboard, sides, accounts, api));
-
-  const inspectBtn = el("button", "btn quiet icon-btn");
-  inspectBtn.type = "button";
-  inspectBtn.setAttribute("aria-label", `Inspect ${uniqueName(account, accounts)}`);
-  inspectBtn.title = "Account details and actions";
-  inspectBtn.appendChild(icon("chevronRight", { size: 15 }));
-  inspectBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    onInspect(account.email);
-  });
-  actCell.appendChild(inspectBtn);
-  rowEl.appendChild(actCell);
+  rowEl.appendChild(buildResetCell(item, state.sort, account, at));
+  rowEl.appendChild(buildRowActionsCell(ctx));
 
   rowEl.addEventListener("click", (event) => {
     if (event.target.closest("button, a, input, select")) {
@@ -418,6 +461,78 @@ function buildPager(paged, state, onStateChange) {
   return bar;
 }
 
+function buildLedgerHeader(show5h, sort) {
+  const header = el("div", "ledger-head");
+  header.setAttribute("role", "row");
+  header.appendChild(el("span", "col-slot", ""));
+  header.appendChild(el("span", "col-acct", "Account"));
+  header.appendChild(el("span", "col-7d", "7-day pace"));
+  if (show5h) {
+    header.appendChild(el("span", "col-5h", "5-hour window"));
+  }
+  const resetHeading =
+    sort === "reset5" ? "5-hour reset" : sort === "reset7" ? "7-day reset" : "Next reset";
+  header.appendChild(el("span", "col-reset", resetHeading));
+  header.appendChild(el("span", "col-act", "Switch target"));
+  return header;
+}
+
+function buildGroupHeader(heading) {
+  const gh = el("div", `ledger-group ${heading.key}`);
+  gh.appendChild(el("span", "g-label", heading.label));
+  gh.appendChild(el("span", "g-count", ` \u00b7 ${heading.count}`));
+  if (heading.meaning) {
+    gh.appendChild(el("span", "g-meaning", ` \u00b7 ${heading.meaning}`));
+  }
+  return gh;
+}
+
+function buildLedgerBody(ctx) {
+  const { paged, accounts, dashboard, sides, state, api, show5h, at, onStateChange, onInspect } =
+    ctx;
+  const body = el("div", "ledger-body");
+  body.setAttribute("role", "rowgroup");
+  if (!paged.slice.length) {
+    const empty = el("div", "ledger-empty");
+    empty.appendChild(el("p", null, "No accounts match the active filters."));
+    empty.appendChild(
+      actionButton("Reset filters", "btn secondary sm", () =>
+        onStateChange({ statusFilter: "all", locationFilter: "all", search: "", page: 1 }),
+      ),
+    );
+    body.appendChild(empty);
+    return body;
+  }
+  const next = recommended(
+    accounts,
+    (candidate) => candidate.canSwitchHere || (candidate.offeredTo || []).length > 0,
+    at,
+  );
+  const nextEmail = next ? next.email : null;
+  let lastGroup = null;
+  for (const item of paged.slice) {
+    if (state.group && item.groupHeading && item.groupHeading.key !== lastGroup) {
+      body.appendChild(buildGroupHeader(item.groupHeading));
+      lastGroup = item.groupHeading.key;
+    }
+    body.appendChild(
+      buildAccountRow({
+        item,
+        dashboard,
+        sides: sides || [],
+        accounts,
+        at,
+        state,
+        api,
+        nextEmail,
+        show5h,
+        onInspect,
+      }),
+    );
+  }
+  return body;
+}
+
 export function renderLedgerGrid(options) {
   const { items, dashboard, sides, state, api, onStateChange, onInspect } = options;
   const accounts = dashboard.accounts || [];
@@ -434,74 +549,22 @@ export function renderLedgerGrid(options) {
   const table = el("div", "ledger-grid");
   table.setAttribute("role", "table");
   table.setAttribute("aria-label", "Accounts ledger");
-
-  const header = el("div", "ledger-head");
-  header.setAttribute("role", "row");
-  header.appendChild(el("span", "col-slot", ""));
-  header.appendChild(el("span", "col-acct", "Account"));
-  header.appendChild(el("span", "col-7d", "7-day pace"));
-  if (show5h) {
-    header.appendChild(el("span", "col-5h", "5-hour window"));
-  }
-  const resetHeading =
-    state.sort === "reset5"
-      ? "5-hour reset"
-      : state.sort === "reset7"
-        ? "7-day reset"
-        : "Next reset";
-  header.appendChild(el("span", "col-reset", resetHeading));
-  header.appendChild(el("span", "col-act", "Switch target"));
-  table.appendChild(header);
-
-  const body = el("div", "ledger-body");
-  body.setAttribute("role", "rowgroup");
-
-  if (paged.slice.length) {
-    const next = recommended(
+  table.appendChild(buildLedgerHeader(show5h, state.sort));
+  table.appendChild(
+    buildLedgerBody({
+      paged,
       accounts,
-      (candidate) => candidate.canSwitchHere || (candidate.offeredTo || []).length > 0,
+      dashboard,
+      sides,
+      state,
+      api,
+      show5h,
       at,
-    );
-    const nextEmail = next ? next.email : null;
-    let lastGroup = null;
-    for (const item of paged.slice) {
-      if (state.group && item.groupHeading && item.groupHeading.key !== lastGroup) {
-        const gh = el("div", `ledger-group ${item.groupHeading.key}`);
-        gh.appendChild(el("span", "g-label", item.groupHeading.label));
-        gh.appendChild(el("span", "g-count", ` \u00b7 ${item.groupHeading.count}`));
-        if (item.groupHeading.meaning) {
-          gh.appendChild(el("span", "g-meaning", ` \u00b7 ${item.groupHeading.meaning}`));
-        }
-        body.appendChild(gh);
-        lastGroup = item.groupHeading.key;
-      }
-      body.appendChild(
-        buildAccountRow({
-          item,
-          dashboard,
-          sides: sides || [],
-          accounts,
-          at,
-          state,
-          api,
-          nextEmail,
-          show5h,
-          onInspect,
-        }),
-      );
-    }
-  } else {
-    const empty = el("div", "ledger-empty");
-    empty.appendChild(el("p", null, "No accounts match the active filters."));
-    empty.appendChild(
-      actionButton("Reset filters", "btn secondary sm", () =>
-        onStateChange({ statusFilter: "all", locationFilter: "all", search: "", page: 1 }),
-      ),
-    );
-    body.appendChild(empty);
-  }
+      onStateChange,
+      onInspect,
+    }),
+  );
 
-  table.appendChild(body);
   wrapper.appendChild(table);
   wrapper.appendChild(buildPager(paged, state, onStateChange));
   return wrapper;

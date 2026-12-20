@@ -14,6 +14,7 @@
   let instanceToken = readInstanceToken();
   let busy = false;
   let polling = null;
+  let retryTimer = null;
   let booted = false;
   let lastDashboard = null;
   let lastSides = [];
@@ -214,9 +215,14 @@
     return warning ? { text: `${done}. ${warning}`, kind: "warn" } : { text: done, kind: "ok" };
   }
 
-  function switchTo(email) {
-    const account = (lastDashboard?.accounts || []).find((c) => c.email === email);
-    const name = account?.roster?.alias || email;
+  function switchTo(email, displayLabel) {
+    const accounts = lastDashboard?.accounts || [];
+    const account = accounts.find((c) => c.email === email);
+    const name =
+      displayLabel ||
+      (account && hooks?.formatUniqueName
+        ? hooks.formatUniqueName(account, accounts)
+        : account?.roster?.alias || email);
     busy = true;
     return send("/api/remote-control", "GET")
       .then(
@@ -340,42 +346,47 @@
     }).then(() => (released ? startLogin(email, onSession) : null));
   }
 
+  function handleRemoveAccountResult(email, result) {
+    if (result.ok) {
+      const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
+      showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
+      return null;
+    }
+    const refusal = result.body.refusal;
+    if (
+      refusal === "LogoutFailed" &&
+      window.confirm(`${result.body.message}\n\nDelete the folder anyway, without logging out?`)
+    ) {
+      return send(`${accountPath(email)}?logout=false`, "DELETE", null).then((forced) => {
+        showToast(
+          forced.ok ? `${email} removed. ${forced.body.warning}` : refused(forced.body),
+          forced.ok ? "warn" : "error",
+        );
+      });
+    }
+    if (
+      refusal === "StoredKeyKept" &&
+      window.confirm(
+        `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+      )
+    ) {
+      return send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null).then((forced) => {
+        const msg = keptKeyToast(`${email} removed`, forced);
+        showToast(msg.text, msg.kind);
+      });
+    }
+    showToast(refused(result.body), "error");
+    return null;
+  }
+
   function removeAccount(email) {
     const question = `Remove ${email}? The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.`;
     if (!window.confirm(question)) {
       return Promise.resolve();
     }
-    return mutate(accountPath(email), "DELETE", null, (result) => {
-      if (result.ok) {
-        const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
-        showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
-        return null;
-      }
-      if (
-        result.body.refusal === "LogoutFailed" &&
-        window.confirm(`${result.body.message}\n\nDelete the folder anyway, without logging out?`)
-      ) {
-        return send(`${accountPath(email)}?logout=false`, "DELETE", null).then((forced) => {
-          showToast(
-            forced.ok ? `${email} removed. ${forced.body.warning}` : refused(forced.body),
-            forced.ok ? "warn" : "error",
-          );
-        });
-      }
-      if (
-        result.body.refusal === "StoredKeyKept" &&
-        window.confirm(
-          `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
-        )
-      ) {
-        return send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null).then((forced) => {
-          const msg = keptKeyToast(`${email} removed`, forced);
-          showToast(msg.text, msg.kind);
-        });
-      }
-      showToast(refused(result.body), "error");
-      return null;
-    });
+    return mutate(accountPath(email), "DELETE", null, (result) =>
+      handleRemoveAccountResult(email, result),
+    );
   }
 
   function clearApiKey(email, admin) {
@@ -519,6 +530,24 @@
     }
   }
 
+  function handleApiKeyCheckResult(res) {
+    if (hooks?.formatApiKeyCheck) {
+      const toastMsg = hooks.formatApiKeyCheck(res);
+      showToast(toastMsg.text, toastMsg.kind);
+      return;
+    }
+    if (!res.ok) {
+      showToast(refused(res.body), "error");
+      return;
+    }
+    const v = res.body;
+    const msg =
+      v.outcome === "found"
+        ? `The Console API key${v.name ? ` "${v.name}"` : ""} is ${v.flag || v.status}.`
+        : `Cannot tell which listed key is this account's Console API key: ${v.reason}.`;
+    showToast(msg, v.outcome === "found" && !v.flag ? "ok" : "warn");
+  }
+
   const api = {
     isBusy: () => busy,
     send,
@@ -571,18 +600,7 @@
         ),
       ),
     checkApiKey: (email) =>
-      mutate(accountPath(email, "/api-key/check"), "POST", null, (res) => {
-        if (!res.ok) {
-          showToast(refused(res.body), "error");
-          return;
-        }
-        const v = res.body;
-        const msg =
-          v.outcome === "found"
-            ? `The Console API key${v.name ? ` "${v.name}"` : ""} is ${v.flag || v.status}.`
-            : `Cannot tell which listed key is this account's Console API key: ${v.reason}.`;
-        showToast(msg, v.outcome === "found" && !v.flag ? "ok" : "warn");
-      }),
+      mutate(accountPath(email, "/api-key/check"), "POST", null, handleApiKeyCheckResult),
     checkRoles: (organization) =>
       send("/api/roles/check", "POST", { organization: String(organization || "").trim() }).then(
         (res) => {
@@ -619,46 +637,104 @@
     },
   };
 
-  async function bootstrap() {
-    if (!instanceToken) {
-      showTokenForm();
+  function revealAppShell() {
+    const shell = document.getElementById("app-shell");
+    if (shell) {
+      shell.hidden = false;
+    }
+    for (const id of ["instance-token", "token-form"]) {
+      const form = document.getElementById(id);
+      if (form) {
+        form.hidden = true;
+      }
+    }
+  }
+
+  function ensurePolling() {
+    if (polling) {
       return;
     }
+    polling = setInterval(() => {
+      void refresh();
+    }, POLL_MS);
+    send("/api/refresh", "POST", null).then(
+      () => refresh(),
+      () => null,
+    );
+  }
+
+  function scheduleBootstrapRetry(reason) {
+    showToast(`Dashboard unavailable: ${reason}`, "error");
+    const loading = document.querySelector("#view-root .loading");
+    if (loading) {
+      loading.textContent = "Dashboard unavailable. Retrying...";
+    }
+    revealAppShell();
+    if (!retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void bootstrap();
+      }, POLL_MS);
+    }
+  }
+
+  async function loadBootstrapState() {
     const dashRes = await fetchJson("/api/dashboard");
-    if (dashRes.unauthorized || !dashRes.ok) {
-      return;
+    if (dashRes.unauthorized) {
+      return { unauthorized: true };
     }
-    lastDashboard = dashRes.data;
+    if (!dashRes.ok) {
+      return { error: `HTTP ${dashRes.status || "error"}` };
+    }
     const [sidesRes, profilesRes, rcRes] = await Promise.all([
       fetchJson("/api/sides"),
       fetchJson("/api/browser-profiles"),
       fetchJson("/api/remote-control"),
     ]);
-    lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
-    profileCatalog = profilesRes.ok && Array.isArray(profilesRes.data) ? profilesRes.data : [];
-    const remoteControl = rcRes.ok ? rcRes.data : null;
+    return {
+      dashboard: dashRes.data,
+      sides: sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [],
+      profiles: profilesRes.ok && Array.isArray(profilesRes.data) ? profilesRes.data : [],
+      remoteControl: rcRes.ok ? rcRes.data : null,
+    };
+  }
 
-    if (booted) {
-      hooks?.onDashboard(lastDashboard, lastSides, remoteControl);
-    } else {
-      booted = true;
-      const boot = await import("/modules/boot.js");
-      boot.startApp({
-        api,
-        initialDashboard: lastDashboard,
-        initialSides: lastSides,
-        initialRemoteControl: remoteControl,
-      });
+  async function bootstrap() {
+    if (!instanceToken) {
+      showTokenForm();
+      return;
     }
+    try {
+      const loaded = await loadBootstrapState();
+      if (loaded.unauthorized) {
+        return;
+      }
+      if (loaded.error) {
+        scheduleBootstrapRetry(loaded.error);
+        return;
+      }
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      lastDashboard = loaded.dashboard;
+      lastSides = loaded.sides;
+      profileCatalog = loaded.profiles;
 
-    if (!polling) {
-      polling = setInterval(() => {
-        void refresh();
-      }, POLL_MS);
-      send("/api/refresh", "POST", null).then(
-        () => refresh(),
-        () => null,
-      );
+      revealAppShell();
+      if (booted) {
+        hooks?.onDashboard(lastDashboard, lastSides, loaded.remoteControl);
+      } else {
+        booted = true;
+        const boot = await import("/modules/boot.js");
+        boot.startApp({
+          api,
+          initialDashboard: lastDashboard,
+          initialSides: lastSides,
+          initialRemoteControl: loaded.remoteControl,
+        });
+      }
+      ensurePolling();
+    } catch (error) {
+      scheduleBootstrapRetry(error);
     }
   }
 

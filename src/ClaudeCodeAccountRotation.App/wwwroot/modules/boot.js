@@ -1,8 +1,8 @@
 import { el } from "./dom.js";
-import { passState, viewAnnouncement } from "./domain.js";
+import { passState, uniqueName, viewAnnouncement } from "./domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
-import { filterCounts } from "./roles.js";
+import { apiKeyCheckToast, filterCounts } from "./roles.js";
 import { createStore } from "./store.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";
@@ -105,6 +105,51 @@ function buildViewSettingsPopover(state, onStateChange) {
   return details;
 }
 
+function isEditableControl(element) {
+  return (
+    element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.tagName === "SELECT"
+  );
+}
+
+function captureFocusState(container) {
+  const activeEl = document.activeElement;
+  if (!activeEl || !container.contains(activeEl)) {
+    return null;
+  }
+  const focusKey = activeEl.dataset?.focusKey || activeEl.getAttribute?.("data-focus-key");
+  if (!focusKey) {
+    return null;
+  }
+  return {
+    focusKey,
+    selectionStart: activeEl.selectionStart ?? null,
+    selectionEnd: activeEl.selectionEnd ?? null,
+    selectionDirection: activeEl.selectionDirection || "none",
+  };
+}
+
+function restoreFocusState(container, saved) {
+  if (!saved) {
+    return;
+  }
+  const target = container.querySelector(`[data-focus-key="${saved.focusKey}"]`);
+  if (!target) {
+    return;
+  }
+  target.focus({ preventScroll: true });
+  if (
+    typeof target.setSelectionRange === "function" &&
+    saved.selectionStart !== null &&
+    saved.selectionEnd !== null
+  ) {
+    try {
+      target.setSelectionRange(saved.selectionStart, saved.selectionEnd, saved.selectionDirection);
+    } catch {
+      return;
+    }
+  }
+}
+
 export function startApp(runtime) {
   for (const href of ["/modules/views.css", "/modules/drawer.css"]) {
     if (!document.querySelector(`link[href="${href}"]`)) {
@@ -134,6 +179,8 @@ export function startApp(runtime) {
   let drawerMode = null;
 
   api.setHooks({
+    formatApiKeyCheck: apiKeyCheckToast,
+    formatUniqueName: uniqueName,
     onDashboard(nextDashboard, nextSides, nextRemote) {
       dashboard = nextDashboard;
       if (nextSides !== undefined) {
@@ -147,6 +194,7 @@ export function startApp(runtime) {
     onOpenLoginSession(email, session) {
       drawerMode = "account";
       store.setState({ inspector: email });
+      renderDrawer();
       drawer.openLoginSession(email, session);
     },
     onStopped(stoppedSides, restartHint) {
@@ -235,12 +283,7 @@ export function startApp(runtime) {
     };
   }
 
-  function renderNav() {
-    const state = store.getState();
-    shellRoot.dataset.shell = state.shell;
-    applyTheme(state.theme);
-    const badges = attentionBadges();
-
+  function populatePrimaryNav(state, badges) {
     navHost.replaceChildren();
     const brand = el("div", "nav-brand");
     const mark = el("span", "brand-mark");
@@ -298,14 +341,33 @@ export function startApp(runtime) {
     stopBtn.addEventListener("click", () => api.stopService());
     tools.appendChild(stopBtn);
     navHost.appendChild(tools);
+  }
 
-    bottomNavHost.replaceChildren();
-    for (const tab of NAV_TABS) {
-      bottomNavHost.appendChild(
-        buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, true, (id) =>
-          onStateChange({ tab: id }),
-        ),
-      );
+  function renderNav(force) {
+    const state = store.getState();
+    shellRoot.dataset.shell = state.shell;
+    applyTheme(state.theme);
+    const activeEl = document.activeElement;
+    const navBusy =
+      !force &&
+      (Boolean(navHost.querySelector("details.settings-flyout[open]")) ||
+        (Boolean(activeEl) && navHost.contains(activeEl)));
+    const badges = attentionBadges();
+
+    if (!navBusy) {
+      populatePrimaryNav(state, badges);
+    }
+
+    const bottomBusy = !force && Boolean(activeEl) && bottomNavHost.contains(activeEl);
+    if (!bottomBusy) {
+      bottomNavHost.replaceChildren();
+      for (const tab of NAV_TABS) {
+        bottomNavHost.appendChild(
+          buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, true, (id) =>
+            onStateChange({ tab: id }),
+          ),
+        );
+      }
     }
   }
 
@@ -316,15 +378,11 @@ export function startApp(runtime) {
     }
     const activeEl = document.activeElement;
     const isTypingInView =
-      !force &&
-      activeEl &&
-      viewRoot.contains(activeEl) &&
-      (activeEl.tagName === "INPUT" ||
-        activeEl.tagName === "TEXTAREA" ||
-        activeEl.tagName === "SELECT");
+      !force && Boolean(activeEl) && viewRoot.contains(activeEl) && isEditableControl(activeEl);
     if (isTypingInView) {
       return;
     }
+    const savedFocus = captureFocusState(viewRoot);
 
     const state = store.getState();
     const ctx = {
@@ -350,6 +408,7 @@ export function startApp(runtime) {
       content = renderBurnView(ctx);
     }
     viewRoot.replaceChildren(content);
+    restoreFocusState(viewRoot, savedFocus);
   }
 
   function renderBanner() {
@@ -364,9 +423,15 @@ export function startApp(runtime) {
 
   function renderAll(force) {
     renderBanner();
-    renderNav();
+    renderNav(force);
     renderView(force);
-    if (drawerMode && force) {
+    const activeEl = document.activeElement;
+    const isTypingInDrawer =
+      !force &&
+      Boolean(activeEl) &&
+      inspectorHost.contains(activeEl) &&
+      isEditableControl(activeEl);
+    if (drawerMode && (force || !isTypingInDrawer)) {
       renderDrawer();
     }
   }

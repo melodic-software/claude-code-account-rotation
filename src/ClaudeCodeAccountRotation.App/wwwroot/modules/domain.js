@@ -120,7 +120,7 @@ export function usageAge(account, from) {
   for (const limit of account.usage.limits) {
     const trackedKind =
       limit.kind === "session" || limit.kind === "weekly_all" || limit.kind === "weekly_scoped";
-    const usableReading = limit.known || limit.notApplicable === true;
+    const usableReading = Boolean(limit.known || limit.notApplicable);
     if (!trackedKind || !usableReading) {
       continue;
     }
@@ -144,7 +144,7 @@ export function unknownWindow(account) {
       !account.usage.limits.some(
         (limit) =>
           limit.kind === kind &&
-          (limit.known || (limit.kind === "session" && limit.notApplicable === true)),
+          (limit.known || (limit.kind === "session" && Boolean(limit.notApplicable))),
       ),
   );
   return missing ? missing[1] : null;
@@ -353,21 +353,7 @@ export function nearestLimit(limits) {
     }, null);
 }
 
-export function sentence(account, at) {
-  if (account.cliLoggedOut) {
-    const suffix = account.loggedOutOn ? ` on ${sideLabel(account.loggedOutOn)}` : "";
-    return { kind: "crit", text: `Logged out${suffix}` };
-  }
-  const chip = stateChip(account, at);
-  if (chip === "login expired") {
-    return { kind: "crit", text: "Login expired" };
-  }
-  if (chip === "error") {
-    return { kind: "crit", text: account.refresh.message || "Refresh failed" };
-  }
-  if (chip === "needs login") {
-    return { kind: "warn", text: "Needs login" };
-  }
+function standingSentence(account, chip, at) {
   if (account.standing === "exhausted") {
     const suffix = account.nextResetAt ? `, usable ${resetIn(account.nextResetAt, at)}` : "";
     return { kind: "crit", text: `Exhausted${suffix}` };
@@ -389,6 +375,10 @@ export function sentence(account, at) {
   if (account.standing === "unread") {
     return { kind: "", text: "No usage read yet" };
   }
+  return null;
+}
+
+function usageSentence(account, at) {
   const age = usageAge(account, at);
   const outOfDate =
     age !== null && age > STALE_SECONDS ? `; read ${span(age)} ago, may be out of date` : "";
@@ -408,6 +398,24 @@ export function sentence(account, at) {
     return { kind: "warn", text: `Not verified: ${gap} figure unknown` };
   }
   return { kind: "ok", text: "Usable now" };
+}
+
+export function sentence(account, at) {
+  if (account.cliLoggedOut) {
+    const suffix = account.loggedOutOn ? ` on ${sideLabel(account.loggedOutOn)}` : "";
+    return { kind: "crit", text: `Logged out${suffix}` };
+  }
+  const chip = stateChip(account, at);
+  if (chip === "login expired") {
+    return { kind: "crit", text: "Login expired" };
+  }
+  if (chip === "error") {
+    return { kind: "crit", text: account.refresh.message || "Refresh failed" };
+  }
+  if (chip === "needs login") {
+    return { kind: "warn", text: "Needs login" };
+  }
+  return standingSentence(account, chip, at) || usageSentence(account, at);
 }
 
 export function rowStatus(account, at) {
@@ -453,7 +461,7 @@ export function credentialBlocked(account, at) {
     return false;
   }
   return (
-    account.hasCredentials === false ||
+    (typeof account.hasCredentials === "boolean" && !account.hasCredentials) ||
     loginExpired(account, at) ||
     account.refresh?.state === "stranded"
   );
@@ -510,14 +518,14 @@ export function creditsLine(credits) {
 
 export function extraUsageStatus(account) {
   const credits = account?.usage?.credits;
-  if (credits && credits.enabled === true) {
-    return {
-      state: "on",
-      value: "on",
-      text: "Extra usage is on (last usage read); turn it off on claude.ai and refresh usage first.",
-    };
-  }
-  if (credits && credits.enabled === false) {
+  if (typeof credits?.enabled === "boolean") {
+    if (credits.enabled) {
+      return {
+        state: "on",
+        value: "on",
+        text: "Extra usage is on (last usage read); turn it off on claude.ai and refresh usage first.",
+      };
+    }
     return {
       state: "off",
       value: "off",
@@ -605,7 +613,7 @@ export function resetWindowOf(order, account) {
 
 export function fiveHourShown(accounts) {
   return accounts.some((account) =>
-    account.usage.limits.some((limit) => limit.kind === "session" && limit.notApplicable !== true),
+    account.usage.limits.some((limit) => limit.kind === "session" && !limit.notApplicable),
   );
 }
 
@@ -715,7 +723,7 @@ export function viewAnnouncement(view, shown, total) {
   const orderKey = view.order || view.sort || "burn";
   const showKey = view.show || view.statusFilter || "all";
   const parts = [`Sorted by ${orders[orderKey]}`];
-  if (view.group === false) {
+  if (typeof view.group === "boolean" && !view.group) {
     parts.push("not grouped");
   }
   const noun = shown === 1 ? "account" : "accounts";

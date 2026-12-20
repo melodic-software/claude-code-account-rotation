@@ -118,43 +118,53 @@ export function assignHalves(roster, role) {
   return { choices, why: missing.length ? missing.join("; ") : null };
 }
 
-export function assignRows(accounts, roles, choices, sends) {
-  function holds(account, item, half) {
-    const key = `${item.tokenSecret}@${item.repository || item.organization}`.toLowerCase();
-    return (account?.roster?.ciRoles || []).some(
-      (held) =>
-        Boolean(held[half]) &&
-        `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
-    );
+function accountHoldsHalf(account, item, half) {
+  const key = `${item.tokenSecret}@${item.repository || item.organization}`.toLowerCase();
+  return (account?.roster?.ciRoles || []).some(
+    (held) =>
+      Boolean(held[half]) &&
+      `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
+  );
+}
+
+function missingAssignHalves(chosen, roster, token, key) {
+  const missing = [];
+  if (!chosen) {
+    return missing;
   }
-  return (roles || []).map((role, index) => {
-    const chosen = (choices || [])[index] || null;
-    const account = chosen
-      ? (accounts || []).find((candidate) => candidate.email === chosen)
-      : null;
-    const roster = account?.roster || {};
-    const halves = role.keyed ? (sends || [])[index] || "both" : "token";
-    const token = halves !== "key";
-    const key = halves !== "token";
-    const missing = [];
-    if (chosen && token && !roster.ciTokenStoredOn) {
-      missing.push("no CI token stored");
-    }
-    if (chosen && key && !roster.consoleApiKeySetOn) {
-      missing.push("no API key stored");
-    }
-    const held =
-      (!token || holds(account, role.item, "tokenSetOn")) &&
-      (!key || holds(account, role.item, "keySetOn"));
-    return {
-      role,
-      current: role.holder || null,
-      chosen,
-      changed: Boolean(chosen) && !held,
-      halves,
-      missing,
-    };
-  });
+  if (token && !roster.ciTokenStoredOn) {
+    missing.push("no CI token stored");
+  }
+  if (key && !roster.consoleApiKeySetOn) {
+    missing.push("no API key stored");
+  }
+  return missing;
+}
+
+function buildAssignRow(role, chosen, send, accounts) {
+  const account = chosen ? (accounts || []).find((candidate) => candidate.email === chosen) : null;
+  const roster = account?.roster || {};
+  const halves = role.keyed ? send || "both" : "token";
+  const token = halves !== "key";
+  const key = halves !== "token";
+  const missing = missingAssignHalves(chosen, roster, token, key);
+  const held =
+    (!token || accountHoldsHalf(account, role.item, "tokenSetOn")) &&
+    (!key || accountHoldsHalf(account, role.item, "keySetOn"));
+  return {
+    role,
+    current: role.holder || null,
+    chosen,
+    changed: Boolean(chosen) && !held,
+    halves,
+    missing,
+  };
+}
+
+export function assignRows(accounts, roles, choices, sends) {
+  return (roles || []).map((role, index) =>
+    buildAssignRow(role, (choices || [])[index] || null, (sends || [])[index], accounts),
+  );
 }
 
 export function jobRowView(row) {
@@ -245,24 +255,35 @@ export function roleTitle(name) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function assignGroups(roles) {
+function collectRolePlaces(roles) {
   const places = [];
-  for (const role of roles || []) {
+  for (const role of roles) {
     if (!places.includes(role.where)) {
       places.push(role.where);
     }
   }
+  return places;
+}
+
+function collectGroupIndexes(roles, where, keyed) {
+  const indexes = [];
+  roles.forEach((role, index) => {
+    if (role.where === where && Boolean(role.keyed) === keyed) {
+      indexes.push(index);
+    }
+  });
+  return indexes;
+}
+
+export function assignGroups(roles) {
+  const list = roles || [];
+  const places = collectRolePlaces(list);
   const groups = [];
   for (const where of places) {
+    const prefix = places.length > 1 ? `${where} \u00b7 ` : "";
     for (const keyed of [true, false]) {
-      const indexes = [];
-      (roles || []).forEach((role, index) => {
-        if (role.where === where && Boolean(role.keyed) === keyed) {
-          indexes.push(index);
-        }
-      });
+      const indexes = collectGroupIndexes(list, where, keyed);
       if (indexes.length) {
-        const prefix = places.length > 1 ? `${where} \u00b7 ` : "";
         groups.push({
           title: `${prefix}${keyed ? "Token and key" : "Token only"}`,
           indexes,
@@ -351,34 +372,45 @@ export function roleCheckLines(view) {
   return lines;
 }
 
+function killSwitchMessage(item) {
+  if (item.error) {
+    return `could not be read: ${item.error}`;
+  }
+  if (item.state === "not set") {
+    return "not set, or not visible to this sign-in";
+  }
+  return `${item.state} (${item.exists ? item.value : "not set"})`;
+}
+
+function killSwitchToggle(item) {
+  const canToggle =
+    item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue;
+  if (!canToggle) {
+    return null;
+  }
+  const verb = item.state === "stopped" ? "Start" : "Stop";
+  return {
+    label: verb,
+    question: `${verb} every lane ${item.name} governs in org ${item.owner}?\n\nThis sets the organization variable ${item.name} to ${item.toggleValue} on GitHub, sending back the visibility it has now.`,
+    body: { org: item.owner, name: item.name, value: item.toggleValue },
+  };
+}
+
+function killSwitchKind(item) {
+  if (item.error) {
+    return "crit";
+  }
+  return item.state === "running" ? "ok" : "warn";
+}
+
 export function killSwitchRows(view) {
   return (view.killSwitches || []).map((item) => {
     const where = item.scope === "repository" ? ` in ${item.owner}` : ` in org ${item.owner}`;
-    const said = item.error
-      ? `could not be read: ${item.error}`
-      : item.state === "not set"
-        ? "not set, or not visible to this sign-in"
-        : `${item.state} (${item.exists ? item.value : "not set"})`;
-    let toggle = null;
-    const canToggle =
-      item.writable &&
-      item.scope === "organization" &&
-      item.exists &&
-      item.state &&
-      item.toggleValue;
-    if (canToggle) {
-      const stopping = item.state !== "stopped";
-      const verb = stopping ? "Stop" : "Start";
-      toggle = {
-        label: verb,
-        question: `${verb} every lane ${item.name} governs in org ${item.owner}?\n\nThis sets the organization variable ${item.name} to ${item.toggleValue} on GitHub, sending back the visibility it has now.`,
-        body: { org: item.owner, name: item.name, value: item.toggleValue },
-      };
-    }
+    const readOnly = item.writable ? "" : " \u00b7 read-only";
     return {
-      kind: item.error ? "crit" : item.state === "running" ? "ok" : "warn",
-      text: `${item.name}${where} \u00b7 ${said}${item.writable ? "" : " \u00b7 read-only"}`,
-      toggle,
+      kind: killSwitchKind(item),
+      text: `${item.name}${where} \u00b7 ${killSwitchMessage(item)}${readOnly}`,
+      toggle: killSwitchToggle(item),
     };
   });
 }

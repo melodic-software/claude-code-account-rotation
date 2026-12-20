@@ -133,6 +133,8 @@ function buildToolbar(dashboard, state, onStateChange) {
   searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
   const search = el("input");
   search.type = "search";
+  search.dataset.focusKey = "burn-search";
+  search.setAttribute("data-focus-key", "burn-search");
   search.placeholder = "Search accounts, emails, or roles";
   search.setAttribute("aria-label", "Search accounts");
   search.value = state.search || "";
@@ -261,13 +263,16 @@ export function buildArrangedItems(accounts, state, at) {
   let currentGroup = null;
   for (const entry of arranged) {
     if (entry.group) {
-      currentGroup = entry.group;
+      currentGroup = { ...entry.group, count: 0 };
       continue;
     }
     const visible =
       !entry.hidden &&
       matchesLocation(entry.account, state.locationFilter) &&
       matchesSearch(entry.account, state.search);
+    if (visible && currentGroup) {
+      currentGroup.count += 1;
+    }
     items.push({
       account: entry.account,
       hidden: !visible,
