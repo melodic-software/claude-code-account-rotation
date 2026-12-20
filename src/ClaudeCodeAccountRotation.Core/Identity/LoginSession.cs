@@ -36,4 +36,5 @@ public sealed record LoginSession(
     Uri? SignInUrl,
     LoginSessionState State,
     string? Message,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    SessionFamilyId? SessionFamily = null);

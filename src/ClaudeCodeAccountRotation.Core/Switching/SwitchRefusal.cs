@@ -163,4 +163,12 @@ public enum SwitchRefusal
     /// The pause stands and nothing moved.
     /// </summary>
     LoginRetryNotSent,
+
+    /// <summary>
+    /// Every session family for the target account is currently held live on
+    /// another target and no free parked session family remains. Add an
+    /// independent session login to use this account on multiple targets
+    /// simultaneously, or switch another target off it first.
+    /// </summary>
+    NoFreeSessionFamily,
 }

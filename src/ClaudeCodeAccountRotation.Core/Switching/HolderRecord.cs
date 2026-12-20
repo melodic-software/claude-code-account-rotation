@@ -18,11 +18,19 @@ public sealed record HolderRecord(
     SideName Side,
     RefreshTokenFingerprint Fingerprint,
     DateTimeOffset Since,
-    MachineId? Machine = null)
+    MachineId? Machine = null,
+    SessionFamilyId? SessionFamily = null)
 {
     /// <summary>
     /// Resolves the holding target, defaulting an absent <see cref="Machine"/>
     /// (from single-machine records) to <paramref name="localMachine"/>.
     /// </summary>
     public TargetId Target(MachineId localMachine) => new(Machine ?? localMachine, Side);
+
+    /// <summary>
+    /// Resolves the session family held by this record, defaulting an absent
+    /// <see cref="SessionFamily"/> (from legacy single-session records) to
+    /// <see cref="SessionFamilyId.Default"/>.
+    /// </summary>
+    public SessionFamilyId EffectiveSessionFamily => SessionFamily ?? SessionFamilyId.Default;
 }
