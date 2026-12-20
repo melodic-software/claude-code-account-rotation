@@ -782,6 +782,11 @@ internal sealed partial class TravelReserveCoordinator
                 StagedImportCredentialPairStore.DeleteIfPresent(pairPath);
             }
 
+            if (File.Exists(checkinPairPath) || File.Exists(pairPath))
+            {
+                return Result<Unit, string>.Failure("reserved slot credentials changed before checkin cleanup completed");
+            }
+
             StagedImportCredentialPairStore.DeleteIfPresent(Path.Combine(folder, EdgeLeaseFileName));
             return Result<Unit, string>.Success(Unit.Value);
         }

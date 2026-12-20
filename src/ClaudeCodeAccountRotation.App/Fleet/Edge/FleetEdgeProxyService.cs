@@ -324,9 +324,18 @@ internal sealed class FleetEdgeProxyService : IDisposable
             return Result<EdgeReserveDeposit, string>.Failure("primary checkout response is missing fingerprint");
         }
 
-        PeerV2Protocol.SealedPayloadWire? wire = body["sealedCredentials"] is JsonObject sealedObj
-            ? JsonSerializer.Deserialize<PeerV2Protocol.SealedPayloadWire>(sealedObj.ToJsonString(), PeerV2Protocol.JsonOptions)
-            : null;
+        PeerV2Protocol.SealedPayloadWire? wire = null;
+        if (body["sealedCredentials"] is JsonObject sealedObj)
+        {
+            try
+            {
+                wire = JsonSerializer.Deserialize<PeerV2Protocol.SealedPayloadWire>(sealedObj.ToJsonString(), PeerV2Protocol.JsonOptions);
+            }
+            catch (JsonException)
+            {
+                return Result<EdgeReserveDeposit, string>.Failure("primary checkout response has malformed sealed credentials");
+            }
+        }
         Result<SealedPeerPayload, string> sealedPayload = PeerV2Protocol.FromWire(wire);
         if (sealedPayload.IsFailure)
         {

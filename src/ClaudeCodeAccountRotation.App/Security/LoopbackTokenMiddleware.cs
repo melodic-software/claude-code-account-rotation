@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
@@ -30,18 +31,23 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
     public async Task InvokeAsync(
         HttpContext context,
         InstanceLock instance,
-        ClaudeCodeAccountRotationConfiguration configuration,
-        PeerRequestAuthenticator peerAuthenticator)
+        ClaudeCodeAccountRotationConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(configuration);
-        ArgumentNullException.ThrowIfNull(peerAuthenticator);
 
         if (IsOpen(context.Request))
         {
             if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
             {
+                PeerRequestAuthenticator? peerAuthenticator = context.RequestServices.GetService<PeerRequestAuthenticator>();
+                if (peerAuthenticator is null)
+                {
+                    await WriteUnauthorizedAsync(context);
+                    return;
+                }
+
                 if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
                 {
                     context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
