@@ -855,10 +855,10 @@ public sealed class DashboardAssemblerTests
     }
 
     /// <summary>
-    /// Issue 377's second half: the side is live on the account through a login
-    /// made there while the rejected pair is still parked here. A login here
-    /// would be a second live family the self-heal cannot clear, so the card
-    /// names the side and says the next hand-off sets the pair aside.
+    /// The side is live on the account through a login made there while the
+    /// rejected pair is still parked here. A login here would be a second live
+    /// family the self-heal cannot clear, so the card names the side and says
+    /// the next hand-off sets the pair aside.
     /// </summary>
     [Fact]
     public async Task ADeadParkedLoginForAnAccountLiveOnAnOnlineSideOffersNoLoginHere()

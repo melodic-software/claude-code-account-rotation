@@ -205,67 +205,43 @@ test("verifyLiveInstance passes full leader contract and checks auth headers cle
   const mod = await loadVerifyLive();
   const seenAuth = [];
 
+  const publicRoutes = {
+    "/healthz": () =>
+      makeResponse(200, "Healthy", {
+        "cache-control": "no-store",
+        "content-type": "text/plain",
+      }),
+    "/": () =>
+      makeResponse(
+        200,
+        '<!doctype html><html><meta name="ccar-instance-token" content=""><script src="/app.js"></script></html>',
+        { "content-type": "text/html; charset=utf-8" },
+      ),
+    "/app.js": () =>
+      makeResponse(200, "console.log('ok');", { "content-type": "application/javascript" }),
+    "/app.css": () => makeResponse(200, "body{}", { "content-type": "text/css" }),
+  };
+  const authRoutes = {
+    "/api/dashboard": () =>
+      makeResponse(200, makeLeaderDashboard(), { "content-type": "application/json" }),
+    "/api/sides": () =>
+      makeResponse(200, [
+        { side: "wsl", online: false, liveAccount: null, detail: "stopped", canStart: true },
+      ]),
+    "/api/lane-catalog": () => makeResponse(200, { configured: true, roles: [] }),
+    "/api/browser-profiles": () => makeResponse(200, []),
+    "/api/remote-control": () =>
+      makeResponse(200, { task: "ClaudeRemote", running: false, error: null }),
+  };
+
   const fetchImpl = async (url, options = {}) => {
     const pathname = new URL(url).pathname;
     const auth = options.headers?.Authorization ?? null;
     seenAuth.push({ pathname, auth });
 
-    if (pathname === "/healthz") {
-      return makeResponse(200, "Healthy", {
-        "cache-control": "no-store",
-        "content-type": "text/plain",
-      });
-    }
-    if (pathname === "/") {
-      return makeResponse(
-        200,
-        '<!doctype html><html><meta name="ccar-instance-token" content=""><script src="/app.js"></script></html>',
-        { "content-type": "text/html; charset=utf-8" },
-      );
-    }
-    if (pathname === "/app.js") {
-      return makeResponse(200, "console.log('ok');", {
-        "content-type": "application/javascript",
-      });
-    }
-    if (pathname === "/app.css") {
-      return makeResponse(200, "body{}", { "content-type": "text/css" });
-    }
-    if (!auth) {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    if (auth !== "Bearer leader-tok") {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    if (pathname === "/api/dashboard") {
-      return makeResponse(200, makeLeaderDashboard(), {
-        "content-type": "application/json",
-      });
-    }
-    if (pathname === "/api/sides") {
-      return makeResponse(200, [
-        {
-          side: "wsl",
-          online: false,
-          liveAccount: null,
-          detail: "stopped",
-          canStart: true,
-        },
-      ]);
-    }
-    if (pathname === "/api/lane-catalog") {
-      return makeResponse(200, { configured: true, roles: [] });
-    }
-    if (pathname === "/api/browser-profiles") {
-      return makeResponse(200, []);
-    }
-    if (pathname === "/api/remote-control") {
-      return makeResponse(200, {
-        task: "ClaudeRemote",
-        running: false,
-        error: null,
-      });
-    }
+    if (Object.hasOwn(publicRoutes, pathname)) return publicRoutes[pathname]();
+    if (auth !== "Bearer leader-tok") return makeResponse(401, { error: "unauthorized" });
+    if (Object.hasOwn(authRoutes, pathname)) return authRoutes[pathname]();
     throw new Error(`Unexpected path: ${pathname}`);
   };
 

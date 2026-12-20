@@ -12,6 +12,10 @@ updates:
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     cooldown:
       default-days: 3
+      exclude:
+        - actions/*
+        - github/*
+        - anthropics/*
     # A dependency joins the first group that matches it, so a vendor major falls through to github-actions.
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     groups:
@@ -35,8 +39,13 @@ updates:
       prefix: build
     cooldown:
       default-days: 3
+      semver-major-days: 7
     groups:
-      dotnet-sdk:
+      dotnet-sdk-minor-patch:
+        patterns:
+          - "*"
+        update-types: [minor, patch]
+      dotnet-sdk-major:
         patterns:
           - "*"
 
@@ -50,6 +59,7 @@ updates:
       prefix: build
     cooldown:
       default-days: 3
+      semver-major-days: 7
       exclude:
         - "@anthropic-ai/claude-code"
     groups:
@@ -57,6 +67,9 @@ updates:
         patterns:
           - "*"
         update-types: [minor, patch]
+      npm-major:
+        patterns:
+          - "*"
 
   - package-ecosystem: nuget
     directory: /
@@ -68,8 +81,33 @@ updates:
       prefix: build
     cooldown:
       default-days: 3
+      semver-major-days: 7
+      exclude:
+        - Microsoft.*
+        - System.*
+        - Aspire.*
     groups:
+      nuget-platform:
+        patterns:
+          - Microsoft.*
+          - System.*
+          - Aspire.*
+        update-types: [minor, patch]
+      nuget-ecosystem:
+        patterns:
+          - Serilog*
+          - OpenTelemetry*
+          - xunit*
+          - coverlet*
+          - Shouldly
+          - NSubstitute*
+          - SonarAnalyzer.*
+          - CsCheck
+        update-types: [minor, patch]
       nuget-minor-patch:
         patterns:
           - "*"
         update-types: [minor, patch]
+      nuget-major:
+        patterns:
+          - "*"

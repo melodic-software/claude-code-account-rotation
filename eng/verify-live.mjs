@@ -60,95 +60,74 @@ export function parseInstanceFile(contents) {
   };
 }
 
-export function parseVerifyArgs(argv, env = process.env) {
-  const args = Array.isArray(argv) ? argv : [];
-  let explicitUrl = null;
-  let instanceFile = null;
-  let tokenEnv = null;
-  let role = "auto";
-  let maxLatencyMs = DEFAULT_MAX_LATENCY_MS;
-  let timeoutMs = DEFAULT_TIMEOUT_MS;
-  let json = false;
-  let help = false;
+const VALUE_FLAG_HANDLERS = {
+  "--url": (value) => {
+    if (!value) throw new Error("--url requires a value");
+    return ["explicitUrl", normalizeBaseUrl(value)];
+  },
+  "--instance-file": (value) => {
+    if (!value) throw new Error("--instance-file requires a path");
+    return ["instanceFile", value];
+  },
+  "--token-env": (value) => {
+    if (!value) throw new Error("--token-env requires a variable name");
+    return ["tokenEnv", value];
+  },
+  "--role": (value) => {
+    if (!VALID_ROLES.has(value)) {
+      throw new Error(`--role must be one of auto, leader, follower, got ${JSON.stringify(value)}`);
+    }
+    return ["role", value];
+  },
+  "--max-latency-ms": (value) => {
+    if (value === undefined) throw new Error("--max-latency-ms requires a number");
+    return ["maxLatencyMs", parsePositiveNumber(value, "--max-latency-ms")];
+  },
+  "--timeout-ms": (value) => {
+    if (value === undefined) throw new Error("--timeout-ms requires a number");
+    return ["timeoutMs", parsePositiveNumber(value, "--timeout-ms")];
+  },
+};
 
+function collectVerifyFlags(args) {
+  const parsed = new Map();
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i];
     if (token === "-h" || token === "--help") {
-      help = true;
+      parsed.set("help", true);
       continue;
     }
     if (token === "--json") {
-      json = true;
+      parsed.set("json", true);
       continue;
     }
-    if (token === "--url") {
-      i += 1;
-      if (i >= args.length || !args[i]) {
-        throw new Error("--url requires a value");
-      }
-      explicitUrl = normalizeBaseUrl(args[i]);
-      continue;
-    }
-    if (token === "--instance-file") {
-      i += 1;
-      if (i >= args.length || !args[i]) {
-        throw new Error("--instance-file requires a path");
-      }
-      instanceFile = args[i];
-      continue;
-    }
-    if (token === "--token-env") {
-      i += 1;
-      if (i >= args.length || !args[i]) {
-        throw new Error("--token-env requires a variable name");
-      }
-      tokenEnv = args[i];
-      continue;
-    }
-    if (token === "--role") {
-      i += 1;
-      if (i >= args.length || !VALID_ROLES.has(args[i])) {
-        throw new Error(
-          `--role must be one of auto, leader, follower, got ${JSON.stringify(args[i])}`,
-        );
-      }
-      role = args[i];
-      continue;
-    }
-    if (token === "--max-latency-ms") {
-      i += 1;
-      if (i >= args.length) {
-        throw new Error("--max-latency-ms requires a number");
-      }
-      maxLatencyMs = parsePositiveNumber(args[i], "--max-latency-ms");
-      continue;
-    }
-    if (token === "--timeout-ms") {
-      i += 1;
-      if (i >= args.length) {
-        throw new Error("--timeout-ms requires a number");
-      }
-      timeoutMs = parsePositiveNumber(args[i], "--timeout-ms");
-      continue;
-    }
-    throw new Error(`Unknown option: ${token}`);
+    const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
+    if (!handler) throw new Error(`Unknown option: ${token}`);
+    i += 1;
+    const [key, val] = handler(args[i]);
+    parsed.set(key, val);
   }
+  return parsed;
+}
 
+export function parseVerifyArgs(argv, env = process.env) {
+  const parsed = collectVerifyFlags(Array.isArray(argv) ? argv : []);
+  const tokenEnv = parsed.get("tokenEnv") ?? null;
   const tokenFromEnv = tokenEnv ? String(env?.[tokenEnv] ?? "").trim() : null;
   if (tokenEnv && !tokenFromEnv) {
     throw new Error(`Environment variable ${tokenEnv} is empty or unset`);
   }
 
   return {
-    explicitUrl,
-    instanceFile,
+    explicitUrl: parsed.get("explicitUrl") ?? null,
+    instanceFile: parsed.get("instanceFile") ?? null,
     tokenEnv,
     tokenFromEnv,
-    role,
-    maxLatencyMs,
-    timeoutMs,
-    json,
-    help,
+    role: parsed.get("role") ?? "auto",
+    maxLatencyMs: parsed.get("maxLatencyMs") ?? DEFAULT_MAX_LATENCY_MS,
+    timeoutMs: parsed.get("timeoutMs") ?? DEFAULT_TIMEOUT_MS,
+    json: parsed.get("json") ?? false,
+    help: parsed.get("help") ?? false,
   };
 }
 
@@ -231,7 +210,7 @@ export function validateDashboardShell({ status, headers, html, requireEmptyToke
   if (!body.includes('<script src="/app.js"></script>')) {
     return "Dashboard HTML missing /app.js script tag";
   }
-  const metaMatch = body.match(/<meta\s+name="ccar-instance-token"\s+content="([^"]*)"/i);
+  const metaMatch = /<meta\s+name="ccar-instance-token"\s+content="([^"]*)"/i.exec(body);
   if (!metaMatch) {
     return "Dashboard HTML missing ccar-instance-token meta tag";
   }
@@ -279,21 +258,44 @@ export function validateHostGuard({ status, json }) {
   return null;
 }
 
+function validateFollowerDashboard(payload, detectedRole) {
+  if (typeof payload.side !== "string" || payload.side.length === 0) {
+    return { error: "Follower dashboard missing non-empty side", detectedRole };
+  }
+  if (typeof payload.liveLoginDead !== "boolean") {
+    return { error: "Follower dashboard liveLoginDead must be boolean", detectedRole };
+  }
+  return { error: null, detectedRole };
+}
+
+function validateLeaderDashboard(payload, detectedRole) {
+  for (const field of ["accounts", "warnings", "alerts", "alertThresholds"]) {
+    if (!Array.isArray(payload[field])) {
+      return { error: `Leader dashboard missing array field ${field}`, detectedRole };
+    }
+  }
+  if (typeof payload.capturedAt !== "string" || payload.capturedAt.length === 0) {
+    return { error: "Leader dashboard missing capturedAt timestamp", detectedRole };
+  }
+  if (!payload.refresh || typeof payload.refresh !== "object") {
+    return { error: "Leader dashboard missing refresh object", detectedRole };
+  }
+  if (
+    !payload.laneCatalog ||
+    typeof payload.laneCatalog !== "object" ||
+    !Array.isArray(payload.laneCatalog.roles)
+  ) {
+    return { error: "Leader dashboard missing laneCatalog.roles array", detectedRole };
+  }
+  return { error: null, detectedRole };
+}
+
 export function validateDashboardPayload(payload, expectedRole = "auto") {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return {
-      error: "Dashboard payload must be a JSON object",
-      detectedRole: null,
-    };
+    return { error: "Dashboard payload must be a JSON object", detectedRole: null };
   }
-
-  let detectedRole = null;
-  if (payload.role === "follower") {
-    detectedRole = "follower";
-  } else if (Array.isArray(payload.accounts)) {
-    detectedRole = "leader";
-  }
-
+  const detectedRole =
+    payload.role === "follower" ? "follower" : Array.isArray(payload.accounts) ? "leader" : null;
   if (!detectedRole) {
     return {
       error: "Dashboard payload matches neither leader nor follower schema",
@@ -306,52 +308,9 @@ export function validateDashboardPayload(payload, expectedRole = "auto") {
       detectedRole,
     };
   }
-
-  if (detectedRole === "follower") {
-    if (typeof payload.side !== "string" || payload.side.length === 0) {
-      return {
-        error: "Follower dashboard missing non-empty side",
-        detectedRole,
-      };
-    }
-    if (typeof payload.liveLoginDead !== "boolean") {
-      return {
-        error: "Follower dashboard liveLoginDead must be boolean",
-        detectedRole,
-      };
-    }
-    return { error: null, detectedRole };
-  }
-
-  const requiredArrays = ["accounts", "warnings", "alerts", "alertThresholds"];
-  for (const field of requiredArrays) {
-    if (!Array.isArray(payload[field])) {
-      return {
-        error: `Leader dashboard missing array field ${field}`,
-        detectedRole,
-      };
-    }
-  }
-  if (typeof payload.capturedAt !== "string" || payload.capturedAt.length === 0) {
-    return {
-      error: "Leader dashboard missing capturedAt timestamp",
-      detectedRole,
-    };
-  }
-  if (!payload.refresh || typeof payload.refresh !== "object") {
-    return { error: "Leader dashboard missing refresh object", detectedRole };
-  }
-  if (
-    !payload.laneCatalog ||
-    typeof payload.laneCatalog !== "object" ||
-    !Array.isArray(payload.laneCatalog.roles)
-  ) {
-    return {
-      error: "Leader dashboard missing laneCatalog.roles array",
-      detectedRole,
-    };
-  }
-  return { error: null, detectedRole };
+  return detectedRole === "follower"
+    ? validateFollowerDashboard(payload, detectedRole)
+    : validateLeaderDashboard(payload, detectedRole);
 }
 
 export function validateSidesPayload(payload) {

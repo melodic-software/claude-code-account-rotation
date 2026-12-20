@@ -5,9 +5,8 @@ using ClaudeCodeAccountRotation.Core.Quota;
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
 /// <summary>
-/// Issue #317 item 1: a role key goes live only when auto-reload and extra
-/// usage are both off; either on refuses, and an answer that cannot be
-/// established refuses too.
+/// A role key goes live only when auto-reload and extra usage are both off;
+/// either on refuses, and an answer that cannot be established refuses too.
 /// </summary>
 public sealed class CostGateTests
 {

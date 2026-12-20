@@ -18,7 +18,7 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 /// <para>
 /// <c>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC</c> is removed from the child's
 /// environment: with it set, the CLI's usage request fails inside the CLI and it
-/// answers with its last saved snapshot as though it were current (issue #220).
+/// answers with its last saved snapshot as though it were current.
 /// A settings file can still set it, so every answer is also checked for
 /// freshness: <c>seven_day_breakdown.as_of</c>, the server's capture time, must
 /// be no older than the run minus <see cref="FreshnessTolerance"/>. An answer
