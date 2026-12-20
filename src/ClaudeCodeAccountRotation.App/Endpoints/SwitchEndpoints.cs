@@ -11,6 +11,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -51,6 +52,13 @@ internal static class SwitchEndpoints
             QuotaRefresh refresh,
             IRemoteControlTask remoteControl,
             RemoteControlRestartLock restartLock,
+            ProfileFolderStore profiles,
+            ClaudeStateFile stateFile,
+            ICredentialPairStore pairs,
+            SharedStoreSlots slots,
+            SwitchOptions options,
+            TimeProvider timeProvider,
+            ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -74,7 +82,15 @@ internal static class SwitchEndpoints
 
             try
             {
-                return await SwitchAndRestartAsync(target.Value, executor, tee, state, remoteControl, cancellationToken);
+                return await SwitchAndRestartAsync(
+                    target.Value,
+                    executor,
+                    tee,
+                    state,
+                    remoteControl,
+                    () => SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
+                        target.Value, profiles, stateFile, pairs, slots, options, timeProvider, loggers, cancellationToken),
+                    cancellationToken);
             }
             finally
             {
@@ -89,6 +105,7 @@ internal static class SwitchEndpoints
         RateLimitsTeeFileReader tee,
         DashboardState state,
         IRemoteControlTask remoteControl,
+        Func<Task<IReadOnlyList<string>>> readActiveHolders,
         CancellationToken cancellationToken)
     {
         Result<bool, string> remoteControlState = await remoteControl.IsRunningAsync(cancellationToken);
@@ -106,7 +123,10 @@ internal static class SwitchEndpoints
 
         if (outcome.IsFailure)
         {
-            return Results.Json(SwitchRefusalView.Of(outcome.Error), statusCode: StatusCodes.Status409Conflict);
+            IReadOnlyList<string>? holders = outcome.Error == SwitchRefusal.NoFreeSessionFamily
+                ? await readActiveHolders()
+                : null;
+            return Results.Json(SwitchRefusalView.Of(outcome.Error, holders), statusCode: StatusCodes.Status409Conflict);
         }
 
         SwitchOutcome done = outcome.Value;

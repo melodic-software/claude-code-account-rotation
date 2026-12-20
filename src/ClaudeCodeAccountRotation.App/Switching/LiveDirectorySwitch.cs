@@ -54,6 +54,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private readonly CliLogoutMonitor? _cliLogout;
     private readonly string _quarantineDirectory;
     private readonly LiveOwnerRecord _owner;
+    private readonly SessionFamilyStore _sessionFamilies;
     private readonly StaleIdentityRepair _repair;
 
     public LiveDirectorySwitch(
@@ -132,6 +133,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         _cliLogout = cliLogout;
         _quarantineDirectory = options.QuarantineDirectory;
         _owner = new LiveOwnerRecord(options.AppDataDirectory, timeProvider, logger);
+        _sessionFamilies = new SessionFamilyStore(options.ProfilesRoot);
         _repair = new StaleIdentityRepair(
             gate,
             stateFile,
@@ -275,24 +277,52 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         bool journalOpen = await _journal.ReadOpenAsync(cancellationToken) is not null
             || QuarantineHoldsFiles()
             || strandedTemporary is not null;
-        AccountEmail? liveOwner = (await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken))?.Email;
+        LiveOwner? liveOwnerRecord = await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken);
+        AccountEmail? liveOwner = liveOwnerRecord?.Email;
         DateTimeOffset now = _timeProvider.GetUtcNow();
+        SessionFamilyId outgoingFamily = await ResolveOutgoingFamilyAsync(live.Account?.Email, liveCredentials?.Fingerprint, liveOwnerRecord, cancellationToken);
+        WindowsHold windowsHold = new(live.Account?.Email, liveCredentials?.Fingerprint, outgoingFamily);
 
-        bool targetStranded = _recovery.HasRecoveryFor(targetProfile.FolderPath);
+        IReadOnlyList<SessionFamilySlotDetail> targetFamilies = await SessionFamilyStore.ReadSlotsAsync(
+            target, targetProfile.FolderPath, windowsHold, _slots, cancellationToken);
+        SessionFamilySelector.SelectionContext selectionContext = new(_pairs, _recovery, _logins, _quota, now);
+        SessionFamilySlotDetail? selectedIncoming = await SessionFamilySelector.PickParkedAsync(
+            target, targetFamilies, selectionContext, cancellationToken);
 
-        SlotSnapshot? targetSlot = await _slots.ReadAsync(
-            target,
-            targetProfile.FolderPath,
-            targetProfile.HasCredentials,
-            new WindowsHold(live.Account?.Email, liveCredentials?.Fingerprint),
-            cancellationToken);
+        SlotState effectiveTargetSlot = SlotState.Parked;
+        ParkedProfile planningTarget = targetProfile;
+        if (selectedIncoming is not null)
+        {
+            planningTarget = targetProfile with { FolderPath = selectedIncoming.SlotPath, HasCredentials = selectedIncoming.HasCredentials };
+            targetCredentials = await _pairs.ReadParkedAsync(selectedIncoming.SlotPath, cancellationToken);
+        }
+        else if (live.Account?.Email != target)
+        {
+            MultiSessionAssignmentDecision assignment = MultiSessionPolicy.EvaluateAssignment(
+                [.. targetFamilies.Select(static slot => slot.ToCoreSlot())],
+                SideName.Windows);
+            if (assignment.Kind == MultiSessionAssignmentKind.NeedsAdditionalSession)
+            {
+                LogRefused(target.Value, SwitchRefusal.NoFreeSessionFamily);
+                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.NoFreeSessionFamily);
+            }
 
-        string? outgoingSlot = live.Account?.Email is AccountEmail outgoingAccount ? _profiles.FolderPathFor(outgoingAccount) : null;
+            if (assignment.Kind == MultiSessionAssignmentKind.BlockedInTransit)
+            {
+                effectiveTargetSlot = SlotState.InTransit;
+            }
+        }
+
+        bool targetStranded = _recovery.HasRecoveryFor(planningTarget.FolderPath);
+
+        string? outgoingSlot = live.Account?.Email is AccountEmail outgoingAccount
+            ? _sessionFamilies.SlotPathFor(outgoingAccount, outgoingFamily)
+            : null;
         bool outgoingInTransit = outgoingSlot is not null && _slots.HasTransitFile(outgoingSlot);
 
         bool targetIsOutgoingSlot = outgoingSlot is not null && string.Equals(
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(outgoingSlot)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetProfile.FolderPath)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(planningTarget.FolderPath)),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         CredentialPair? olderFamily = outgoingSlot is null || targetIsOutgoingSlot ? null : await ReadOutgoingSlotAsync(outgoingSlot, cancellationToken);
         bool setAsideOlderFamily = olderFamily is not null && liveCredentials is not null && olderFamily.Fingerprint != liveCredentials.Fingerprint;
@@ -301,9 +331,10 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             && (targetIsOutgoingSlot || File.Exists(Path.Combine(outgoingSlot, FileSystemCredentialPairStore.FileName)));
 
         Result<SwitchPlan, SwitchRefusal> planned = SwitchPlanner.Plan(new SwitchPlanningInput(
-            live, targetProfile, liveCredentials, targetCredentials, policy, journalOpen, liveOwner, _options.ProfilesRoot, now, targetStranded,
-            targetSlot?.State ?? SlotState.Parked, outgoingInTransit, outgoingSlotHoldsPair,
-            TargetLoginDead: _quota.IsLoginDead(target, targetCredentials?.Fingerprint, now)));
+            live, planningTarget, liveCredentials, targetCredentials, policy, journalOpen, liveOwner, _options.ProfilesRoot, now, targetStranded,
+            effectiveTargetSlot, outgoingInTransit, outgoingSlotHoldsPair,
+            TargetLoginDead: _quota.IsLoginDead(target, targetCredentials?.Fingerprint, now),
+            OutgoingFolderPathOverride: outgoingSlot));
         if (planned.IsFailure)
         {
             LogRefused(target.Value, planned.Error);
@@ -354,7 +385,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 await _profiles.EnsureFolderAsync(outgoing, committed);
                 if (live.Account is not null)
                 {
-                    await _profiles.WriteProfileAsync(outgoingFolder, live.Account, committed);
+                    await _profiles.WriteProfileAsync(_sessionFamilies.AccountFolderFor(outgoingFolder), live.Account, committed);
                 }
 
                 await _pairs.MoveLiveToParkedAsync(outgoingFolder, committed);
@@ -368,7 +399,12 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             await _stateFile.PatchAccountBlockAsync(plan.IncomingAccount, committed);
             await _journal.WriteAsync(entry with { StepReached = SwitchStep.Patched }, committed);
 
-            await _owner.WriteAsync(targetCredentials.Fingerprint, plan.Incoming, plan.IncomingAccount, committed);
+            await _owner.WriteAsync(
+                targetCredentials.Fingerprint,
+                plan.Incoming,
+                plan.IncomingAccount,
+                committed,
+                _sessionFamilies.FamilyIdFor(plan.IncomingFolderPath));
 
             if (plan.OutgoingFolderPath is string parkedInto)
             {
@@ -416,12 +452,36 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     /// hand-off's quarantine is. False when the quarantine could not take it,
     /// and nothing has moved then.
     /// </summary>
+    private async Task<SessionFamilyId> ResolveOutgoingFamilyAsync(
+        AccountEmail? liveAccount,
+        RefreshTokenFingerprint? liveFingerprint,
+        LiveOwner? liveOwner,
+        CancellationToken cancellationToken)
+    {
+        if (liveOwner is { SessionFamily: SessionFamilyId recorded })
+        {
+            return recorded;
+        }
+
+        if (liveAccount is AccountEmail account)
+        {
+            string accountFolder = _profiles.FolderPathFor(account);
+            if (Directory.Exists(accountFolder)
+                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken) is string heldSlot)
+            {
+                return _sessionFamilies.FamilyIdFor(heldSlot);
+            }
+        }
+
+        return SessionFamilyId.Default;
+    }
+
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
         string lineage = fingerprint.Sha256Hex[..12];
         string destinationDirectory = Path.Combine(
             _options.SupersededQuarantineDirectory,
-            Path.GetFileName(Path.TrimEndingDirectorySeparator(slot)) + "-" + lineage);
+            SessionFamilyStore.SlotKey(_options.ProfilesRoot, slot) + "-" + lineage);
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(slot, destinationDirectory, cancellationToken);
@@ -572,11 +632,22 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
     }
 
-    private IReadOnlyList<string> ProfileFolders()
+    private List<string> ProfileFolders()
     {
         try
         {
-            return Directory.Exists(_options.ProfilesRoot) ? [.. Directory.EnumerateDirectories(_options.ProfilesRoot)] : [];
+            if (!Directory.Exists(_options.ProfilesRoot))
+            {
+                return [];
+            }
+
+            List<string> slots = [];
+            foreach (string folder in Directory.EnumerateDirectories(_options.ProfilesRoot))
+            {
+                slots.AddRange(SessionFamilyStore.AllSlotPaths(folder));
+            }
+
+            return slots;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -624,9 +695,12 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             foreach (string folder in Directory.EnumerateDirectories(_options.ProfilesRoot))
             {
-                if (await ReadForLineageScanAsync(folder, live: false, cancellationToken) is CredentialPair parked)
+                foreach (string slot in SessionFamilyStore.AllSlotPaths(folder))
                 {
-                    holders.Add((Path.Combine(folder, FileSystemCredentialPairStore.FileName), false, parked.Fingerprint));
+                    if (await ReadForLineageScanAsync(slot, live: false, cancellationToken) is CredentialPair parked)
+                    {
+                        holders.Add((Path.Combine(slot, FileSystemCredentialPairStore.FileName), false, parked.Fingerprint));
+                    }
                 }
             }
         }
@@ -645,7 +719,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             {
                 string stamp = _timeProvider.GetUtcNow().ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
                 string folder = Path.GetDirectoryName(path)!;
-                string destinationDirectory = Path.Combine(_quarantineDirectory, stamp + "-" + Path.GetFileName(folder));
+                string destinationDirectory = Path.Combine(_quarantineDirectory, stamp + "-" + SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder));
                 await _pairs.MoveParkedToQuarantineAsync(folder, destinationDirectory, cancellationToken);
                 string destination = Path.Combine(destinationDirectory, FileSystemCredentialPairStore.FileName);
                 quarantined.Add(destination);
@@ -709,7 +783,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             OAuthAccountBlock? current = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             if (current?.Email != entry.Incoming)
             {
-                OAuthAccountBlock? incomingAccount = await _profiles.ReadAccountAsync(incomingFolder, cancellationToken);
+                OAuthAccountBlock? incomingAccount = await _profiles.ReadAccountAsync(_sessionFamilies.AccountFolderFor(incomingFolder), cancellationToken);
                 if (incomingAccount is null)
                 {
                     return ("the unpark of " + entry.Incoming.Value + " completed but its account block is missing from " + incomingFolder + ", so the state file was not patched", true);
@@ -719,7 +793,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 current = incomingAccount;
             }
 
-            await _owner.WriteAsync(liveNow, entry.Incoming, current, cancellationToken);
+            await _owner.WriteAsync(liveNow, entry.Incoming, current, cancellationToken, _sessionFamilies.FamilyIdFor(incomingFolder));
             await _journal.ClearAsync(cancellationToken);
             LogReconciled("completed", entry.Incoming.Value);
             return ("completed the switch to " + entry.Incoming.Value, false);

@@ -1,0 +1,114 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Switching;
+
+namespace ClaudeCodeAccountRotation.App.Tests.Quota;
+
+public sealed class MultiSessionQuotaRefreshTests
+{
+    private const string Alice = "alice@example.com";
+    private const string Bob = "bob@example.com";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task RefreshPassReadsParkedSecondarySessionFamilyWhenPrimaryIsHeldElsewhere()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
+        string aliceFolder = harness.FolderFor(Alice);
+        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
+        await HolderRecordFile.WriteAsync(
+            aliceFolder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email(Alice)), Token);
+
+        harness.Usage.Calls.ShouldBe(1);
+        harness.OutcomeFor(Alice).ShouldNotBeNull();
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+    }
+
+    [Fact]
+    public async Task RetryPausedLoginRetriesPausedSecondarySessionFamilyWhenPrimaryIsHeldElsewhere()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
+        string aliceFolder = harness.FolderFor(Alice);
+        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
+        await HolderRecordFile.WriteAsync(
+            aliceFolder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-old", harness.Expired, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        AccountEmail aliceEmail = RefreshHarness.Email(Alice);
+        RefreshTokenFingerprint s2Fp = CredentialFiles.Pair("refresh-alice-s2-old").Fingerprint;
+        harness.State.RecordLoginDead(aliceEmail, s2Fp, harness.Clock.GetUtcNow().AddHours(6));
+        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("alice-s2-rotated", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+
+        Result<Unit, SwitchRefusal> retry = await harness.Engine.RetryPausedLoginAsync(aliceEmail, Token);
+
+        retry.IsSuccess.ShouldBeTrue();
+        harness.Tokens.Calls.ShouldBe(1);
+        harness.State.IsLoginDead(aliceEmail, s2Fp, harness.Clock.GetUtcNow()).ShouldBeFalse();
+        (await CredentialFiles.FingerprintAsync(s2Folder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alice-s2-rotated").Fingerprint);
+    }
+
+    [Fact]
+    public async Task RefreshPassResolvesWindowsHoldOnSecondarySessionFamilyWithoutTreatingItAsStale()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
+        string aliceFolder = harness.FolderFor(Alice);
+        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
+        await HolderRecordFile.WriteAsync(
+            aliceFolder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await HolderRecordFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-s2-live").Fingerprint, harness.Clock.GetUtcNow(), SessionFamily: s2),
+            Token);
+
+        await harness.WriteLiveIdentityAsync(Alice, Token);
+        await harness.WriteLivePairAsync("refresh-alice-s2-live", harness.Valid, Token);
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email(Alice)), Token);
+
+        harness.Usage.Calls.ShouldBe(1);
+        harness.OutcomeFor(Alice).ShouldNotBeNull();
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+    }
+}

@@ -240,6 +240,7 @@ internal static partial class RosterEndpoints
             ClaudeStateFile stateFile,
             IClaudeCliLogout cli,
             ILoginSessionRunner logins,
+            ISessionFamilyLoginRunner sessionLogins,
             CredentialMutationGate gate,
             RecoveryFiles recovery,
             SharedStoreSlots slots,
@@ -276,25 +277,35 @@ internal static partial class RosterEndpoints
                 }
 
                 string folder = profiles.FolderPathFor(target);
-
-                bool slotHoldsPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
-                if (await slots.ReadAsync(target, folder, slotHoldsPair, new WindowsHold(null, null), cancellationToken)
-                    is { State: SlotState.HeldElsewhere or SlotState.InTransit })
+                IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(folder) ? SessionFamilyStore.ListFamilyIds(folder) : [SessionFamilyId.Default];
+                foreach (SessionFamilyId familyId in familyIds)
                 {
-                    return Refused(
-                        "HeldByOtherSide",
-                        "The other side of this machine holds that account, or a hand-off for it is in flight; switch it away there first, so the removal can log out the login it really has.");
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                    if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken, familyId)
+                        is { State: SlotState.HeldElsewhere or SlotState.InTransit })
+                    {
+                        return Refused(
+                            "HeldByOtherSide",
+                            "The other side of this machine holds that account, or a hand-off for it is in flight; switch it away there first, so the removal can log out the login it really has.");
+                    }
                 }
 
-                if (await slots.ReadSupersededAsync(target, folder, slotHoldsPair, new WindowsHold(null, null), cancellationToken)
-                    is { Stale: false } superseded)
+                foreach (SessionFamilyId familyId in familyIds)
                 {
-                    return Refused(
-                        "SupersededFamilyStanding",
-                        "The " + superseded.Record.Side.Value + " side still holds a second token family for that account, made when it was logged in again here. Switch that side away from it first, which quarantines that family; removing now would leave a live login there with nothing on this machine naming it.");
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                    if (await slots.ReadSupersededAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken)
+                        is { Stale: false } superseded)
+                    {
+                        return Refused(
+                            "SupersededFamilyStanding",
+                            "The " + superseded.Record.Side.Value + " side still holds a second token family for that account, made when it was logged in again here. Switch that side away from it first, which quarantines that family; removing now would leave a live login there with nothing on this machine naming it.");
+                    }
                 }
 
-                if (logins.IsRunningAgainst(folder))
+                if (sessionLogins.IsSessionFamilyLoginRunning(target)
+                    || familyIds.Any(familyId => logins.IsRunningAgainst(SessionFamilyStore.SlotPathFor(folder, familyId))))
                 {
                     return Refused(
                         "LoginInProgress",
@@ -303,19 +314,35 @@ internal static partial class RosterEndpoints
 
                 CancellationToken committed = CancellationToken.None;
 
-                if (recovery.HasRecoveryFor(folder) && !await recovery.RestoreAsync(folder, committed))
+                foreach (SessionFamilyId familyId in familyIds)
                 {
-                    return Refused(
-                        "StrandedInRecovery",
-                        "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    if (recovery.HasRecoveryFor(slotPath) && !await recovery.RestoreAsync(slotPath, committed))
+                    {
+                        return Refused(
+                            "StrandedInRecovery",
+                            "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
+                    }
                 }
 
-                bool hasPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
+                bool hasPair = false;
                 bool runLogout = logout ?? true;
                 bool loggedOut = false;
-                if (hasPair && runLogout)
+                foreach (SessionFamilyId familyId in familyIds)
                 {
-                    Result<Unit, string> logoutResult = await cli.LogoutAsync(folder, committed);
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    if (!File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName)))
+                    {
+                        continue;
+                    }
+
+                    hasPair = true;
+                    if (!runLogout)
+                    {
+                        continue;
+                    }
+
+                    Result<Unit, string> logoutResult = await cli.LogoutAsync(slotPath, committed);
                     if (logoutResult.IsFailure)
                     {
                         LogLogoutFailed(logger, target.Value);

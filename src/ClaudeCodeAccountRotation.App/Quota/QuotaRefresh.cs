@@ -106,6 +106,7 @@ internal sealed partial class QuotaRefresh
     private readonly PeerRegistry? _peers;
     private readonly UsageAlertNotifier? _notifier;
     private readonly ILiveUsageReader? _liveUsage;
+    private readonly LiveOwnerRecord? _liveOwner;
 
     public QuotaRefresh(
         ICredentialPairStore pairs,
@@ -128,10 +129,12 @@ internal sealed partial class QuotaRefresh
         TimeSpan? gateWait = null,
         PeerRegistry? peers = null,
         UsageAlertNotifier? notifier = null,
-        ILiveUsageReader? liveUsage = null)
+        ILiveUsageReader? liveUsage = null,
+        LiveOwnerRecord? liveOwner = null)
     {
         _peers = peers;
         _liveUsage = liveUsage;
+        _liveOwner = liveOwner;
         _notifier = notifier;
         _pairs = pairs;
         _profiles = profiles;
@@ -227,33 +230,8 @@ internal sealed partial class QuotaRefresh
     /// </returns>
     public async Task<Result<Unit, SwitchRefusal>> RetryPausedLoginAsync(AccountEmail account, CancellationToken cancellationToken)
     {
-        if ((await _profiles.ListAsync(cancellationToken)).FirstOrDefault(profile => profile.Email == account) is not { HasCredentials: true } profile)
-        {
-            return Result<Unit, SwitchRefusal>.Success(Unit.Value);
-        }
-
-        CredentialPair? pair;
-        try
-        {
-            pair = await _pairs.ReadParkedAsync(profile.FolderPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return Result<Unit, SwitchRefusal>.Success(Unit.Value);
-        }
-
         DateTimeOffset now = _timeProvider.GetUtcNow();
-        if (pair is null || !_state.IsLoginDead(account, pair.Fingerprint, now) || _state.IsLoginRejected(account, pair.Fingerprint))
-        {
-            return Result<Unit, SwitchRefusal>.Success(Unit.Value);
-        }
-
-        AccountEmail? liveEmail = (await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
-        if (liveEmail == account
-            || _recovery.HasRecoveryFor(profile.FolderPath)
-            || (await _rosterFile.ReadAsync(cancellationToken)).Find(account) is { Paused: true }
-            || await _slots.ReadAsync(account, profile.FolderPath, profile.HasCredentials, new WindowsHold(liveEmail, await LiveFingerprintAsync(cancellationToken)), cancellationToken)
-                is { State: SlotState.HeldElsewhere or SlotState.InTransit })
+        if (await FindPausedRetryCandidateAsync(account, now, cancellationToken) is not (string slotPath, CredentialPair pair))
         {
             return Result<Unit, SwitchRefusal>.Success(Unit.Value);
         }
@@ -271,7 +249,7 @@ internal sealed partial class QuotaRefresh
                 return Result<Unit, SwitchRefusal>.Failure(SwitchRefusal.LoginRetryNotSent);
             }
 
-            GatedRefresh refreshed = await RefreshUnderGateAsync(account, profile.FolderPath, pair);
+            GatedRefresh refreshed = await RefreshUnderGateAsync(account, slotPath, pair);
             if (refreshed.Outcome is null)
             {
                 _state.ClearLoginDead(account);
@@ -327,7 +305,8 @@ internal sealed partial class QuotaRefresh
         }
 
         RefreshTokenFingerprint? liveFingerprint = repair is null ? null : await LiveFingerprintAsync(stopping);
-        AccountEmail? liveEmail = (await _stateFile.ReadAccountBlockAsync(stopping))?.Email;
+        OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(stopping);
+        AccountEmail? liveEmail = liveAccount?.Email;
         IReadOnlyList<ParkedProfile> parked = await _profiles.ListAsync(stopping);
         Roster roster = await _rosterFile.ReadAsync(stopping);
         bool Wanted(AccountEmail email)
@@ -344,7 +323,7 @@ internal sealed partial class QuotaRefresh
 
             return request.Account is null || request.Account == email;
         }
-        WindowsHold hold = new(liveEmail, liveFingerprint);
+        WindowsHold hold = await ResolveWindowsHoldAsync(liveAccount, liveFingerprint, stopping);
 
         List<Candidate> candidates = [];
         if (liveEmail is AccountEmail live && Wanted(live))
@@ -375,37 +354,9 @@ internal sealed partial class QuotaRefresh
                 continue;
             }
 
-            if (await _slots.ReadAsync(profile.Email, profile.FolderPath, profile.HasCredentials, hold, stopping)
-                is { State: SlotState.HeldElsewhere or SlotState.InTransit } away)
+            if (await ClassifyParkedAccountAsync(profile, hold, roster, summary, stopping) is Candidate candidate)
             {
-                if (away is { State: SlotState.HeldElsewhere, Record: HolderRecord record }
-                    && _peers?.For(record.Side) is Peer peer
-                    && roster.Find(profile.Email) is not { Paused: true })
-                {
-                    candidates.Add(new Candidate(profile.Email, profile.FolderPath, IsLive: false, peer, record.Fingerprint));
-                }
-                else
-                {
-                    Record(
-                        profile.Email,
-                        Outcome(RefreshOutcomeKind.HeldElsewhere, away.State == SlotState.InTransit ? RefreshMessages.InTransit : RefreshMessages.HeldElsewhere),
-                        summary);
-                }
-
-                continue;
-            }
-
-            if (roster.Find(profile.Email) is { Paused: true })
-            {
-                Record(profile.Email, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.Paused), summary);
-            }
-            else if (!profile.HasCredentials)
-            {
-                Record(profile.Email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
-            }
-            else
-            {
-                candidates.Add(new Candidate(profile.Email, profile.FolderPath, IsLive: false));
+                candidates.Add(candidate);
             }
         }
 
@@ -736,7 +687,7 @@ internal sealed partial class QuotaRefresh
                 return false;
             }
 
-            await RecordSecondFamilyAsync(replacement, replacing, peer.Side, stopping);
+            await RecordSecondFamilyAcrossSlotsAsync(replacement, replacing, peer.Side, stopping);
             await _slots.ReleaseAsync(folder, CancellationToken.None);
             LogReplacedHolderDropped(candidate.Email.Value, peer.Side.Value, replacement.Value);
             return true;
@@ -745,36 +696,6 @@ internal sealed partial class QuotaRefresh
         {
             permit?.Dispose();
         }
-    }
-
-    private async Task RecordSecondFamilyAsync(AccountEmail account, RefreshTokenFingerprint family, SideName side, CancellationToken stopping)
-    {
-        if ((await _profiles.ListAsync(stopping)).FirstOrDefault(profile => profile.Email == account) is not ParkedProfile slot
-            || !slot.HasCredentials
-            || File.Exists(SupersededFamilyFile.PathIn(slot.FolderPath))
-            || _logins.IsRunningAgainst(slot.FolderPath))
-        {
-            return;
-        }
-
-        CredentialPair? parked;
-        try
-        {
-            parked = await _pairs.ReadParkedAsync(slot.FolderPath, stopping);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            LogSecondFamilyNotRecorded(account.Value, side.Value, exception);
-            return;
-        }
-
-        if (parked is null || parked.Fingerprint == family || _state.IsLoginRejected(account, parked.Fingerprint))
-        {
-            return;
-        }
-
-        await _slots.SupersedeAsync(slot.FolderPath, new HolderRecord(side, family, _timeProvider.GetUtcNow()), CancellationToken.None);
-        LogSecondFamilyRecorded(account.Value, side.Value, family.Sha256Hex[..12]);
     }
 
     private async Task<Turn> FailedReadAsync(Candidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
@@ -1058,8 +979,8 @@ internal sealed partial class QuotaRefresh
     private static TimeSpan Lockout(TimeSpan? retryAfter) =>
         retryAfter is TimeSpan wait && wait > TimeSpan.Zero ? wait : _lockoutFloor;
 
-    private static string FolderName(string folderPath) =>
-        Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)));
+    private string FolderName(string folderPath) =>
+        SessionFamilyStore.SlotKey(_profiles.ProfilesRoot, folderPath);
 
     private RefreshOutcome Outcome(RefreshOutcomeKind kind, string message, DateTimeOffset? retryAt = null) =>
         new(kind, message, retryAt, _timeProvider.GetUtcNow());

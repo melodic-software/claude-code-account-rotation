@@ -54,7 +54,9 @@ public sealed class SharedStoreEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
-        body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.HeldByOtherSide));
+        body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.NoFreeSessionFamily));
+        body["needsAdditionalSession"]!.GetValue<bool>().ShouldBeTrue();
+        body["activeHolders"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldBe(["WSL"]);
         (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }

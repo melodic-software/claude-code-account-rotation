@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -16,12 +17,14 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 internal sealed partial class StartupReconciliation(
     LiveDirectorySwitch executor,
     WslSwitch coordinator,
+    SessionFamilyStore sessionFamilies,
     RecoveryFiles recovery,
     CredentialMutationGate gate,
     SwitchOptions options,
     UsageSnapshotCache cache,
     QuotaState quota,
     DashboardState state,
+    TimeProvider timeProvider,
     ILogger<StartupReconciliation> logger) : IHostedService
 {
     private readonly ILogger<StartupReconciliation> _logger = logger;
@@ -47,11 +50,55 @@ internal sealed partial class StartupReconciliation(
             LastReconciliation = report ?? current.LastReconciliation,
             HandOffBanner = handOff.Decided ? handOff.Banner : current.HandOffBanner,
         });
+        await ReconcileOrphanedLoginStagingAsync(cancellationToken);
         await RestoreStrandedPairsAsync(cancellationToken);
         await LoadCachedUsageAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Sweeps any orphaned directories left under <c>profiles/.login-staging/</c>
+    /// by a crashed secondary login, moving credential-bearing ones into the
+    /// non-blocking superseded quarantine directory so no refresh token leaks in
+    /// staging or gets silently dropped.
+    /// </summary>
+    private async Task ReconcileOrphanedLoginStagingAsync(CancellationToken cancellationToken)
+    {
+        IDisposable? permit = null;
+        try
+        {
+            try
+            {
+                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                LogStagingSweepDeferred();
+                return;
+            }
+
+            (int swept, int quarantined) = await sessionFamilies.ReconcileOrphanedStagingAsync(
+                options.SupersededQuarantineDirectory,
+                timeProvider.GetUtcNow(),
+                cancellationToken);
+            if (swept > 0)
+            {
+                LogStagingSwept(swept, quarantined);
+            }
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogStagingSweepFailed(exception.GetType().Name);
+            LogStagingSweepFailedDetail(exception);
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
 
     /// <summary>
     /// Puts back any credential pair a refresh rotated and could not write, now
@@ -147,4 +194,16 @@ internal sealed partial class StartupReconciliation(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "the cached usage could not be loaded")]
     private partial void LogCacheLoadFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "login staging sweep did not run: another credential mutation holds the gate")]
+    private partial void LogStagingSweepDeferred();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "swept {SweptCount} orphaned login staging folder(s) ({QuarantinedCount} credential file(s) moved to quarantine)")]
+    private partial void LogStagingSwept(int sweptCount, int quarantinedCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the login staging sweep could not run ({Failure})")]
+    private partial void LogStagingSweepFailed(string failure);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "the login staging sweep could not run")]
+    private partial void LogStagingSweepFailedDetail(Exception exception);
 }

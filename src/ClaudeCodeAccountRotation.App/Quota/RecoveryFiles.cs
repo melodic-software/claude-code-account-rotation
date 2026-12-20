@@ -148,8 +148,8 @@ internal sealed partial class RecoveryFiles
         }
     }
 
-    private static string FolderName(string folderPath) =>
-        Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)));
+    private string FolderName(string folderPath) =>
+        SessionFamilyStore.SlotKey(_profiles.ProfilesRoot, folderPath);
 
     private string PathFor(string folderPath) =>
         Path.Combine(_directory, FolderName(folderPath) + FileSuffix);
@@ -255,7 +255,7 @@ internal sealed partial class RecoveryFiles
     {
         try
         {
-            return (await _profiles.ReadAccountAsync(folderPath, cancellationToken))?.Email;
+            return (await _profiles.ReadAccountAsync(SessionFamilyStore.AccountFolderFor(_profiles.ProfilesRoot, folderPath), cancellationToken))?.Email;
         }
         catch (ArgumentException)
         {

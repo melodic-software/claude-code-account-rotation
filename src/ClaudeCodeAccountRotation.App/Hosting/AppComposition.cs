@@ -206,6 +206,7 @@ internal static class AppComposition
         services.AddSingleton(provider => new ProfileFolderStore(
             configuration.ProfilesRoot,
             provider.GetRequiredService<ILogger<ProfileFolderStore>>()));
+        services.AddSingleton(new SessionFamilyStore(configuration.ProfilesRoot));
         services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
         services.AddSingleton(provider => new RosterFile(
             configuration.AppDataDirectory,
@@ -234,7 +235,7 @@ internal static class AppComposition
         LoginChildFactory loginChild = cli.IsSuccess
             ? ProcessLoginChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
-        services.AddSingleton<ILoginSessionRunner>(provider => new ClaudeCliLoginSessionRunner(
+        services.AddSingleton(provider => new ClaudeCliLoginSessionRunner(
             loginChild,
             provider.GetRequiredService<ProfileFolderStore>(),
             provider.GetRequiredService<ClaudeStateFile>(),
@@ -243,7 +244,11 @@ internal static class AppComposition
             provider.GetRequiredService<IClaudeCliLogout>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
-            provider.GetRequiredService<SubscriptionTierPolicy>()));
+            provider.GetRequiredService<SubscriptionTierPolicy>(),
+            provider.GetRequiredService<ICredentialPairStore>(),
+            provider.GetRequiredService<SessionFamilyStore>()));
+        services.AddSingleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
+        services.AddSingleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
         LoginChildFactory setupTokenChild = cli.IsSuccess
             ? PseudoTerminalChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
@@ -280,6 +285,10 @@ internal static class AppComposition
         }
 
         services.AddSingleton<ISecretStore>(secretStore);
+        services.AddSingleton(provider => new LiveOwnerRecord(
+            configuration.AppDataDirectory,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<LiveOwnerRecord>>()));
         services.AddSingleton<LiveDirectorySwitch>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<LiveDirectorySwitch>());
         services.AddSingleton<IRemoteControlTask>(provider => OperatingSystem.IsWindows() && configuration.RemoteControlTask is string remoteControlTask
@@ -402,6 +411,7 @@ internal static class AppComposition
         RosterEndpoints.Map(app);
         RefreshEndpoints.Map(app);
         LoginEndpoints.Map(app);
+        SessionFamilyEndpoints.Map(app);
         CiTokenEndpoints.Map(app);
         ApiKeyEndpoints.Map(app);
         AssignEndpoints.Map(app);

@@ -140,7 +140,8 @@ internal static class LoginEndpoints
         session.Message,
         session.SignInUrl?.AbsoluteUri,
         browserError,
-        session.ExpiresAt);
+        session.ExpiresAt,
+        session.SessionFamily?.Value);
 
     private static IResult Refused(string refusal, string message) =>
         Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);

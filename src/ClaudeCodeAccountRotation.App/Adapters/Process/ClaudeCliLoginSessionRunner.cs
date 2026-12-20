@@ -36,7 +36,7 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 /// pair, or anything the child printed.
 /// </para>
 /// </summary>
-internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner, IDisposable
+internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner, ISessionFamilyLoginRunner, IDisposable
 {
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(10);
 
@@ -117,6 +117,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     private readonly TimeProvider _clock;
     private readonly ILogger<ClaudeCliLoginSessionRunner> _logger;
     private readonly SubscriptionTierPolicy _tierPolicy;
+    private readonly SessionFamilyStore? _sessionFamilies;
+    private readonly SessionFamilyLoginAdmission? _sessionFamilyAdmission;
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
     private int _disposed;
 
@@ -129,7 +131,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         IClaudeCliLogout logout,
         TimeProvider clock,
         ILogger<ClaudeCliLoginSessionRunner> logger,
-        SubscriptionTierPolicy? tierPolicy = null)
+        SubscriptionTierPolicy? tierPolicy = null,
+        ICredentialPairStore? pairs = null,
+        SessionFamilyStore? sessionFamilies = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(profiles);
@@ -148,6 +152,10 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         _clock = clock;
         _logger = logger;
         _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
+        _sessionFamilies = sessionFamilies;
+        _sessionFamilyAdmission = sessionFamilies is null
+            ? null
+            : new SessionFamilyLoginAdmission(profiles, sessionFamilies, pairs, authStatus, logout, _tierPolicy);
     }
 
     /// <summary>
@@ -554,12 +562,22 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
         if (digest is null)
         {
+            if (session.SessionFamily is not null)
+            {
+                SessionFamilyLoginAdmission.CleanupStagingFolder(session.Folder);
+            }
+
             return Unwritten(session, ExpiredMessage, EndedMessage, refineExpired: false);
         }
 
         if (digest == session.CredentialFileDigestAtStart)
         {
             return Unwritten(session, ExpiredKeptMessage, EndedKeptMessage, refineExpired: true);
+        }
+
+        if (await TryFinishSessionFamilyAsync(session) is { } familyResult)
+        {
+            return familyResult;
         }
 
         (LoginSessionState state, string message) = await AdmitAsync(session);
@@ -816,7 +834,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         {
             EnforceExpiry(running);
             if (running.State == LoginSessionState.Pending
-                && string.Equals(running.Folder, folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                && (string.Equals(running.Folder, folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                    || (running.DestinationSlotFolder is string destination
+                        && string.Equals(destination, folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))))
             {
                 return running;
             }
@@ -1044,7 +1064,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     {
         lock (session.Sync)
         {
-            return new LoginSession(session.Id, session.Email, session.SignInUrl, session.State, session.Message, session.ExpiresAt);
+            return new LoginSession(session.Id, session.Email, session.SignInUrl, session.State, session.Message, session.ExpiresAt, session.SessionFamily);
         }
     }
 
@@ -1065,113 +1085,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             _ = exception;
-        }
-    }
-
-    /// <summary>One login in flight, with the child it drives and the buffer it reads.</summary>
-    private sealed class Session : IDisposable
-    {
-        public Session(
-            LoginSessionId id,
-            AccountEmail email,
-            string folder,
-            ILoginChild child,
-            byte[]? credentialFileAtStart,
-            OAuthAccountBlock? accountAtStart,
-            DateTimeOffset expiresAt,
-            TimeSpan lifetime,
-            TimeProvider clock)
-        {
-            Id = id;
-            Email = email;
-            Folder = folder;
-            Child = child;
-            CredentialFileAtStart = credentialFileAtStart;
-            AccountAtStart = accountAtStart;
-            CredentialFileDigestAtStart = Digest(credentialFileAtStart);
-            ExpiresAt = expiresAt;
-            Lifetime = new CancellationTokenSource(lifetime, clock);
-        }
-
-        public LoginSessionId Id { get; }
-
-        public AccountEmail Email { get; }
-
-        public string Folder { get; }
-
-        public ILoginChild Child { get; }
-
-        /// <summary>
-        /// The digest of the folder's credential file when the child was started,
-        /// or null when there was none. The finish takes a file with the same
-        /// digest for the earlier login, untouched, and any other for this
-        /// login's own. That reading holds only while nothing else writes a
-        /// parked pair between start and finish: the switch and the removal
-        /// already refuse a folder a login is running against, and a parked-pair
-        /// refresh write-back, when one exists, must check the same thing under
-        /// the gate, or its rewrite would be judged as a login that never happened.
-        /// </summary>
-        public string? CredentialFileDigestAtStart { get; }
-
-        /// <summary>
-        /// The bytes that digest was taken from, kept so a login that signs in as
-        /// another account can be undone: its pair overwrote these, and they are
-        /// what goes back.
-        /// </summary>
-        public byte[]? CredentialFileAtStart { get; }
-
-        /// <summary>The identity the folder recorded beside that pair, for a folder that has no profile to keep it.</summary>
-        public OAuthAccountBlock? AccountAtStart { get; }
-
-        public DateTimeOffset ExpiresAt { get; }
-
-        /// <summary>
-        /// When the session first left <see cref="LoginSessionState.Pending"/>, which is
-        /// where the readable window is measured from. Null while the login is still running.
-        /// </summary>
-        public DateTimeOffset? FinishedAt { get; set; }
-
-        /// <summary>Cancelled at expiry, at cancel, and at shutdown; unblocks the pump's read.</summary>
-        public CancellationTokenSource Lifetime { get; }
-
-        public object Sync { get; } = new();
-
-        /// <summary>The child's output since the last code was submitted, scanned for the URL and the rejection.</summary>
-        public StringBuilder Output { get; } = new();
-
-        public Uri? SignInUrl { get; set; }
-
-        public LoginSessionState State { get; set; } = LoginSessionState.Pending;
-
-        public string? Message { get; set; }
-
-        /// <summary>Completed once the URL is captured or the session ends.</summary>
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>Completed by the pump when the CLI answers the code being waited on.</summary>
-        public TaskCompletionSource? Echo { get; set; }
-
-        /// <summary>The reader task; awaited by the tests that assert on a finished login.</summary>
-        public Task Pump { get; set; } = Task.CompletedTask;
-
-        /// <summary>Fires once when the readable window ends, whether or not anyone asks again.</summary>
-        public ITimer? Eviction { get; set; }
-
-        /// <summary>Set once a due eviction has attached itself to a pump that is still finishing.</summary>
-        public int EvictWhenPumpCompletes;
-
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            Eviction?.Dispose();
-            Child.Dispose();
-            Lifetime.Dispose();
         }
     }
 }

@@ -49,12 +49,19 @@ internal sealed partial class LiveOwnerRecord
     /// state file from the record alone. A null block keeps the one already
     /// recorded for the same owner, which is what a re-bind after a rotation wants.
     /// </summary>
-    public async Task WriteAsync(RefreshTokenFingerprint fingerprint, AccountEmail owner, OAuthAccountBlock? account, CancellationToken cancellationToken)
+    public async Task WriteAsync(
+        RefreshTokenFingerprint fingerprint,
+        AccountEmail owner,
+        OAuthAccountBlock? account,
+        CancellationToken cancellationToken,
+        SessionFamilyId? sessionFamily = null)
     {
         JsonObject? kept = account?.Raw;
-        if (kept is null && await ReadAsync(cancellationToken) is { } existing && existing.Email == owner)
+        SessionFamilyId? keptFamily = sessionFamily;
+        if (await ReadAsync(cancellationToken) is { } existing && existing.Email == owner)
         {
-            kept = existing.Account?.Raw;
+            kept ??= existing.Account?.Raw;
+            keptFamily ??= existing.SessionFamily;
         }
 
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
@@ -67,6 +74,11 @@ internal sealed partial class LiveOwnerRecord
         if (kept is not null)
         {
             record["account"] = kept.DeepClone();
+        }
+
+        if (keptFamily is SessionFamilyId family && !family.IsDefault)
+        {
+            record["sessionFamily"] = family.Value;
         }
 
         await AtomicJsonFile.WriteAsync(Path, record, cancellationToken);
@@ -95,14 +107,14 @@ internal sealed partial class LiveOwnerRecord
 
         if (record.Fingerprint == live)
         {
-            return new LiveOwner(record.Email, record.Account, FingerprintMatched: true);
+            return new LiveOwner(record.Email, record.Account, FingerprintMatched: true, record.SessionFamily);
         }
 
         if (named?.Email == record.Email)
         {
-            await WriteAsync(live, record.Email, named, cancellationToken);
+            await WriteAsync(live, record.Email, named, cancellationToken, record.SessionFamily);
             LogOwnerRebound(record.Email.Value, live.Sha256Hex[..12]);
-            return new LiveOwner(record.Email, named, FingerprintMatched: true);
+            return new LiveOwner(record.Email, named, FingerprintMatched: true, record.SessionFamily);
         }
 
         if (named?.ProfileFetchedAt is DateTimeOffset fetchedAt && record.RecordedAt is DateTimeOffset writtenAt && fetchedAt > writtenAt)
@@ -113,7 +125,7 @@ internal sealed partial class LiveOwnerRecord
         }
 
         LogOwnerStale(record.Email.Value, named?.Email?.Value ?? "(none)");
-        return new LiveOwner(record.Email, record.Account, FingerprintMatched: false);
+        return new LiveOwner(record.Email, record.Account, FingerprintMatched: false, record.SessionFamily);
     }
 
     /// <summary>
@@ -164,13 +176,22 @@ internal sealed partial class LiveOwnerRecord
             ? parsed
             : null;
         OAuthAccountBlock? account = record?["account"] is JsonObject block ? OAuthAccountBlock.FromJson((JsonObject)block.DeepClone()) : null;
-        return new Recorded(new RefreshTokenFingerprint(fingerprint), new AccountEmail(email), at, account?.Email == new AccountEmail(email) ? account : null);
+        SessionFamilyId? sessionFamily = Text(record, "sessionFamily") is string familyText
+            && SessionFamilyId.Parse(familyText) is { IsSuccess: true } parsedFamily
+            ? parsedFamily.Value
+            : null;
+        return new Recorded(new RefreshTokenFingerprint(fingerprint), new AccountEmail(email), at, account?.Email == new AccountEmail(email) ? account : null, sessionFamily);
     }
 
     private static string? Text(JsonObject? record, string name) =>
         record?[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    private sealed record Recorded(RefreshTokenFingerprint Fingerprint, AccountEmail Email, DateTimeOffset? RecordedAt, OAuthAccountBlock? Account);
+    private sealed record Recorded(
+        RefreshTokenFingerprint Fingerprint,
+        AccountEmail Email,
+        DateTimeOffset? RecordedAt,
+        OAuthAccountBlock? Account,
+        SessionFamilyId? SessionFamily = null);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "live owner record re-bound to the rotated pair {Fingerprint} for {Owner}")]
     private partial void LogOwnerRebound(string owner, string fingerprint);
@@ -188,4 +209,11 @@ internal sealed partial class LiveOwnerRecord
 /// false when the record stands only because the state file's block is older
 /// than it: the live pair has rotated since and the name beside it is stale.
 /// </summary>
-internal sealed record LiveOwner(AccountEmail Email, OAuthAccountBlock? Account, bool FingerprintMatched);
+internal sealed record LiveOwner(
+    AccountEmail Email,
+    OAuthAccountBlock? Account,
+    bool FingerprintMatched,
+    SessionFamilyId? SessionFamily = null)
+{
+    public SessionFamilyId EffectiveSessionFamily => SessionFamily ?? SessionFamilyId.Default;
+}

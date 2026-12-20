@@ -1137,7 +1137,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
 
         result.IsFailure.ShouldBeTrue();
-        result.Error.ShouldBe(SwitchRefusal.HeldByOtherSide);
+        result.Error.ShouldBe(SwitchRefusal.NoFreeSessionFamily);
     }
 
     [Fact]

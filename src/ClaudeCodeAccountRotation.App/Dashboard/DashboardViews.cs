@@ -194,6 +194,14 @@ internal sealed record LiveAccountView(string? Email, bool HasCredentials, strin
 /// for an account nothing has read constructs one unchanged.
 /// </para>
 /// </summary>
+/// <summary>
+/// Token-free summary of one OAuth session family belonging to an account.
+/// </summary>
+internal sealed record SessionFamilyView(
+    string Id,
+    string State,
+    string? HeldBy = null);
+
 internal sealed record AccountCardView(
     string Email,
     bool IsLive,
@@ -218,7 +226,12 @@ internal sealed record AccountCardView(
     bool LoginDead = false,
     string? LiveOn = null,
     bool LoginPaused = false,
-    string? BrowserProfileWarning = null);
+    string? BrowserProfileWarning = null,
+    int SessionFamilyCount = 0,
+    int ParkedSessionCount = 0,
+    IReadOnlyList<string>? ActiveHolders = null,
+    bool IsMultiActive = false,
+    IReadOnlyList<SessionFamilyView>? SessionFamilies = null);
 
 /// <summary>
 /// The roster entry behind a card, or null when the account is on the machine
@@ -444,9 +457,17 @@ internal sealed record RemoteControlView(string? Task, bool? Running, string? Er
 /// thing this type exists to stop.
 /// </para>
 /// </summary>
-internal sealed record SwitchRefusalView(string Refusal, string Message)
+internal sealed record SwitchRefusalView(
+    string Refusal,
+    string Message,
+    bool NeedsAdditionalSession = false,
+    IReadOnlyList<string>? ActiveHolders = null)
 {
-    public static SwitchRefusalView Of(SwitchRefusal refusal) => new(refusal.ToString(), Describe(refusal));
+    public static SwitchRefusalView Of(SwitchRefusal refusal, IReadOnlyList<string>? activeHolders = null) => new(
+        refusal.ToString(),
+        Describe(refusal),
+        NeedsAdditionalSession: refusal == SwitchRefusal.NoFreeSessionFamily,
+        ActiveHolders: refusal == SwitchRefusal.NoFreeSessionFamily ? activeHolders ?? [] : activeHolders);
 
     private static string Describe(SwitchRefusal refusal) => refusal switch
     {
@@ -465,6 +486,7 @@ internal sealed record SwitchRefusalView(string Refusal, string Message)
         SwitchRefusal.CliLoggedOut => "The CLI logged out of the live account. Log in again before switching.",
         SwitchRefusal.SideLoggedInAgain => "That side did not log out: its CLI holds a login again, or a credential file this tool could not read. The account stays with that side.",
         SwitchRefusal.HeldByOtherSide => "The other side of this machine has that account's pair in its own live directory. Switch that side off it first: one account holds one pair per machine, and it is moved rather than copied.",
+        SwitchRefusal.NoFreeSessionFamily => "Every session family for that account is currently active on another target. Add another session login to use it on multiple targets simultaneously, or switch another target off it first.",
         SwitchRefusal.SlotInTransit => "A hand-off is in flight for that account or for the one this side would park, so neither pair may move until it finishes or is cancelled.",
         SwitchRefusal.OutgoingSlotHoldsPair => "The live account's own profile folder holds a credential file that could not be set aside, so the live pair has nowhere to be parked and nothing was moved. The file is not a readable pair, or it is the live pair's own lineage, or the quarantine could not take it; the log says which folder.",
         SwitchRefusal.SideOffline => "That side is not answering, or is not a build this one will hand a pair to; the side's own line says which. Start it and try again.",
@@ -493,7 +515,8 @@ internal sealed record LoginSessionView(
     string? Message,
     string? SignInUrl,
     string? BrowserError,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? SessionFamily = null);
 
 /// <summary>
 /// One publication of the values held across requests. A reader that takes this

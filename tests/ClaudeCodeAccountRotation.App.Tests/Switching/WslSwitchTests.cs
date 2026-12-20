@@ -704,7 +704,7 @@ public sealed class WslSwitchTests
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
-        result.Error.ShouldBe(SwitchRefusal.HeldByOtherSide);
+        result.Error.ShouldBe(SwitchRefusal.NoFreeSessionFamily);
         harness.MailboxFiles().ShouldBeEmpty();
     }
 

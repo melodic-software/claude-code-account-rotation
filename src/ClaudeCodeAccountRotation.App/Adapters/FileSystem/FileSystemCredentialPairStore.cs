@@ -334,7 +334,7 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
 
     private string MailboxFor(SideName side) => MailboxPath(_profilesRoot, side);
 
-    private static string ClaimedName(string folder) => ClaimedFileName(Path.GetFileName(folder));
+    private string ClaimedName(string folder) => ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folder));
 
     private static async Task<CredentialPair?> ReadPairAsync(string path, CancellationToken cancellationToken)
     {
@@ -395,7 +395,7 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
     private string ProfileFolder(string folderPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
-        Result<string, string> child = DirectoryLinks.DirectChild(_profilesRoot, folderPath);
+        Result<string, string> child = DirectoryLinks.ProfileOrSessionSlot(_profilesRoot, folderPath);
         if (child.IsFailure)
         {
             throw new ArgumentException(child.Error, nameof(folderPath));
