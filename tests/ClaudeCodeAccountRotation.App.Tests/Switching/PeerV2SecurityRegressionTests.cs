@@ -539,6 +539,47 @@ public sealed class PeerV2SecurityRegressionTests
         (await HolderRecordFile.ReadAsync(incomingSlot, Token)).ShouldNotBeNull();
     }
 
+    [Fact]
+    public async Task PeerDashboardResolvesLiveOwnerWhenStateFileIsStale()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var peerAKeys = PeerKeyMaterial.Generate();
+        using var peerBKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory laptop = CreateTwoPeerNode(
+            laptopKeys,
+            peerAKeys,
+            [RemoteLocalSide],
+            peerBKeys,
+            [RemoteLocalSide]);
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-b", Token);
+        await laptop.WriteStateFileAsync(Outgoing, Token);
+
+        LiveOwnerRecord liveOwner = new(laptop.AppData, laptop.Clock, NullLogger<LiveOwnerRecord>.Instance);
+        await liveOwner.WriteAsync(
+            CredentialFiles.Pair("refresh-b").Fingerprint,
+            new AccountEmail(Incoming),
+            OAuthAccountBlock.FromJson(AppFactory.AccountJson(Incoming)),
+            Token);
+
+        using HttpClient http = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transportA, _) = CreateClient(peerAKeys, laptopKeys, http, laptop.Clock);
+        TargetId target = new(_laptop, RemoteLocalSide);
+
+        Result<PeerTransportResponse, string> response = await transportA.SendAsync(
+            new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()),
+            Token);
+        response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
+        response.Value.StatusCode.ShouldBe(200);
+
+        PeerV2Protocol.PeerV2DashboardView? dashboard =
+            JsonSerializer.Deserialize<PeerV2Protocol.PeerV2DashboardView>(response.Value.Payload.Span, PeerV2Protocol.JsonOptions);
+        dashboard.ShouldNotBeNull();
+        PeerV2Protocol.PeerV2SideView localSide = dashboard.Sides.ShouldHaveSingleItem();
+        localSide.LiveAccount.ShouldBe(Incoming);
+        localSide.LiveAccountBlock?["emailAddress"]?.GetValue<string>().ShouldBe(Incoming);
+    }
+
     private sealed class AlreadyImportedTransport(IPeerTransport inner, Action onAbort) : IPeerTransport
     {
         public PeerTransportKind Kind => inner.Kind;

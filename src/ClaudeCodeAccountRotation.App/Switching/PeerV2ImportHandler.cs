@@ -84,15 +84,21 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         List<PeerV2Protocol.PeerV2SideView> sides = [];
 
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-        OAuthAccountBlock? liveAccount = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        LiveOwner? resolvedOwner = livePair is null
+            ? null
+            : await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+                .ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
+        AccountEmail? effectiveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
+        OAuthAccountBlock? effectiveBlock = ResolveEffectiveAccountBlock(resolvedOwner, stateBlock);
         sides.Add(new PeerV2Protocol.PeerV2SideView
         {
             Side = LocalSideName.Value,
             Online = true,
-            LiveAccount = liveAccount?.Email?.Value,
+            LiveAccount = effectiveEmail?.Value,
             LiveFingerprint = livePair?.Fingerprint.Sha256Hex,
-            LiveAccountBlock = liveAccount?.Raw.DeepClone().AsObject(),
-            Detail = liveAccount?.Email is null ? "online, holding nothing" : "online",
+            LiveAccountBlock = effectiveBlock?.Raw.DeepClone().AsObject(),
+            Detail = effectiveEmail is null ? "online, holding nothing" : "online",
         });
 
         foreach (Peer child in _storage.LocalPeers.All)

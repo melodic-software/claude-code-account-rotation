@@ -423,8 +423,11 @@ internal sealed partial class PeerV2ImportHandler
             return false;
         }
 
-        OAuthAccountBlock? account = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-        return account?.Email is null || account.Email == done.Email;
+        OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        LiveOwner? resolvedOwner = await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+            .ResolveAsync(live.Fingerprint, stateBlock, cancellationToken);
+        AccountEmail? effectiveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
+        return effectiveEmail is null || effectiveEmail == done.Email;
     }
 
     private sealed record IncomingImportEnvelope(
