@@ -114,13 +114,15 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return Result<PeerTransportResponse, string>.Failure("peer baseUrl must not include a path prefix, query, or fragment");
         }
 
+        Uri requestUri = new(peer.Endpoint.BaseUri, pathAndQuery);
+        string canonicalPathAndQuery = Uri.UnescapeDataString(requestUri.AbsolutePath) + requestUri.Query;
         long timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
         string nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         string bodyHash = SignedRequestCanonicalizer.HashBodySha256Hex(request.Payload.Span);
         Result<ReadOnlyMemory<byte>, string> canonical = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = method.Method,
-            PathAndQuery = pathAndQuery,
+            PathAndQuery = canonicalPathAndQuery,
             BodySha256Hex = bodyHash,
             TimestampUnixSeconds = timestamp,
             Nonce = nonce,
@@ -137,7 +139,6 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return Result<PeerTransportResponse, string>.Failure(signed.Error);
         }
 
-        Uri requestUri = new(peer.Endpoint.BaseUri, pathAndQuery);
         using HttpRequestMessage message = new(method, requestUri);
         message.Headers.Add(PeerAuthHeaders.PeerKey, signed.Value.KeyId);
         message.Headers.Add(PeerAuthHeaders.Timestamp, timestamp.ToString(CultureInfo.InvariantCulture));

@@ -48,8 +48,14 @@ internal static class FleetConfigurationParser
         }
 
         string? listen = Text(obj, "meshListenAddress");
+        Result<TravelReserveConfiguration?, string> travelReserve = ParseTravelReserve(obj);
+        if (travelReserve.IsFailure)
+        {
+            return Result<MachineConfiguration?, string>.Failure(travelReserve.Error);
+        }
+
         return Result<MachineConfiguration?, string>.Success(
-            new MachineConfiguration(id.Value, label, role.Value, listen));
+            new MachineConfiguration(id.Value, label, role.Value, listen, travelReserve.Value));
     }
 
     public static Result<List<RemotePeerConfiguration>?, string> ParseRemotePeers(JsonObject raw)
@@ -79,15 +85,25 @@ internal static class FleetConfigurationParser
         return Result<List<RemotePeerConfiguration>?, string>.Success(peers);
     }
 
-    public static JsonObject? ToJson(MachineConfiguration? machine) => machine is null
-        ? null
-        : new JsonObject
+    public static JsonObject? ToJson(MachineConfiguration? machine)
+    {
+        if (machine is null)
+        {
+            return null;
+        }
+
+        JsonObject? reserveJson = machine.TravelReserve is TravelReserveConfiguration reserve
+            ? new JsonObject { ["maxSlots"] = reserve.MaxSlots }
+            : null;
+        return new JsonObject
         {
             ["id"] = machine.Id.Value,
             ["label"] = machine.Label,
             ["role"] = machine.Role.ToString().ToLowerInvariant(),
             ["meshListenAddress"] = machine.MeshListenAddress,
+            ["travelReserve"] = reserveJson,
         };
+    }
 
     public static JsonArray? ToJson(IReadOnlyList<RemotePeerConfiguration>? peers)
     {
@@ -131,6 +147,15 @@ internal static class FleetConfigurationParser
                 if (parsedListen.IsFailure)
                 {
                     return Result<Unit, string>.Failure(parsedListen.Error);
+                }
+            }
+
+            if (machine.TravelReserve is TravelReserveConfiguration reserve)
+            {
+                Result<TravelReserveConfiguration, string> validReserve = TravelReserveConfiguration.Create(reserve.MaxSlots);
+                if (validReserve.IsFailure)
+                {
+                    return Result<Unit, string>.Failure(validReserve.Error);
                 }
             }
         }
@@ -290,6 +315,31 @@ internal static class FleetConfigurationParser
         }
 
         return Result<List<SideName>, string>.Success(sides);
+    }
+
+    private static Result<TravelReserveConfiguration?, string> ParseTravelReserve(JsonObject machine)
+    {
+        if (!machine.TryGetPropertyValue("travelReserve", out JsonNode? node) || node is null)
+        {
+            return Result<TravelReserveConfiguration?, string>.Success(null);
+        }
+
+        if (node is not JsonObject obj)
+        {
+            return Result<TravelReserveConfiguration?, string>.Failure("machine.travelReserve must be a JSON object");
+        }
+
+        if (!obj.TryGetPropertyValue("maxSlots", out JsonNode? maxSlotsNode) || maxSlotsNode is null)
+        {
+            return Result<TravelReserveConfiguration?, string>.Success(new TravelReserveConfiguration());
+        }
+
+        if (maxSlotsNode is not JsonValue maxSlotsValue || !maxSlotsValue.TryGetValue(out int maxSlots))
+        {
+            return Result<TravelReserveConfiguration?, string>.Failure("machine.travelReserve.maxSlots must be an integer");
+        }
+
+        return Result<TravelReserveConfiguration?, string>.Success(new TravelReserveConfiguration(maxSlots));
     }
 
     private static Result<MachineRole, string> ParseMachineRole(string? role) =>

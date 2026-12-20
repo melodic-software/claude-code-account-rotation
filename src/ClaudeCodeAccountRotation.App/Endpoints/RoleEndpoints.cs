@@ -46,158 +46,184 @@ internal static partial class RoleEndpoints
                 : Results.Json(new { refusal = "CatalogUnreadable", error = read.Error }, statusCode: StatusCodes.Status409Conflict);
         });
 
-        mutations.MapPost("/roles/check", static async (
+        mutations.MapPost("/roles/check", static (
             JsonObject? body,
-            RosterFile rosterFile,
-            IGhApiReader reader,
-            ClaudeCodeAccountRotationConfiguration configuration,
-            TimeProvider clock,
-            LaneCatalogStore laneCatalog,
+            HttpContext http,
+            [AsParameters] RoleCheckServices services,
             CancellationToken cancellationToken) =>
-        {
-            ArgumentNullException.ThrowIfNull(laneCatalog);
-            Roster roster = await rosterFile.ReadAsync(cancellationToken);
-            List<string> organizations = [.. roster.Entries
-                .SelectMany(static entry => entry.CiRoles)
-                .Where(static assignment => assignment.Role.Scope == CiSecretScope.Organization)
-                .Select(static assignment => assignment.Role.Owner)];
-            string? typed = body?["organization"] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)
-                ? text.Trim()
-                : null;
-            if (typed is not null)
-            {
-                Result<CiTokenSecret, string> valid = CiTokenSecret.Parse(CiTokenSecret.DefaultName, null, typed);
-                if (valid.IsFailure)
-                {
-                    return Results.BadRequest(new { error = valid.Error });
-                }
+                EdgeProxyEndpoints.IsEdge(http)
+                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/roles/check", body, http)
+                    : CheckRolesAsync(body, services, cancellationToken));
 
-                organizations.Add(valid.Value.Owner);
-            }
-
-            organizations = [.. organizations.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
-            if (organizations.Count == 0)
-            {
-                return Results.BadRequest(new { error = "no role on the roster names an organization; type one to check" });
-            }
-
-            List<OrganizationSecrets> read = [];
-            List<RoleCheckFailureView> failures = [];
-            foreach (string organization in organizations)
-            {
-                Result<OrganizationSecrets, GhApiFailure> listed = await reader.ListOrganizationSecretsAsync(organization, cancellationToken);
-                if (listed.IsSuccess)
-                {
-                    read.Add(listed.Value);
-                }
-                else if (listed.Error.RateLimited)
-                {
-                    return RateLimited(listed.Error);
-                }
-                else
-                {
-                    failures.Add(new RoleCheckFailureView(organization, listed.Error.Message));
-                }
-            }
-
-            List<KillSwitchView> switches = [];
-            IEnumerable<(KillSwitch Switch, string Owner)> targets = read
-                .SelectMany(static listed => KillSwitches.ForScope(KillSwitchScope.Organization).Select(kill => (kill, listed.Organization)))
-                .Concat((configuration.LaneRepositories ?? []).SelectMany(static repository => KillSwitches.ForScope(KillSwitchScope.Repository).Select(kill => (kill, repository))));
-            foreach ((KillSwitch kill, string owner) in targets)
-            {
-                Result<string?, GhApiFailure> answer = await reader.GetVariableAsync(kill.PathIn(owner), cancellationToken);
-                if (answer.IsFailure && answer.Error.RateLimited)
-                {
-                    return RateLimited(answer.Error);
-                }
-
-                switches.Add(KillSwitchView.Of(kill, owner, answer));
-            }
-
-            IReadOnlyList<CiRole> retired = laneCatalog.Snapshot is { Catalog: LaneCatalog laneRoles, Error: null }
-                ? RetiredRoles.Find(roster, laneRoles, laneCatalog.IsExtra, read)
-                : [];
-            if (retired.Count > 0)
-            {
-                roster = await rosterFile.UpdateAsync(current => RetiredRoles.Release(current, retired), cancellationToken);
-            }
-
-            var catalog = RoleCatalog.From(read);
-            RoleCheckView view = View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, clock.GetUtcNow(), clock.LocalTimeZone), failures, switches, laneCatalog.IsKeyedNow);
-            return Results.Ok(view with { Released = [.. retired.Select(static role => role.Name + " in org " + role.Owner)] });
-        });
-
-        mutations.MapPost("/kill-switches", static async (
+        mutations.MapPost("/kill-switches", static (
             JsonObject? body,
-            IGhVariableWriter writer,
-            IGhApiReader reader,
-            ApiKeyAutoRotationStateFile autoRotationState,
-            ILoggerFactory loggers,
+            HttpContext http,
+            [AsParameters] KillSwitchServices services,
             CancellationToken cancellationToken) =>
+                EdgeProxyEndpoints.IsEdge(http)
+                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/kill-switches", body, http)
+                    : SetKillSwitchAsync(body, services, cancellationToken));
+    }
+
+    internal static async Task<IResult> CheckRolesAsync(
+        JsonObject? body,
+        RoleCheckServices services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(services.LaneCatalog);
+        Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        List<string> organizations = [.. roster.Entries
+            .SelectMany(static entry => entry.CiRoles)
+            .Where(static assignment => assignment.Role.Scope == CiSecretScope.Organization)
+            .Select(static assignment => assignment.Role.Owner)];
+        string? typed = body?["organization"] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)
+            ? text.Trim()
+            : null;
+        if (typed is not null)
         {
-            string? name = body?["name"] is JsonValue named && named.TryGetValue(out string? text) ? text : null;
-            if (KillSwitches.Writable(name) is not KillSwitch kill)
-            {
-                return Results.BadRequest(new { error = "only " + string.Join(", ", KillSwitches.All.Where(static kill => kill.Writable).Select(static kill => kill.Name)) + " can be set here" });
-            }
-
-            if (Flag(body?["value"]) is not bool value)
-            {
-                return Results.BadRequest(new { error = "value is exactly true or false" });
-            }
-
-            string? typed = body?["org"] is JsonValue org && org.TryGetValue(out string? orgText) ? orgText : null;
             Result<CiTokenSecret, string> valid = CiTokenSecret.Parse(CiTokenSecret.DefaultName, null, typed);
             if (valid.IsFailure)
             {
                 return Results.BadRequest(new { error = valid.Error });
             }
 
-            string organization = valid.Value.Owner;
-            ILogger log = loggers.CreateLogger(typeof(RoleEndpoints));
+            organizations.Add(valid.Value.Owner);
+        }
 
-            // The current visibility is sent back with the value: GitHub's docs do not say an omitted one is kept.
-            // https://docs.github.com/en/rest/actions/variables#update-an-organization-variable
-            Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(organization, kill.Name, cancellationToken);
-            if (visibility.IsFailure)
+        organizations = [.. organizations.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        if (organizations.Count == 0)
+        {
+            return Results.BadRequest(new { error = "no role on the roster names an organization; type one to check" });
+        }
+
+        List<OrganizationSecrets> read = [];
+        List<RoleCheckFailureView> failures = [];
+        foreach (string organization in organizations)
+        {
+            Result<OrganizationSecrets, GhApiFailure> listed = await services.Reader.ListOrganizationSecretsAsync(organization, cancellationToken);
+            if (listed.IsSuccess)
             {
-                LogKillSwitchNotSet(log, kill.Name, organization, value, visibility.Error.Message);
-                if (visibility.Error.RateLimited)
-                {
-                    return RateLimited(visibility.Error);
-                }
+                read.Add(listed.Value);
+            }
+            else if (listed.Error.RateLimited)
+            {
+                return RateLimited(listed.Error);
+            }
+            else
+            {
+                failures.Add(new RoleCheckFailureView(organization, listed.Error.Message));
+            }
+        }
 
-                return visibility.Error.Status == 404
-                    ? Results.NotFound(new { error = kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it." })
-                    : Results.Json(new { error = "nothing was written: " + visibility.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
+        List<KillSwitchView> switches = [];
+        IEnumerable<(KillSwitch Switch, string Owner)> targets = read
+            .SelectMany(static listed => KillSwitches.ForScope(KillSwitchScope.Organization).Select(kill => (kill, listed.Organization)))
+            .Concat((services.Configuration.LaneRepositories ?? []).SelectMany(static repository => KillSwitches.ForScope(KillSwitchScope.Repository).Select(kill => (kill, repository))));
+        foreach ((KillSwitch kill, string owner) in targets)
+        {
+            Result<string?, GhApiFailure> answer = await services.Reader.GetVariableAsync(kill.PathIn(owner), cancellationToken);
+            if (answer.IsFailure && answer.Error.RateLimited)
+            {
+                return RateLimited(answer.Error);
             }
 
-            Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync(organization, kill.Name, value, visibility.Value, CancellationToken.None);
-            if (set.IsFailure)
-            {
-                LogKillSwitchNotSet(log, kill.Name, organization, value, set.Error.Message);
-                if (set.Error.RateLimited)
-                {
-                    return RateLimited(set.Error);
-                }
+            switches.Add(KillSwitchView.Of(kill, owner, answer));
+        }
 
-                return set.Error.Status == 404
-                    ? Results.NotFound(new { error = set.Error.Message })
-                    : Results.Json(new { error = set.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
-            }
+        IReadOnlyList<CiRole> retired = services.LaneCatalog.Snapshot is { Catalog: LaneCatalog laneRoles, Error: null }
+            ? RetiredRoles.Find(roster, laneRoles, services.LaneCatalog.IsExtra, read)
+            : [];
+        if (retired.Count > 0)
+        {
+            roster = await services.RosterFile.UpdateAsync(current => RetiredRoles.Release(current, retired), cancellationToken);
+        }
 
-            LogKillSwitchSet(log, kill.Name, organization, value);
-            if (kill.IsCostGate && autoRotationState.Snapshot.IsAutoDisabled(organization))
-            {
-                await autoRotationState.UpdateAsync(
-                    snapshot => snapshot.WithoutAutoDisabled(organization),
-                    CancellationToken.None);
-            }
-
-            return Results.Ok(KillSwitchView.Of(kill, organization, await reader.GetVariableAsync(kill.PathIn(organization), cancellationToken)));
-        });
+        var catalog = RoleCatalog.From(read);
+        RoleCheckView view = View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, services.Clock.GetUtcNow(), services.Clock.LocalTimeZone), failures, switches, services.LaneCatalog.IsKeyedNow);
+        return Results.Ok(view with { Released = [.. retired.Select(static role => role.Name + " in org " + role.Owner)] });
     }
+
+    internal static async Task<IResult> SetKillSwitchAsync(
+        JsonObject? body,
+        KillSwitchServices services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        string? name = body?["name"] is JsonValue named && named.TryGetValue(out string? text) ? text : null;
+        if (KillSwitches.Writable(name) is not KillSwitch kill)
+        {
+            return Results.BadRequest(new { error = "only " + string.Join(", ", KillSwitches.All.Where(static kill => kill.Writable).Select(static kill => kill.Name)) + " can be set here" });
+        }
+
+        if (Flag(body?["value"]) is not bool value)
+        {
+            return Results.BadRequest(new { error = "value is exactly true or false" });
+        }
+
+        string? typed = body?["org"] is JsonValue org && org.TryGetValue(out string? orgText) ? orgText : null;
+        Result<CiTokenSecret, string> valid = CiTokenSecret.Parse(CiTokenSecret.DefaultName, null, typed);
+        if (valid.IsFailure)
+        {
+            return Results.BadRequest(new { error = valid.Error });
+        }
+
+        string organization = valid.Value.Owner;
+        ILogger log = services.Loggers.CreateLogger(typeof(RoleEndpoints));
+
+        // The current visibility is sent back with the value: GitHub's docs do not say an omitted one is kept.
+        // https://docs.github.com/en/rest/actions/variables#update-an-organization-variable
+        Result<VariableVisibility, GhApiFailure> visibility = await services.Reader.GetOrganizationVariableVisibilityAsync(organization, kill.Name, cancellationToken);
+        if (visibility.IsFailure)
+        {
+            LogKillSwitchNotSet(log, kill.Name, organization, value, visibility.Error.Message);
+            if (visibility.Error.RateLimited)
+            {
+                return RateLimited(visibility.Error);
+            }
+
+            return visibility.Error.Status == 404
+                ? Results.NotFound(new { error = kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it." })
+                : Results.Json(new { error = "nothing was written: " + visibility.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        Result<Unit, GhApiFailure> set = await services.Writer.SetOrganizationVariableAsync(organization, kill.Name, value, visibility.Value, CancellationToken.None);
+        if (set.IsFailure)
+        {
+            LogKillSwitchNotSet(log, kill.Name, organization, value, set.Error.Message);
+            if (set.Error.RateLimited)
+            {
+                return RateLimited(set.Error);
+            }
+
+            return set.Error.Status == 404
+                ? Results.NotFound(new { error = set.Error.Message })
+                : Results.Json(new { error = set.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        LogKillSwitchSet(log, kill.Name, organization, value);
+        if (kill.IsCostGate && services.AutoRotationState.Snapshot.IsAutoDisabled(organization))
+        {
+            await services.AutoRotationState.UpdateAsync(
+                snapshot => snapshot.WithoutAutoDisabled(organization),
+                CancellationToken.None);
+        }
+
+        return Results.Ok(KillSwitchView.Of(kill, organization, await services.Reader.GetVariableAsync(kill.PathIn(organization), cancellationToken)));
+    }
+
+    internal sealed record RoleCheckServices(
+        RosterFile RosterFile,
+        IGhApiReader Reader,
+        ClaudeCodeAccountRotationConfiguration Configuration,
+        TimeProvider Clock,
+        LaneCatalogStore LaneCatalog);
+
+    internal sealed record KillSwitchServices(
+        IGhVariableWriter Writer,
+        IGhApiReader Reader,
+        ApiKeyAutoRotationStateFile AutoRotationState,
+        ILoggerFactory Loggers);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "kill switch {Name} in org {Organization} set to {Value}")]
     private static partial void LogKillSwitchSet(ILogger logger, string name, string organization, bool value);

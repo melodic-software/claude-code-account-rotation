@@ -1,11 +1,17 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet.Edge;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -40,7 +46,9 @@ internal static class PeerV2Endpoints
 
         MapTelemetryRoutes(peer);
         MapSingleSlotRoutes(peer);
+        MapTravelReservePeerRoutes(peer);
         MapControlPlaneRoutes(peer);
+        MapPrimaryControlPlaneMutationRoutes(peer);
     }
 
     private static void MapTelemetryRoutes(RouteGroupBuilder peer)
@@ -50,6 +58,19 @@ internal static class PeerV2Endpoints
             CancellationToken cancellationToken) =>
                 Results.Ok(await handler.ReadDashboardAsync(cancellationToken)))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReportTelemetry));
+
+        peer.MapGet("/fleet-dashboard", static async (
+            ClaudeCodeAccountRotationConfiguration configuration,
+            DashboardAssembler assembler,
+            WslSwitch coordinator,
+            DashboardState state,
+            CancellationToken cancellationToken) =>
+                configuration.Machine?.Role == MachineRole.Edge
+                    ? Results.Json(
+                        new { error = "fleet dashboard is served by the primary store, not an edge host" },
+                        statusCode: StatusCodes.Status409Conflict)
+                    : Results.Ok(await DashboardEndpoints.AssembleAsync(assembler, coordinator, state, cancellationToken)))
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
     }
 
     private static void MapSingleSlotRoutes(RouteGroupBuilder peer)
@@ -201,6 +222,151 @@ internal static class PeerV2Endpoints
             new { error = "peer is not authorized for side '" + targetSide.Value + "'" },
             statusCode: StatusCodes.Status403Forbidden);
 
+    private static void MapTravelReservePeerRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapGet("/travel-reserve/slots", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            TravelReserveCoordinator reserve,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return Results.Json(new { error = "travel reserve slots are served by the primary store" }, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            IReadOnlyList<TravelReserveLease> leases = await reserve.ListPrimaryReserveLeasesAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                slots = leases
+                    .Where(lease => lease.HolderMachine == caller.Peer.Machine)
+                    .Select(static lease => new
+                    {
+                        email = lease.Email.Value,
+                        holderMachine = lease.HolderMachine.Value,
+                        fingerprint = lease.Fingerprint.Sha256Hex,
+                        checkedOutAt = lease.CheckedOutAt,
+                    })
+                    .ToArray(),
+            });
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapPost("/travel-reserve/checkout", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            TravelReserveCoordinator reserve,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return Results.Json(new { error = "travel reserve checkout is served by the primary store" }, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            Result<AccountEmail, string> email = AccountEmail.Parse(PeerText(body, "email") ?? string.Empty);
+            if (email.IsFailure)
+            {
+                return Results.BadRequest(new { error = email.Error });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            Result<TravelReserveCheckoutPayload, string> checkedOut =
+                await reserve.CheckoutAsync(email.Value, caller.Peer.Machine, cancellationToken, caller.Peer.Policy.Scope);
+            return checkedOut.Match(
+                static payload => Results.Ok(new
+                {
+                    email = payload.Lease.Email.Value,
+                    holderMachine = payload.Lease.HolderMachine.Value,
+                    fingerprint = payload.Lease.Fingerprint.Sha256Hex,
+                    checkedOutAt = payload.Lease.CheckedOutAt,
+                    account = payload.AccountBlock,
+                    sealedCredentials = PeerV2Protocol.ToWire(payload.SealedCredentials),
+                }),
+                static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapPost("/travel-reserve/checkout/ack", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            TravelReserveCoordinator reserve,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return Results.Json(new { error = "travel reserve ack is served by the primary store" }, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            Result<AccountEmail, string> email = AccountEmail.Parse(PeerText(body, "email") ?? string.Empty);
+            if (email.IsFailure)
+            {
+                return Results.BadRequest(new { error = email.Error });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            Result<Unit, string> acked = await reserve.AcknowledgeCheckoutAsync(email.Value, caller.Peer.Machine, cancellationToken);
+            return acked.Match(
+                static _ => Results.Ok(new { acknowledged = true }),
+                static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapPost("/travel-reserve/checkin", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            TravelReserveCoordinator reserve,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return Results.Json(new { error = "travel reserve checkin is served by the primary store" }, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            Result<AccountEmail, string> email = AccountEmail.Parse(PeerText(body, "email") ?? string.Empty);
+            if (email.IsFailure)
+            {
+                return Results.BadRequest(new { error = email.Error });
+            }
+
+            string? fingerprint = PeerText(body, "fingerprint");
+            if (string.IsNullOrWhiteSpace(fingerprint))
+            {
+                return Results.BadRequest(new { error = "fingerprint is required" });
+            }
+
+            PeerV2Protocol.SealedPayloadWire? wire = body?["sealedReturn"] is JsonObject sealedObj
+                ? new PeerV2Protocol.SealedPayloadWire(
+                    PeerText(sealedObj, "keyId") ?? string.Empty,
+                    PeerText(sealedObj, "nonce") ?? string.Empty,
+                    PeerText(sealedObj, "ciphertext") ?? string.Empty,
+                    PeerText(sealedObj, "tag") ?? string.Empty)
+                : null;
+            Result<SealedPeerPayload, string> sealedReturn = PeerV2Protocol.FromWire(wire);
+            if (sealedReturn.IsFailure)
+            {
+                return Results.BadRequest(new { error = sealedReturn.Error });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            Result<RefreshTokenFingerprint, string> checkedIn = await reserve.CheckinAsync(
+                new TravelReserveCheckinRequest(email.Value, caller.Peer.Machine, sealedReturn.Value, new RefreshTokenFingerprint(fingerprint)),
+                cancellationToken);
+            if (checkedIn.IsSuccess)
+            {
+                return Results.Ok(new { checkedIn = true, fingerprint = checkedIn.Value.Sha256Hex });
+            }
+
+            bool stillReservedByCaller = await reserve.IsStillReservedByAsync(email.Value, caller.Peer.Machine, cancellationToken);
+            return Results.Json(
+                new { error = checkedIn.Error, stillReservedByCaller },
+                statusCode: StatusCodes.Status409Conflict);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+    }
+
+    private static string? PeerText(JsonObject? raw, string key) =>
+        raw?[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
+
     private static void MapControlPlaneRoutes(RouteGroupBuilder peer)
     {
         peer.MapPost("/drain/prepare", static async (
@@ -255,6 +421,153 @@ internal static class PeerV2Endpoints
         peer.MapPost("/ci-secrets/check", static () => Results.Ok(new { permitted = true }))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.CiSecrets));
     }
+
+    private static void MapPrimaryControlPlaneMutationRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapPost("/accounts/{email}/assign", static async (
+            string email,
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            return body is null
+                ? Results.BadRequest(new { error = "invalid assign request body" })
+                : await AssignEndpoints.AssignSingleFromPeerAsync(email, body, http.RequestServices, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/assign", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            return body is null
+                ? Results.BadRequest(new { error = "invalid assign request body" })
+                : await AssignEndpoints.AssignBatchFromPeerAsync(body, http.RequestServices, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapGet("/assign/{id}", static (
+            string id,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            AssignJobs jobs) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            return jobs.Find(id) is AssignJob job
+                ? Results.Ok(job.View())
+                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPatch("/accounts/{email}", static async (
+            string email,
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            [AsParameters] RosterEndpoints.PatchServices services,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            return body is null
+                ? Results.BadRequest(new { error = "invalid account patch body" })
+                : await RosterEndpoints.PatchAccountAsync(email, body, services, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapDelete("/accounts/{email}", static async (
+            string email,
+            bool? logout,
+            bool? keepStoredKey,
+            HttpContext http,
+            CancellationToken cancellationToken) =>
+        {
+            ClaudeCodeAccountRotationConfiguration configuration = http.RequestServices.GetRequiredService<ClaudeCodeAccountRotationConfiguration>();
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            return await RosterEndpoints.DeleteAccountAsync(email, logout, keepStoredKey, http.RequestServices, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/roles/check", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            [AsParameters] RoleEndpoints.RoleCheckServices services,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            return await RoleEndpoints.CheckRolesAsync(body, services, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/kill-switches", static async (
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            [AsParameters] RoleEndpoints.KillSwitchServices services,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            return await RoleEndpoints.SetKillSwitchAsync(body, services, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/refresh", static (
+            ClaudeCodeAccountRotationConfiguration configuration,
+            QuotaRefreshWorker worker,
+            QuotaState state,
+            TimeProvider timeProvider) =>
+                configuration.Machine?.Role == MachineRole.Edge
+                    ? PrimaryControlPlaneRefusal()
+                    : RefreshEndpoints.Start(worker, state, timeProvider, RefreshRequest.All))
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/accounts/{email}/refresh", static async (
+            string email,
+            HttpContext http,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            CancellationToken cancellationToken) =>
+        {
+            if (configuration.Machine?.Role == MachineRole.Edge)
+            {
+                return PrimaryControlPlaneRefusal();
+            }
+
+            Result<AccountEmail, string> target = AccountEmail.Parse(email);
+            return target.IsFailure
+                ? Results.BadRequest(new { error = target.Error })
+                : await RefreshEndpoints.RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+    }
+
+    private static IResult PrimaryControlPlaneRefusal() =>
+        Results.Json(
+            new { error = "control-plane mutations are served by the primary store, not an edge host" },
+            statusCode: StatusCodes.Status409Conflict);
 
     private static async Task<T?> ReadBodyAsync<T>(HttpRequest request, CancellationToken cancellationToken)
     {
