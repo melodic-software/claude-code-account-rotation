@@ -68,9 +68,10 @@ internal sealed partial class RemotePeerSwitch
         }
 
         await _storage.Profiles.EnsureFolderAsync(outgoing.Email, cancellationToken);
+        string accountRoot = _storage.Profiles.FolderPathFor(outgoing.Email);
         if (VerifiedAccountBlock(outgoing.AccountBlock, outgoing.Email) is JsonObject block)
         {
-            await _storage.Profiles.WriteProfileAsync(outgoing.FolderPath, OAuthAccountBlock.FromJson(block), cancellationToken);
+            await _storage.Profiles.WriteProfileAsync(accountRoot, OAuthAccountBlock.FromJson(block), cancellationToken);
         }
 
         if (File.Exists(exportPath))
@@ -78,6 +79,7 @@ internal sealed partial class RemotePeerSwitch
             CredentialPair? verified = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
             if (verified is not null && verified.Fingerprint == outgoing.Fingerprint)
             {
+                Directory.CreateDirectory(outgoing.FolderPath);
                 RenameOnSameVolume(exportPath, slotPairPath);
             }
             else
@@ -172,7 +174,7 @@ internal sealed partial class RemotePeerSwitch
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
     {
-        string folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath));
+        string folderName = SessionFamilyStore.SlotKey(_storage.Options.ProfilesRoot, folderPath);
         string quarantineDir = Path.Combine(
             _storage.Options.SupersededQuarantineDirectory,
             folderName,
@@ -326,23 +328,14 @@ internal sealed partial class RemotePeerSwitch
         foreach (string path in Directory.EnumerateFiles(sideDir))
         {
             string name = Path.GetFileName(path);
-            bool isExport = name.EndsWith(FileSystemCredentialPairStore.IncomingSuffix, StringComparison.Ordinal);
-            string claimName = isExport ? name[..^FileSystemCredentialPairStore.IncomingSuffix.Length] : name;
-            if (!claimName.EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            string folderName = claimName[..^FileSystemCredentialPairStore.FileName.Length];
-            Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(folderName);
-            if (parsedEmail.IsFailure)
+            if (!SessionFamilyStore.TryResolveMailboxSlot(_storage.Options.ProfilesRoot, name, out string slotFolder, out AccountEmail email, out bool isExport))
             {
                 continue;
             }
 
             (string said, bool resolved) = isExport
-                ? await ReconcileOrphanExportAsync(target, parsedEmail.Value, path, cancellationToken)
-                : await ReconcileOrphanClaimAsync(target, parsedEmail.Value, path, cancellationToken);
+                ? await ReconcileOrphanExportAsync(target, email, slotFolder, path, cancellationToken)
+                : await ReconcileOrphanClaimAsync(target, email, slotFolder, path, cancellationToken);
             outcomes.Add(said);
             allResolved &= resolved;
         }
@@ -353,10 +346,10 @@ internal sealed partial class RemotePeerSwitch
     private async Task<(string Outcome, bool Resolved)> ReconcileOrphanClaimAsync(
         TargetId target,
         AccountEmail email,
+        string folder,
         string claimedPath,
         CancellationToken cancellationToken)
     {
-        string folder = _storage.Profiles.FolderPathFor(email);
         string slotPairPath = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
         if (File.Exists(slotPairPath))
         {
@@ -407,6 +400,7 @@ internal sealed partial class RemotePeerSwitch
         if (File.Exists(claimedPath))
         {
             await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            Directory.CreateDirectory(folder);
             RenameOnSameVolume(claimedPath, slotPairPath);
         }
 
@@ -421,10 +415,10 @@ internal sealed partial class RemotePeerSwitch
     private async Task<(string Outcome, bool Resolved)> ReconcileOrphanExportAsync(
         TargetId target,
         AccountEmail email,
+        string folder,
         string exportPath,
         CancellationToken cancellationToken)
     {
-        string folder = _storage.Profiles.FolderPathFor(email);
         string slotPairPath = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
         if (File.Exists(slotPairPath))
         {
@@ -471,6 +465,7 @@ internal sealed partial class RemotePeerSwitch
         if (File.Exists(exportPath))
         {
             await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            Directory.CreateDirectory(folder);
             RenameOnSameVolume(exportPath, slotPairPath);
         }
 
@@ -481,6 +476,93 @@ internal sealed partial class RemotePeerSwitch
         }
 
         return ("parked orphaned remote export for " + email.Value + " back into its slot", true);
+    }
+
+    private async Task<Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>> SelectIncomingSlotAsync(
+        string accountFolder,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(accountFolder)
+            ? SessionFamilyStore.ListFamilyIds(accountFolder)
+            : [SessionFamilyId.Default];
+        bool sawLoginInProgress = false;
+        bool sawExpired = false;
+        bool sawHeld = false;
+
+        foreach (SessionFamilyId familyId in familyIds)
+        {
+            string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+            if (_storage.Logins?.IsRunningAgainst(slotPath) == true)
+            {
+                sawLoginInProgress = true;
+                continue;
+            }
+
+            CredentialPair? pair = await _storage.Pairs.ReadParkedAsync(slotPath, cancellationToken);
+            if (pair is null)
+            {
+                if (await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not null)
+                {
+                    sawHeld = true;
+                }
+
+                continue;
+            }
+
+            if (await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not null)
+            {
+                sawHeld = true;
+                continue;
+            }
+
+            if (pair.LoginExpiresAt is DateTimeOffset loginExpiresAt && loginExpiresAt <= now)
+            {
+                sawExpired = true;
+                continue;
+            }
+
+            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Success((slotPath, pair));
+        }
+
+        if (sawLoginInProgress)
+        {
+            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
+        }
+
+        if (sawExpired)
+        {
+            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetLoginExpired);
+        }
+
+        if (sawHeld)
+        {
+            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.HeldByOtherSide);
+        }
+
+        return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
+    }
+
+    private async Task<string> ResolveOutgoingSlotPathAsync(
+        TargetId target,
+        AccountEmail leaving,
+        CancellationToken cancellationToken)
+    {
+        string accountFolder = _storage.Profiles.FolderPathFor(leaving);
+        if (Directory.Exists(accountFolder))
+        {
+            foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(accountFolder))
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+                HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+                if (holder is not null && holder.Machine == target.Machine && holder.Side == target.Side)
+                {
+                    return slotPath;
+                }
+            }
+        }
+
+        return accountFolder;
     }
 
     private static void DeleteDirectoryIfEmpty(string path)

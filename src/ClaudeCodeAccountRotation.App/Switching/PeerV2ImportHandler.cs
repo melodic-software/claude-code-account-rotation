@@ -497,13 +497,14 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 }
 
                 ImportStatus s = childStatus.Value;
+                bool childImported = s.Imported && (fingerprint is null || s.LiveFingerprint == fingerprint);
                 return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Success(new PeerV2Protocol.PeerV2ImportStatusView
                 {
-                    Imported = s.Imported,
+                    Imported = childImported,
                     JournalStep = s.JournalStep?.ToString(),
                     LiveFingerprint = s.LiveFingerprint?.Sha256Hex,
                     LiveAccountBlock = s.LiveAccount?.Raw.DeepClone().AsObject(),
-                    Detail = s.Detail,
+                    Detail = childImported ? s.Detail : "not imported",
                 });
             }
 
@@ -526,7 +527,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 && _lastCompleted is CompletedImport done
                 && MatchesCompleted(done, caller, completedEmail, targetSide)
                 && done.IncomingFingerprint == live.Fingerprint;
-            bool imported = live is not null
+            bool fingerprintMatches = live is not null && (fingerprint is null || live.Fingerprint == fingerprint);
+            bool imported = fingerprintMatches
                 && email is AccountEmail wanted
                 && (effectiveEmail == wanted || matchedCompleted);
             return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Success(new PeerV2Protocol.PeerV2ImportStatusView

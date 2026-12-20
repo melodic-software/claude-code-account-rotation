@@ -642,6 +642,115 @@ public sealed class PeerV2SecurityRegressionTests
         parkedOutgoing.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }
 
+    [Fact]
+    public async Task ImportStatusRejectsDifferentSessionFamilyForSameEmailWhenFingerprintDiffers()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var peerAKeys = PeerKeyMaterial.Generate();
+        using var peerBKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory laptop = CreateTwoPeerNode(
+            laptopKeys,
+            peerAKeys,
+            [RemoteLocalSide],
+            peerBKeys,
+            [RemoteLocalSide]);
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-family-2", Token);
+        await laptop.WriteStateFileAsync(Incoming, Token);
+
+        using HttpClient http = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transportA, _) = CreateClient(peerAKeys, laptopKeys, http, laptop.Clock);
+        TargetId target = new(_laptop, RemoteLocalSide);
+
+        string unmatchedFp = CredentialFiles.Pair("refresh-family-1").Fingerprint.Sha256Hex;
+        string statusOp = "GET /api/peer/v2/import-status?email="
+            + Uri.EscapeDataString(Incoming)
+            + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value)
+            + "&fingerprint=" + Uri.EscapeDataString(unmatchedFp);
+        Result<PeerTransportResponse, string> response = await transportA.SendAsync(
+            new PeerTransportRequest(target, statusOp, ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()),
+            Token);
+        response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
+        response.Value.StatusCode.ShouldBe(200);
+
+        PeerV2Protocol.PeerV2ImportStatusView? status =
+            JsonSerializer.Deserialize<PeerV2Protocol.PeerV2ImportStatusView>(response.Value.Payload.Span, PeerV2Protocol.JsonOptions);
+        status.ShouldNotBeNull();
+        status.Imported.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RemoteSwitchSelectsSecondarySessionFamilyWhenPrimarySlotIsHeldAndReturnsItThere()
+    {
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var unusedKeys = PeerKeyMaterial.Generate();
+        await using AppFactory laptop = CreateTwoPeerNode(laptopKeys, desktopKeys, [RemoteLocalSide], unusedKeys, [SideName.Wsl]);
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
+        await laptop.WriteStateFileAsync(Outgoing, Token);
+
+        using HttpClient laptopHttp = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transport, EcdsaEcdhPeerCrypto desktopCrypto) = CreateClient(desktopKeys, laptopKeys, laptopHttp, laptop.Clock);
+        RemotePeerConfiguration laptopPeer = new(
+            _laptop,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, laptopHttp.BaseAddress!, laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [RemoteLocalSide], RemotePeerPolicy.DefaultCommitBudget));
+
+        await using AppFactory desktop = new(sharedStore: true);
+        desktop.ConfigureMachine(_peerA, "Desktop", MachineRole.Primary);
+        desktop.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(desktopKeys));
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
+            services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(desktopCrypto));
+            services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(transport));
+        };
+
+        string incomingRoot = await desktop.ParkedProfileAsync(Incoming, "refresh-primary", Token);
+        File.Delete(Path.Combine(incomingRoot, FileSystemCredentialPairStore.FileName));
+        await HolderRecordFile.WriteAsync(
+            incomingRoot,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-primary").Fingerprint, desktop.Clock.GetUtcNow(), _peerA),
+            Token);
+
+        string secondarySlot = SessionFamilyStore.SlotPathFor(incomingRoot, SessionFamilyId.Parse("s-2").Value);
+        Directory.CreateDirectory(secondarySlot);
+        await CredentialFiles.WriteAsync(secondarySlot, "refresh-secondary", Token);
+
+        RemotePeerSwitch switcher = desktop.Services.GetRequiredService<RemotePeerSwitch>();
+        Result<RemoteSwitchOutcome, SwitchRefusal> switchedIn = await switcher.SwitchToAsync(
+            new TargetId(_laptop, RemoteLocalSide),
+            new AccountEmail(Incoming),
+            Token);
+        switchedIn.IsSuccess.ShouldBeTrue(switchedIn.IsFailure ? switchedIn.Error.ToString() : null);
+
+        File.Exists(Path.Combine(secondarySlot, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        HolderRecord? secondaryHolder = await HolderRecordFile.ReadAsync(secondarySlot, Token);
+        secondaryHolder.ShouldNotBeNull();
+        secondaryHolder.Machine.ShouldBe(_laptop);
+        secondaryHolder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s-2").Value);
+
+        CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
+            Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName),
+            Token);
+        laptopLive.ShouldNotBeNull();
+        laptopLive.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
+
+        Result<RemoteSwitchOutcome, SwitchRefusal> switchedBack = await switcher.SwitchToAsync(
+            new TargetId(_laptop, RemoteLocalSide),
+            new AccountEmail(Outgoing),
+            Token);
+        switchedBack.IsSuccess.ShouldBeTrue(switchedBack.IsFailure ? switchedBack.Error.ToString() : null);
+
+        CredentialPair? parkedBack = await StagedImportCredentialPairStore.ReadFreshAsync(
+            Path.Combine(secondarySlot, FileSystemCredentialPairStore.FileName),
+            Token);
+        parkedBack.ShouldNotBeNull();
+        parkedBack.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
+        (await HolderRecordFile.ReadAsync(secondarySlot, Token)).ShouldBeNull();
+    }
+
     private sealed class DropCommitReplyTransport(IPeerTransport inner) : IPeerTransport
     {
         private bool _dropped;

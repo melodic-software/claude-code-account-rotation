@@ -229,7 +229,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             target.Side.Value);
 
     internal string RemoteClaimedPath(TargetId target, string folderPath) =>
-        Path.Combine(RemoteMailboxPath(target), FileSystemCredentialPairStore.ClaimedFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath))));
+        Path.Combine(RemoteMailboxPath(target), FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_storage.Options.ProfilesRoot, folderPath)));
 
     internal string RemoteExportPath(TargetId target, string folderPath) =>
         RemoteClaimedPath(target, folderPath) + FileSystemCredentialPairStore.IncomingSuffix;
@@ -266,42 +266,32 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.AlreadyOnTarget);
             }
 
-            string incomingFolder = _storage.Profiles.FolderPathFor(incoming);
-            if (_storage.Logins?.IsRunningAgainst(incomingFolder) == true)
-            {
-                return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
-            }
-
-            CredentialPair? pair = await _storage.Pairs.ReadParkedAsync(incomingFolder, cancellationToken);
-            if (pair is null)
-            {
-                return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
-            }
-
+            string accountFolder = _storage.Profiles.FolderPathFor(incoming);
             DateTimeOffset now = _clock.GetUtcNow();
-            if (pair.LoginExpiresAt is DateTimeOffset loginExpiresAt && loginExpiresAt <= now)
+            Result<(string SlotPath, CredentialPair Pair), SwitchRefusal> selected =
+                await SelectIncomingSlotAsync(accountFolder, now, cancellationToken);
+            if (selected.IsFailure)
             {
-                return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.TargetLoginExpired);
+                return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(selected.Error);
             }
 
-            OAuthAccountBlock? account = await _storage.Profiles.ReadAccountAsync(incomingFolder, cancellationToken);
+            string incomingFolder = selected.Value.SlotPath;
+            CredentialPair pair = selected.Value.Pair;
+
+            OAuthAccountBlock? account = await _storage.Profiles.ReadAccountAsync(accountFolder, cancellationToken);
             if (account is null || account.Email is null)
             {
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoAccountBlock);
             }
 
-            if (await HolderRecordFile.ReadAsync(incomingFolder, cancellationToken) is not null)
-            {
-                return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.HeldByOtherSide);
-            }
-
             RemoteSwitchSlotRef? outgoing = null;
             if (remoteLive is AccountEmail leaving && !string.IsNullOrWhiteSpace(sideView.LiveFingerprint))
             {
+                string outgoingFolder = await ResolveOutgoingSlotPathAsync(target, leaving, cancellationToken);
                 outgoing = new RemoteSwitchSlotRef(
                     leaving,
                     new RefreshTokenFingerprint(sideView.LiveFingerprint),
-                    _storage.Profiles.FolderPathFor(leaving),
+                    outgoingFolder,
                     VerifiedAccountBlock(sideView.LiveAccountBlock, leaving));
             }
 
@@ -313,12 +303,14 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                 now);
             await _storage.Journal.WriteAsync(entry, CancellationToken.None);
 
+            SessionFamilyId incomingFamily = SessionFamilyStore.FamilyIdFor(_storage.Options.ProfilesRoot, incomingFolder);
+            SessionFamilyId? recordedFamily = incomingFamily.IsDefault ? null : incomingFamily;
             bool holderWritten = false;
             try
             {
                 await HolderRecordFile.WriteAsync(
                     incomingFolder,
-                    new HolderRecord(target.Side, pair.Fingerprint, now, target.Machine),
+                    new HolderRecord(target.Side, pair.Fingerprint, now, target.Machine, recordedFamily),
                     CancellationToken.None);
                 holderWritten = true;
 
@@ -459,7 +451,9 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             return Result<RemoteSwitchSlotRef, SwitchRefusal>.Failure(SwitchRefusal.ExportNotVerified);
         }
 
-        string outgoingFolder = _storage.Profiles.FolderPathFor(leaving);
+        string outgoingFolder = entry.Outgoing?.Email == leaving
+            ? entry.Outgoing.FolderPath
+            : await ResolveOutgoingSlotPathAsync(entry.Target, leaving, cancellationToken);
         JsonObject? fallbackBlock = entry.Outgoing?.Email == leaving
             ? VerifiedAccountBlock(entry.Outgoing.AccountBlock, leaving)
             : null;
