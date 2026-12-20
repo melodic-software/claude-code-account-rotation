@@ -77,23 +77,7 @@ internal sealed partial class PeerV2ImportHandler
         RefreshTokenFingerprint effectiveFingerprint)
     {
         var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);
-        try
-        {
-            await _storage.StateFile.PatchAccountBlockAndOnboardingAsync(
-                incomingBlock,
-                CancellationToken.None);
-            await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
-        }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException)
-        {
-            return Result<CompletedImport, string>.Failure(
-                "credentials swapped but state-file account patch failed; retry commit to finish: " + exception.Message);
-        }
-
-        await _pendingPatchStore.ClearAsync(CancellationToken.None);
-        _pendingPatch = null;
-        _lastCompleted = new CompletedImport(
+        CompletedImport completed = new(
             pending.Email,
             pending.Side,
             effectiveFingerprint,
@@ -103,8 +87,25 @@ internal sealed partial class PeerV2ImportHandler
             Caller = pending.Caller,
             OutgoingAccount = pending.OutgoingAccount?.DeepClone().AsObject(),
         };
-        await RecordReceiptAsync(_lastCompleted);
-        return Result<CompletedImport, string>.Success(_lastCompleted);
+        try
+        {
+            await _storage.StateFile.PatchAccountBlockAndOnboardingAsync(
+                incomingBlock,
+                CancellationToken.None);
+            await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+                .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
+            await RecordReceiptAsync(completed, pending.IncomingFingerprint);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Result<CompletedImport, string>.Failure(
+                "credentials swapped but state-file account patch failed; retry commit to finish: " + exception.Message);
+        }
+
+        await _pendingPatchStore.ClearAsync(CancellationToken.None);
+        _pendingPatch = null;
+        _lastCompleted = completed;
+        return Result<CompletedImport, string>.Success(completed);
     }
 
     private async Task<Result<PeerV2Protocol.PeerV2CommitResultView, string>> CommitChildSideLockedAsync(
@@ -147,13 +148,13 @@ internal sealed partial class PeerV2ImportHandler
         });
     }
 
-    private Task RecordReceiptAsync(CompletedImport completed) =>
+    private Task RecordReceiptAsync(CompletedImport completed, RefreshTokenFingerprint? receiptFingerprint = null) =>
         _receiptStore.RecordAsync(
             new PeerV2ImportReceipt(
                 completed.Caller,
                 completed.Email,
                 completed.Side,
-                completed.IncomingFingerprint,
+                receiptFingerprint ?? completed.IncomingFingerprint,
                 completed.Outgoing,
                 completed.OutgoingFingerprint,
                 completed.OutgoingAccount?.DeepClone().AsObject(),
