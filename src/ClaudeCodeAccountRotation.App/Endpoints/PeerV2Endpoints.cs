@@ -141,6 +141,7 @@ internal static class PeerV2Endpoints
             HttpContext http,
             string? email,
             string? side,
+            string? fingerprint,
             PeerV2ImportHandler handler,
             CancellationToken cancellationToken) =>
         {
@@ -162,9 +163,13 @@ internal static class PeerV2Endpoints
 
                 parsedEmail = emailResult.Value;
             }
+
             SideName? parsedSide = string.IsNullOrWhiteSpace(side) ? null : new SideName(side.Trim());
+            RefreshTokenFingerprint? parsedFingerprint = string.IsNullOrWhiteSpace(fingerprint)
+                ? null
+                : new RefreshTokenFingerprint(fingerprint.Trim());
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> status =
-                await handler.StatusAsync(caller.Peer.Machine, parsedEmail, parsedSide, cancellationToken);
+                await handler.StatusAsync(caller.Peer.Machine, parsedEmail, parsedSide, cancellationToken, parsedFingerprint);
             return status.Match(
                 static ok => Results.Ok(ok),
                 static error => Results.Json(

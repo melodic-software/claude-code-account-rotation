@@ -128,3 +128,219 @@ internal sealed class PeerV2PendingPatchStore
         };
     }
 }
+
+/// <summary>
+/// Durable completion receipt for a committed peer-v2 credential import.
+/// Contains fingerprints and account metadata only, never raw tokens.
+/// </summary>
+internal sealed record PeerV2ImportReceipt(
+    MachineId Caller,
+    AccountEmail Email,
+    SideName Side,
+    RefreshTokenFingerprint IncomingFingerprint,
+    AccountEmail? Outgoing,
+    RefreshTokenFingerprint? OutgoingFingerprint,
+    JsonObject? OutgoingAccount,
+    DateTimeOffset CompletedAt);
+
+/// <summary>
+/// Persists a bounded log of committed peer-v2 imports at
+/// <c>&lt;appdata&gt;/state/peer-v2-import-receipts.json</c> so reconciliation
+/// still sees a completed hand-off after the target switches away or restarts.
+/// </summary>
+internal sealed class PeerV2ImportReceiptStore
+{
+    private const int MaxReceipts = 64;
+    private static readonly JsonSerializerOptions _serializerOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private readonly string _path;
+
+    public PeerV2ImportReceiptStore(string appDataDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
+        _path = Path.Combine(Path.GetFullPath(appDataDirectory), "state", "peer-v2-import-receipts.json");
+    }
+
+    public async Task RecordAsync(PeerV2ImportReceipt receipt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        receipts.RemoveAll(existing =>
+            existing.Caller == receipt.Caller
+            && existing.Email == receipt.Email
+            && existing.Side == receipt.Side
+            && existing.IncomingFingerprint == receipt.IncomingFingerprint);
+        receipts.Add(receipt);
+        if (receipts.Count > MaxReceipts)
+        {
+            receipts.RemoveRange(0, receipts.Count - MaxReceipts);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
+            _serializerOptions);
+        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+    }
+
+    public async Task RemoveAsync(
+        MachineId caller,
+        AccountEmail email,
+        SideName side,
+        RefreshTokenFingerprint fingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_path))
+        {
+            return;
+        }
+
+        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        int removed = receipts.RemoveAll(existing =>
+            existing.Caller == caller
+            && existing.Email == email
+            && existing.Side == side
+            && existing.IncomingFingerprint == fingerprint);
+        if (removed == 0)
+        {
+            return;
+        }
+
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
+            _serializerOptions);
+        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+    }
+
+    public async Task<PeerV2ImportReceipt?> FindAsync(
+        MachineId caller,
+        AccountEmail email,
+        SideName side,
+        RefreshTokenFingerprint? fingerprint,
+        CancellationToken cancellationToken)
+    {
+        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        if (fingerprint is RefreshTokenFingerprint wantedFp)
+        {
+            for (int index = receipts.Count - 1; index >= 0; index--)
+            {
+                PeerV2ImportReceipt item = receipts[index];
+                if (item.Caller == caller
+                    && item.Email == email
+                    && item.Side == side
+                    && item.IncomingFingerprint == wantedFp)
+                {
+                    return item;
+                }
+            }
+
+            return null;
+        }
+
+        for (int index = receipts.Count - 1; index >= 0; index--)
+        {
+            PeerV2ImportReceipt item = receipts[index];
+            if (item.Caller == caller && item.Side == side)
+            {
+                return item.Email == email ? item : null;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<List<PeerV2ImportReceipt>> ReadAllAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_path))
+        {
+            return [];
+        }
+
+        try
+        {
+            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
+            ReceiptListDocument? doc = JsonSerializer.Deserialize<ReceiptListDocument>(bytes, _serializerOptions);
+            if (doc?.Receipts is null)
+            {
+                return [];
+            }
+
+            List<PeerV2ImportReceipt> parsed = [];
+            foreach (ReceiptDocument item in doc.Receipts)
+            {
+                if (item.TryToReceipt() is PeerV2ImportReceipt receipt)
+                {
+                    parsed.Add(receipt);
+                }
+            }
+
+            return parsed;
+        }
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private sealed class ReceiptListDocument
+    {
+        public List<ReceiptDocument> Receipts { get; set; } = [];
+    }
+
+    private sealed class ReceiptDocument
+    {
+        public string Caller { get; set; } = string.Empty;
+
+        public string Email { get; set; } = string.Empty;
+
+        public string Side { get; set; } = string.Empty;
+
+        public string IncomingFingerprint { get; set; } = string.Empty;
+
+        public string? Outgoing { get; set; }
+
+        public string? OutgoingFingerprint { get; set; }
+
+        public JsonObject? OutgoingAccount { get; set; }
+
+        public DateTimeOffset CompletedAt { get; set; }
+
+        public static ReceiptDocument From(PeerV2ImportReceipt receipt) => new()
+        {
+            Caller = receipt.Caller.Value,
+            Email = receipt.Email.Value,
+            Side = receipt.Side.Value,
+            IncomingFingerprint = receipt.IncomingFingerprint.Sha256Hex,
+            Outgoing = receipt.Outgoing?.Value,
+            OutgoingFingerprint = receipt.OutgoingFingerprint?.Sha256Hex,
+            OutgoingAccount = receipt.OutgoingAccount?.DeepClone().AsObject(),
+            CompletedAt = receipt.CompletedAt,
+        };
+
+        public PeerV2ImportReceipt? TryToReceipt()
+        {
+            Core.Result<MachineId, string> caller = MachineId.Parse(Caller);
+            Core.Result<AccountEmail, string> email = AccountEmail.Parse(Email);
+            if (caller.IsFailure || email.IsFailure || string.IsNullOrWhiteSpace(Side) || string.IsNullOrWhiteSpace(IncomingFingerprint))
+            {
+                return null;
+            }
+
+            AccountEmail? outgoing = string.IsNullOrWhiteSpace(Outgoing)
+                ? null
+                : AccountEmail.Parse(Outgoing).Match(static ok => (AccountEmail?)ok, static _ => null);
+            return new PeerV2ImportReceipt(
+                caller.Value,
+                email.Value,
+                new SideName(Side),
+                new RefreshTokenFingerprint(IncomingFingerprint),
+                outgoing,
+                string.IsNullOrWhiteSpace(OutgoingFingerprint) ? null : new RefreshTokenFingerprint(OutgoingFingerprint),
+                OutgoingAccount?.DeepClone().AsObject(),
+                CompletedAt);
+        }
+    }
+}

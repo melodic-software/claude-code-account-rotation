@@ -580,6 +580,90 @@ public sealed class PeerV2SecurityRegressionTests
         localSide.LiveAccountBlock?["emailAddress"]?.GetValue<string>().ShouldBe(Incoming);
     }
 
+    [Fact]
+    public async Task ReconcileResolvesForwardFromDurableReceiptAfterTargetSwitchesAway()
+    {
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var unusedKeys = PeerKeyMaterial.Generate();
+        await using AppFactory laptop = CreateTwoPeerNode(laptopKeys, desktopKeys, [RemoteLocalSide], unusedKeys, [SideName.Wsl]);
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
+        await laptop.WriteStateFileAsync(Outgoing, Token);
+
+        using HttpClient laptopHttp = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport rawTransport, EcdsaEcdhPeerCrypto desktopCrypto) = CreateClient(desktopKeys, laptopKeys, laptopHttp, laptop.Clock);
+        DropCommitReplyTransport droppingTransport = new(rawTransport);
+        RemotePeerConfiguration laptopPeer = new(
+            _laptop,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, laptopHttp.BaseAddress!, laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [RemoteLocalSide], RemotePeerPolicy.DefaultCommitBudget));
+
+        await using AppFactory desktop = new(sharedStore: true);
+        desktop.ConfigureMachine(_peerA, "Desktop", MachineRole.Primary);
+        desktop.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(desktopKeys));
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
+            services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(desktopCrypto));
+            services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(droppingTransport));
+        };
+        await desktop.ParkedProfileAsync(Incoming, "refresh-b", Token);
+
+        RemotePeerSwitch switcher = desktop.Services.GetRequiredService<RemotePeerSwitch>();
+        Result<RemoteSwitchOutcome, SwitchRefusal> stalled = await switcher.SwitchToAsync(
+            new TargetId(_laptop, RemoteLocalSide),
+            new AccountEmail(Incoming),
+            Token);
+        stalled.IsFailure.ShouldBeTrue();
+        stalled.Error.ShouldBe(SwitchRefusal.SideOffline);
+
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-c", Token);
+        await laptop.WriteStateFileAsync("c@example.com", Token);
+        LiveOwnerRecord laptopLiveOwner = new(laptop.AppData, laptop.Clock, NullLogger<LiveOwnerRecord>.Instance);
+        await laptopLiveOwner.WriteAsync(
+            CredentialFiles.Pair("refresh-c").Fingerprint,
+            new AccountEmail("c@example.com"),
+            OAuthAccountBlock.FromJson(AppFactory.AccountJson("c@example.com")),
+            Token);
+
+        RemoteSwitchReconciliation reconciled = await switcher.ReconcileAsync(Token);
+        reconciled.Resolved.ShouldBeTrue(reconciled.Outcome);
+
+        string incomingSlot = Path.Combine(desktop.ProfilesRoot, ProfileFolderName.FromEmail(new AccountEmail(Incoming)));
+        File.Exists(Path.Combine(incomingSlot, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(incomingSlot, Token)).ShouldNotBeNull();
+
+        string outgoingSlot = Path.Combine(desktop.ProfilesRoot, ProfileFolderName.FromEmail(new AccountEmail(Outgoing)));
+        CredentialPair? parkedOutgoing = await StagedImportCredentialPairStore.ReadFreshAsync(
+            Path.Combine(outgoingSlot, FileSystemCredentialPairStore.FileName),
+            Token);
+        parkedOutgoing.ShouldNotBeNull();
+        parkedOutgoing.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+    }
+
+    private sealed class DropCommitReplyTransport(IPeerTransport inner) : IPeerTransport
+    {
+        private bool _dropped;
+
+        public PeerTransportKind Kind => inner.Kind;
+
+        public async Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
+        {
+            Result<PeerTransportResponse, string> response = await inner.SendAsync(request, cancellationToken);
+            if (!_dropped && request.Operation == "POST /api/peer/v2/import/commit")
+            {
+                _dropped = true;
+                return Result<PeerTransportResponse, string>.Failure("simulated lost commit response");
+            }
+
+            return response;
+        }
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            inner.ProbeAsync(target, cancellationToken);
+    }
+
     private sealed class AlreadyImportedTransport(IPeerTransport inner, Action onAbort) : IPeerTransport
     {
         public PeerTransportKind Kind => inner.Kind;

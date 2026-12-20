@@ -186,7 +186,8 @@ internal sealed partial class RemotePeerSwitch : IDisposable
 
         string statusOp = "GET /api/peer/v2/import-status?email="
             + Uri.EscapeDataString(entry.Incoming.Email.Value)
-            + "&side=" + Uri.EscapeDataString(entry.Target.Side.Value);
+            + "&side=" + Uri.EscapeDataString(entry.Target.Side.Value)
+            + "&fingerprint=" + Uri.EscapeDataString(entry.Incoming.Fingerprint.Sha256Hex);
         Result<PeerV2Protocol.PeerV2ImportStatusView, string> asked =
             await SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(entry.Target, statusOp, body: null, cancellationToken);
         if (asked.IsFailure)

@@ -39,6 +39,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     private readonly TimeProvider _clock;
     private readonly OAuthRefreshLock _refreshLock;
     private readonly PeerV2PendingPatchStore _pendingPatchStore;
+    private readonly PeerV2ImportReceiptStore _receiptStore;
     private readonly SemaphoreSlim _sync = new(1, 1);
     private readonly Lock _activeLock = new();
 
@@ -63,6 +64,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         _clock = clock;
         _refreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock);
         _pendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory);
+        _receiptStore = new PeerV2ImportReceiptStore(storage.Options.AppDataDirectory);
     }
 
     public TimeSpan CommitBudget { get; init; } = RemotePeerPolicy.DefaultCommitBudget;
@@ -249,6 +251,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(parsedPair.Error);
                 }
 
+                await _receiptStore.RemoveAsync(caller, email.Value, targetSide, expected, cancellationToken);
                 IncomingImportEnvelope envelope = new(caller, targetSide, email.Value, body, plaintext)
                 {
                     CommitBudget = effectiveBudget,
@@ -424,7 +427,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         MachineId caller,
         AccountEmail? email,
         SideName? side,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RefreshTokenFingerprint? fingerprint = null)
     {
         SideName targetSide = side ?? LocalSideName;
         await _sync.WaitAsync(cancellationToken);
@@ -465,6 +469,17 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                         Detail = "import exported and waiting for commit",
                     });
                 }
+            }
+
+            if (email is AccountEmail queriedEmail
+                && await _receiptStore.FindAsync(caller, queriedEmail, targetSide, fingerprint, cancellationToken) is not null)
+            {
+                return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Success(new PeerV2Protocol.PeerV2ImportStatusView
+                {
+                    Imported = true,
+                    JournalStep = null,
+                    Detail = "imported (confirmed by durable receipt)",
+                });
             }
 
             if (_storage.LocalPeers.For(targetSide) is Peer child)
@@ -906,6 +921,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     Caller = active.Caller,
                     OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
                 };
+                await RecordReceiptAsync(_lastCompleted);
             }
 
             return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView

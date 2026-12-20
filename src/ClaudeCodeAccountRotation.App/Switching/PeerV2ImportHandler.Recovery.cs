@@ -103,6 +103,7 @@ internal sealed partial class PeerV2ImportHandler
             Caller = pending.Caller,
             OutgoingAccount = pending.OutgoingAccount?.DeepClone().AsObject(),
         };
+        await RecordReceiptAsync(_lastCompleted);
         return Result<CompletedImport, string>.Success(_lastCompleted);
     }
 
@@ -133,6 +134,7 @@ internal sealed partial class PeerV2ImportHandler
             Caller = active.Caller,
             OutgoingAccount = (committed.Value.OutgoingAccount ?? active.OutgoingAccount)?.DeepClone().AsObject(),
         };
+        await RecordReceiptAsync(_lastCompleted);
         active.TimeoutTimer?.Dispose();
         active.Permit.Dispose();
 
@@ -144,6 +146,19 @@ internal sealed partial class PeerV2ImportHandler
             AlreadyImported = committed.Value.AlreadyImported,
         });
     }
+
+    private Task RecordReceiptAsync(CompletedImport completed) =>
+        _receiptStore.RecordAsync(
+            new PeerV2ImportReceipt(
+                completed.Caller,
+                completed.Email,
+                completed.Side,
+                completed.IncomingFingerprint,
+                completed.Outgoing,
+                completed.OutgoingFingerprint,
+                completed.OutgoingAccount?.DeepClone().AsObject(),
+                _clock.GetUtcNow()),
+            CancellationToken.None);
 
     private static async Task AbortClaimedAsync(ActiveImport active, CancellationToken cancellationToken)
     {
