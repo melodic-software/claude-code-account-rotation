@@ -22,12 +22,14 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 /// </summary>
 internal sealed class QuotaState
 {
+    private const int MaxTrackedFamiliesPerAccount = 16;
+
     private readonly Lock _mutex = new();
     private readonly Dictionary<AccountEmail, UsageSnapshot> _latest = [];
     private readonly Dictionary<AccountEmail, UsageSnapshot> _observed = [];
     private readonly Dictionary<AccountEmail, RefreshOutcome> _outcomes = [];
-    private readonly Dictionary<AccountEmail, (RefreshTokenFingerprint Fingerprint, DateTimeOffset? Until)> _deadLogins = [];
-    private readonly Dictionary<AccountEmail, (RefreshTokenFingerprint Fingerprint, int Count)> _badRequests = [];
+    private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, DateTimeOffset?>> _deadLogins = [];
+    private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, int>> _badRequests = [];
     private readonly Dictionary<string, string> _recoveryWarnings =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -283,32 +285,56 @@ internal sealed class QuotaState
     {
         lock (_mutex)
         {
-            _deadLogins[account] = (fingerprint, until);
+            if (!_deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks))
+            {
+                marks = [];
+                _deadLogins[account] = marks;
+            }
+
+            if (marks.Count >= MaxTrackedFamiliesPerAccount && !marks.ContainsKey(fingerprint))
+            {
+                marks.Remove(marks.Keys.First());
+            }
+
+            marks[fingerprint] = until;
         }
     }
 
-    /// <summary>Whether <paramref name="fingerprint"/> is the parked pair the token endpoint last refused for this account, and the mark has not lapsed by <paramref name="now"/>.</summary>
+    /// <summary>Whether <paramref name="fingerprint"/> is a parked pair the token endpoint refused for this account, and the mark has not lapsed by <paramref name="now"/>.</summary>
     public bool IsLoginDead(AccountEmail account, RefreshTokenFingerprint? fingerprint, DateTimeOffset now)
     {
         lock (_mutex)
         {
-            return fingerprint is not null
-                && _deadLogins.TryGetValue(account, out (RefreshTokenFingerprint Fingerprint, DateTimeOffset? Until) mark)
-                && mark.Fingerprint == fingerprint
-                && (mark.Until is null || now < mark.Until);
+            return fingerprint is RefreshTokenFingerprint fp
+                && _deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks)
+                && marks.TryGetValue(fp, out DateTimeOffset? until)
+                && (until is null || now < until);
         }
     }
 
     /// <summary>
-    /// Drops this account's dead mark, and the outcome that reported it: a
-    /// retried refresh of the marked pair succeeded, so the card has nothing
-    /// left to say about the login.
+    /// Drops this account's dead mark (or only <paramref name="fingerprint"/>'s
+    /// mark when supplied), and the outcome that reported it: a retried refresh
+    /// of the marked pair succeeded, so the card has nothing left to say about
+    /// the login.
     /// </summary>
-    public void ClearLoginDead(AccountEmail account)
+    public void ClearLoginDead(AccountEmail account, RefreshTokenFingerprint? fingerprint = null)
     {
         lock (_mutex)
         {
-            _deadLogins.Remove(account);
+            if (fingerprint is not RefreshTokenFingerprint fp)
+            {
+                _deadLogins.Remove(account);
+            }
+            else if (_deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks))
+            {
+                marks.Remove(fp);
+                if (marks.Count == 0)
+                {
+                    _deadLogins.Remove(account);
+                }
+            }
+
             if (_outcomes.GetValueOrDefault(account) is { Kind: RefreshOutcomeKind.LoginDead })
             {
                 _outcomes.Remove(account);
@@ -325,36 +351,59 @@ internal sealed class QuotaState
     {
         lock (_mutex)
         {
-            return fingerprint is not null
-                && _deadLogins.TryGetValue(account, out (RefreshTokenFingerprint Fingerprint, DateTimeOffset? Until) mark)
-                && mark.Fingerprint == fingerprint
-                && mark.Until is null;
+            return fingerprint is RefreshTokenFingerprint fp
+                && _deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks)
+                && marks.TryGetValue(fp, out DateTimeOffset? until)
+                && until is null;
         }
     }
 
     /// <summary>
     /// Counts one more 400 the token endpoint gave this account's parked pair
     /// without saying <c>invalid_grant</c>, and returns the run so far. A
-    /// different pair starts the run again at one, so a new login resets it.
+    /// different pair tracks its own count, so a new login or another family
+    /// starts cleanly at one.
     /// </summary>
     public int RecordRefreshBadRequest(AccountEmail account, RefreshTokenFingerprint fingerprint)
     {
         lock (_mutex)
         {
-            int count = _badRequests.TryGetValue(account, out (RefreshTokenFingerprint Fingerprint, int Count) run) && run.Fingerprint == fingerprint
-                ? run.Count + 1
-                : 1;
-            _badRequests[account] = (fingerprint, count);
+            if (!_badRequests.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, int>? runs))
+            {
+                runs = [];
+                _badRequests[account] = runs;
+            }
+
+            if (runs.Count >= MaxTrackedFamiliesPerAccount && !runs.ContainsKey(fingerprint))
+            {
+                runs.Remove(runs.Keys.First());
+            }
+
+            int count = runs.GetValueOrDefault(fingerprint) + 1;
+            runs[fingerprint] = count;
             return count;
         }
     }
 
-    /// <summary>Ends an account's run of unexplained 400s: its refresh succeeded.</summary>
-    public void ClearRefreshBadRequests(AccountEmail account)
+    /// <summary>Ends an account's (or single family's) run of unexplained 400s: its refresh succeeded.</summary>
+    public void ClearRefreshBadRequests(AccountEmail account, RefreshTokenFingerprint? fingerprint = null)
     {
         lock (_mutex)
         {
-            _badRequests.Remove(account);
+            if (fingerprint is not RefreshTokenFingerprint fp)
+            {
+                _badRequests.Remove(account);
+                return;
+            }
+
+            if (_badRequests.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, int>? runs))
+            {
+                runs.Remove(fp);
+                if (runs.Count == 0)
+                {
+                    _badRequests.Remove(account);
+                }
+            }
         }
     }
 

@@ -163,4 +163,47 @@ public sealed class MultiSessionQuotaRefreshTests
         harness.OutcomeFor(Alice).ShouldNotBeNull();
         harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
     }
+
+    [Fact]
+    public async Task RefreshPassRetainsDeadMarksAcrossMultipleRejectedFamiliesAndReachesHealthyThirdFamily()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default-dead", harness.Expired, Token);
+
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-dead", harness.Expired, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        string s3Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s3").Value);
+        Directory.CreateDirectory(s3Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s3Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s3-healthy", harness.Clock.GetUtcNow().AddHours(6), harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        AccountEmail aliceEmail = RefreshHarness.Email(Alice);
+        harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.LoginRejected));
+        harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.LoginRejected));
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.LoginDead);
+
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.LoginDead);
+
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+        await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+        harness.Tokens.Calls.ShouldBe(2);
+        harness.Usage.Calls.ShouldBe(1);
+        harness.State.IsLoginRejected(aliceEmail, CredentialFiles.Pair("refresh-alice-default-dead").Fingerprint).ShouldBeTrue();
+        harness.State.IsLoginRejected(aliceEmail, CredentialFiles.Pair("refresh-alice-s2-dead").Fingerprint).ShouldBeTrue();
+    }
 }

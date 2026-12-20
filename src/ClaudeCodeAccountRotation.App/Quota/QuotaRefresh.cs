@@ -252,7 +252,7 @@ internal sealed partial class QuotaRefresh
             GatedRefresh refreshed = await RefreshUnderGateAsync(account, slotPath, pair);
             if (refreshed.Outcome is null)
             {
-                _state.ClearLoginDead(account);
+                _state.ClearLoginDead(account, pair.Fingerprint);
                 LogPausedRetrySucceeded(account.Value);
                 return Result<Unit, SwitchRefusal>.Success(Unit.Value);
             }
@@ -825,7 +825,7 @@ internal sealed partial class QuotaRefresh
             Result<RefreshedTokens, UsageReadFailure> refreshed = await _tokens().RefreshAsync(current.RefreshToken, CancellationToken.None);
             if (refreshed.IsSuccess)
             {
-                _state.ClearRefreshBadRequests(account);
+                _state.ClearRefreshBadRequests(account, current.Fingerprint);
                 CredentialPair rotated = Rotate(current, refreshed.Value);
                 try
                 {
