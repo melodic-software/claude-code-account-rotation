@@ -300,75 +300,25 @@ public sealed class ShutdownEndpointTests
     }
 
     [Fact]
-    public async Task StopWithMultipleSidesDrainsEveryConfiguredSideAndStopsTheLeader()
+    public async Task StopWithMoreThanOneSideRefusesBeforeAskingAny()
     {
-        await using FollowerAppFactory firstFollower = new();
-        await using FollowerAppFactory secondFollower = new();
-        SideEndpointTests.PeerLink firstLink = new();
-        SideEndpointTests.PeerLink secondLink = new();
-        await using AppFactory leader = SideEndpointTests.LeaderOver(firstFollower, firstLink);
-        HttpClient toFirst = firstFollower.CreateDefaultClient(firstLink);
-        HttpClient toSecond = secondFollower.CreateDefaultClient(secondLink);
+        await using FollowerAppFactory follower = new();
+        SideEndpointTests.PeerLink link = new();
+        await using AppFactory leader = SideEndpointTests.LeaderOver(follower, link);
+        HttpClient toFollower = follower.CreateDefaultClient(link);
         leader.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry(
         [
-            new Peer(new HttpPeerRotationInstance(SideName.Wsl, toFirst), null, firstFollower.Roots.Store),
-            new Peer(new HttpPeerRotationInstance(new SideName("other"), toSecond), null, secondFollower.Roots.Store),
+            new Peer(new HttpPeerRotationInstance(SideName.Wsl, toFollower), null, follower.Roots.Store),
+            new Peer(new HttpPeerRotationInstance(new SideName("other"), toFollower), null, follower.Roots.Store),
         ])));
         using HttpClient client = leader.CreateMutatingClient();
-        IHostApplicationLifetime firstLifetime = Lifetime(firstFollower.Services);
-        IHostApplicationLifetime secondLifetime = Lifetime(secondFollower.Services);
-
-        (HttpStatusCode status, string body, bool stopping) = await PostAsync(client, Lifetime(leader.Services), Token, _stop);
-
-        status.ShouldBe(HttpStatusCode.OK);
-        stopping.ShouldBeTrue();
-        (await StoppingAsync(firstLifetime, Token)).ShouldBeTrue();
-        (await StoppingAsync(secondLifetime, Token)).ShouldBeTrue();
-        JsonArray sides = JsonNode.Parse(body)!["sides"]!.AsArray();
-        sides.Count.ShouldBe(2);
-        sides[0]!["side"]!.GetValue<string>().ShouldBe("wsl");
-        sides[0]!["detail"]!.GetValue<string>().ShouldBe("stopped");
-        sides[1]!["side"]!.GetValue<string>().ShouldBe("other");
-        sides[1]!["detail"]!.GetValue<string>().ShouldBe("stopped");
-    }
-
-    [Fact]
-    public async Task StopWithMultipleSidesRefusesWhenAnySideRefusesAndReleasesTheLeadersGate()
-    {
-        await using FollowerAppFactory firstFollower = new();
-        await using FollowerAppFactory secondFollower = new();
-        SideEndpointTests.PeerLink firstLink = new();
-        SideEndpointTests.PeerLink secondLink = new();
-        await secondFollower.Roots.Journal().WriteAsync(
-            new ImportJournalEntry(
-                _incomingAccount,
-                _incoming,
-                secondFollower.Roots.ClaimedPath("b@example.com"),
-                secondFollower.Roots.ExportPath("a@example.com"),
-                _outgoingAccount,
-                _outgoing,
-                IncomingAccount: null,
-                OutgoingAccount: null,
-                ImportStep.Exported,
-                secondFollower.Roots.Clock.GetUtcNow()),
-            Token);
-        await using AppFactory leader = SideEndpointTests.LeaderOver(firstFollower, firstLink);
-        HttpClient toFirst = firstFollower.CreateDefaultClient(firstLink);
-        HttpClient toSecond = secondFollower.CreateDefaultClient(secondLink);
-        leader.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry(
-        [
-            new Peer(new HttpPeerRotationInstance(SideName.Wsl, toFirst), null, firstFollower.Roots.Store),
-            new Peer(new HttpPeerRotationInstance(new SideName("other"), toSecond), null, secondFollower.Roots.Store),
-        ])));
-        using HttpClient client = leader.CreateMutatingClient();
-        IHostApplicationLifetime secondLifetime = Lifetime(secondFollower.Services);
 
         (HttpStatusCode status, string body, bool stopping) = await PostAsync(client, Lifetime(leader.Services), Token, _stop);
 
         status.ShouldBe(HttpStatusCode.Conflict);
         stopping.ShouldBeFalse();
-        secondLifetime.ApplicationStopping.IsCancellationRequested.ShouldBeFalse();
-        JsonNode.Parse(body)!["error"]!.GetValue<string>().ShouldBe("the other side refused to stop: a switch or import is in flight");
+        JsonNode.Parse(body)!["error"]!.GetValue<string>().ShouldStartWith("more than one side is configured");
+        link.Sent.ShouldNotContain(sent => sent.Route == "/api/shutdown");
         using IDisposable permit = await leader.Services.GetRequiredService<CredentialMutationGate>().AcquireAsync(TimeSpan.Zero, Token);
     }
 

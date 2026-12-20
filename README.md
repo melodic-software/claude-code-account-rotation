@@ -311,10 +311,12 @@ does not stop it. A launcher running inside a job object that kills its processe
 takes the leader down with it; some IDE terminals and Win32-OpenSSH sessions do that. The
 Start-menu shortcut and the logon task are not affected.
 
-Stop the tool with the Stop button in the dashboard header. It stops every configured side in
-`peers[]` first and then the leader, letting a rotation in flight finish. While a switch or import
-is in progress on the leader or any side, or an [Assign roles](#assign-roles) job is still sending
-on the leader, it refuses with 409, says why, and keeps the leader running. Those refusals are the
+Stop the tool with the Stop button in the dashboard header. It stops the WSL side first and then
+the leader, letting a rotation in flight finish. While a switch or import
+is in progress on either side, or an [Assign roles](#assign-roles) job is still sending
+on the leader, it refuses with 409, says why, and keeps the leader running. With more than one
+side in `peers[]` it refuses before stopping anything; stop each process with `POST /api/shutdown`
+instead. Those refusals are the
 only things that block the stop: any other follower answer, or none within 10 s, lets the leader
 stop, and the page shows what the follower said. The page cannot start
 the tool again: run `claude-code-account-rotation --open`, or on Windows use the Start-menu
