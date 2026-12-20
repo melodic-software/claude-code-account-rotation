@@ -891,52 +891,32 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("live pair rotated during import; commit aborted");
             }
 
-            if (active.IncomingAccount is JsonObject block)
+            pending = new PeerV2PendingPatch(
+                active.Email,
+                active.Side,
+                active.IncomingFingerprint,
+                active.IncomingAccount?.DeepClone().AsObject() ?? new JsonObject(),
+                active.Outgoing)
             {
-                pending = new PeerV2PendingPatch(
-                    active.Email,
-                    active.Side,
-                    active.IncomingFingerprint,
-                    block.DeepClone().AsObject(),
-                    active.Outgoing)
-                {
-                    Caller = active.Caller,
-                    OutgoingFingerprint = currentLive?.Fingerprint ?? active.OutgoingFingerprint,
-                    OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
-                    Swapped = false,
-                };
-                await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
-            }
+                Caller = active.Caller,
+                OutgoingFingerprint = currentLive?.Fingerprint ?? active.OutgoingFingerprint,
+                OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
+                Swapped = false,
+            };
+            await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
 
             Directory.CreateDirectory(Path.GetDirectoryName(LiveCredentialPath)!);
             File.Move(active.StagingPath, LiveCredentialPath, overwrite: true);
             File.SetLastWriteTimeUtc(LiveCredentialPath, _clock.GetUtcNow().UtcDateTime);
             swapped = true;
 
-            if (pending is not null)
+            pending = pending with { Swapped = true };
+            await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
+            _pendingPatch = pending;
+            Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, active.IncomingFingerprint);
+            if (patched.IsFailure)
             {
-                pending = pending with { Swapped = true };
-                await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
-                _pendingPatch = pending;
-                Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, active.IncomingFingerprint);
-                if (patched.IsFailure)
-                {
-                    return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(patched.Error);
-                }
-            }
-            else
-            {
-                _lastCompleted = new CompletedImport(
-                    active.Email,
-                    active.Side,
-                    active.IncomingFingerprint,
-                    active.Outgoing,
-                    active.OutgoingFingerprint)
-                {
-                    Caller = active.Caller,
-                    OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
-                };
-                await RecordReceiptAsync(_lastCompleted);
+                return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(patched.Error);
             }
 
             return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView

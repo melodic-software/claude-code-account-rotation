@@ -52,6 +52,11 @@ internal sealed partial class PeerV2ImportHandler
         try
         {
             using IDisposable permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+            if (pending.Side != LocalSideName)
+            {
+                return await RecoverChildPendingCommitLockedAsync(pending);
+            }
+
             CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
             bool swapOccurred = pending.Swapped || live?.Fingerprint == pending.IncomingFingerprint;
             if (!swapOccurred)
@@ -72,11 +77,65 @@ internal sealed partial class PeerV2ImportHandler
         }
     }
 
+    private async Task<PendingPatchRecovery> RecoverChildPendingCommitLockedAsync(PeerV2PendingPatch pending)
+    {
+        if (!pending.Swapped)
+        {
+            if (_storage.LocalPeers.For(pending.Side) is not Peer child)
+            {
+                return PendingPatchRecovery.Fail("unknown child side " + pending.Side.Value + " while recovering pending child commit");
+            }
+
+            Result<ImportStatus, string> childStatus = await child.Instance.ImportStatusAsync(pending.Email, CancellationToken.None);
+            if (childStatus.IsFailure)
+            {
+                return PendingPatchRecovery.Fail("child side " + pending.Side.Value + " is unreachable while recovering pending child commit: " + childStatus.Error);
+            }
+
+            if (!childStatus.Value.Imported)
+            {
+                await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                _pendingPatch = null;
+                return PendingPatchRecovery.Discarded();
+            }
+        }
+
+        Result<CompletedImport, string> completed = await TryCompleteChildReceiptLockedAsync(pending);
+        return completed.Match(PendingPatchRecovery.Done, PendingPatchRecovery.Fail);
+    }
+
+    private async Task<Result<CompletedImport, string>> TryCompleteChildReceiptLockedAsync(PeerV2PendingPatch pending)
+    {
+        CompletedImport completed = new(
+            pending.Email,
+            pending.Side,
+            pending.IncomingFingerprint,
+            pending.Outgoing,
+            pending.OutgoingFingerprint)
+        {
+            Caller = pending.Caller,
+            OutgoingAccount = pending.OutgoingAccount?.DeepClone().AsObject(),
+        };
+        try
+        {
+            await RecordReceiptAsync(completed, pending.IncomingFingerprint);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Result<CompletedImport, string>.Failure(
+                "child import committed but receipt persistence failed; retry commit to finish: " + exception.Message);
+        }
+
+        await _pendingPatchStore.ClearAsync(CancellationToken.None);
+        _pendingPatch = null;
+        _lastCompleted = completed;
+        return Result<CompletedImport, string>.Success(completed);
+    }
+
     private async Task<Result<CompletedImport, string>> TryCompletePendingPatchLockedAsync(
         PeerV2PendingPatch pending,
         RefreshTokenFingerprint effectiveFingerprint)
     {
-        var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);
         CompletedImport completed = new(
             pending.Email,
             pending.Side,
@@ -89,11 +148,16 @@ internal sealed partial class PeerV2ImportHandler
         };
         try
         {
-            await _storage.StateFile.PatchAccountBlockAndOnboardingAsync(
-                incomingBlock,
-                CancellationToken.None);
-            await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
+            if (pending.IncomingAccount.Count > 0)
+            {
+                var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);
+                await _storage.StateFile.PatchAccountBlockAndOnboardingAsync(
+                    incomingBlock,
+                    CancellationToken.None);
+                await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+                    .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
+            }
+
             await RecordReceiptAsync(completed, pending.IncomingFingerprint);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -112,53 +176,88 @@ internal sealed partial class PeerV2ImportHandler
         ActiveImport active,
         CancellationToken cancellationToken)
     {
-        Result<ImportResult, string> committed = await active.ChildPeer!.Instance.CommitImportAsync(active.Email, cancellationToken);
-        if (committed.IsFailure)
+        PeerV2PendingPatch pending = new(
+            active.Email,
+            active.Side,
+            active.IncomingFingerprint,
+            new JsonObject(),
+            active.Outgoing)
         {
-            await AbortClaimedAsync(active, CancellationToken.None);
-            return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(committed.Error);
-        }
-
+            Caller = active.Caller,
+            OutgoingFingerprint = active.OutgoingFingerprint,
+            OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
+            Swapped = false,
+        };
+        bool permitReleased = false;
         try
         {
+            try
+            {
+                await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                await AbortClaimedAsync(active, CancellationToken.None);
+                permitReleased = true;
+                return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(
+                    "could not persist child commit recovery marker: " + exception.Message);
+            }
+
+            Result<ImportResult, string> committed = await active.ChildPeer!.Instance.CommitImportAsync(active.Email, cancellationToken);
+            if (committed.IsFailure)
+            {
+                await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                await AbortClaimedAsync(active, CancellationToken.None);
+                permitReleased = true;
+                return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(committed.Error);
+            }
+
             StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
             if (active.ChildExportPath is string exportPath)
             {
                 StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
             }
 
-            _lastCompleted = new CompletedImport(
-                active.Email,
-                active.Side,
-                active.IncomingFingerprint,
-                committed.Value.Outgoing ?? active.Outgoing,
-                committed.Value.OutgoingFingerprint ?? active.OutgoingFingerprint)
+            pending = pending with
             {
-                Caller = active.Caller,
+                Outgoing = committed.Value.Outgoing ?? active.Outgoing,
+                OutgoingFingerprint = committed.Value.OutgoingFingerprint ?? active.OutgoingFingerprint,
                 OutgoingAccount = (committed.Value.OutgoingAccount ?? active.OutgoingAccount)?.DeepClone().AsObject(),
+                Swapped = true,
             };
             try
             {
-                await RecordReceiptAsync(_lastCompleted);
+                await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
+                _pendingPatch = pending;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                _ = exception;
+                return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(
+                    "child import committed but recovery marker update failed; retry commit to finish: " + exception.Message);
             }
+
+            Result<CompletedImport, string> finished = await TryCompleteChildReceiptLockedAsync(pending);
+            if (finished.IsFailure)
+            {
+                return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(finished.Error);
+            }
+
+            return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
+            {
+                Outgoing = finished.Value.Outgoing?.Value,
+                OutgoingFingerprint = finished.Value.OutgoingFingerprint?.Sha256Hex,
+                OutgoingAccount = finished.Value.OutgoingAccount?.DeepClone().AsObject(),
+                AlreadyImported = committed.Value.AlreadyImported,
+            });
         }
         finally
         {
-            active.TimeoutTimer?.Dispose();
-            active.Permit.Dispose();
+            if (!permitReleased)
+            {
+                active.TimeoutTimer?.Dispose();
+                active.Permit.Dispose();
+            }
         }
-
-        return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
-        {
-            Outgoing = _lastCompleted.Outgoing?.Value,
-            OutgoingFingerprint = _lastCompleted.OutgoingFingerprint?.Sha256Hex,
-            OutgoingAccount = _lastCompleted.OutgoingAccount?.DeepClone().AsObject(),
-            AlreadyImported = committed.Value.AlreadyImported,
-        });
     }
 
     private Task RecordReceiptAsync(CompletedImport completed, RefreshTokenFingerprint? receiptFingerprint = null) =>
