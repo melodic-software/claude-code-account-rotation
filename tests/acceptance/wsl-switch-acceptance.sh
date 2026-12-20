@@ -144,15 +144,12 @@ stop_follower() {
   fi
 }
 
-# Invoked by cleanup above, which shellcheck does not follow through the trap.
-# SC2317 is the code shellcheck before 0.10 (CI's ubuntu-24.04 image) gives the same finding.
-# shellcheck disable=SC2317,SC2329
+# shellcheck disable=SC2317,SC2329 # Invoked by cleanup trap (SC2317 on shellcheck <0.10).
 free_follower_port() {
   wsl_run "for pid in \$(ss -ltnp 2>/dev/null | sed -n 's/.*:$follower_port .*pid=\([0-9]*\).*/\1/p' | sort -u); do kill -9 \"\$pid\" 2>/dev/null; done; true" >/dev/null 2>&1 || true
 }
 
-# Invoked by the EXIT trap below, which shellcheck does not follow.
-# shellcheck disable=SC2317,SC2329
+# shellcheck disable=SC2317,SC2329 # Invoked by EXIT trap.
 cleanup() {
   stop_leader || true
   stop_follower || true

@@ -10,22 +10,27 @@ workflows:
     '.github/workflows/pr-check-managed-files-hosted.yml':
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/pr-require-checks.yml':
-        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73'
-        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
+        - 'actions/checkout@v7'
+        - 'actions/setup-dotnet@v6'
+        - 'actions/setup-node@v7'
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/release-publish-binaries.yml':
-        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        - 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73'
+        - 'actions/checkout@v7'
+        - 'actions/create-github-app-token@v3'
+        - 'actions/setup-dotnet@v6'
 dependencies:
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
         ref: 'v7.0.1'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc':
-        ref: 'v3.4.0'
+    'actions/checkout@v7':
+        ref: 'v7'
+        commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
+        owner_id: 44036562
+        repo_id: 197814629
+    'actions/create-github-app-token@v3':
+        ref: 'v3'
         commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         owner_id: 44036562
         repo_id: 642580244
@@ -34,13 +39,13 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73':
-        ref: 'v6.1.0'
+    'actions/setup-dotnet@v6':
+        ref: 'v6'
         commit: 'sha1-0f4a354dd5547a28c70b7853dbd95d5b67886e73'
         owner_id: 44036562
         repo_id: 192625306
-    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce':
-        ref: 'v7.2.0'
+    'actions/setup-node@v7':
+        ref: 'v7'
         commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904

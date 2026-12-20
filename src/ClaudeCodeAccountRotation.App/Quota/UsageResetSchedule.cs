@@ -34,13 +34,12 @@ internal sealed partial class UsageResetSchedule(
     UsageResetDelay delay,
     ILogger<UsageResetSchedule> logger) : BackgroundService
 {
-    /// <summary>Basis: judgment. Past the reset so a clock a little behind the endpoint's still reads the new window, and inside issue #373's "within a few minutes".</summary>
+    /// <summary>Past the reset so a clock slightly behind the endpoint still reads the new window within a few minutes.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Basis: issue #373's "within a few minutes". The longest the schedule goes
-    /// without looking at memory again, which is how it sees a reset time a
-    /// read brought in after it last looked. A look reads no account.
+    /// The longest the schedule goes without looking at memory again (within a few minutes),
+    /// which is how it sees a reset time a read brought in after it last looked. A look reads no account.
     /// </summary>
     public static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(5);
 

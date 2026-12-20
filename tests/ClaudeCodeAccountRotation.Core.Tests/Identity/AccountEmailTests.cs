@@ -18,7 +18,7 @@ public sealed class AccountEmailTests
     [InlineData("dev name@example.com", "whitespace")]
     [InlineData("dev/name@example.com", "path separator")]
     [InlineData("dev\\name@example.com", "path separator")]
-    [InlineData("devname@example.com", "control character")]
+    [InlineData("dev\u0001name@example.com", "control character")]
     [InlineData("a@", "3 to 254")]
     public void ParseRefusesMalformedValues(string value, string expectedReasonFragment)
     {

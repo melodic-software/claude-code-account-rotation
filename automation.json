@@ -7,25 +7,30 @@
     "tokenBrokerRunner": "ubuntu-slim"
   },
   "checks": {
-    "languages": [
-      "dotnet",
-      "javascript",
-      "shell",
-      "markdown",
-      "yaml"
-    ],
+    "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
+    "staticAnalysis": {
+      "mode": "enforcing",
+      "tools": {
+        "biome": {
+          "mode": "auto"
+        },
+        "ast-grep": {
+          "mode": "auto"
+        }
+      }
+    },
     "runChecks": {
-      "typos": false,
+      "typos": true,
       "gitleaks": true,
-      "editorconfig": false,
-      "markdown": false,
+      "editorconfig": true,
+      "markdown": true,
       "shellcheck": false,
       "actionlint": true,
-      "execBit": false,
+      "execBit": true,
       "machineSpecificPaths": true,
       "eolRenormalize": true,
-      "commentHygiene": false,
+      "commentHygiene": true,
       "commentLint": true,
       "lycheeOffline": true,
       "maxFileLines": true,
@@ -63,9 +68,7 @@
   "execution": {
     "defaultHarness": "claude-code",
     "policy": {
-      "blockedCapabilityTiers": [
-        "fast"
-      ]
+      "blockedCapabilityTiers": ["fast"]
     },
     "stages": {
       "code-review": {
@@ -110,42 +113,23 @@
   "capabilities": {
     "run-checks": {
       "enabled": true,
-      "allowedEffects": [
-        "read-only"
-      ]
+      "allowedEffects": ["read-only"]
     },
     "verify-trigger": {
       "enabled": true,
-      "allowedEffects": [
-        "read-only"
-      ]
+      "allowedEffects": ["read-only"]
     },
     "review-pull-request": {
       "enabled": true,
-      "allowedEffects": [
-        "read-only",
-        "comment",
-        "label",
-        "issue-write",
-        "pull-request-write"
-      ]
+      "allowedEffects": ["read-only", "comment", "label", "issue-write", "pull-request-write"]
     },
     "unblock-pull-request": {
       "enabled": false,
-      "allowedEffects": [
-        "read-only",
-        "comment",
-        "label",
-        "branch-push",
-        "pull-request-write"
-      ]
+      "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
     },
     "merge-pull-request": {
       "enabled": true,
-      "allowedEffects": [
-        "read-only",
-        "merge-queue"
-      ],
+      "allowedEffects": ["read-only", "merge-queue"],
       "activities": {
         "merge": {
           "enabled": true,

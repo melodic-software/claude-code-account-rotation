@@ -15,7 +15,7 @@ public sealed class ProfileFolderNameTests
     [Fact]
     public void ReplacesControlCharactersWithUnderscore()
     {
-        AccountEmail email = new("ab\tc\nde@example.com");
+        AccountEmail email = new("a\u0001b\tc\nd\u007fe@example.com");
 
         ProfileFolderName.FromEmail(email).ShouldBe("a_b_c_d_e@example.com");
     }
