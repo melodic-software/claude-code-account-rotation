@@ -432,6 +432,9 @@ export function startApp(runtime) {
     if (force) {
       return true;
     }
+    if (drawerMode === "add") {
+      return false;
+    }
     const inspectedEmail = store.getState().inspector;
     const inspectedMissing =
       drawerMode === "account" &&

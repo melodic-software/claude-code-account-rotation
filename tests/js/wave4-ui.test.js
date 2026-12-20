@@ -1724,3 +1724,136 @@ test("accounts view ignores Burn-only locationFilter so live and parked accounts
     globalThis.document = prevDoc;
   }
 });
+
+test("app.js retries boot.js import after an initial dynamic import failure without marking booted", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { shell, viewRoot } = mountShellDom(fakeDocument);
+    const meta = fakeDocument.createElement("meta");
+    meta.setAttribute("name", "ccar-instance-token");
+    meta.setAttribute("content", "tok-retry-import");
+    fakeDocument.head.appendChild(meta);
+
+    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
+    const importState = { attempts: 0 };
+    const loadBoot = async () => {
+      importState.attempts += 1;
+      if (importState.attempts === 1) {
+        throw new Error("transient module load error");
+      }
+      return import(bootHref);
+    };
+    const appSource = fs
+      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
+      .replace('import("/modules/boot.js")', "loadBoot()");
+    const runApp = new Function(
+      "document",
+      "window",
+      "fetch",
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout",
+      "loadBoot",
+      appSource,
+    );
+    const retryFns = [];
+    const fakeWin = {
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState: () => {} },
+      confirm: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const fakeFetch = async (url) => {
+      if (url === "/api/dashboard") {
+        const acct = makeAccount("recovered@example.com", {
+          roster: { alias: "Recovered", ciRoles: [] },
+        });
+        return { ok: true, status: 200, json: async () => makeSampleDashboard([acct]) };
+      }
+      if (url === "/api/remote-control") {
+        return { ok: true, status: 200, json: async () => ({ running: false }) };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    };
+
+    runApp(
+      fakeDocument,
+      fakeWin,
+      fakeFetch,
+      () => 1,
+      () => {},
+      (fn, ms) => {
+        if (ms === 10000) {
+          retryFns.push(fn);
+        }
+        return 1;
+      },
+      () => {},
+      loadBoot,
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(importState.attempts, 1);
+    assert.equal(retryFns.length, 1);
+
+    retryFns[0]();
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(importState.attempts, 2);
+    assert.equal(shell.hidden, false);
+    assert.match(viewRoot.collectText(), /Recovered/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("non-forced dashboard polls preserve an open Add Account drawer even when focus moves to body", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { inspectorHost, primaryNav } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } });
+    const api = makeStubApi();
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard([alpha]),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const addBtn = primaryNav.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Add an account"),
+    )[0];
+    assert.ok(addBtn);
+    addBtn.dispatch("click");
+    assert.equal(inspectorHost.hidden, false);
+
+    const emailInput = inspectorHost.findAll((n) => n.id === "add-email")[0];
+    assert.ok(emailInput);
+    emailInput.focus();
+    emailInput.value = "draft@example.com";
+    emailInput.blur();
+    assert.equal(fakeDocument.activeElement, null);
+
+    api.getHooks().onDashboard(makeSampleDashboard([alpha]), [], null);
+    const emailAfterPoll = inspectorHost.findAll((n) => n.id === "add-email")[0];
+    assert.equal(emailAfterPoll, emailInput);
+    assert.equal(emailAfterPoll.value, "draft@example.com");
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

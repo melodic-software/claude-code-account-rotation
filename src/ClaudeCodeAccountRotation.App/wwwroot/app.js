@@ -742,7 +742,6 @@
       if (booted) {
         hooks?.onDashboard(lastDashboard, lastSides, loaded.remoteControl);
       } else {
-        booted = true;
         const boot = await import("/modules/boot.js");
         boot.startApp({
           api,
@@ -750,6 +749,7 @@
           initialSides: lastSides,
           initialRemoteControl: loaded.remoteControl,
         });
+        booted = true;
       }
       ensurePolling();
     } catch (error) {
