@@ -469,6 +469,7 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
+    /// <summary>Roles whose lanes run on claude-code-action read a token only, so no Console key is asked for, read, or written.</summary>
     [Theory]
     [InlineData("REVIEWS", false)]
     [InlineData("REVIEWS_SECURITY", false)]
@@ -753,6 +754,7 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
+    /// <summary>A key goes live only once the owner has said both auto-reload and extra usage are off; no answer, or half of one, is unknown.</summary>
     [Theory]
     [InlineData(null)]
     [InlineData("""{}""")]
