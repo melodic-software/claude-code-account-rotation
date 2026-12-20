@@ -279,6 +279,43 @@ internal sealed class SessionFamilyStore
     }
 
     /// <summary>
+    /// Finds the slot path currently held by <paramref name="side"/>, or else
+    /// any slot carrying a <c>superseded.json</c> record for <paramref name="side"/>
+    /// (matching <paramref name="fingerprint"/> first).
+    /// </summary>
+    public static async Task<string?> FindHeldOrSupersededSlotForSideAsync(
+        string accountFolder,
+        SideName side,
+        RefreshTokenFingerprint? fingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (await FindHeldSlotForSideAsync(accountFolder, side, fingerprint, cancellationToken) is string held)
+        {
+            return held;
+        }
+
+        string? sideOnlyMatch = null;
+        foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
+        {
+            string slotPath = SlotPathFor(accountFolder, familyId);
+            HolderRecord? superseded = await SupersededFamilyFile.ReadAsync(slotPath, cancellationToken);
+            if (superseded is null || superseded.Side != side)
+            {
+                continue;
+            }
+
+            if (fingerprint is RefreshTokenFingerprint expected && superseded.Fingerprint == expected)
+            {
+                return slotPath;
+            }
+
+            sideOnlyMatch ??= slotPath;
+        }
+
+        return sideOnlyMatch;
+    }
+
+    /// <summary>
     /// Whether any transit mailbox file (claim or returning export) exists on
     /// disk for <paramref name="slotPath"/>, checked unconditionally regardless
     /// of whether shared-store coordination is enabled.

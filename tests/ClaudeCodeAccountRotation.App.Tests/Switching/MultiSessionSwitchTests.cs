@@ -149,6 +149,39 @@ public sealed class MultiSessionSwitchTests
         (await HolderRecordFile.ReadAsync(s2Folder, Token))!.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
     }
 
+    [Fact]
+    public async Task WslSwitchResolvesSupersededRecordOnSecondarySlotWithoutOverwritingWindowsDefaultHolder()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Alice, "refresh-alice-win", Token);
+        await harness.IdentifiedSlotAsync(Alice, Token);
+        await HolderRecordFile.WriteAsync(
+            harness.FolderFor(Alice),
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-win").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(s2Folder);
+        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-parked", Token);
+        await SupersededFamilyFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-wsl-foreign").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+
+        await harness.IdentifiedSlotAsync(Bob, Token);
+        await CredentialFiles.WriteAsync(harness.FolderFor(Bob), "refresh-bob-parked", Token);
+        harness.Side.OutgoingEmail = Alice;
+        harness.Side.OutgoingRefreshToken = "refresh-alice-wsl-foreign";
+
+        using WslSwitch wslSwitch = harness.Coordinator();
+        Result<WslSwitchOutcome, SwitchRefusal> refused = await wslSwitch.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Bob), quarantineForeignFamily: false, Token);
+
+        refused.IsFailure.ShouldBeTrue();
+        refused.Error.ShouldBe(SwitchRefusal.ForeignFamily);
+        File.Exists(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName)).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(harness.FolderFor(Alice), Token))!.Side.ShouldBe(SideName.Windows);
+    }
+
     private static LiveDirectorySwitch BuildWindowsSwitch(WslSwitchHarness harness)
     {
         SwitchOptions options = harness.Options;

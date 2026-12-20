@@ -880,7 +880,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (loggedOut is null && remote.LiveAccount is AccountEmail outgoing)
         {
             string outgoingAccountFolder = _profiles.FolderPathFor(outgoing);
-            outgoingFolder = await SessionFamilyStore.FindHeldSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken)
+            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken)
                 ?? outgoingAccountFolder;
             bool outgoingSlotHoldsPair = File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName));
 

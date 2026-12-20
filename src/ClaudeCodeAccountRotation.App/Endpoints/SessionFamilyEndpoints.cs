@@ -160,6 +160,13 @@ internal static class SessionFamilyEndpoints
                         "Session " + family.Value + " is in transit; wait for the hand-off to settle first.");
                 }
 
+                if (await slots.ReadSupersededAsync(target, slotPath, hasCredentials, hold, cancellationToken) is { Stale: false })
+                {
+                    return EndpointRefusals.Refused(
+                        "SupersededFamilyStanding",
+                        "Session " + family.Value + " still records a superseded login on another side; quarantine or switch that side away before removing it.");
+                }
+
                 CancellationToken committed = CancellationToken.None;
                 if (recovery.HasRecoveryFor(slotPath) && !await recovery.RestoreAsync(slotPath, committed))
                 {

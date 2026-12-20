@@ -271,4 +271,29 @@ public sealed class SessionFamilyEndpointTests
         settled["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         settled["message"]!.GetValue<string>().ShouldContain("same refresh-token family");
     }
+
+    [Fact]
+    public async Task DeleteSessionRefusesWhileSupersededFamilyIsStandingOnSecondarySlot()
+    {
+        await using AppFactory factory = await LiveAliceFactoryAsync();
+        string aliceFolder = Path.Combine(factory.ProfilesRoot, Alice);
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-parked", Token);
+        await SupersededFamilyFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-wsl-superseded").Fingerprint, factory.Clock.GetUtcNow()),
+            Token);
+
+        using HttpClient client = factory.CreateMutatingClient();
+        using HttpResponseMessage response = await client.DeleteAsync(DeleteSessionUri(Alice, "s2"), Token);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!["refusal"]!.GetValue<string>()
+            .ShouldBe("SupersededFamilyStanding");
+        Directory.Exists(s2Folder).ShouldBeTrue();
+        File.Exists(SupersededFamilyFile.PathIn(s2Folder)).ShouldBeTrue();
+        factory.Cli.LogoutCalls.ShouldBeEmpty();
+    }
 }
