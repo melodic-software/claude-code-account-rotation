@@ -17,7 +17,7 @@ namespace ClaudeCodeAccountRotation.App.Fleet.Edge;
 internal sealed partial class TravelReserveCoordinator
 {
     public const string CheckinReceiptsFileName = "travel-reserve-checkin-receipts.json";
-    private const int MaxCheckinReceipts = 64;
+    private const int MaxCheckinReceiptsPerMachine = 16;
 
     internal string CheckinReceiptsPath =>
         Path.Combine(Path.GetFullPath(_storage.Options.AppDataDirectory), "state", CheckinReceiptsFileName);
@@ -163,9 +163,22 @@ internal sealed partial class TravelReserveCoordinator
             holderMachine.Value,
             fingerprint.Sha256Hex,
             _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)));
-        if (receipts.Count > MaxCheckinReceipts)
+        int machineCount = receipts.Count(r => string.Equals(r.HolderMachine, holderMachine.Value, StringComparison.Ordinal));
+        if (machineCount > MaxCheckinReceiptsPerMachine)
         {
-            receipts.RemoveRange(0, receipts.Count - MaxCheckinReceipts);
+            int toDrop = machineCount - MaxCheckinReceiptsPerMachine;
+            for (int index = 0; index < receipts.Count && toDrop > 0;)
+            {
+                if (string.Equals(receipts[index].HolderMachine, holderMachine.Value, StringComparison.Ordinal))
+                {
+                    receipts.RemoveAt(index);
+                    toDrop--;
+                }
+                else
+                {
+                    index++;
+                }
+            }
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(CheckinReceiptsPath)!);
