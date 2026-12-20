@@ -14,7 +14,14 @@ import {
 import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
-import { alertLines, alertRole, arrange, bestSpareActions, filterCounts, roleTitle } from "../roles.js";
+import {
+  alertLines,
+  alertRole,
+  arrange,
+  bestSpareActions,
+  filterCounts,
+  roleTitle,
+} from "../roles.js";
 
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
@@ -54,9 +61,13 @@ function buildFleetSummaryBar(dashboard) {
       resetTitle(summary.nextBack.resetAt),
     );
   }
-  const sharedAccounts = accounts.filter((account) => Boolean(multiActiveBadge(account)));
+  const sharedAccounts = accounts.filter((account) =>
+    Boolean(multiActiveBadge(account)),
+  );
   if (sharedAccounts.length > 0) {
-    const sharedNames = sharedAccounts.map((account) => uniqueName(account, accounts)).join(", ");
+    const sharedNames = sharedAccounts
+      .map((account) => uniqueName(account, accounts))
+      .join(", ");
     addFigure(
       `${sharedAccounts.length} shared`,
       "across targets",
@@ -67,7 +78,10 @@ function buildFleetSummaryBar(dashboard) {
 
   const taken = figuresAsOf(accounts);
   if (taken) {
-    const stamp = new Date(taken).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const stamp = new Date(taken).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
     const asOfLine = el(
       "span",
       "figures-asof",
@@ -89,14 +103,22 @@ function buildAlertsRibbon(dashboard, api) {
   box.setAttribute("aria-label", "Usage alerts");
 
   const head = el("div", "ribbon-head");
-  head.appendChild(icon("alertTriangle", { size: 15, className: "glyph warn" }));
-  head.appendChild(el("span", "ribbon-title", `Usage alerts \u00b7 ${alerts.length}`));
+  head.appendChild(
+    icon("alertTriangle", { size: 15, className: "glyph warn" }),
+  );
+  head.appendChild(
+    el("span", "ribbon-title", `Usage alerts \u00b7 ${alerts.length}`),
+  );
   box.appendChild(head);
 
   const list = el("ul", "ribbon-list");
   for (const alert of alerts) {
     const item = el("li", `alert-item ${alert.kind}`);
-    const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
+    const text = el(
+      "p",
+      "alert-text",
+      alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"),
+    );
     text.title = `${alert.title}\n${alert.text}`;
     item.appendChild(text);
 
@@ -104,8 +126,10 @@ function buildAlertsRibbon(dashboard, api) {
     if (actions.length) {
       const roles = el("div", "alert-roles");
       for (const action of actions) {
-        const btn = actionButton(`Move ${roleTitle(alertRole(action.label))}`, "btn secondary sm", () =>
-          api.assignToBestSpare(action),
+        const btn = actionButton(
+          `Move ${roleTitle(alertRole(action.label))}`,
+          "btn secondary sm",
+          () => api.assignToBestSpare(action),
         );
         btn.title = action.label;
         btn.setAttribute("aria-label", action.label);
@@ -140,7 +164,9 @@ function buildToolbar(dashboard, state, onStateChange) {
 
   const bar = el("div", "view-toolbar");
   const searchWrap = el("label", "search-box");
-  searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
+  searchWrap.appendChild(
+    icon("search", { size: 15, className: "search-icon" }),
+  );
   const search = el("input");
   search.type = "search";
   search.dataset.focusKey = "burn-search";
@@ -148,7 +174,9 @@ function buildToolbar(dashboard, state, onStateChange) {
   search.placeholder = "Search accounts, emails, or roles";
   search.setAttribute("aria-label", "Search accounts");
   search.value = state.search || "";
-  search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
+  search.addEventListener("input", () =>
+    onStateChange({ search: search.value, page: 1 }),
+  );
   searchWrap.appendChild(search);
   bar.appendChild(searchWrap);
 
@@ -171,7 +199,9 @@ function buildToolbar(dashboard, state, onStateChange) {
     sort.appendChild(opt);
   }
   sort.value = state.sort;
-  sort.addEventListener("change", () => onStateChange({ sort: sort.value, page: 1 }));
+  sort.addEventListener("change", () =>
+    onStateChange({ sort: sort.value, page: 1 }),
+  );
   sortLabel.appendChild(sort);
   controls.appendChild(sortLabel);
 
@@ -217,8 +247,10 @@ function buildToolbar(dashboard, state, onStateChange) {
   ];
   for (const [val, label] of locations) {
     const active = state.locationFilter === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ locationFilter: val, page: 1 }),
+    const btn = actionButton(
+      label,
+      `filter-chip${active ? " active" : ""}`,
+      () => onStateChange({ locationFilter: val, page: 1 }),
     );
     btn.setAttribute("aria-pressed", String(active));
     locGroup.appendChild(btn);
@@ -301,12 +333,18 @@ export function renderBurnView(ctx) {
   const titleWrap = el("div", "view-titles");
   titleWrap.appendChild(el("h1", "view-title", "Burn queue"));
   titleWrap.appendChild(
-    el("p", "view-subtitle", "Active machine slots and next accounts ranked by reset urgency."),
+    el(
+      "p",
+      "view-subtitle",
+      "Active machine slots and next accounts ranked by reset urgency.",
+    ),
   );
   header.appendChild(titleWrap);
   root.appendChild(header);
 
-  root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
+  root.appendChild(
+    renderFleetRail({ dashboard, sides, state, api, onInspect }),
+  );
 
   const alertsRibbon = buildAlertsRibbon(dashboard, api);
   if (alertsRibbon) {
