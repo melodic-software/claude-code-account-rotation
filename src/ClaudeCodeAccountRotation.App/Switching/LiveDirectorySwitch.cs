@@ -55,6 +55,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private readonly string _quarantineDirectory;
     private readonly LiveOwnerRecord _owner;
     private readonly SessionFamilyStore _sessionFamilies;
+    private readonly PeerV2PendingPatchStore _peerPendingPatch;
     private readonly StaleIdentityRepair _repair;
 
     public LiveDirectorySwitch(
@@ -134,6 +135,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         _quarantineDirectory = options.QuarantineDirectory;
         _owner = new LiveOwnerRecord(options.AppDataDirectory, timeProvider, logger);
         _sessionFamilies = new SessionFamilyStore(options.ProfilesRoot);
+        _peerPendingPatch = new PeerV2PendingPatchStore(options.AppDataDirectory);
         _repair = new StaleIdentityRepair(
             gate,
             stateFile,
@@ -144,7 +146,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 string folder = Path.Combine(options.ProfilesRoot, ProfileFolderName.FromEmail(owner));
                 return Directory.Exists(folder) ? await profiles.ReadAccountAsync(folder, cancellationToken) : null;
             },
-            transactionOpen: null,
+            transactionOpen: _ => Task.FromResult(_peerPendingPatch.Exists),
             logger);
     }
 
@@ -273,6 +275,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
 
         bool journalOpen = await _journal.ReadOpenAsync(cancellationToken) is not null
+            || _peerPendingPatch.Exists
             || QuarantineHoldsFiles()
             || strandedTemporary is not null;
         LiveOwner? liveOwnerRecord = await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken);
@@ -465,7 +468,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             string accountFolder = _profiles.FolderPathFor(account);
             if (Directory.Exists(accountFolder)
-                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken) is string heldSlot)
+                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken, _slots.LocalMachine) is string heldSlot)
             {
                 return _sessionFamilies.FamilyIdFor(heldSlot);
             }

@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -69,5 +70,53 @@ public sealed class SlotStateRuleTests
     {
         SlotStateRule.Resolve(slotFileExists: true, Record(SideName.Wsl), SideName.Windows, transitFileExists: true)
             .ShouldBe(SlotState.InTransit);
+    }
+
+    [Fact]
+    public void ARecordNamingAnotherMachineOnSameSideIsHeldElsewhere()
+    {
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+        MachineId laptop = MachineId.Parse("laptop-01").Value;
+        HolderRecord remoteWindows = new(SideName.Windows, RefreshTokenFingerprint.FromRefreshToken("remote-win"), _since, laptop);
+
+        SlotStateRule.Resolve(slotFileExists: false, remoteWindows, SideName.Windows, transitFileExists: false, desktop)
+            .ShouldBe(SlotState.HeldElsewhere);
+        SlotStateRule.Resolve(slotFileExists: false, remoteWindows, SideName.Windows, transitFileExists: false, localMachine: null)
+            .ShouldBe(SlotState.HeldElsewhere);
+    }
+
+    [Fact]
+    public void ARecordNamingThisMachineOnThisSideIsHeldHere()
+    {
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+        HolderRecord localWindows = new(SideName.Windows, RefreshTokenFingerprint.FromRefreshToken("local-win"), _since, desktop);
+
+        SlotStateRule.Resolve(slotFileExists: false, localWindows, SideName.Windows, transitFileExists: false, desktop)
+            .ShouldBe(SlotState.HeldHere);
+    }
+
+    [Fact]
+    public void ALegacyRecordWithoutMachineOnThisSideRemainsHeldHere()
+    {
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+
+        SlotStateRule.Resolve(slotFileExists: false, Record(SideName.Windows), SideName.Windows, transitFileExists: false, desktop)
+            .ShouldBe(SlotState.HeldHere);
+    }
+
+    [Fact]
+    public void IsLocalMachineMatchesNullOrSameMachineAndRejectsDifferentOrUnknownLocal()
+    {
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+        MachineId laptop = MachineId.Parse("laptop-01").Value;
+        HolderRecord legacy = Record(SideName.Windows);
+        HolderRecord desktopRecord = new(SideName.Windows, RefreshTokenFingerprint.FromRefreshToken("local-win"), _since, desktop);
+        HolderRecord laptopRecord = new(SideName.Windows, RefreshTokenFingerprint.FromRefreshToken("remote-win"), _since, laptop);
+
+        SlotStateRule.IsLocalMachine(legacy, desktop).ShouldBeTrue();
+        SlotStateRule.IsLocalMachine(legacy, null).ShouldBeTrue();
+        SlotStateRule.IsLocalMachine(desktopRecord, desktop).ShouldBeTrue();
+        SlotStateRule.IsLocalMachine(laptopRecord, desktop).ShouldBeFalse();
+        SlotStateRule.IsLocalMachine(laptopRecord, null).ShouldBeFalse();
     }
 }

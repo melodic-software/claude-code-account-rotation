@@ -1,0 +1,274 @@
+using System.Text.Json;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ClaudeCodeAccountRotation.App.Endpoints;
+
+/// <summary>
+/// Signed, scope-enforced <c>/api/peer/v2/*</c> routes for multi-machine
+/// dashboard telemetry, E2E-sealed two-phase credential hand-offs, and
+/// two-phase fleet drain.
+/// </summary>
+internal static class PeerV2Endpoints
+{
+    public static void Map(IEndpointRouteBuilder routes)
+    {
+        ArgumentNullException.ThrowIfNull(routes);
+        RouteGroupBuilder peer = routes.MapGroup("/api/peer/v2");
+        peer.AddEndpointFilter(static async (context, next) =>
+        {
+            RequiredPeerCapability? required = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<RequiredPeerCapability>();
+            if (required is null)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            PeerRequestAuthenticator authenticator = context.HttpContext.RequestServices.GetRequiredService<PeerRequestAuthenticator>();
+            PeerCapabilityFilter filter = new(authenticator, required.Capability);
+            return await filter.InvokeAsync(context, next);
+        });
+
+        MapTelemetryRoutes(peer);
+        MapSingleSlotRoutes(peer);
+        MapControlPlaneRoutes(peer);
+    }
+
+    private static void MapTelemetryRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapGet("/dashboard", static async (
+            PeerV2ImportHandler handler,
+            CancellationToken cancellationToken) =>
+                Results.Ok(await handler.ReadDashboardAsync(cancellationToken)))
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.ReportTelemetry));
+    }
+
+    private static void MapSingleSlotRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapPost("/import", static async (
+            HttpContext http,
+            PeerV2ImportHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            PeerV2Protocol.PeerV2ImportRequestBody? body =
+                await ReadBodyAsync<PeerV2Protocol.PeerV2ImportRequestBody>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid import request body" });
+            }
+
+            Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(body.Email ?? string.Empty);
+            if (parsedEmail.IsFailure)
+            {
+                return Results.BadRequest(new { error = parsedEmail.Error });
+            }
+
+            if (PeerV2ImportHandler.ValidateIncomingAccountBlock(body.Account, parsedEmail.Value) is string accountRefusal)
+            {
+                return Results.BadRequest(new { error = accountRefusal });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer =
+                await handler.ImportAsync(caller.Peer.Machine, body, cancellationToken, caller.Peer.Policy.CommitBudget);
+            return answer.Match(
+                static done => Results.Ok(done),
+                static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapPost("/import/commit", static async (
+            HttpContext http,
+            PeerV2ImportHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            PeerV2Protocol.PeerV2CommitBody? body =
+                await ReadBodyAsync<PeerV2Protocol.PeerV2CommitBody>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid commit request body" });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            Result<PeerV2Protocol.PeerV2CommitResultView, string> committed =
+                await handler.CommitAsync(caller.Peer.Machine, body, cancellationToken);
+            return committed.Match(
+                static done => Results.Ok(done),
+                static error => Results.Json(
+                    new { error },
+                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
+                        ? StatusCodes.Status403Forbidden
+                        : StatusCodes.Status409Conflict));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapPost("/import/abort", static async (
+            HttpContext http,
+            PeerV2ImportHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            PeerV2Protocol.PeerV2CommitBody? body =
+                await ReadBodyAsync<PeerV2Protocol.PeerV2CommitBody>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid abort request body" });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            Result<Unit, string> aborted = await handler.AbortAsync(caller.Peer.Machine, body, cancellationToken);
+            return aborted.Match(
+                static _ => Results.Ok(new { aborted = true }),
+                static error => Results.Json(
+                    new { error },
+                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
+                        ? StatusCodes.Status403Forbidden
+                        : StatusCodes.Status409Conflict));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+
+        peer.MapGet("/import-status", static async (
+            HttpContext http,
+            string? email,
+            string? side,
+            string? fingerprint,
+            PeerV2ImportHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(side);
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            AccountEmail? parsedEmail = null;
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                Result<AccountEmail, string> emailResult = AccountEmail.Parse(email);
+                if (emailResult.IsFailure)
+                {
+                    return Results.BadRequest(new { error = emailResult.Error });
+                }
+
+                parsedEmail = emailResult.Value;
+            }
+
+            SideName? parsedSide = string.IsNullOrWhiteSpace(side) ? null : new SideName(side.Trim());
+            RefreshTokenFingerprint? parsedFingerprint = string.IsNullOrWhiteSpace(fingerprint)
+                ? null
+                : new RefreshTokenFingerprint(fingerprint.Trim());
+            Result<PeerV2Protocol.PeerV2ImportStatusView, string> status =
+                await handler.StatusAsync(caller.Peer.Machine, parsedEmail, parsedSide, cancellationToken, parsedFingerprint);
+            return status.Match(
+                static ok => Results.Ok(ok),
+                static error => Results.Json(
+                    new { error },
+                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
+                        ? StatusCodes.Status403Forbidden
+                        : StatusCodes.Status503ServiceUnavailable));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+    }
+
+    private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide) =>
+        caller.Peer.Policy.Sides.Contains(targetSide);
+
+    private static IResult ForbiddenSide(SideName targetSide) =>
+        Results.Json(
+            new { error = "peer is not authorized for side '" + targetSide.Value + "'" },
+            statusCode: StatusCodes.Status403Forbidden);
+
+    private static void MapControlPlaneRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapPost("/drain/prepare", static async (
+            PeerDrainCoordinator coordinator,
+            CancellationToken cancellationToken) =>
+        {
+            PeerDrainPrepareResult result = await coordinator.PrepareAsync(cancellationToken);
+            return result.Ready
+                ? Results.Ok(result)
+                : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/drain/commit", static async (
+            HttpContext http,
+            PeerDrainCoordinator coordinator,
+            CancellationToken cancellationToken) =>
+        {
+            PeerV2Protocol.PeerV2DrainTokenBody? body =
+                await ReadBodyAsync<PeerV2Protocol.PeerV2DrainTokenBody>(http.Request, cancellationToken);
+            PeerDrainCommitResult result = await coordinator.CommitAsync(
+                body?.Token ?? string.Empty,
+                stop => http.Response.OnCompleted(() =>
+                {
+                    stop();
+                    return Task.CompletedTask;
+                }),
+                cancellationToken);
+            return result.Stopped
+                ? Results.Ok(result)
+                : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/drain/cancel", static async (
+            HttpContext http,
+            PeerDrainCoordinator coordinator,
+            CancellationToken cancellationToken) =>
+        {
+            PeerV2Protocol.PeerV2DrainTokenBody? body =
+                await ReadBodyAsync<PeerV2Protocol.PeerV2DrainTokenBody>(http.Request, cancellationToken);
+            bool cancelled = await coordinator.CancelAsync(body?.Token ?? string.Empty, cancellationToken);
+            return Results.Ok(new { cancelled });
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapGet("/roster", static async (
+            RosterFile rosterFile,
+            CancellationToken cancellationToken) =>
+        {
+            Roster roster = await rosterFile.ReadAsync(cancellationToken);
+            return Results.Ok(roster.Entries.Select(static entry => new { email = entry.Email.Value, alias = entry.Alias, paused = entry.Paused }));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
+
+        peer.MapPost("/ci-secrets/check", static () => Results.Ok(new { permitted = true }))
+            .WithMetadata(new RequiredPeerCapability(PeerCapability.CiSecrets));
+    }
+
+    private static async Task<T?> ReadBodyAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            request.Body.Position = 0;
+            return await JsonSerializer.DeserializeAsync<T>(request.Body, PeerV2Protocol.JsonOptions, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+}
+
+/// <summary>Declares the peer capability enforced by the group-level fail-closed filter.</summary>
+internal sealed record RequiredPeerCapability(PeerCapability Capability);

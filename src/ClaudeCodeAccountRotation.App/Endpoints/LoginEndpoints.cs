@@ -5,12 +5,14 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -38,10 +40,12 @@ internal static class LoginEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/accounts/{email}/login", static async (
+            HttpRequest httpRequest,
             string email,
             // Nullable: a minimal-API `bool` is required, and callers that predate this flag send no query.
             // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
             bool? supersede,
+            string? browserTarget,
             RosterFile rosterFile,
             ProfileFolderStore profiles,
             ClaudeStateFile stateFile,
@@ -52,6 +56,12 @@ internal static class LoginEndpoints
             TimeProvider clock,
             CancellationToken cancellationToken) =>
         {
+            Result<BrowserTarget, string> targetBrowser = await ResolveBrowserTargetAsync(httpRequest, browserTarget, cancellationToken);
+            if (targetBrowser.IsFailure)
+            {
+                return Results.BadRequest(new { error = targetBrowser.Error });
+            }
+
             Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
             if (parsed.IsFailure)
             {
@@ -81,14 +91,24 @@ internal static class LoginEndpoints
 
             if (slot is { State: SlotState.HeldElsewhere, Record: HolderRecord held })
             {
+                string holderLocation = held.Machine is MachineId remoteMachine && !slots.IsLocalMachineHolder(held)
+                    ? remoteMachine.Value + "/" + held.Side.Value
+                    : "The " + held.Side.Value + " side";
                 if (supersede != true)
                 {
-                    return Refused("HeldByOtherSide", "The " + held.Side.Value + " side of this machine holds that account; switch it away there first, or log in again here to supersede the family it holds.");
+                    return Refused("HeldByOtherSide", holderLocation + " holds that account; switch it away there first, or log in again here to supersede the family it holds.");
                 }
 
-                if ((await coordinator.ReadSideAsync(held.Side, cancellationToken)).Online)
+                RemotePeerSwitch remoteCoordinator = httpRequest.HttpContext.RequestServices.GetRequiredService<RemotePeerSwitch>();
+                HolderAvailability availability = await CheckHolderAvailabilityAsync(held, slots, coordinator, remoteCoordinator, cancellationToken);
+                if (availability == HolderAvailability.Online)
                 {
-                    return Refused("SideIsOnline", "The " + held.Side.Value + " side is answering, so switch that account away there instead; superseding it would make a second token family for no reason.");
+                    return Refused("SideIsOnline", holderLocation + " is answering, so switch that account away there instead; superseding it would make a second token family for no reason.");
+                }
+
+                if (availability == HolderAvailability.Unreachable)
+                {
+                    return Refused("RemoteUnreachable", holderLocation + " could not be reached to confirm it is offline; restore connectivity or switch that account away there before superseding.");
                 }
 
                 await slots.SupersedeAsync(folder.FolderPath, held with { Since = clock.GetUtcNow() }, cancellationToken);
@@ -101,9 +121,14 @@ internal static class LoginEndpoints
             }
 
             LoginSession session = started.Value;
-            string? browserError = entry.Browser is BrowserFamily browser
-                ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
-                : "no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.";
+            string? browserError = null;
+            if (targetBrowser.Value != BrowserTarget.Caller)
+            {
+                browserError = entry.Browser is BrowserFamily browser
+                    ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
+                    : "no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.";
+            }
+
             return Results.Ok(View(session, browserError));
         });
 
@@ -131,6 +156,88 @@ internal static class LoginEndpoints
             runner.Status(new LoginSessionId(id)) is LoginSession session
                 ? Results.Ok(View(session, browserError: null))
                 : Results.NotFound(new { error = "no login session with that id is running" }));
+    }
+
+    private enum HolderAvailability
+    {
+        Online,
+        Offline,
+        Unreachable,
+    }
+
+    private static async Task<HolderAvailability> CheckHolderAvailabilityAsync(
+        HolderRecord held,
+        SharedStoreSlots slots,
+        WslSwitch localCoordinator,
+        RemotePeerSwitch remoteCoordinator,
+        CancellationToken cancellationToken)
+    {
+        if (!slots.IsLocalMachineHolder(held) && held.Machine is MachineId remoteMachine)
+        {
+            Result<RemoteMachineStatus, string> status = await remoteCoordinator.ReadDashboardAsync(remoteMachine, cancellationToken);
+            if (status.IsFailure)
+            {
+                return HolderAvailability.Unreachable;
+            }
+
+            return status.Value.Sides.Any(side =>
+                string.Equals(side.Side, held.Side.Value, StringComparison.OrdinalIgnoreCase) && side.Online)
+                ? HolderAvailability.Online
+                : HolderAvailability.Offline;
+        }
+
+        return (await localCoordinator.ReadSideAsync(held.Side, cancellationToken)).Online
+            ? HolderAvailability.Online
+            : HolderAvailability.Offline;
+    }
+
+    private static async Task<Result<BrowserTarget, string>> ResolveBrowserTargetAsync(
+        HttpRequest request,
+        string? queryValue,
+        CancellationToken cancellationToken)
+    {
+        if (queryValue is not null)
+        {
+            return BrowserTargetParser.Parse(queryValue);
+        }
+
+        if (request.ContentLength == 0 || !request.HasJsonContentType())
+        {
+            return Result<BrowserTarget, string>.Success(BrowserTarget.Local);
+        }
+
+        string rawBody;
+        using (StreamReader reader = new(request.Body, leaveOpen: true))
+        {
+            rawBody = await reader.ReadToEndAsync(cancellationToken);
+        }
+
+        if (string.IsNullOrWhiteSpace(rawBody))
+        {
+            return Result<BrowserTarget, string>.Success(BrowserTarget.Local);
+        }
+
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(rawBody);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Result<BrowserTarget, string>.Failure("request body must be valid JSON");
+        }
+
+        if (parsed is not JsonObject body || !body.TryGetPropertyValue("browserTarget", out JsonNode? node) || node is null)
+        {
+            return Result<BrowserTarget, string>.Success(BrowserTarget.Local);
+        }
+
+        if (node is not JsonValue value || !value.TryGetValue(out string? text))
+        {
+            return Result<BrowserTarget, string>.Failure("browser target must be \"local\" or \"caller\"");
+        }
+
+        return BrowserTargetParser.Parse(text);
     }
 
     private static LoginSessionView View(LoginSession session, string? browserError) => new(

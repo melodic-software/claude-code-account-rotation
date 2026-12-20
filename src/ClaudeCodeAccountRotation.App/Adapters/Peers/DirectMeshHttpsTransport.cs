@@ -1,0 +1,219 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using ClaudeCodeAccountRotation.App.Adapters.Http;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Ports;
+
+namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
+
+/// <summary>
+/// Direct HTTPS mesh transport implementing <see cref="IPeerTransport"/>.
+/// Signs every request over canonical bytes with <see cref="IPeerCrypto"/>
+/// and never follows HTTP redirects.
+/// </summary>
+internal sealed class DirectMeshHttpsTransport : IPeerTransport
+{
+    private readonly IPeerCrypto _crypto;
+    private readonly Func<MachineId, HttpClient> _clientForMachine;
+    private readonly RemotePeerRegistry _peers;
+    private readonly TimeProvider _clock;
+
+    public DirectMeshHttpsTransport(
+        IPeerCrypto crypto,
+        HttpClient client,
+        RemotePeerRegistry peers,
+        TimeProvider clock)
+        : this(crypto, CreateFixedClientAccessor(client), peers, clock)
+    {
+    }
+
+    public DirectMeshHttpsTransport(
+        IPeerCrypto crypto,
+        Func<MachineId, HttpClient> clientForMachine,
+        RemotePeerRegistry peers,
+        TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(crypto);
+        ArgumentNullException.ThrowIfNull(clientForMachine);
+        ArgumentNullException.ThrowIfNull(peers);
+        ArgumentNullException.ThrowIfNull(clock);
+        _crypto = crypto;
+        _clientForMachine = clientForMachine;
+        _peers = peers;
+        _clock = clock;
+    }
+
+    public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HTTP client factory or caller owns the handler and disposes it when the client lifetime ends.")]
+    internal static SocketsHttpHandler CreatePrimaryHandler(ReadOnlyMemory<byte> expectedSigningSpki)
+    {
+        byte[] pinnedSpki = expectedSigningSpki.ToArray();
+        SocketsHttpHandler handler = OutboundPrimaryHandler.Create();
+        handler.SslOptions.RemoteCertificateValidationCallback =
+            (_, certificate, _, sslPolicyErrors) => ValidatePeerCertificate(certificate, sslPolicyErrors, pinnedSpki);
+        return handler;
+    }
+
+    internal static bool ValidatePeerCertificate(
+        X509Certificate? certificate,
+        SslPolicyErrors sslPolicyErrors,
+        ReadOnlySpan<byte> expectedSigningSpki)
+    {
+        _ = sslPolicyErrors;
+        if (certificate is null || expectedSigningSpki.IsEmpty)
+        {
+            return false;
+        }
+
+        byte[] leafSpki = ExportLeafSpki(certificate);
+        return leafSpki.Length > 0 && CryptographicOperations.FixedTimeEquals(leafSpki, expectedSigningSpki);
+    }
+
+    private static byte[] ExportLeafSpki(X509Certificate certificate)
+    {
+        if (certificate is X509Certificate2 cert2)
+        {
+            return cert2.PublicKey.ExportSubjectPublicKeyInfo();
+        }
+
+        using X509Certificate2 loaded = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+        return loaded.PublicKey.ExportSubjectPublicKeyInfo();
+    }
+
+    private static Func<MachineId, HttpClient> CreateFixedClientAccessor(HttpClient client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return _ => client;
+    }
+
+    public async Task<Result<PeerTransportResponse, string>> SendAsync(
+        PeerTransportRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RemotePeerConfiguration? peer = _peers.ForMachine(request.Target.Machine);
+        if (peer is null)
+        {
+            return Result<PeerTransportResponse, string>.Failure("no remote peer configured for " + request.Target.Machine.Value);
+        }
+
+        if (!TryParseOperation(request.Operation, out HttpMethod method, out string pathAndQuery))
+        {
+            return Result<PeerTransportResponse, string>.Failure("invalid peer transport operation: " + request.Operation);
+        }
+
+        if (!IsRootOriginUri(peer.Endpoint.BaseUri))
+        {
+            return Result<PeerTransportResponse, string>.Failure("peer baseUrl must not include a path prefix, query, or fragment");
+        }
+
+        long timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
+        string nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        string bodyHash = SignedRequestCanonicalizer.HashBodySha256Hex(request.Payload.Span);
+        Result<ReadOnlyMemory<byte>, string> canonical = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        {
+            Method = method.Method,
+            PathAndQuery = pathAndQuery,
+            BodySha256Hex = bodyHash,
+            TimestampUnixSeconds = timestamp,
+            Nonce = nonce,
+            TargetMachine = peer.Machine.Value,
+        });
+        if (canonical.IsFailure)
+        {
+            return Result<PeerTransportResponse, string>.Failure(canonical.Error);
+        }
+
+        Result<PeerSignature, string> signed = _crypto.Sign(canonical.Value);
+        if (signed.IsFailure)
+        {
+            return Result<PeerTransportResponse, string>.Failure(signed.Error);
+        }
+
+        Uri requestUri = new(peer.Endpoint.BaseUri, pathAndQuery);
+        using HttpRequestMessage message = new(method, requestUri);
+        message.Headers.Add(PeerAuthHeaders.PeerKey, signed.Value.KeyId);
+        message.Headers.Add(PeerAuthHeaders.Timestamp, timestamp.ToString(CultureInfo.InvariantCulture));
+        message.Headers.Add(PeerAuthHeaders.Nonce, nonce);
+        message.Headers.Add(PeerAuthHeaders.Target, peer.Machine.Value);
+        message.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signed.Value.Signature.Span));
+        if (request.Payload.Length > 0 || method == HttpMethod.Post)
+        {
+            message.Content = new ByteArrayContent(request.Payload.ToArray());
+            message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+
+        try
+        {
+            HttpClient client = _clientForMachine(request.Target.Machine);
+            using HttpResponseMessage response = await client.SendAsync(message, cancellationToken);
+            byte[] responseBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            return Result<PeerTransportResponse, string>.Success(
+                new PeerTransportResponse((int)response.StatusCode, responseBytes));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return Result<PeerTransportResponse, string>.Failure("peer transport error: " + exception.Message);
+        }
+    }
+
+    public async Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> response = await SendAsync(
+            new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Result<Unit, string>.Failure(response.Error);
+        }
+
+        return response.Value.StatusCode is >= 200 and < 300
+            ? Result<Unit, string>.Success(Unit.Value)
+            : Result<Unit, string>.Failure("peer probe returned HTTP " + response.Value.StatusCode.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryParseOperation(string operation, out HttpMethod method, out string pathAndQuery)
+    {
+        method = HttpMethod.Get;
+        pathAndQuery = string.Empty;
+        if (string.IsNullOrWhiteSpace(operation))
+        {
+            return false;
+        }
+
+        int space = operation.IndexOf(' ', StringComparison.Ordinal);
+        if (space <= 0 || space >= operation.Length - 1)
+        {
+            return false;
+        }
+
+        string verb = operation[..space].Trim();
+        string path = operation[(space + 1)..].Trim();
+        if (!path.StartsWith('/'))
+        {
+            return false;
+        }
+
+        method = verb.ToUpperInvariant() switch
+        {
+            "GET" => HttpMethod.Get,
+            "POST" => HttpMethod.Post,
+            _ => new HttpMethod(verb.ToUpperInvariant()),
+        };
+        pathAndQuery = path;
+        return true;
+    }
+
+    private static bool IsRootOriginUri(Uri uri) =>
+        uri.IsAbsoluteUri
+        && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
+        && string.IsNullOrEmpty(uri.Query)
+        && string.IsNullOrEmpty(uri.Fragment);
+}

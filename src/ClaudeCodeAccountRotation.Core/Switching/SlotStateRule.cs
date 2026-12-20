@@ -1,3 +1,5 @@
+using ClaudeCodeAccountRotation.Core.Fleet;
+
 namespace ClaudeCodeAccountRotation.Core.Switching;
 
 /// <summary>
@@ -23,7 +25,12 @@ public static class SlotStateRule
     /// this side's live pair or its rotation. Nothing here touches a file.
     /// </para>
     /// </summary>
-    public static SlotState Resolve(bool slotFileExists, HolderRecord? record, SideName thisSide, bool transitFileExists)
+    public static SlotState Resolve(
+        bool slotFileExists,
+        HolderRecord? record,
+        SideName thisSide,
+        bool transitFileExists,
+        MachineId? localMachine = null)
     {
         if (transitFileExists)
         {
@@ -40,6 +47,15 @@ public static class SlotStateRule
             return SlotState.NeverLoggedIn;
         }
 
-        return record.Side == thisSide ? SlotState.HeldHere : SlotState.HeldElsewhere;
+        return record.Side == thisSide && IsLocalMachine(record, localMachine)
+            ? SlotState.HeldHere
+            : SlotState.HeldElsewhere;
+    }
+
+    public static bool IsLocalMachine(HolderRecord record, MachineId? localMachine)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        return record.Machine is null
+            || (localMachine is MachineId local && record.Machine == local);
     }
 }

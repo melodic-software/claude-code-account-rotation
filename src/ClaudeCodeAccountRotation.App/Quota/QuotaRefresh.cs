@@ -678,7 +678,7 @@ internal sealed partial class QuotaRefresh
             }
 
             if (await HolderRecordFile.ReadAsync(folder, stopping) is not HolderRecord record
-                || record.Side != peer.Side
+                || !_slots.IsLocalSideHolder(record, peer.Side)
                 || record.Fingerprint != candidate.Expected
                 || File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName))
                 || _slots.HasTransitFile(folder)

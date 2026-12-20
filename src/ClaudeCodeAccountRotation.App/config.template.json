@@ -20,5 +20,7 @@
   "extraTokenSecrets": null,
   "apiKeyAutoRotation": null,
   "admittedSubscriptionTiers": null,
-  "admittedRateLimitTiers": null
+  "admittedRateLimitTiers": null,
+  "machine": null,
+  "remotePeers": null
 }

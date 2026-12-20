@@ -664,7 +664,7 @@ internal sealed partial class WslSwitch : IDisposable
             {
                 if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
                     || await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not HolderRecord record
-                    || record.Side != side
+                    || !_slots.IsLocalSideHolder(record, side)
                     || record.Fingerprint != fingerprint)
                 {
                     continue;
@@ -868,7 +868,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (loggedOut is AccountEmail gone)
         {
             string goneAccountFolder = _profiles.FolderPathFor(gone);
-            string goneSlot = await SessionFamilyStore.FindHeldSlotForSideAsync(goneAccountFolder, peer.Side, fingerprint: null, cancellationToken)
+            string goneSlot = await SessionFamilyStore.FindHeldSlotForSideAsync(goneAccountFolder, peer.Side, fingerprint: null, cancellationToken, _slots.LocalMachine)
                 ?? goneAccountFolder;
             if (_slots.HasTransitFile(goneSlot))
             {
@@ -880,7 +880,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (loggedOut is null && remote.LiveAccount is AccountEmail outgoing)
         {
             string outgoingAccountFolder = _profiles.FolderPathFor(outgoing);
-            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken)
+            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken, _slots.LocalMachine)
                 ?? outgoingAccountFolder;
             bool outgoingSlotHoldsPair = File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName));
 
@@ -1206,9 +1206,9 @@ internal sealed partial class WslSwitch : IDisposable
         if (entry.LoggedOut is AccountEmail loggedOut)
         {
             string loggedOutAccountFolder = _profiles.FolderPathFor(loggedOut);
-            string loggedOutFolder = await SessionFamilyStore.FindHeldSlotForSideAsync(loggedOutAccountFolder, entry.Side, fingerprint: null, cancellationToken)
+            string loggedOutFolder = await SessionFamilyStore.FindHeldSlotForSideAsync(loggedOutAccountFolder, entry.Side, fingerprint: null, cancellationToken, _slots.LocalMachine)
                 ?? loggedOutAccountFolder;
-            if ((await HolderRecordFile.ReadAsync(loggedOutFolder, cancellationToken))?.Side == entry.Side)
+            if (_slots.IsLocalSideHolder(await HolderRecordFile.ReadAsync(loggedOutFolder, cancellationToken), entry.Side))
             {
                 await _slots.ReleaseAsync(loggedOutFolder, cancellationToken);
             }
@@ -1419,7 +1419,7 @@ internal sealed partial class WslSwitch : IDisposable
         SideName side,
         CancellationToken cancellationToken) =>
         await _slots.ReadSupersededAsync(account, folderPath, slotHoldsPair, hold, cancellationToken)
-            is { Stale: false } superseded && superseded.Record.Side == side;
+            is { Stale: false } superseded && _slots.IsLocalSideHolder(superseded.Record, side);
 
     /// <summary>
     /// Whether a recorded CLI logout still stands, after one live read so a
@@ -1458,7 +1458,7 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, cancellationToken);
+        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, cancellationToken, _slots.LocalMachine);
     }
 
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>

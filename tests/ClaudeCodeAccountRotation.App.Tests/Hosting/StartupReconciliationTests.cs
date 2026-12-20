@@ -5,7 +5,10 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -41,6 +44,84 @@ public sealed class StartupReconciliationTests
         factory.Services.GetRequiredService<QuotaState>().RecoveryWarnings().ShouldNotBeEmpty();
         File.Exists(Path.Combine(recovery, "a@example.com.credentials.json")).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(recovery, "stale")).Length.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task StartupReconciliationRecoversOrphanedRemoteTransitClaimViaRemotePeerSwitch()
+    {
+        await using AppFactory factory = new();
+        string mailbox = Path.Combine(
+            factory.ProfilesRoot,
+            FileSystemCredentialPairStore.TransitDirectoryName,
+            "laptop-01",
+            "windows");
+        Directory.CreateDirectory(mailbox);
+        string orphanPath = Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName("b@example.com"));
+        await File.WriteAllTextAsync(orphanPath, CredentialFiles.Shape("refresh-remote-orphan").ToJsonString(), TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
+        File.Exists(orphanPath).ShouldBeFalse();
+        Directory.Exists(mailbox).ShouldBeFalse();
+        string restoredPath = Path.Combine(factory.ProfilesRoot, "b@example.com", FileSystemCredentialPairStore.FileName);
+        File.Exists(restoredPath).ShouldBeTrue();
+        (await StagedImportCredentialPairStore.ReadFreshAsync(restoredPath, TestContext.Current.CancellationToken))!
+            .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-remote-orphan").Fingerprint);
+    }
+
+    [Fact]
+    public async Task StartupReconciliationRecoversStrandedPeerV2PendingPatchAndUnblocksLocalSwitch()
+    {
+        await using AppFactory factory = new();
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-b", TestContext.Current.CancellationToken);
+        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await factory.ParkedProfileAsync("c@example.com", "refresh-c", TestContext.Current.CancellationToken);
+
+        SideName localSide = OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
+        PeerV2PendingPatchStore store = new(factory.AppData);
+        await store.WriteAsync(
+            new PeerV2PendingPatch(
+                new AccountEmail("b@example.com"),
+                localSide,
+                CredentialFiles.Pair("refresh-b").Fingerprint,
+                AppFactory.AccountJson("b@example.com"),
+                new AccountEmail("a@example.com"))
+            {
+                Caller = MachineId.Parse("desktop-01").Value,
+                OutgoingFingerprint = CredentialFiles.Pair("refresh-a").Fingerprint,
+                Swapped = true,
+            },
+            TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
+        store.Exists.ShouldBeFalse();
+        (await new ClaudeStateFile(factory.StateFilePath).ReadAccountBlockAsync(TestContext.Current.CancellationToken))!
+            .Email!.Value.Value.ShouldBe("b@example.com");
+
+        LiveDirectorySwitch localSwitch = factory.Services.GetRequiredService<LiveDirectorySwitch>();
+        Result<SwitchOutcome, SwitchRefusal> switched =
+            await localSwitch.SwitchToAsync(new AccountEmail("c@example.com"), TestContext.Current.CancellationToken);
+        switched.IsSuccess.ShouldBeTrue(switched.IsFailure ? switched.Error.ToString() : null);
+    }
+
+    [Fact]
+    public async Task CorruptPeerPendingPatchAndRemoteJournalDoNotCrashHostStartup()
+    {
+        await using AppFactory factory = new();
+        string stateDir = Path.Combine(factory.AppData, "state");
+        Directory.CreateDirectory(stateDir);
+        await File.WriteAllTextAsync(Path.Combine(stateDir, "peer-v2-pending-patch.json"), "{corrupt", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(stateDir, "remote-switch-journal.json"), "{corrupt", TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
     }
 
     [Fact]

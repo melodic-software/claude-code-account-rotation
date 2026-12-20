@@ -1,3 +1,5 @@
+using ClaudeCodeAccountRotation.Core.Fleet;
+
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 
 /// <summary>
@@ -69,7 +71,9 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     IReadOnlyList<string>? ExtraTokenSecrets = null,
     ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation = null,
     IReadOnlyList<string>? AdmittedSubscriptionTiers = null,
-    IReadOnlyList<string>? AdmittedRateLimitTiers = null);
+    IReadOnlyList<string>? AdmittedRateLimitTiers = null,
+    MachineConfiguration? Machine = null,
+    IReadOnlyList<RemotePeerConfiguration>? RemotePeers = null);
 
 /// <summary>
 /// Opt-in configuration for unattended CI Console API key rotation and

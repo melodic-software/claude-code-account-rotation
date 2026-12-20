@@ -160,8 +160,10 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return Directory.Exists(folder) ? await slots.ReadAccountAsync(folder, cancellationToken) : null;
     }
 
+    internal static readonly TimeSpan DefaultCommitBudget = TimeSpan.FromSeconds(20);
+
     /// <summary>The window between the <c>Exported</c> answer and the commit. A later commit is refused.</summary>
-    public TimeSpan CommitBudget { get; init; } = TimeSpan.FromSeconds(20);
+    public TimeSpan CommitBudget { get; init; } = DefaultCommitBudget;
 
     /// <summary>How long the hold may sit idle before the follower unwinds it and releases the lock.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(120);
@@ -170,10 +172,8 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(20);
 
     /// <summary>
-    /// Shutdown while a hold is open: the lock directory and the gate permit go
-    /// back, so a follower that is stopped between the two calls does not leave
-    /// a lock behind for the CLI to wait out. The journal stays, which is what
-    /// the next process's reconciliation reads.
+    /// Shutdown while a hold is open: releases the lock directory and gate
+    /// permit while leaving the journal for the next process's reconciliation.
     /// </summary>
     public void Dispose()
     {

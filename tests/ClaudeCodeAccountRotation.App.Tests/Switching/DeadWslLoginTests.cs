@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -361,6 +362,79 @@ public sealed class DeadWslLoginTests : IDisposable
         reconciled.Banner.ShouldBeNull();
         File.Exists(harness.RecordPath(Dead)).ShouldBeFalse();
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Target), Token))!.Side.ShouldBe(SideName.Wsl);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AReleaseFromADeadLocalWslLoginPreservesARemoteWslHolderRecord()
+    {
+        MachineId localMachine = MachineId.Parse("desktop-01").Value;
+        MachineId remoteMachine = MachineId.Parse("laptop-01").Value;
+        using WslSwitchHarness harness = new();
+        await SetUpLeaderAsync(harness);
+        HolderRecord remoteHolder = new(
+            SideName.Wsl,
+            CredentialFiles.Pair("refresh-remote").Fingerprint,
+            harness.Clock.GetUtcNow(),
+            remoteMachine);
+        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), remoteHolder, Token);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);
+
+        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
+        result.Value.LoggedOut.ShouldBe(WslSwitchHarness.Email(Dead));
+        (await HolderRecordFile.ReadAsync(harness.FolderFor(Dead), Token)).ShouldBe(remoteHolder);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ASwitchFromADeadLocalWslLoginPreservesARemoteWslHolderRecord()
+    {
+        MachineId localMachine = MachineId.Parse("desktop-01").Value;
+        MachineId remoteMachine = MachineId.Parse("laptop-01").Value;
+        using WslSwitchHarness harness = new();
+        await SetUpLeaderAsync(harness);
+        HolderRecord remoteHolder = new(
+            SideName.Wsl,
+            CredentialFiles.Pair("refresh-remote").Fingerprint,
+            harness.Clock.GetUtcNow(),
+            remoteMachine);
+        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), remoteHolder, Token);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Target), quarantineForeignFamily: false, Token);
+
+        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
+        result.Value.Now.ShouldBe(WslSwitchHarness.Email(Target));
+        result.Value.LoggedOut.ShouldBe(WslSwitchHarness.Email(Dead));
+        (await HolderRecordFile.ReadAsync(harness.FolderFor(Dead), Token)).ShouldBe(remoteHolder);
+        (await HolderRecordFile.ReadAsync(harness.FolderFor(Target), Token))!.Side.ShouldBe(SideName.Wsl);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AReleaseFromADeadLocalWslLoginDropsALocalMachineWslHolderRecord()
+    {
+        MachineId localMachine = MachineId.Parse("desktop-01").Value;
+        using WslSwitchHarness harness = new();
+        await SetUpLeaderAsync(harness);
+        HolderRecord localHolder = new(
+            SideName.Wsl,
+            CredentialFiles.Pair("refresh-a").Fingerprint,
+            harness.Clock.GetUtcNow(),
+            localMachine);
+        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), localHolder, Token);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);
+
+        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
+        result.Value.LoggedOut.ShouldBe(WslSwitchHarness.Email(Dead));
+        File.Exists(harness.RecordPath(Dead)).ShouldBeFalse();
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 }

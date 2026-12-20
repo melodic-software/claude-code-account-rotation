@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -18,7 +19,8 @@ internal static class WindowsHoldResolver
         RefreshTokenFingerprint? liveFingerprint,
         ProfileFolderStore profiles,
         LiveOwnerRecord? liveOwner,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MachineId? localMachine = null)
     {
         ArgumentNullException.ThrowIfNull(profiles);
         LiveOwner? owner = liveOwner is null
@@ -31,7 +33,7 @@ internal static class WindowsHoldResolver
         {
             string accountFolder = profiles.FolderPathFor(liveEmail);
             if (Directory.Exists(accountFolder)
-                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken) is string heldSlot)
+                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken, localMachine) is string heldSlot)
             {
                 family = SessionFamilyStore.FamilyIdFor(profiles.ProfilesRoot, heldSlot);
             }
@@ -45,7 +47,8 @@ internal static class WindowsHoldResolver
         ICredentialPairStore pairs,
         ProfileFolderStore profiles,
         LiveOwnerRecord? liveOwner,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MachineId? localMachine = null)
     {
         ArgumentNullException.ThrowIfNull(stateFile);
         ArgumentNullException.ThrowIfNull(pairs);
@@ -60,6 +63,6 @@ internal static class WindowsHoldResolver
             _ = exception;
         }
 
-        return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, cancellationToken);
+        return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, cancellationToken, localMachine);
     }
 }
