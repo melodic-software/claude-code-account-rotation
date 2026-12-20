@@ -94,6 +94,11 @@ internal sealed partial class PeerV2ImportHandler
 
             if (!childStatus.Value.Imported)
             {
+                if (childStatus.Value.JournalStep == ImportStep.Exported)
+                {
+                    _ = await child.Instance.AbortImportAsync(pending.Email, CancellationToken.None);
+                }
+
                 await _pendingPatchStore.ClearAsync(CancellationToken.None);
                 _pendingPatch = null;
                 return PendingPatchRecovery.Discarded();
@@ -206,9 +211,31 @@ internal sealed partial class PeerV2ImportHandler
             Result<ImportResult, string> committed = await active.ChildPeer!.Instance.CommitImportAsync(active.Email, cancellationToken);
             if (committed.IsFailure)
             {
-                await _pendingPatchStore.ClearAsync(CancellationToken.None);
-                await AbortClaimedAsync(active, CancellationToken.None);
-                permitReleased = true;
+                _pendingPatch = pending;
+                PendingPatchRecovery recovery = await RecoverChildPendingCommitLockedAsync(pending);
+                if (recovery.Completed is CompletedImport recovered)
+                {
+                    StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
+                    if (active.ChildExportPath is string recoveredExportPath)
+                    {
+                        StagedImportCredentialPairStore.DeleteIfPresent(recoveredExportPath);
+                    }
+
+                    return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
+                    {
+                        Outgoing = recovered.Outgoing?.Value,
+                        OutgoingFingerprint = recovered.OutgoingFingerprint?.Sha256Hex,
+                        OutgoingAccount = recovered.OutgoingAccount?.DeepClone().AsObject(),
+                        AlreadyImported = true,
+                    });
+                }
+
+                if (recovery.Error is null)
+                {
+                    await AbortClaimedAsync(active, CancellationToken.None);
+                    permitReleased = true;
+                }
+
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(committed.Error);
             }
 
