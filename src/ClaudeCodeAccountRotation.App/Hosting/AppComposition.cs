@@ -13,6 +13,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -169,6 +170,7 @@ internal static class AppComposition
         InstanceLock acquired = instance.Value;
         services.AddSingleton(_ => acquired);
         services.AddSingleton(configuration);
+        services.AddSingleton(SubscriptionTierPolicy.Create(configuration.AdmittedSubscriptionTiers, configuration.AdmittedRateLimitTiers).Value);
         services.AddSingleton(new LoopbackOrigins(configuration.ListenPort));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new SwitchOptions(
@@ -240,7 +242,8 @@ internal static class AppComposition
             provider.GetRequiredService<IClaudeCliAuthStatus>(),
             provider.GetRequiredService<IClaudeCliLogout>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>()));
+            provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
+            provider.GetRequiredService<SubscriptionTierPolicy>()));
         LoginChildFactory setupTokenChild = cli.IsSuccess
             ? PseudoTerminalChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);

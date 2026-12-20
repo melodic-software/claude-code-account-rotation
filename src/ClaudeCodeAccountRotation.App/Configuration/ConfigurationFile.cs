@@ -76,6 +76,16 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
         }
 
+        if (raw["admittedSubscriptionTiers"] is JsonNode subscriptionTiers && !IsStringArray(subscriptionTiers))
+        {
+            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedSubscriptionTiers that is not an array of strings");
+        }
+
+        if (raw["admittedRateLimitTiers"] is JsonNode rateLimitTiers && !IsStringArray(rateLimitTiers))
+        {
+            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedRateLimitTiers that is not an array of strings");
+        }
+
         return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(Merge(defaults, raw));
     }
 
@@ -124,6 +134,8 @@ internal static class ConfigurationFile
                 ["pollIntervalMinutes"] = autoRotation.PollIntervalMinutes,
             }
             : null,
+        ["admittedSubscriptionTiers"] = StringArrayToJson(configuration.AdmittedSubscriptionTiers),
+        ["admittedRateLimitTiers"] = StringArrayToJson(configuration.AdmittedRateLimitTiers),
     };
 
     private static JsonArray PeersToJson(IReadOnlyList<PeerConfiguration>? peers)
@@ -195,8 +207,21 @@ internal static class ConfigurationFile
             raw["extraTokenSecrets"] is JsonArray extras
                 ? [.. extras.Select(static name => name!.GetValue<string>().Trim()).Where(static name => name.Length > 0)]
                 : defaults.ExtraTokenSecrets,
-            raw["apiKeyAutoRotation"] is JsonNode autoRotation ? ApiKeyAutoRotation(autoRotation) : defaults.ApiKeyAutoRotation);
+            raw["apiKeyAutoRotation"] is JsonNode autoRotation ? ApiKeyAutoRotation(autoRotation) : defaults.ApiKeyAutoRotation,
+            RawStringList(raw, "admittedSubscriptionTiers") ?? defaults.AdmittedSubscriptionTiers,
+            RawStringList(raw, "admittedRateLimitTiers") ?? defaults.AdmittedRateLimitTiers);
     }
+
+    private static bool IsStringArray(JsonNode node) =>
+        node is JsonArray entries && !entries.Any(static entry => entry?.GetValueKind() != JsonValueKind.String);
+
+    private static List<string>? RawStringList(JsonObject raw, string key) =>
+        raw[key] is JsonArray entries
+            ? [.. entries.Select(static entry => entry!.GetValue<string>())]
+            : null;
+
+    private static JsonArray? StringArrayToJson(IReadOnlyList<string>? values) =>
+        values is null ? null : new JsonArray([.. values.Select(static value => (JsonNode)value)]);
 
     private static ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation(JsonNode node)
     {

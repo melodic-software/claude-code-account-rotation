@@ -96,7 +96,7 @@ internal static class SideEndpoints
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);
             return Results.Ok((await coordinator.ReadSidesAsync(cancellationToken))
-                .Select(static state => new SideLineView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.CanStart))
+                .Select(static state => new SideLineView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.CanStart, state.VersionDrift))
                 .ToList());
         });
 
@@ -104,7 +104,7 @@ internal static class SideEndpoints
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);
             WslSideState state = await coordinator.ReadSideAsync(new SideName(side), cancellationToken);
-            return Results.Ok(new SideStateView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail));
+            return Results.Ok(new SideStateView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.VersionDrift));
         });
     }
 
@@ -123,7 +123,7 @@ internal static class SideEndpoints
     /// </summary>
     internal sealed record SideSwitchView(string Side, string? Now, string? ParkedAs, DateTimeOffset At, string? QuarantinedAt = null, string? LoggedOut = null);
 
-    internal sealed record SideStateView(string Side, bool Online, string? LiveAccount, string Detail);
+    internal sealed record SideStateView(string Side, bool Online, string? LiveAccount, string Detail, string? VersionDrift = null);
 
-    internal sealed record SideLineView(string Side, bool Online, string? LiveAccount, string Detail, bool CanStart);
+    internal sealed record SideLineView(string Side, bool Online, string? LiveAccount, string Detail, bool CanStart, string? VersionDrift = null);
 }

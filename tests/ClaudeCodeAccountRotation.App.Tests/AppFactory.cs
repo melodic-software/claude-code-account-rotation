@@ -267,7 +267,8 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 provider.GetRequiredService<IClaudeCliAuthStatus>(),
                 provider.GetRequiredService<IClaudeCliLogout>(),
                 Clock,
-                provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>())));
+                provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
+                provider.GetRequiredService<SubscriptionTierPolicy>())));
             services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(Secrets));
             services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(Variables));
             services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(

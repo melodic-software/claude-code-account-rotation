@@ -140,6 +140,37 @@ public sealed class RosterEndpointTests
     }
 
     [Fact]
+    public async Task AddAdmitsUltraConsumerTierByDefault()
+    {
+        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
+        factory.Cli.SubscriptionType = "ultra";
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_accounts, new { email = ParkedEmail }, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task AddHonorsConfiguredCustomAdmittedSubscriptionTiers()
+    {
+        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
+        config["admittedSubscriptionTiers"] = new JsonArray("max", "pro_plus");
+        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), TestContext.Current.CancellationToken);
+        await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
+        factory.Cli.SubscriptionType = "pro_plus";
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_accounts, new { email = ParkedEmail }, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+    }
+
+    [Fact]
     public async Task PauseRoundTripsThroughTheRosterFileAndOntoTheCard()
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);

@@ -46,8 +46,10 @@ internal sealed partial class DashboardAssembler(
     CliLogoutMonitor cliLogout,
     LaneCatalogStore laneCatalog,
     ILogger<DashboardAssembler> logger,
-    ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null)
+    ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null,
+    SubscriptionTierPolicy? tierPolicy = null)
 {
+    private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     /// <summary>
     /// The live e-mail whose adopt-live seat was already judged, and whether
     /// that judgment was a refusal. One reference, swapped whole, so a poll
@@ -380,7 +382,7 @@ internal sealed partial class DashboardAssembler(
         AccountEmail live,
         CancellationToken cancellationToken)
     {
-        if (MaxTierAdmission.Evaluate(null, liveAccount).Verdict == MaxTierVerdict.Admitted)
+        if (_tierPolicy.Evaluate(null, liveAccount).Verdict == SubscriptionTierVerdict.Admitted)
         {
             return false;
         }
@@ -392,13 +394,13 @@ internal sealed partial class DashboardAssembler(
         }
 
         Result<ClaudeAuthStatus, string> status = await authStatus.ReadAsync(options.LiveConfigDirectory, cancellationToken);
-        MaxTierVerdict verdict = MaxTierAdmission.Evaluate(status.IsSuccess ? status.Value : null, liveAccount).Verdict;
-        if (verdict == MaxTierVerdict.Unknown)
+        SubscriptionTierVerdict verdict = _tierPolicy.Evaluate(status.IsSuccess ? status.Value : null, liveAccount).Verdict;
+        if (verdict == SubscriptionTierVerdict.Unknown)
         {
             return false;
         }
 
-        bool refused = verdict == MaxTierVerdict.Refused;
+        bool refused = verdict == SubscriptionTierVerdict.Refused;
         _liveSeatJudgment = new LiveSeatJudgment(live.Value, liveAccount.OrganizationRateLimitTier, refused, timeProvider.GetUtcNow());
         return refused;
     }

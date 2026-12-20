@@ -148,7 +148,7 @@ its terms at any time.
 - [ ] Every account in the roster belongs to you and is paid by you. Never share, lend or pool
   accounts or credentials: [Consumer Terms §2](https://www.anthropic.com/legal/consumer-terms).
 - [ ] Keep Team and Enterprise seats out of the roster; the tool refuses them
-  ([`MaxTierAdmission.cs`](src/ClaudeCodeAccountRotation.Core/Accounts/MaxTierAdmission.cs)), and
+  ([`SubscriptionTierPolicy.cs`](src/ClaudeCodeAccountRotation.Core/Accounts/SubscriptionTierPolicy.cs)), and
   they fall under the [Commercial Terms](https://www.anthropic.com/legal/commercial-terms).
 - [ ] Use only the unmodified `claude` binary for model requests, with no proxy and no third-party
   harness on subscription credentials: the
@@ -311,13 +311,12 @@ does not stop it. A launcher running inside a job object that kills its processe
 takes the leader down with it; some IDE terminals and Win32-OpenSSH sessions do that. The
 Start-menu shortcut and the logon task are not affected.
 
-Stop the tool with the Stop button in the dashboard header. It stops the WSL follower first and
-then the leader, and lets a rotation in flight finish. While a switch or import is in progress on
-either side, or an [Assign roles](#assign-roles) job is still sending on the leader, it refuses,
-says why, and both keep running. Those refusals are the only things that block the stop: any
-other follower answer, or none within 10 s, lets the leader stop, and the
-page shows what the follower said. With more than one side in `peers[]` it refuses before
-stopping anything; stop each process with `POST /api/shutdown` instead. The page cannot start
+Stop the tool with the Stop button in the dashboard header. It stops every configured side in
+`peers[]` first and then the leader, letting a rotation in flight finish. While a switch or import
+is in progress on the leader or any side, or an [Assign roles](#assign-roles) job is still sending
+on the leader, it refuses with 409, says why, and keeps the leader running. Those refusals are the
+only things that block the stop: any other follower answer, or none within 10 s, lets the leader
+stop, and the page shows what the follower said. The page cannot start
 the tool again: run `claude-code-account-rotation --open`, or on Windows use the Start-menu
 shortcut.
 

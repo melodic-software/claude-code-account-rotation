@@ -27,11 +27,10 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// <para>
 /// <c>POST /api/stop</c> is the leader's alone and stops every configured side
 /// as well. The leader takes its gate and checks its journals first, so no
-/// switch can start between the two stops, then sends each side its own
-/// <c>/api/shutdown</c>. A side's 409 refuses the whole stop and the leader
-/// keeps running. A side that does not answer has nothing to drain, so the
-/// leader stops anyway. With more than one side configured it refuses before
-/// asking any of them.
+/// switch can start between the stops, then sends each side its own
+/// <c>/api/shutdown</c>. Any side's 409 refuses the stop and the leader keeps
+/// running. A side that does not answer has nothing to drain, so the leader
+/// continues draining the rest and stops.
 /// </para>
 /// </summary>
 internal static class ShutdownEndpoints
@@ -39,7 +38,6 @@ internal static class ShutdownEndpoints
     private const string SwitchOrImportInFlight = "a switch or import is in flight";
     private const string CredentialChangeInProgress = "another credential change is in progress";
     private const string AssignJobRunning = "an assign job is running";
-    private const string MoreThanOneSide = "more than one side is configured; stop each with its own /api/shutdown";
 
     public static void Map(IEndpointRouteBuilder routes)
     {
@@ -108,11 +106,6 @@ internal static class ShutdownEndpoints
                 }
 
                 closedAdmission = jobs;
-            }
-
-            if (peers is { Count: > 1 })
-            {
-                return Results.Json(new { error = MoreThanOneSide }, statusCode: StatusCodes.Status409Conflict);
             }
 
             List<SideStopView> sides = [];

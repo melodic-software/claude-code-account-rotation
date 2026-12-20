@@ -3,6 +3,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -158,7 +159,8 @@ internal static class ImportEndpoints
                     observed.SevenDayPercent,
                     observed.SevenDayResetsAt),
                 status.LoginExpiresAt,
-                status.LiveLoginDead));
+                status.LiveLoginDead,
+                ProtocolVersion.Current.Value));
         });
     }
 
@@ -234,7 +236,8 @@ internal static class ImportEndpoints
         JsonObject? LiveAccountBlock,
         TeeView? Tee = null,
         DateTimeOffset? LoginExpiresAt = null,
-        bool LiveLoginDead = false);
+        bool LiveLoginDead = false,
+        int? ProtocolVersion = null);
 
     internal sealed record LogOutView(bool LoggedOut, string Detail);
 

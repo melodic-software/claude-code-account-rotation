@@ -981,6 +981,80 @@ public sealed class ConfigurationTests : IDisposable
         Directory.Exists(parent).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task LegacyConfigOmittingTierPolicyKeysLoadsWithDefaultsAndValidates()
+    {
+        string path = Path.Combine(_root, "appdata", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "{}", TestContext.Current.CancellationToken);
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+
+        loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
+        loaded.Value.AdmittedSubscriptionTiers.ShouldBeNull();
+        loaded.Value.AdmittedRateLimitTiers.ShouldBeNull();
+        validated.IsSuccess.ShouldBeTrue(validated.IsFailure ? validated.Error : "");
+    }
+
+    [Fact]
+    public async Task CustomConsumerTierPolicyKeysLoadAndValidateCleanly()
+    {
+        string path = Path.Combine(_root, "appdata", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(
+            path,
+            """{"admittedSubscriptionTiers":["max","ultra","consumer_plus"],"admittedRateLimitTiers":["claude_max","claude_ultra"]}""",
+            TestContext.Current.CancellationToken);
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+
+        loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
+        loaded.Value.AdmittedSubscriptionTiers.ShouldBe(["max", "ultra", "consumer_plus"]);
+        loaded.Value.AdmittedRateLimitTiers.ShouldBe(["claude_max", "claude_ultra"]);
+        validated.IsSuccess.ShouldBeTrue(validated.IsFailure ? validated.Error : "");
+    }
+
+    [Theory]
+    [InlineData("""{"admittedSubscriptionTiers":"max"}""")]
+    [InlineData("""{"admittedSubscriptionTiers":[123]}""")]
+    [InlineData("""{"admittedRateLimitTiers":"claude_max"}""")]
+    [InlineData("""{"admittedRateLimitTiers":[true]}""")]
+    public async Task MalformedTierPolicyArraysFailOnLoad(string json)
+    {
+        string path = Path.Combine(_root, "appdata", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+
+        loaded.IsFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("""{"admittedSubscriptionTiers":["max","team"]}""")]
+    [InlineData("""{"admittedSubscriptionTiers":["enterprise"]}""")]
+    [InlineData("""{"admittedSubscriptionTiers":[]}""")]
+    [InlineData("""{"admittedSubscriptionTiers":["max","   "]}""")]
+    [InlineData("""{"admittedRateLimitTiers":["claude_team"]}""")]
+    [InlineData("""{"admittedRateLimitTiers":["default_claude_enterprise_5x"]}""")]
+    [InlineData("""{"admittedRateLimitTiers":[]}""")]
+    [InlineData("""{"admittedRateLimitTiers":["claude_max",""]}""")]
+    public async Task CommercialEmptyOrBlankTierPoliciesFailClosedInValidation(string json)
+    {
+        string path = Path.Combine(_root, "appdata", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
+
+        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+
+        validated.IsFailure.ShouldBeTrue();
+    }
+
     public void Dispose()
     {
         WindowsJunction.DeleteTree(_root);

@@ -469,6 +469,45 @@ public sealed class SideEndpointTests
     }
 
     [Fact]
+    public async Task FollowerDashboardEmitsCurrentProtocolVersionAndHttpPeerReadsIt()
+    {
+        await using FollowerAppFactory follower = new();
+        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
+        HttpPeerRotationInstance peer = new(SideName.Wsl, follower.CreateDefaultClient());
+
+        Core.Result<Core.Peers.PeerDashboard, string> dashboard = await peer.ReadDashboardAsync(Token);
+
+        dashboard.IsSuccess.ShouldBeTrue(dashboard.IsFailure ? dashboard.Error : null);
+        dashboard.Value.ProtocolVersion.ShouldBe(Core.Fleet.ProtocolVersion.Current.Value);
+        dashboard.Value.EffectiveProtocolVersion.ShouldBe(Core.Fleet.ProtocolVersion.Current);
+    }
+
+    [Fact]
+    public async Task SideEndpointsSurfaceNonBlockingVersionDriftWhileRemainingOnline()
+    {
+        await using AppFactory leader = new(sharedStore: true);
+        Switching.FakePeerRotationInstance drifting = new(Path.Combine(leader.ProfilesRoot, ".transit", "wsl"))
+        {
+            OutgoingEmail = Outgoing,
+            OutgoingRefreshToken = "refresh-a",
+            Version = "0.0.0-drifted",
+            ProtocolVersion = Core.Fleet.ProtocolVersion.Current.Value,
+        };
+        leader.Overrides = services => services.Replace(ServiceDescriptor.Singleton(
+            new PeerRegistry([new Peer(drifting, null, leader.ProfilesRoot)])));
+        using HttpClient client = leader.CreateClient();
+
+        JsonArray sides = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
+        JsonObject single = (await client.GetFromJsonAsync<JsonObject>(_wslSide, Token))!;
+
+        JsonObject line = sides.ShouldHaveSingleItem()!.AsObject();
+        line["online"]!.GetValue<bool>().ShouldBeTrue();
+        line["versionDrift"]!.GetValue<string>().ShouldContain("0.0.0-drifted");
+        single["online"]!.GetValue<bool>().ShouldBeTrue();
+        single["versionDrift"]!.GetValue<string>().ShouldContain("0.0.0-drifted");
+    }
+
+    [Fact]
     public async Task NoLineTheOtherSideLoggedNamesTheCliLoginCommand()
     {
         await using FollowerAppFactory follower = new();

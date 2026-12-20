@@ -70,7 +70,10 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
                 view.LiveAccountBlock,
                 Tee(view.Tee),
                 view.LoginExpiresAt,
-                view.LiveLoginDead),
+                view.LiveLoginDead)
+            {
+                ProtocolVersion = view.ProtocolVersion,
+            },
             cancellationToken);
 
     /// <summary>
