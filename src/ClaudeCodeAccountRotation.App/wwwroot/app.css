@@ -425,6 +425,10 @@
     background: color-mix(in srgb, var(--warn-fill) 18%, var(--surface-2));
     color: var(--warn);
   }
+  .badge.multi-active {
+    background: color-mix(in srgb, var(--high-fill) 18%, var(--surface-2));
+    color: var(--high);
+  }
   .badge.login-expired,
   .badge.logged-out,
   .badge.error,

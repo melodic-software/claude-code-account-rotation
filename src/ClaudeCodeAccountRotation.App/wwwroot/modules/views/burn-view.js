@@ -5,6 +5,7 @@ import {
   fleetSummary,
   matchesLocation,
   matchesSearch,
+  multiActiveBadge,
   resetIn,
   resetTitle,
   unbroken,
@@ -51,6 +52,15 @@ function buildFleetSummaryBar(dashboard) {
       `Next back ${resetIn(summary.nextBack.resetAt, at)}`,
       uniqueName(summary.nextBack.account, accounts),
       resetTitle(summary.nextBack.resetAt),
+    );
+  }
+  const sharedAccounts = accounts.filter((account) => Boolean(multiActiveBadge(account)));
+  if (sharedAccounts.length > 0) {
+    const sharedNames = sharedAccounts.map((account) => uniqueName(account, accounts)).join(", ");
+    addFigure(
+      `${sharedAccounts.length} shared`,
+      "across targets",
+      `Shared quota burn on: ${sharedNames}`,
     );
   }
   strip.appendChild(figures);

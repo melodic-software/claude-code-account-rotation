@@ -236,8 +236,16 @@
         }
         return mutate(accountPath(email, "/switch"), "POST", null, (result) => {
           if (!result.ok) {
+            if (
+              result.body?.needsAdditionalSession &&
+              window.confirm(
+                `${result.body.message}\n\nStart an additional session login for ${email} now?`,
+              )
+            ) {
+              return startSessionLogin(email);
+            }
             showToast(refused(result.body), "error");
-            return;
+            return null;
           }
           const msg = switchedToast(result.body);
           showToast(msg.text, msg.kind);
@@ -255,8 +263,16 @@
       null,
       (res) => {
         if (!res.ok) {
+          if (
+            res.body?.needsAdditionalSession &&
+            window.confirm(
+              `${res.body.message}\n\nStart an additional session login for ${email} now?`,
+            )
+          ) {
+            return startSessionLogin(email);
+          }
           showToast(refused(res.body), "error");
-          return;
+          return null;
         }
         let text = `The ${res.body.side} side now holds ${res.body.now}`;
         if (res.body.parkedAs) {
@@ -334,6 +350,42 @@
       .then(() => {
         busy = false;
       });
+  }
+
+  function startSessionLogin(email, onSession) {
+    busy = true;
+    const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
+    return send(accountPath(email, "/sessions/login"), "POST", null)
+      .then((result) => {
+        if (result.ok) {
+          handle(result.body);
+          return null;
+        }
+        showToast(refused(result.body), "error");
+        return null;
+      })
+      .catch((error) => showToast(`Request failed: ${error}`, "error"))
+      .then(() => {
+        busy = false;
+      });
+  }
+
+  function removeSessionFamily(email, familyId) {
+    const question = `Remove idle session ${familyId} for ${email}?`;
+    if (!window.confirm(question)) {
+      return Promise.resolve();
+    }
+    return mutate(
+      accountPath(email, `/sessions/${encodeURIComponent(familyId)}`),
+      "DELETE",
+      null,
+      (result) => {
+        showToast(
+          result.ok ? `Removed session ${familyId} for ${email}` : refused(result.body),
+          result.ok ? "ok" : "error",
+        );
+      },
+    );
   }
 
   function loginFromSide(side, email, onSession) {
@@ -567,6 +619,8 @@
     releaseSide,
     startSide,
     startLogin,
+    startSessionLogin,
+    removeSessionFamily,
     loginFromSide,
     removeAccount,
     clearApiKey,

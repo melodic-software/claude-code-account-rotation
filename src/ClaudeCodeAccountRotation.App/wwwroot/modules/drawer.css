@@ -78,6 +78,39 @@
     display: grid;
     gap: var(--space-2);
   }
+  .sessions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .session-family-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  .session-family-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+  .session-family-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+  .session-family-id {
+    font: 500 13px / 18px var(--sans);
+  }
   .kv-list {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

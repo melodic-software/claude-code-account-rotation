@@ -8,6 +8,7 @@ import {
   elapsedWeekPercent,
   headroom,
   meterTone,
+  multiActiveBadge,
   percentText,
   promptWording,
   reading,
@@ -248,6 +249,11 @@ function buildSideHeader(ctx, say, active) {
   if (drift) {
     const badge = where.appendChild(el("span", "badge drift", drift));
     badge.title = "Non-blocking version drift between leader and peer";
+  }
+  const multi = account ? multiActiveBadge(account) : null;
+  if (multi) {
+    const badge = where.appendChild(el("span", "badge multi-active", multi.text));
+    badge.title = multi.title;
   }
   if (side?.detail) {
     const detail = where.appendChild(el("span", "side-detail", side.detail));

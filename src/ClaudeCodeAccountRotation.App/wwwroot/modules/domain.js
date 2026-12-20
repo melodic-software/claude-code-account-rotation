@@ -864,3 +864,35 @@ export function isRefreshError(account) {
 export function viewShowList() {
   return VIEW_SHOWS.slice();
 }
+
+export function multiActiveBadge(account) {
+  const holders = Array.isArray(account?.activeHolders) ? account.activeHolders : [];
+  if (!account?.isMultiActive || holders.length < 2) {
+    return null;
+  }
+  const joined =
+    holders.length === 2
+      ? `${holders[0]} and ${holders[1]}`
+      : `${holders.slice(0, -1).join(", ")}, and ${holders[holders.length - 1]}`;
+  const pronoun = holders.length === 2 ? "both" : "all";
+  return {
+    text: `${holders.length}x active`,
+    title: `Active on ${joined}; ${pronoun} share this account's quota`,
+  };
+}
+
+export function canOfferSessionLoginForSide(account, targetOnline) {
+  if (!targetOnline || !account.roster || account.cliLoggedOut) {
+    return false;
+  }
+  const holders = Array.isArray(account.activeHolders) ? account.activeHolders : [];
+  const parkedCount = Number(account.parkedSessionCount || 0);
+  const families = Array.isArray(account.sessionFamilies) ? account.sessionFamilies : [];
+  const hasTransit = families.some((family) => family.state === "transit");
+  return (
+    holders.length > 0 &&
+    parkedCount === 0 &&
+    !hasTransit &&
+    Number(account.sessionFamilyCount || 0) < 8
+  );
+}
