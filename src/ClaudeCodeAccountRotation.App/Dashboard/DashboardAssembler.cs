@@ -483,14 +483,7 @@ internal sealed partial class DashboardAssembler(
             }
         }
 
-        bool primaryUsable = hasCredentials
-            && !cliLoggedOut
-            && !stranded
-            && !(loginExpiresAt <= capturedAt)
-            && !loginDead
-            && !(loginPaused && entry is { Paused: true });
-        bool primaryParkedUsable = primaryUsable && (slot is null || slot.State == SlotState.Parked);
-        bool hasUsableParkedFamily = !cliLoggedOut && (primaryParkedUsable || sessionInfo.HasUsableSecondaryParkedFamily);
+        bool hasUsableParkedFamily = !cliLoggedOut && sessionInfo.HasUsableParkedFamily;
         string? loggedOutOn = slot?.State == SlotState.HeldElsewhere && holder is { Online: true, LiveLoginDead: true } && holder.LiveAccount == email
             ? holder.Side.Value
             : null;

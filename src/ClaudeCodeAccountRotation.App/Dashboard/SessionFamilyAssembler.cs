@@ -20,7 +20,7 @@ internal sealed record CardSessionSummary(
     IReadOnlyList<string> ActiveHolders,
     bool IsMultiActive,
     IReadOnlyList<SessionFamilyView> SessionFamilies,
-    bool HasUsableSecondaryParkedFamily,
+    bool HasUsableParkedFamily,
     bool AnyFamilyHeldElsewhere);
 
 /// <summary>
@@ -70,17 +70,17 @@ internal sealed class SessionFamilyAssembler(
             }
         }
 
-        bool hasUsableSecondary = false;
+        bool hasUsableParked = false;
         foreach (SessionFamilySlotDetail detail in details)
         {
-            if (detail.Id.IsDefault || detail.EffectiveState != SlotState.Parked || !detail.HasCredentials)
+            if (detail.EffectiveState != SlotState.Parked || !detail.HasCredentials)
             {
                 continue;
             }
 
-            if (await IsUsableSecondaryParkedAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken))
+            if (await IsUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken))
             {
-                hasUsableSecondary = true;
+                hasUsableParked = true;
                 break;
             }
         }
@@ -115,11 +115,11 @@ internal sealed class SessionFamilyAssembler(
             activeHolderLabels,
             activeHolderLabels.Count >= 2,
             views,
-            hasUsableSecondary,
+            hasUsableParked,
             anyHeldElsewhere);
     }
 
-    private async Task<bool> IsUsableSecondaryParkedAsync(
+    private async Task<bool> IsUsableParkedSlotAsync(
         AccountEmail email,
         string slotPath,
         RosterEntry? rosterEntry,

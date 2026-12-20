@@ -3,10 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
@@ -295,5 +298,62 @@ public sealed class SessionFamilyEndpointTests
         Directory.Exists(s2Folder).ShouldBeTrue();
         File.Exists(SupersededFamilyFile.PathIn(s2Folder)).ShouldBeTrue();
         factory.Cli.LogoutCalls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DashboardEvaluatesParkedDefaultUsabilityIndependentlyOfLiveSecondaryPair()
+    {
+        await using AppFactory factory = new(sharedStore: true);
+        FakePeerRotationInstance side = new(mailbox: Path.GetTempPath()) { OutgoingEmail = null, OutgoingRefreshToken = null };
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(
+            new PeerRegistry([new Peer(side, null, factory.ProfilesRoot)])));
+        string aliceFolder = Path.Combine(factory.ProfilesRoot, Alice);
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+
+        await factory.WriteStateFileAsync(Alice, Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(factory.LiveDirectory, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-expired", factory.Clock.GetUtcNow().AddHours(-1), factory.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+        await HolderRecordFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-s2-expired").Fingerprint, factory.Clock.GetUtcNow(), SessionFamily: s2),
+            Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-default-healthy", factory.Clock.GetUtcNow().AddHours(6), factory.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, ProfileFolderStore.ProfileFileName),
+            new JsonObject { ["emailAddress"] = Alice }.ToJsonString(),
+            Token);
+
+        using HttpClient client = factory.CreateMutatingClient();
+        using HttpResponseMessage response1 = await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), Token);
+        response1.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject dash1 = (await response1.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        JsonObject alice1 = dash1["accounts"]!.AsArray().Select(static node => node!.AsObject()).Single(static a => a["email"]!.GetValue<string>() == Alice);
+        alice1["offeredTo"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldContain("wsl");
+
+        await File.WriteAllTextAsync(
+            Path.Combine(factory.LiveDirectory, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-healthy", factory.Clock.GetUtcNow().AddHours(6), factory.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+        await HolderRecordFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-s2-healthy").Fingerprint, factory.Clock.GetUtcNow(), SessionFamily: s2),
+            Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-default-expired", factory.Clock.GetUtcNow().AddHours(-1), factory.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+
+        using HttpResponseMessage response2 = await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), Token);
+        response2.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject dash2 = (await response2.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        JsonObject alice2 = dash2["accounts"]!.AsArray().Select(static node => node!.AsObject()).Single(static a => a["email"]!.GetValue<string>() == Alice);
+        alice2["offeredTo"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldNotContain("wsl");
     }
 }
