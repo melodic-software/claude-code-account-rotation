@@ -140,7 +140,7 @@ internal static class SessionFamilyEndpoints
                     return Results.NotFound(new { error = "no session family " + family.Value + " exists for " + target.Value });
                 }
 
-                WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken);
+                WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken, slots.LocalMachine);
                 bool hasCredentials = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
                 SlotSnapshot? snapshot = await slots.ReadAsync(target, slotPath, hasCredentials, hold, cancellationToken, family);
                 bool heldOnWindows = hold.Account == target && hold.EffectiveSessionFamily == family;
@@ -215,7 +215,7 @@ internal static class SessionFamilyEndpoints
         CancellationToken cancellationToken)
     {
         LiveOwnerRecord liveOwner = new(options.AppDataDirectory, timeProvider, loggers.CreateLogger<LiveOwnerRecord>());
-        WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken);
+        WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken, slots.LocalMachine);
         string accountFolder = profiles.FolderPathFor(target);
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilyStore.ReadSlotsAsync(
             target, accountFolder, hold, slots, cancellationToken);

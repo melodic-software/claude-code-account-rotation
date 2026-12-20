@@ -1,0 +1,492 @@
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace ClaudeCodeAccountRotation.App.Switching;
+
+internal sealed partial class PeerV2ImportHandler
+{
+    public async Task<Result<string, string>> RecoverPendingPatchAsync(CancellationToken cancellationToken)
+    {
+        await _sync.WaitAsync(cancellationToken);
+        try
+        {
+            PeerV2PendingPatch? pending = await LoadPendingPatchLockedAsync();
+            if (pending is null)
+            {
+                return Result<string, string>.Success("no pending peer patch");
+            }
+
+            PendingPatchRecovery recovery = await RecoverPendingPatchWithGateLockedAsync(pending);
+            if (recovery.Error is string recoveryError)
+            {
+                return Result<string, string>.Failure(recoveryError);
+            }
+
+            return recovery.Completed is CompletedImport done
+                ? Result<string, string>.Success("recovered pending peer patch for " + done.Email.Value)
+                : Result<string, string>.Success("discarded unswapped pending peer patch");
+        }
+        finally
+        {
+            _sync.Release();
+        }
+    }
+
+    private static bool MatchesCompleted(CompletedImport done, MachineId caller, AccountEmail email, SideName side) =>
+        done.Caller == caller && done.Email == email && done.Side == side;
+
+    private async Task<PeerV2PendingPatch?> LoadPendingPatchLockedAsync()
+    {
+        _pendingPatch ??= await _pendingPatchStore.ReadAsync(CancellationToken.None);
+        return _pendingPatch;
+    }
+
+    private async Task<PendingPatchRecovery> RecoverPendingPatchWithGateLockedAsync(PeerV2PendingPatch pending)
+    {
+        try
+        {
+            using IDisposable permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+            CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
+            bool swapOccurred = pending.Swapped || live?.Fingerprint == pending.IncomingFingerprint;
+            if (!swapOccurred)
+            {
+                await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                _pendingPatch = null;
+                StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+                return PendingPatchRecovery.Discarded();
+            }
+
+            RefreshTokenFingerprint effectiveFingerprint = live?.Fingerprint ?? pending.IncomingFingerprint;
+            Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, effectiveFingerprint);
+            return patched.Match(PendingPatchRecovery.Done, PendingPatchRecovery.Fail);
+        }
+        catch (TimeoutException)
+        {
+            return PendingPatchRecovery.Fail("another credential change is in progress while completing state-file patch");
+        }
+    }
+
+    private async Task<Result<CompletedImport, string>> TryCompletePendingPatchLockedAsync(
+        PeerV2PendingPatch pending,
+        RefreshTokenFingerprint effectiveFingerprint)
+    {
+        var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);
+        try
+        {
+            await _storage.StateFile.PatchAccountBlockAndOnboardingAsync(
+                incomingBlock,
+                CancellationToken.None);
+            await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+                .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            return Result<CompletedImport, string>.Failure(
+                "credentials swapped but state-file account patch failed; retry commit to finish: " + exception.Message);
+        }
+
+        await _pendingPatchStore.ClearAsync(CancellationToken.None);
+        _pendingPatch = null;
+        _lastCompleted = new CompletedImport(
+            pending.Email,
+            pending.Side,
+            effectiveFingerprint,
+            pending.Outgoing,
+            pending.OutgoingFingerprint)
+        {
+            Caller = pending.Caller,
+            OutgoingAccount = pending.OutgoingAccount?.DeepClone().AsObject(),
+        };
+        return Result<CompletedImport, string>.Success(_lastCompleted);
+    }
+
+    private async Task<Result<PeerV2Protocol.PeerV2CommitResultView, string>> CommitChildSideLockedAsync(
+        ActiveImport active,
+        CancellationToken cancellationToken)
+    {
+        Result<ImportResult, string> committed = await active.ChildPeer!.Instance.CommitImportAsync(active.Email, cancellationToken);
+        if (committed.IsFailure)
+        {
+            await AbortClaimedAsync(active, CancellationToken.None);
+            return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(committed.Error);
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
+        if (active.ChildExportPath is string exportPath)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+        }
+
+        _lastCompleted = new CompletedImport(
+            active.Email,
+            active.Side,
+            active.IncomingFingerprint,
+            committed.Value.Outgoing ?? active.Outgoing,
+            committed.Value.OutgoingFingerprint ?? active.OutgoingFingerprint)
+        {
+            Caller = active.Caller,
+            OutgoingAccount = (committed.Value.OutgoingAccount ?? active.OutgoingAccount)?.DeepClone().AsObject(),
+        };
+        active.TimeoutTimer?.Dispose();
+        active.Permit.Dispose();
+
+        return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
+        {
+            Outgoing = _lastCompleted.Outgoing?.Value,
+            OutgoingFingerprint = _lastCompleted.OutgoingFingerprint?.Sha256Hex,
+            OutgoingAccount = _lastCompleted.OutgoingAccount?.DeepClone().AsObject(),
+            AlreadyImported = committed.Value.AlreadyImported,
+        });
+    }
+
+    private static async Task AbortClaimedAsync(ActiveImport active, CancellationToken cancellationToken)
+    {
+        active.TimeoutTimer?.Dispose();
+        try
+        {
+            if (active.ChildPeer is Peer child)
+            {
+                _ = await child.Instance.AbortImportAsync(active.Email, cancellationToken);
+            }
+
+            StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
+            if (active.ChildExportPath is string exportPath)
+            {
+                StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+            }
+        }
+        finally
+        {
+            if (active.RefreshLock is IAsyncDisposable refreshLock)
+            {
+                await refreshLock.DisposeAsync();
+            }
+
+            active.Permit.Dispose();
+        }
+    }
+
+    private ActiveImport? GetActive()
+    {
+        lock (_activeLock)
+        {
+            return _active;
+        }
+    }
+
+    private bool TryInstallActive(ActiveImport active)
+    {
+        lock (_activeLock)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            _active = active;
+            return true;
+        }
+    }
+
+    private ActiveImport? TryClaimActiveForCommit()
+    {
+        ActiveImport? claimed;
+        lock (_activeLock)
+        {
+            claimed = _active;
+            _active = null;
+        }
+
+        claimed?.TimeoutTimer?.Dispose();
+        return claimed;
+    }
+
+    private void RestoreActiveAfterMismatch(ActiveImport active)
+    {
+        TimeSpan remaining = active.CommitBudget - (_clock.GetUtcNow() - active.StartedAt);
+        if (remaining <= TimeSpan.Zero)
+        {
+            UnwindTimedOutImport(active);
+            return;
+        }
+
+        ITimer freshTimer = _clock.CreateTimer(OnActiveImportTimedOut, active.Id, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        ActiveImport restored = active with { TimeoutTimer = freshTimer };
+        if (!TryInstallActive(restored))
+        {
+            freshTimer.Dispose();
+            UnwindTimedOutImport(active);
+            return;
+        }
+
+        _ = freshTimer.Change(remaining, Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnActiveImportTimedOut(object? state)
+    {
+        if (state is not Guid importId)
+        {
+            return;
+        }
+
+        ActiveImport? expired = null;
+        lock (_activeLock)
+        {
+            if (!_disposed && _active is ActiveImport active && active.Id == importId)
+            {
+                _active = null;
+                expired = active;
+            }
+        }
+
+        if (expired is not null)
+        {
+            UnwindTimedOutImport(expired);
+        }
+    }
+
+    private static void UnwindTimedOutImport(ActiveImport active)
+    {
+        active.TimeoutTimer?.Dispose();
+        StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
+        if (active.ChildExportPath is string exportPath)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+        }
+
+        if (active.RefreshLock is IAsyncDisposable refreshLock)
+        {
+            ValueTask release = refreshLock.DisposeAsync();
+            if (!release.IsCompleted)
+            {
+                _ = release.AsTask();
+            }
+        }
+
+        active.Permit.Dispose();
+        if (active.ChildPeer is Peer child)
+        {
+            _ = AbortChildQuietlyAsync(child, active.Email);
+        }
+    }
+
+    private static async Task AbortChildQuietlyAsync(Peer child, AccountEmail email)
+    {
+        try
+        {
+            _ = await child.Instance.AbortImportAsync(email, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
+        {
+            _ = exception;
+        }
+    }
+
+    private static Result<CredentialPair, string> ParseAndVerifyPair(byte[] plaintext, RefreshTokenFingerprint expected)
+    {
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(plaintext);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Result<CredentialPair, string>.Failure("unsealed credentials are not valid JSON");
+        }
+
+        if (node is not JsonObject raw)
+        {
+            return Result<CredentialPair, string>.Failure("unsealed credentials are not a JSON object");
+        }
+
+        Result<CredentialPair, string> parsed = CredentialPair.FromJson(raw);
+        if (parsed.IsFailure)
+        {
+            return parsed;
+        }
+
+        return parsed.Value.Fingerprint == expected
+            ? parsed
+            : Result<CredentialPair, string>.Failure("unsealed credential fingerprint does not match expected fingerprint");
+    }
+
+    private static async Task<Result<Unit, string>> WriteAndVerifyOwnerOnlyAsync(
+        string destinationPath,
+        byte[] content,
+        RefreshTokenFingerprint expected,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
+        AtomicBytesFile.WriteOwnerOnly(destinationPath, content);
+        CredentialPair? readBack = await StagedImportCredentialPairStore.ReadFreshAsync(destinationPath, cancellationToken);
+        if (readBack is null || readBack.Fingerprint != expected)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(destinationPath);
+            return Result<Unit, string>.Failure("staged file read-back failed SHA-256 fingerprint verification");
+        }
+
+        return Result<Unit, string>.Success(Unit.Value);
+    }
+
+    private static OAuthAccountBlock? ResolveEffectiveAccountBlock(LiveOwner? resolvedOwner, OAuthAccountBlock? stateBlock)
+    {
+        if (resolvedOwner is null)
+        {
+            return stateBlock;
+        }
+
+        return resolvedOwner.Account ?? (stateBlock?.Email == resolvedOwner.Email ? stateBlock : null);
+    }
+
+    internal static string? ValidateIncomingAccountBlock(JsonObject? account, AccountEmail expectedEmail)
+    {
+        if (account is null)
+        {
+            return "account block is required for " + expectedEmail.Value;
+        }
+
+        AccountEmail? named;
+        try
+        {
+            named = OAuthAccountBlock.FromJson(account).Email;
+        }
+        catch (InvalidOperationException)
+        {
+            named = null;
+        }
+
+        return named == expectedEmail
+            ? null
+            : "the account block does not name " + expectedEmail.Value + " as its emailAddress";
+    }
+
+    private static JsonObject? MatchingAccountBlock(JsonObject? block, AccountEmail? expectedEmail)
+    {
+        if (block is null || expectedEmail is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return OAuthAccountBlock.FromJson(block).Email == expectedEmail
+                ? block.DeepClone().AsObject()
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public void DiscardOrphanedRelayFiles()
+    {
+        if (GetActive() is not null)
+        {
+            return;
+        }
+
+        foreach (Peer peer in _storage.LocalPeers.All)
+        {
+            string mailbox = FileSystemCredentialPairStore.MailboxPath(_storage.Options.ProfilesRoot, peer.Side);
+            if (!Directory.Exists(mailbox))
+            {
+                continue;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(mailbox, RelayFilePrefix + "*"))
+            {
+                StagedImportCredentialPairStore.DeleteIfPresent(file);
+            }
+        }
+    }
+
+    private async Task<bool> IsLastCompletedStillLiveAsync(CompletedImport done, CancellationToken cancellationToken)
+    {
+        if (_storage.LocalPeers.For(done.Side) is Peer child)
+        {
+            Result<PeerDashboard, string> dashboard = await child.Instance.ReadDashboardAsync(cancellationToken);
+            return dashboard.IsSuccess
+                && dashboard.Value.LiveFingerprint == done.IncomingFingerprint
+                && (dashboard.Value.LiveAccount is null || dashboard.Value.LiveAccount == done.Email);
+        }
+
+        CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+        if (live?.Fingerprint != done.IncomingFingerprint)
+        {
+            return false;
+        }
+
+        OAuthAccountBlock? account = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        return account?.Email is null || account.Email == done.Email;
+    }
+
+    private sealed record IncomingImportEnvelope(
+        MachineId Caller,
+        SideName TargetSide,
+        AccountEmail Email,
+        PeerV2Protocol.PeerV2ImportRequestBody Body,
+        byte[] Plaintext)
+    {
+        public TimeSpan CommitBudget { get; init; } = RemotePeerPolicy.DefaultCommitBudget;
+    }
+
+    private sealed record ActiveImport(
+        AccountEmail Email,
+        SideName Side,
+        RefreshTokenFingerprint IncomingFingerprint,
+        JsonObject? IncomingAccount,
+        string StagingPath)
+    {
+        public required MachineId Caller { get; init; }
+
+        public Guid Id { get; init; }
+
+        public required IDisposable Permit { get; init; }
+
+        public IAsyncDisposable? RefreshLock { get; init; }
+
+        public ITimer? TimeoutTimer { get; init; }
+
+        public DateTimeOffset StartedAt { get; init; }
+
+        public TimeSpan CommitBudget { get; init; } = RemotePeerPolicy.DefaultCommitBudget;
+
+        public AccountEmail? Outgoing { get; init; }
+
+        public RefreshTokenFingerprint? OutgoingFingerprint { get; init; }
+
+        public JsonObject? OutgoingAccount { get; init; }
+
+        public Peer? ChildPeer { get; init; }
+
+        public string? ChildExportPath { get; init; }
+    }
+
+    private readonly record struct PendingPatchRecovery(CompletedImport? Completed, string? Error)
+    {
+        public static PendingPatchRecovery Done(CompletedImport completed) => new(completed, null);
+
+        public static PendingPatchRecovery Fail(string error) => new(null, error);
+
+        public static PendingPatchRecovery Discarded() => new(null, null);
+    }
+
+    private sealed record CompletedImport(
+        AccountEmail Email,
+        SideName Side,
+        RefreshTokenFingerprint IncomingFingerprint,
+        AccountEmail? Outgoing,
+        RefreshTokenFingerprint? OutgoingFingerprint)
+    {
+        public MachineId Caller { get; init; }
+
+        public JsonObject? OutgoingAccount { get; init; }
+    }
+}

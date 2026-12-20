@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -83,7 +84,7 @@ internal sealed class WslSwitchHarness : IDisposable
     /// what a restart is: the crash-table facts write a journal by hand and then
     /// ask a coordinator that has never seen this hand-off to finish it.
     /// </summary>
-    public WslSwitch Coordinator(bool withPeer = true, bool sharedStore = true)
+    public WslSwitch Coordinator(bool withPeer = true, bool sharedStore = true, MachineId? localMachine = null)
     {
         SwitchOptions options = Options;
         var pairs = new FileSystemCredentialPairStore(LiveDirectory, Store, Clock);
@@ -96,7 +97,7 @@ internal sealed class WslSwitchHarness : IDisposable
             pairs,
             profiles,
             new ClaudeStateFile(StateFilePath),
-            new SharedStoreSlots(Store, sharedStore, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance),
+            new SharedStoreSlots(Store, sharedStore, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
             new WslSwitchJournal(AppData),
             new SwitchJournal(AppData),
             new NoLoginsRunning(),

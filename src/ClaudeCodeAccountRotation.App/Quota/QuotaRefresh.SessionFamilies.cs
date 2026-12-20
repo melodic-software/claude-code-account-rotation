@@ -15,7 +15,7 @@ internal sealed partial class QuotaRefresh
         OAuthAccountBlock? liveAccount,
         RefreshTokenFingerprint? liveFingerprint,
         CancellationToken cancellationToken) =>
-        WindowsHoldResolver.ResolveAsync(liveAccount, liveFingerprint, _profiles, _liveOwner, cancellationToken);
+        WindowsHoldResolver.ResolveAsync(liveAccount, liveFingerprint, _profiles, _liveOwner, cancellationToken, _slots.LocalMachine);
 
     private async Task<(string SlotPath, CredentialPair Pair)?> FindPausedRetryCandidateAsync(
         AccountEmail account,
@@ -85,15 +85,20 @@ internal sealed partial class QuotaRefresh
             return new Candidate(profile.Email, usableParked.SlotPath, IsLive: false);
         }
 
-        if (familySlots.FirstOrDefault(static slot => slot.EffectiveState == SlotState.HeldElsewhere) is SessionFamilySlotDetail heldElsewhere)
+        if (!isPaused
+            && familySlots.FirstOrDefault(slot =>
+                slot.EffectiveState == SlotState.HeldElsewhere
+                && slot.Snapshot?.Record is HolderRecord record
+                && _slots.IsLocalMachineHolder(record)
+                && _peers?.For(record.Side) is not null) is SessionFamilySlotDetail localPeerHeld
+            && localPeerHeld.Snapshot?.Record is HolderRecord localRecord
+            && _peers?.For(localRecord.Side) is Peer peer)
         {
-            if (heldElsewhere.Snapshot?.Record is HolderRecord record
-                && _peers?.For(record.Side) is Peer peer
-                && !isPaused)
-            {
-                return new Candidate(profile.Email, heldElsewhere.SlotPath, IsLive: false, peer, record.Fingerprint);
-            }
+            return new Candidate(profile.Email, localPeerHeld.SlotPath, IsLive: false, peer, localRecord.Fingerprint);
+        }
 
+        if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldElsewhere))
+        {
             if (fallbackParked is not null)
             {
                 return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);

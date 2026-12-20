@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -40,6 +41,14 @@ internal sealed partial class SharedStoreSlots
 
     public bool Enabled { get; }
 
+    public MachineId? LocalMachine { get; init; }
+
+    internal bool IsLocalMachineHolder(HolderRecord record) =>
+        SlotStateRule.IsLocalMachine(record, LocalMachine);
+
+    internal bool IsLocalSideHolder(HolderRecord? record, SideName side) =>
+        record is not null && record.Side == side && IsLocalMachineHolder(record);
+
     /// <summary>
     /// This slot's state and whether its record is one reconciliation should
     /// drop, or null when the shared store is off. Reads files and writes
@@ -73,7 +82,7 @@ internal sealed partial class SharedStoreSlots
 
         SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
         HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
-        SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, HasTransitFile(folderPath));
+        SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, HasTransitFile(folderPath), LocalMachine);
         bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
         bool fingerprintMatches = record is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && record.Fingerprint == fingerprint;
         bool windowsHoldsIt = sameWindowsFamily || fingerprintMatches;

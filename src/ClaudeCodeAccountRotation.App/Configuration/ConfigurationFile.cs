@@ -86,7 +86,23 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedRateLimitTiers that is not an array of strings");
         }
 
-        return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(Merge(defaults, raw));
+        Result<Core.Fleet.MachineConfiguration?, string> machine = FleetConfigurationParser.ParseMachine(raw);
+        if (machine.IsFailure)
+        {
+            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has invalid machine: " + machine.Error);
+        }
+
+        Result<List<Core.Fleet.RemotePeerConfiguration>?, string> remotePeers = FleetConfigurationParser.ParseRemotePeers(raw);
+        if (remotePeers.IsFailure)
+        {
+            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has invalid remotePeers: " + remotePeers.Error);
+        }
+
+        return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(Merge(defaults, raw) with
+        {
+            Machine = machine.Value ?? defaults.Machine,
+            RemotePeers = remotePeers.Value ?? defaults.RemotePeers,
+        });
     }
 
     private static Result<JsonObject, string> ReadTemplate()
@@ -136,6 +152,8 @@ internal static class ConfigurationFile
             : null,
         ["admittedSubscriptionTiers"] = StringArrayToJson(configuration.AdmittedSubscriptionTiers),
         ["admittedRateLimitTiers"] = StringArrayToJson(configuration.AdmittedRateLimitTiers),
+        ["machine"] = FleetConfigurationParser.ToJson(configuration.Machine),
+        ["remotePeers"] = FleetConfigurationParser.ToJson(configuration.RemotePeers),
     };
 
     private static JsonArray PeersToJson(IReadOnlyList<PeerConfiguration>? peers)

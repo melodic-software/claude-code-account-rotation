@@ -87,6 +87,21 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         File.WriteAllText(ConfigPath, configuration.ToJsonString());
     }
 
+    public void ConfigureMachine(
+        Core.Fleet.MachineId id,
+        string? label = null,
+        Core.Fleet.MachineRole role = Core.Fleet.MachineRole.Edge)
+    {
+        JsonObject raw = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        raw["machine"] = new JsonObject
+        {
+            ["id"] = id.Value,
+            ["label"] = label ?? id.Value,
+            ["role"] = role.ToString().ToLowerInvariant(),
+        };
+        File.WriteAllText(ConfigPath, raw.ToJsonString());
+    }
+
     /// <summary>
     /// Services replaced after this factory's own, for the dependency a test
     /// must build from another host: the peer registry of a leader wired to a

@@ -40,6 +40,7 @@ public sealed partial class PostureContractTests
     [
         typeof(LiveDirectorySwitch),
         typeof(WslSwitch),
+        typeof(RemotePeerSwitch),
     ];
 
     private static readonly Type[] _secretMutationServices =
@@ -279,7 +280,12 @@ public sealed partial class PostureContractTests
     [Fact]
     public void PeerTransportCryptoGuardCatchesNonLocalTransportOmittingPeerCrypto()
     {
-        Assembly[] fixtures = [typeof(PostureContractTests).Assembly];
+        Type[] fixtures =
+        [
+            typeof(UnauthenticatedRemoteTransportFixture),
+            typeof(AuthenticatedRemoteTransportFixture),
+            typeof(LocalMailboxTransportFixture),
+        ];
         HashSet<Type> localOnly = [typeof(LocalMailboxTransportFixture)];
 
         string[] violations = FindNonLocalPeerTransportsMissingCrypto(fixtures, localOnly);
@@ -346,11 +352,17 @@ public sealed partial class PostureContractTests
 
     private static string[] FindNonLocalPeerTransportsMissingCrypto(
         Assembly[] assemblies,
+        HashSet<Type>? localMailboxTransports = null) =>
+        FindNonLocalPeerTransportsMissingCrypto(
+            assemblies.SelectMany(static assembly => assembly.GetTypes()),
+            localMailboxTransports);
+
+    private static string[] FindNonLocalPeerTransportsMissingCrypto(
+        IEnumerable<Type> candidateTypes,
         HashSet<Type>? localMailboxTransports = null)
     {
         List<string> violations = [];
-        foreach (Type type in assemblies
-            .SelectMany(static assembly => assembly.GetTypes())
+        foreach (Type type in candidateTypes
             .Where(static type => type is { IsAbstract: false, IsInterface: false, ContainsGenericParameters: false }
                 && typeof(IPeerTransport).IsAssignableFrom(type)))
         {

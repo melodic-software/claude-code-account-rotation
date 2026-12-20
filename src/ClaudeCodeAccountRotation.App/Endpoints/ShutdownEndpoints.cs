@@ -170,6 +170,11 @@ internal static class ShutdownEndpoints
             return true;
         }
 
-        return await services.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(cancellationToken) is not null;
+        if (await services.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(cancellationToken) is not null)
+        {
+            return true;
+        }
+
+        return await services.GetRequiredService<RemoteSwitchJournal>().ReadOpenAsync(cancellationToken) is not null;
     }
 }

@@ -1,0 +1,501 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace ClaudeCodeAccountRotation.App.Switching;
+
+internal sealed partial class RemotePeerSwitch
+{
+    private async Task CompleteParkAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
+    {
+        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+
+        StagedImportCredentialPairStore.DeleteIfPresent(RemoteClaimedPath(entry.Target, entry.Incoming.FolderPath));
+        if (entry.Outgoing is RemoteSwitchSlotRef outgoing)
+        {
+            await CompleteOutgoingParkLockedAsync(entry.Target, outgoing, cancellationToken);
+        }
+
+        string mailbox = RemoteMailboxPath(entry.Target);
+        DeleteDirectoryIfEmpty(mailbox);
+        if (Path.GetDirectoryName(mailbox) is string machineDir)
+        {
+            DeleteDirectoryIfEmpty(machineDir);
+        }
+
+        await _storage.Journal.ClearAsync(cancellationToken);
+    }
+
+    private async Task CompleteOutgoingParkLockedAsync(
+        TargetId target,
+        RemoteSwitchSlotRef outgoing,
+        CancellationToken cancellationToken)
+    {
+        string exportPath = RemoteExportPath(target, outgoing.FolderPath);
+        string slotPairPath = Path.Combine(outgoing.FolderPath, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(slotPairPath))
+        {
+            await QuarantineOrDiscardOccupiedExportAsync(exportPath, outgoing, cancellationToken);
+            await DeleteMatchingHolderAsync(target, outgoing.FolderPath, cancellationToken);
+            return;
+        }
+
+        if (await IsSupersededOrHeldElsewhereAsync(target, outgoing, cancellationToken))
+        {
+            if (File.Exists(exportPath))
+            {
+                CredentialPair? exported = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
+                if (exported is not null)
+                {
+                    await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
+                }
+                else
+                {
+                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+                }
+            }
+
+            await SupersededFamilyFile.DeleteAsync(outgoing.FolderPath, cancellationToken);
+            await DeleteMatchingHolderAsync(target, outgoing.FolderPath, cancellationToken);
+            return;
+        }
+
+        await _storage.Profiles.EnsureFolderAsync(outgoing.Email, cancellationToken);
+        if (VerifiedAccountBlock(outgoing.AccountBlock, outgoing.Email) is JsonObject block)
+        {
+            await _storage.Profiles.WriteProfileAsync(outgoing.FolderPath, OAuthAccountBlock.FromJson(block), cancellationToken);
+        }
+
+        if (File.Exists(exportPath))
+        {
+            CredentialPair? verified = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
+            if (verified is not null && verified.Fingerprint == outgoing.Fingerprint)
+            {
+                RenameOnSameVolume(exportPath, slotPairPath);
+            }
+            else
+            {
+                StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+            }
+        }
+
+        await HolderRecordFile.DeleteAsync(outgoing.FolderPath, cancellationToken);
+    }
+
+    private async Task<bool> IsSupersededOrHeldElsewhereAsync(
+        TargetId target,
+        RemoteSwitchSlotRef outgoing,
+        CancellationToken cancellationToken)
+    {
+        if (await HolderRecordFile.ReadAsync(outgoing.FolderPath, cancellationToken) is HolderRecord holder
+            && (holder.Machine != target.Machine || holder.Side != target.Side))
+        {
+            return true;
+        }
+
+        if (await IsReplacementLiveLocallyAsync(outgoing, cancellationToken))
+        {
+            return true;
+        }
+
+        if (await SupersededFamilyFile.ReadAsync(outgoing.FolderPath, cancellationToken) is HolderRecord superseded)
+        {
+            bool matchesTarget = superseded.Side == target.Side
+                && (superseded.Machine is null || superseded.Machine == target.Machine);
+            if (_storage.Logins?.IsRunningAgainst(outgoing.FolderPath) == true
+                && (superseded.Fingerprint == outgoing.Fingerprint || matchesTarget))
+            {
+                return true;
+            }
+
+            await SupersededFamilyFile.DeleteAsync(outgoing.FolderPath, cancellationToken);
+        }
+
+        return false;
+    }
+
+    private async Task<bool> IsReplacementLiveLocallyAsync(RemoteSwitchSlotRef outgoing, CancellationToken cancellationToken)
+    {
+        CredentialPair? localLive = await _storage.Pairs.ReadLiveAsync(cancellationToken);
+        if (localLive is null || localLive.Fingerprint == outgoing.Fingerprint)
+        {
+            return false;
+        }
+
+        OAuthAccountBlock? stateBlock = await new ClaudeStateFile(_storage.Options.StateFilePath).ReadAccountBlockAsync(cancellationToken);
+        LiveOwner? liveOwner = await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+            .ResolveAsync(localLive.Fingerprint, stateBlock, cancellationToken);
+        return (liveOwner?.Email ?? stateBlock?.Email) == outgoing.Email;
+    }
+
+    private static async Task DeleteMatchingHolderAsync(TargetId target, string folderPath, CancellationToken cancellationToken)
+    {
+        HolderRecord? existingHolder = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
+        if (existingHolder is not null && existingHolder.Machine == target.Machine && existingHolder.Side == target.Side)
+        {
+            await HolderRecordFile.DeleteAsync(folderPath, cancellationToken);
+        }
+    }
+
+    private async Task QuarantineOrDiscardOccupiedExportAsync(
+        string exportPath,
+        RemoteSwitchSlotRef outgoing,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(exportPath))
+        {
+            return;
+        }
+
+        CredentialPair? existingParked = await _storage.Pairs.ReadParkedAsync(outgoing.FolderPath, cancellationToken);
+        CredentialPair? exported = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
+        if (exported is not null && existingParked is not null && exported.Fingerprint != existingParked.Fingerprint)
+        {
+            await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
+            await SupersededFamilyFile.DeleteAsync(outgoing.FolderPath, cancellationToken);
+            return;
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+    }
+
+    private async Task MoveToSupersededQuarantineAsync(
+        string sourcePath,
+        string folderPath,
+        RefreshTokenFingerprint fingerprint,
+        CancellationToken cancellationToken)
+    {
+        string folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath));
+        string quarantineDir = Path.Combine(
+            _storage.Options.SupersededQuarantineDirectory,
+            folderName,
+            fingerprint.Sha256Hex[..12]);
+        string destination = Path.Combine(quarantineDir, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(destination))
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+            return;
+        }
+
+        Directory.CreateDirectory(quarantineDir);
+        if (SameVolume.MoveByRename(sourcePath, destination, rename: null) == 0)
+        {
+            return;
+        }
+
+        byte[] content = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
+        try
+        {
+            AtomicBytesFile.WriteOwnerOnly(destination, content);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(content);
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+    }
+
+    private async Task UnclaimAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
+    {
+        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        string claimedPath = RemoteClaimedPath(entry.Target, entry.Incoming.FolderPath);
+        string slotPairPath = Path.Combine(entry.Incoming.FolderPath, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(claimedPath) && !File.Exists(slotPairPath))
+        {
+            RenameOnSameVolume(claimedPath, slotPairPath);
+        }
+
+        if (entry.Outgoing is RemoteSwitchSlotRef outgoing)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(RemoteExportPath(entry.Target, outgoing.FolderPath));
+        }
+
+        await HolderRecordFile.DeleteAsync(entry.Incoming.FolderPath, cancellationToken);
+        await _storage.Journal.ClearAsync(cancellationToken);
+    }
+
+    private async Task SendAbortAsync(TargetId target, AccountEmail email, CancellationToken cancellationToken)
+    {
+        PeerV2Protocol.PeerV2CommitBody body = new() { Email = email.Value, TargetSide = target.Side.Value };
+        _ = await SendJsonAsync<JsonObject>(target, "POST /api/peer/v2/import/abort", body, cancellationToken);
+    }
+
+    private async Task<Result<TResponse, string>> SendJsonAsync<TResponse>(
+        TargetId target,
+        string operation,
+        object? body,
+        CancellationToken cancellationToken)
+    {
+        byte[] payload = body is null
+            ? []
+            : JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
+        Result<PeerTransportResponse, string> sent = await _transport.SendAsync(
+            new PeerTransportRequest(target, operation, payload, _clock.GetUtcNow()),
+            cancellationToken);
+        if (sent.IsFailure)
+        {
+            return Result<TResponse, string>.Failure(sent.Error);
+        }
+
+        if (sent.Value.StatusCode is < 200 or >= 300)
+        {
+            return Result<TResponse, string>.Failure("peer returned HTTP " + sent.Value.StatusCode);
+        }
+
+        try
+        {
+            TResponse? parsed = JsonSerializer.Deserialize<TResponse>(sent.Value.Payload.Span, PeerV2Protocol.JsonOptions);
+            return parsed is null
+                ? Result<TResponse, string>.Failure("peer returned an empty response body")
+                : Result<TResponse, string>.Success(parsed);
+        }
+        catch (JsonException exception)
+        {
+            return Result<TResponse, string>.Failure("peer returned invalid JSON: " + exception.Message);
+        }
+    }
+
+    private async Task<RemoteSwitchReconciliation> ReconcileOrphansAsync(CancellationToken cancellationToken)
+    {
+        string transitRoot = Path.Combine(
+            Path.GetFullPath(_storage.Options.ProfilesRoot),
+            FileSystemCredentialPairStore.TransitDirectoryName);
+        if (!Directory.Exists(transitRoot))
+        {
+            return new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true);
+        }
+
+        List<string> outcomes = [];
+        bool allResolved = true;
+        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
+        {
+            Result<MachineId, string> machine = MachineId.Parse(Path.GetFileName(machineDir));
+            if (machine.IsFailure)
+            {
+                continue;
+            }
+
+            bool machineHadOrphans = false;
+            foreach (string sideDir in Directory.EnumerateDirectories(machineDir))
+            {
+                string sideName = Path.GetFileName(sideDir);
+                if (string.IsNullOrWhiteSpace(sideName)
+                    || string.Equals(sideName, "reserve", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                TargetId target = new(machine.Value, new SideName(sideName));
+                (List<string> sideOutcomes, bool sideResolved) =
+                    await ReconcileOrphanMailboxAsync(target, sideDir, cancellationToken);
+                outcomes.AddRange(sideOutcomes);
+                allResolved &= sideResolved;
+                if (sideOutcomes.Count > 0)
+                {
+                    machineHadOrphans = true;
+                    DeleteDirectoryIfEmpty(sideDir);
+                }
+            }
+
+            if (machineHadOrphans)
+            {
+                DeleteDirectoryIfEmpty(machineDir);
+            }
+        }
+
+        return outcomes.Count == 0
+            ? new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true)
+            : new RemoteSwitchReconciliation(string.Join("; ", outcomes), allResolved);
+    }
+
+    private async Task<(List<string> Outcomes, bool Resolved)> ReconcileOrphanMailboxAsync(
+        TargetId target,
+        string sideDir,
+        CancellationToken cancellationToken)
+    {
+        List<string> outcomes = [];
+        bool allResolved = true;
+        foreach (string path in Directory.EnumerateFiles(sideDir))
+        {
+            string name = Path.GetFileName(path);
+            bool isExport = name.EndsWith(FileSystemCredentialPairStore.IncomingSuffix, StringComparison.Ordinal);
+            string claimName = isExport ? name[..^FileSystemCredentialPairStore.IncomingSuffix.Length] : name;
+            if (!claimName.EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string folderName = claimName[..^FileSystemCredentialPairStore.FileName.Length];
+            Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(folderName);
+            if (parsedEmail.IsFailure)
+            {
+                continue;
+            }
+
+            (string said, bool resolved) = isExport
+                ? await ReconcileOrphanExportAsync(target, parsedEmail.Value, path, cancellationToken)
+                : await ReconcileOrphanClaimAsync(target, parsedEmail.Value, path, cancellationToken);
+            outcomes.Add(said);
+            allResolved &= resolved;
+        }
+
+        return (outcomes, allResolved);
+    }
+
+    private async Task<(string Outcome, bool Resolved)> ReconcileOrphanClaimAsync(
+        TargetId target,
+        AccountEmail email,
+        string claimedPath,
+        CancellationToken cancellationToken)
+    {
+        string folder = _storage.Profiles.FolderPathFor(email);
+        string slotPairPath = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(slotPairPath))
+        {
+            return ("orphaned remote claim for " + email.Value + " cannot overwrite an occupied slot", false);
+        }
+
+        HolderRecord? holder = await HolderRecordFile.ReadAsync(folder, cancellationToken);
+        if (holder is not null && (holder.Machine != target.Machine || holder.Side != target.Side))
+        {
+            return ("orphaned remote claim for " + email.Value + " conflicts with another holder", false);
+        }
+
+        bool clearHolder = false;
+        if (holder is not null)
+        {
+            string statusOp = "GET /api/peer/v2/import-status?email="
+                + Uri.EscapeDataString(email.Value)
+                + "&side=" + Uri.EscapeDataString(target.Side.Value);
+            Result<PeerV2Protocol.PeerV2ImportStatusView, string> asked =
+                await SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(target, statusOp, body: null, cancellationToken);
+            if (asked.IsFailure)
+            {
+                return ("orphaned remote claim for " + email.Value + " kept while remote peer is unreachable", false);
+            }
+
+            if (asked.Value.Imported)
+            {
+                using IDisposable removePermit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+                StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
+                return ("removed redundant remote claim for " + email.Value + " already imported on " + target.Machine.Value, true);
+            }
+
+            if (string.Equals(asked.Value.JournalStep, ImportStep.Exported.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                await SendAbortAsync(target, email, cancellationToken);
+            }
+
+            clearHolder = true;
+        }
+
+        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        if (File.Exists(slotPairPath))
+        {
+            return ("orphaned remote claim for " + email.Value + " cannot overwrite an occupied slot", false);
+        }
+
+        if (File.Exists(claimedPath))
+        {
+            await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            RenameOnSameVolume(claimedPath, slotPairPath);
+        }
+
+        if (clearHolder)
+        {
+            await HolderRecordFile.DeleteAsync(folder, cancellationToken);
+        }
+
+        return ("restored orphaned remote claim for " + email.Value + " back to its slot", true);
+    }
+
+    private async Task<(string Outcome, bool Resolved)> ReconcileOrphanExportAsync(
+        TargetId target,
+        AccountEmail email,
+        string exportPath,
+        CancellationToken cancellationToken)
+    {
+        string folder = _storage.Profiles.FolderPathFor(email);
+        string slotPairPath = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(slotPairPath))
+        {
+            return ("orphaned remote export for " + email.Value + " cannot overwrite an occupied slot", false);
+        }
+
+        CredentialPair? verified = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
+        if (verified is null)
+        {
+            return ("orphaned remote export for " + email.Value + " could not be read", false);
+        }
+
+        Result<RemoteMachineStatus, string> remoteStatus = await ReadDashboardAsync(target.Machine, cancellationToken);
+        if (remoteStatus.IsFailure)
+        {
+            return ("orphaned remote export for " + email.Value + " kept while remote peer is unreachable", false);
+        }
+
+        PeerV2Protocol.PeerV2SideView? sideView = remoteStatus.Value.Sides
+            .FirstOrDefault(side => string.Equals(side.Side, target.Side.Value, StringComparison.OrdinalIgnoreCase));
+        if (sideView is null || !sideView.Online)
+        {
+            return ("orphaned remote export for " + email.Value + " kept while remote target side is offline", false);
+        }
+
+        AccountEmail? remoteLiveEmail = string.IsNullOrWhiteSpace(sideView.LiveAccount)
+            ? null
+            : AccountEmail.Parse(sideView.LiveAccount).Match(static parsed => (AccountEmail?)parsed, static _ => null);
+        bool remoteStillHolds = remoteLiveEmail == email
+            || string.Equals(sideView.LiveFingerprint, verified.Fingerprint.Sha256Hex, StringComparison.OrdinalIgnoreCase);
+        if (remoteStillHolds)
+        {
+            using IDisposable discardPermit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+            StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+            return ("discarded orphaned remote export for " + email.Value + " because remote target still holds it live", true);
+        }
+
+        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        if (File.Exists(slotPairPath))
+        {
+            return ("orphaned remote export for " + email.Value + " cannot overwrite an occupied slot", false);
+        }
+
+        if (File.Exists(exportPath))
+        {
+            await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            RenameOnSameVolume(exportPath, slotPairPath);
+        }
+
+        HolderRecord? holder = await HolderRecordFile.ReadAsync(folder, cancellationToken);
+        if (holder is not null && holder.Machine == target.Machine && holder.Side == target.Side)
+        {
+            await HolderRecordFile.DeleteAsync(folder, cancellationToken);
+        }
+
+        return ("parked orphaned remote export for " + email.Value + " back into its slot", true);
+    }
+
+    private static void DeleteDirectoryIfEmpty(string path)
+    {
+        if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            Directory.Delete(path);
+        }
+    }
+
+    private static void RenameOnSameVolume(string sourcePath, string destinationPath)
+    {
+        int result = SameVolume.MoveByRename(sourcePath, destinationPath, rename: null);
+        if (result != 0)
+        {
+            throw new IOException("Refusing cross-volume or failed rename (" + result + ") from " + sourcePath + " to " + destinationPath);
+        }
+    }
+}

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Hosting;
@@ -5,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -12,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
@@ -109,6 +112,8 @@ internal static class SideEndpoints
                 static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
         });
 
+        mutations.MapPost("/machines/{machine}/sides/{side}/switch", HandleRemoteMachineSwitchAsync);
+
         routes.MapGet("/api/sides", static async (WslSwitch coordinator, CancellationToken cancellationToken) =>
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);
@@ -125,10 +130,135 @@ internal static class SideEndpoints
         });
     }
 
+    private static async Task<IResult> HandleRemoteMachineSwitchAsync(
+        string machine,
+        string side,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        Result<MachineId, string> parsedMachine = MachineId.Parse(machine);
+        if (parsedMachine.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsedMachine.Error });
+        }
+
+        if (!IsSafeSideSegment(side))
+        {
+            return Results.BadRequest(new { error = "invalid side name" });
+        }
+
+        Result<AccountEmail, string> parsedEmail = await ReadSwitchEmailAsync(http.Request, cancellationToken);
+        if (parsedEmail.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsedEmail.Error });
+        }
+
+        RemotePeerRegistry remotePeers = http.RequestServices.GetRequiredService<RemotePeerRegistry>();
+        RemotePeerConfiguration? peer = remotePeers.ForMachine(parsedMachine.Value);
+        if (peer is null)
+        {
+            return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
+        }
+
+        SideName namedSide = new(side);
+        if (!peer.Policy.Sides.Contains(namedSide))
+        {
+            return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
+        }
+
+        QuotaRefreshWorker worker = http.RequestServices.GetRequiredService<QuotaRefreshWorker>();
+        QuotaRefresh refresh = http.RequestServices.GetRequiredService<QuotaRefresh>();
+        RemotePeerSwitch remoteSwitch = http.RequestServices.GetRequiredService<RemotePeerSwitch>();
+
+        await worker.YieldAsync(cancellationToken);
+        Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
+        if (retried.IsFailure)
+        {
+            return Results.Json(SwitchRefusalView.Of(retried.Error), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        TargetId target = new(parsedMachine.Value, namedSide);
+        Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
+            await remoteSwitch.SwitchToAsync(target, parsedEmail.Value, cancellationToken);
+        return outcome.Match(
+            static done => Results.Ok(new RemoteSideSwitchView(
+                done.Target.Machine.Value,
+                done.Target.Side.Value,
+                done.Now.Value,
+                done.ParkedAs?.Value,
+                done.At,
+                done.VersionDrift)),
+            static refusal => Results.Json(SwitchRefusalView.Of(refusal), statusCode: StatusCodes.Status409Conflict));
+    }
+
+    private static async Task<Result<AccountEmail, string>> ReadSwitchEmailAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        string? emailText = request.Query["email"].FirstOrDefault();
+        bool hasBody = request.ContentLength is null or > 0;
+        if (hasBody && request.HasJsonContentType())
+        {
+            try
+            {
+                string rawBody;
+                using (StreamReader reader = new(request.Body, leaveOpen: true))
+                {
+                    rawBody = await reader.ReadToEndAsync(cancellationToken);
+                }
+
+                if (!string.IsNullOrWhiteSpace(rawBody))
+                {
+                    RemoteSwitchRequestBody? body =
+                        JsonSerializer.Deserialize<RemoteSwitchRequestBody>(rawBody, PeerV2Protocol.JsonOptions);
+                    if (!string.IsNullOrWhiteSpace(body?.Email))
+                    {
+                        emailText = body.Email;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            {
+                return Result<AccountEmail, string>.Failure("invalid switch request body");
+            }
+        }
+        else if (hasBody && !string.IsNullOrWhiteSpace(request.ContentType))
+        {
+            string rawBody;
+            using (StreamReader reader = new(request.Body, leaveOpen: true))
+            {
+                rawBody = await reader.ReadToEndAsync(cancellationToken);
+            }
+
+            if (!string.IsNullOrWhiteSpace(rawBody))
+            {
+                return Result<AccountEmail, string>.Failure("switch request body must use application/json");
+            }
+        }
+
+        return AccountEmail.Parse(emailText ?? string.Empty);
+    }
+
+    private static bool IsSafeSideSegment(string side) =>
+        !string.IsNullOrWhiteSpace(side)
+        && side == side.Trim()
+        && side is not ("." or "..")
+        && side.AsSpan().IndexOfAny('/', '\\', ':') < 0;
+
     /// <summary>One answer for both directions: what moved, or the refusal's sentence.</summary>
     private static IResult View(Result<WslSwitchOutcome, SwitchRefusal> outcome) => outcome.Match(
         static done => Results.Ok(new SideSwitchView(done.Side.Value, done.Now?.Value, done.ParkedAs?.Value, done.At, done.QuarantinedAt, done.LoggedOut?.Value)),
         static refusal => Results.Json(SwitchRefusalView.Of(refusal), statusCode: StatusCodes.Status409Conflict));
+
+    internal sealed record RemoteSwitchRequestBody(string? Email);
+
+    internal sealed record RemoteSideSwitchView(
+        string Machine,
+        string Side,
+        string Now,
+        string? ParkedAs,
+        DateTimeOffset At,
+        string? VersionDrift = null);
 
     /// <summary>
     /// What a hand-off moved. <c>Now</c> is null after a release, which leaves

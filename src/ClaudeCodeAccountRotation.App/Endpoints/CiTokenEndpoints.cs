@@ -8,6 +8,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.AspNetCore.Builder;
@@ -45,6 +46,7 @@ internal static partial class CiTokenEndpoints
 
         mutations.MapPost("/accounts/{email}/ci-token", static async (
             string email,
+            string? browserTarget,
             JsonObject body,
             RosterFile rosterFile,
             ICiTokenSessionRunner runner,
@@ -59,6 +61,12 @@ internal static partial class CiTokenEndpoints
             ArgumentNullException.ThrowIfNull(body);
             ArgumentNullException.ThrowIfNull(github);
             ArgumentNullException.ThrowIfNull(laneCatalog);
+            Result<BrowserTarget, string> targetBrowser = ParseBrowserTarget(body, browserTarget);
+            if (targetBrowser.IsFailure)
+            {
+                return Results.BadRequest(new { error = targetBrowser.Error });
+            }
+
             Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
             if (parsed.IsFailure)
             {
@@ -169,9 +177,14 @@ internal static partial class CiTokenEndpoints
             }
 
             LoginSession session = started.Value;
-            string? browserError = entry.Browser is BrowserFamily browser
-                ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
-                : "no browser is mapped to this account; open the sign-in URL yourself in a browser signed in as it, or map one with Edit.";
+            string? browserError = null;
+            if (targetBrowser.Value != BrowserTarget.Caller)
+            {
+                browserError = entry.Browser is BrowserFamily browser
+                    ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
+                    : "no browser is mapped to this account; open the sign-in URL yourself in a browser signed in as it, or map one with Edit.";
+            }
+
             return Results.Ok(View(session, browserError));
         });
 
@@ -341,6 +354,26 @@ internal static partial class CiTokenEndpoints
         }
 
         return Result<(OrgSecretVisibility?, IReadOnlyList<string>), string>.Success((parsed, repositories));
+    }
+
+    private static Result<BrowserTarget, string> ParseBrowserTarget(JsonObject body, string? queryValue)
+    {
+        if (queryValue is not null)
+        {
+            return BrowserTargetParser.Parse(queryValue);
+        }
+
+        if (!body.TryGetPropertyValue("browserTarget", out JsonNode? node) || node is null)
+        {
+            return Result<BrowserTarget, string>.Success(BrowserTarget.Local);
+        }
+
+        if (node is not JsonValue value || !value.TryGetValue(out string? text))
+        {
+            return Result<BrowserTarget, string>.Failure("browser target must be \"local\" or \"caller\"");
+        }
+
+        return BrowserTargetParser.Parse(text);
     }
 
     private static string? Text(JsonObject body, string key) =>

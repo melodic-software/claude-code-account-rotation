@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -250,7 +251,8 @@ internal sealed class SessionFamilyStore
         string accountFolder,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MachineId? localMachine = null)
     {
         string? sideOnlyMatch = null;
         foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
@@ -262,7 +264,7 @@ internal sealed class SessionFamilyStore
             }
 
             HolderRecord? record = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-            if (record is null || record.Side != side)
+            if (record is null || record.Side != side || !SlotStateRule.IsLocalMachine(record, localMachine))
             {
                 continue;
             }
@@ -287,9 +289,10 @@ internal sealed class SessionFamilyStore
         string accountFolder,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MachineId? localMachine = null)
     {
-        if (await FindHeldSlotForSideAsync(accountFolder, side, fingerprint, cancellationToken) is string held)
+        if (await FindHeldSlotForSideAsync(accountFolder, side, fingerprint, cancellationToken, localMachine) is string held)
         {
             return held;
         }
@@ -299,7 +302,7 @@ internal sealed class SessionFamilyStore
         {
             string slotPath = SlotPathFor(accountFolder, familyId);
             HolderRecord? superseded = await SupersededFamilyFile.ReadAsync(slotPath, cancellationToken);
-            if (superseded is null || superseded.Side != side)
+            if (superseded is null || superseded.Side != side || !SlotStateRule.IsLocalMachine(superseded, localMachine))
             {
                 continue;
             }

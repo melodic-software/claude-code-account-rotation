@@ -1,12 +1,28 @@
+using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
+
+internal sealed record StartupReconciliationCoordinators(
+    LiveDirectorySwitch Executor,
+    WslSwitch Coordinator,
+    RemotePeerSwitch RemoteCoordinator,
+    PeerV2ImportHandler PeerImportHandler);
+
+internal sealed record StartupReconciliationServices(
+    SessionFamilyStore SessionFamilies,
+    RecoveryFiles Recovery,
+    CredentialMutationGate Gate,
+    SwitchOptions Options,
+    UsageSnapshotCache Cache,
+    QuotaState Quota);
 
 /// <summary>
 /// Runs the switch executor's reconciliation once at startup, before the
@@ -15,14 +31,8 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 /// not cost the rate window a second set of reads.
 /// </summary>
 internal sealed partial class StartupReconciliation(
-    LiveDirectorySwitch executor,
-    WslSwitch coordinator,
-    SessionFamilyStore sessionFamilies,
-    RecoveryFiles recovery,
-    CredentialMutationGate gate,
-    SwitchOptions options,
-    UsageSnapshotCache cache,
-    QuotaState quota,
+    StartupReconciliationCoordinators coordinators,
+    StartupReconciliationServices services,
     DashboardState state,
     TimeProvider timeProvider,
     ILogger<StartupReconciliation> logger) : IHostedService
@@ -34,7 +44,7 @@ internal sealed partial class StartupReconciliation(
         ReconciliationReport? report = null;
         try
         {
-            report = await executor.ReconcileAsync(cancellationToken);
+            report = await coordinators.Executor.ReconcileAsync(cancellationToken);
             LogReconciled(report.JournalOutcome, report.Quarantined.Count, report.SwitchingBlocked);
         }
         catch (TimeoutException)
@@ -42,8 +52,34 @@ internal sealed partial class StartupReconciliation(
             LogReconcileSkipped();
         }
 
-        WslReconciliation handOff = await coordinator.ReconcileAsync(cancellationToken);
+        WslReconciliation handOff = await coordinators.Coordinator.ReconcileAsync(cancellationToken);
         LogHandOffReconciled(handOff.Outcome);
+
+        coordinators.PeerImportHandler.DiscardOrphanedRelayFiles();
+
+        try
+        {
+            Result<string, string> pendingPatch = await coordinators.PeerImportHandler.RecoverPendingPatchAsync(cancellationToken);
+            LogPeerPendingPatchReconciled(pendingPatch.IsSuccess ? pendingPatch.Value : pendingPatch.Error);
+        }
+        catch (Exception exception) when (exception is TimeoutException or IOException or JsonException)
+        {
+            LogPeerReconcileFailed(exception.GetType().Name);
+        }
+
+        try
+        {
+            RemoteSwitchReconciliation remoteHandOff = await coordinators.RemoteCoordinator.ReconcileAsync(cancellationToken);
+            LogRemoteHandOffReconciled(remoteHandOff.Outcome);
+        }
+        catch (TimeoutException)
+        {
+            LogReconcileSkipped();
+        }
+        catch (Exception exception) when (exception is IOException or JsonException)
+        {
+            LogPeerReconcileFailed(exception.GetType().Name);
+        }
 
         state.Publish(current => current with
         {
@@ -70,7 +106,7 @@ internal sealed partial class StartupReconciliation(
         {
             try
             {
-                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
+                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
             }
             catch (TimeoutException)
             {
@@ -78,8 +114,8 @@ internal sealed partial class StartupReconciliation(
                 return;
             }
 
-            (int swept, int quarantined) = await sessionFamilies.ReconcileOrphanedStagingAsync(
-                options.SupersededQuarantineDirectory,
+            (int swept, int quarantined) = await services.SessionFamilies.ReconcileOrphanedStagingAsync(
+                services.Options.SupersededQuarantineDirectory,
                 timeProvider.GetUtcNow(),
                 cancellationToken);
             if (swept > 0)
@@ -118,7 +154,7 @@ internal sealed partial class StartupReconciliation(
         {
             try
             {
-                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
+                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
             }
             catch (TimeoutException)
             {
@@ -126,7 +162,7 @@ internal sealed partial class StartupReconciliation(
                 return;
             }
 
-            await recovery.RestoreAllAsync(cancellationToken);
+            await services.Recovery.RestoreAllAsync(cancellationToken);
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception)
@@ -151,10 +187,10 @@ internal sealed partial class StartupReconciliation(
     {
         try
         {
-            IReadOnlyList<UsageSnapshot> cached = await cache.LoadAsync(cancellationToken);
+            IReadOnlyList<UsageSnapshot> cached = await services.Cache.LoadAsync(cancellationToken);
             foreach (UsageSnapshot snapshot in cached)
             {
-                quota.RecordSnapshot(snapshot);
+                services.Quota.RecordSnapshot(snapshot);
             }
 
             LogCacheLoaded(cached.Count);
@@ -176,6 +212,15 @@ internal sealed partial class StartupReconciliation(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "hand-off reconciliation at start: {Outcome}")]
     private partial void LogHandOffReconciled(string outcome);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "remote hand-off reconciliation at start: {Outcome}")]
+    private partial void LogRemoteHandOffReconciled(string outcome);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "peer pending patch reconciliation at start: {Outcome}")]
+    private partial void LogPeerPendingPatchReconciled(string outcome);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "peer startup reconciliation could not run ({Failure})")]
+    private partial void LogPeerReconcileFailed(string failure);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "startup recovery did not run: another credential mutation holds the gate")]
     private partial void LogRecoveryDeferred();

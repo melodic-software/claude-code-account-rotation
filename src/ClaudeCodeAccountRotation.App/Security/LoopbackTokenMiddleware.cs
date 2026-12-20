@@ -34,6 +34,21 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
 
         if (IsOpen(context.Request))
         {
+            if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
+            {
+                if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
+                {
+                    context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    context.Response.Headers.CacheControl = "no-store";
+                    await context.Response.WriteAsJsonAsync(new { error = "peer request body exceeds maximum size" }, context.RequestAborted);
+                    return;
+                }
+
+                context.Request.EnableBuffering(
+                    bufferThreshold: PeerRequestAuthenticator.MaxBodyBytes,
+                    bufferLimit: PeerRequestAuthenticator.MaxBodyBytes + PeerRequestAuthenticator.BufferHeadroomBytes);
+            }
+
             await next(context);
             return;
         }
@@ -70,9 +85,10 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
     }
 
     private static bool IsOpen(HttpRequest request) =>
-        HttpMethods.IsGet(request.Method)
-        && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
-            || request.Path.StartsWithSegments("/fonts", StringComparison.Ordinal));
+        request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal)
+        || (HttpMethods.IsGet(request.Method)
+            && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
+                || request.Path.StartsWithSegments("/fonts", StringComparison.Ordinal)));
 
     private static bool IsDocument(HttpRequest request) =>
         HttpMethods.IsGet(request.Method) && request.Path.Value == "/";

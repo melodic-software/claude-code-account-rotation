@@ -91,6 +91,12 @@ internal static class ConfigurationValidator
             return Failure(tierPolicy.Error);
         }
 
+        Result<Unit, string> fleet = FleetConfigurationParser.Validate(configuration);
+        if (fleet.IsFailure)
+        {
+            return Failure(fleet.Error);
+        }
+
         if (configuration.Role == RotationRole.Follower)
         {
             return ValidateFollower(configuration, volumeOf);
