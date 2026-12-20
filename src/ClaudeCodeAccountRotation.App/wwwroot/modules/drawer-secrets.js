@@ -194,29 +194,29 @@ function resolveGenerateCiPayload(options) {
     dashboard.tokenOnlyRolePrefixes,
   );
   if (created?.error) {
-    return { error: created.error };
+    return { cancelled: false, error: created.error };
   }
   if (created) {
     if (!window.confirm(created.confirm)) {
-      return { cancelled: true };
+      return { cancelled: true, error: null };
     }
     picked.push(created.item);
   }
   if (!picked.length) {
-    return { error: "Pick at least one role." };
+    return { cancelled: false, error: "Pick at least one role." };
   }
   const body = { roles: picked };
   if (cost && (keyedPicked || created)) {
     const reading = cost.read();
     const answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
     if (answered.error && keyedPicked) {
-      return { error: answered.error };
+      return { cancelled: false, error: answered.error };
     }
     if (!answered.error) {
       body.costSettings = answered.costSettings;
     }
   }
-  return { body, picked };
+  return { cancelled: false, error: null, body, picked };
 }
 
 function runWithLimitStopCheck(options) {

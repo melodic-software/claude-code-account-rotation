@@ -443,7 +443,10 @@ export function startApp(runtime) {
     const activeEl = document.activeElement;
     const isTypingInDrawer =
       Boolean(activeEl) && inspectorHost.contains(activeEl) && isEditableControl(activeEl);
-    return !isTypingInDrawer && !drawer.hasActiveSubpanel();
+    const hasOpenEditAccordion = Boolean(
+      inspectorHost.querySelector("details.drawer-accordion[open]"),
+    );
+    return !isTypingInDrawer && !hasOpenEditAccordion && !drawer.hasActiveSubpanel();
   }
 
   function renderAll(force) {

@@ -501,12 +501,12 @@
     const response = await fetch(path, { headers: withBearer({ Accept: "application/json" }) });
     if (response.status === 401) {
       loseToken();
-      return { unauthorized: true };
+      return { ok: false, unauthorized: true };
     }
     if (!response.ok) {
-      return { ok: false, status: response.status };
+      return { ok: false, unauthorized: false, status: response.status };
     }
-    return { ok: true, data: await response.json() };
+    return { ok: true, unauthorized: false, data: await response.json() };
   }
 
   async function refresh() {
@@ -698,10 +698,10 @@
   async function loadBootstrapState() {
     const dashRes = await fetchJson("/api/dashboard");
     if (dashRes.unauthorized) {
-      return { unauthorized: true };
+      return { unauthorized: true, error: null };
     }
     if (!dashRes.ok) {
-      return { error: `HTTP ${dashRes.status || "error"}` };
+      return { unauthorized: false, error: `HTTP ${dashRes.status || "error"}` };
     }
     const [sidesRes, profilesRes, rcRes] = await Promise.all([
       fetchJson("/api/sides"),
@@ -709,6 +709,8 @@
       fetchJson("/api/remote-control"),
     ]);
     return {
+      unauthorized: false,
+      error: null,
       dashboard: dashRes.data,
       sides: sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [],
       profiles: profilesRes.ok && Array.isArray(profilesRes.data) ? profilesRes.data : [],

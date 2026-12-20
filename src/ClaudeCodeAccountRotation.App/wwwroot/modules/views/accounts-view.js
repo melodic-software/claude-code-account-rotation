@@ -84,7 +84,7 @@ export function createAccountsView() {
     toolbar.appendChild(chips);
     root.appendChild(toolbar);
 
-    const items = buildArrangedItems(accounts, state, at);
+    const items = buildArrangedItems(accounts, { ...state, locationFilter: "all" }, at);
     root.appendChild(
       renderLedgerGrid({
         items,

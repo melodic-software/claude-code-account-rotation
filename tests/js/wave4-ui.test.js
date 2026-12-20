@@ -390,6 +390,13 @@ function matchesSimpleSelector(node, selector) {
       Boolean(node.open)
     );
   }
+  if (selector === "details.drawer-accordion[open]") {
+    return (
+      node.tagName === "DETAILS" &&
+      String(node.className || "").includes("drawer-accordion") &&
+      Boolean(node.open)
+    );
+  }
   if (selector === "#view-root .loading") {
     return String(node.className || "").includes("loading");
   }
@@ -944,11 +951,10 @@ test("open inspector updates after dashboard refresh, preserves focused drawer e
     const beta = makeAccount("beta@example.com", {
       roster: { alias: "Beta", paused: false, ciRoles: [] },
     });
-    let failRename = true;
     const api = makeStubApi({
       mutate: (_path, _method, _body, onDone) => {
         if (onDone) {
-          onDone(failRename ? { ok: false, body: { message: "denied" } } : { ok: true, body: {} });
+          onDone({ ok: false, body: { message: "denied" } });
         }
         return Promise.resolve();
       },
@@ -977,7 +983,6 @@ test("open inspector updates after dashboard refresh, preserves focused drawer e
     assert.equal(inspectorHost.findAll((n) => n.className === "rename-input").length, 0);
     assert.match(inspectorHost.collectText(), /Alpha/);
 
-    failRename = false;
     const updatedAlpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha Renamed", paused: true, ciRoles: [] },
     });
@@ -1573,7 +1578,7 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
     });
     const initialDash = makeSampleDashboard([alpha]);
     initialDash.laneCatalog = { configured: true, organization: "octo", roles: [] };
-    let freshDash = null;
+    const latestDash = { current: initialDash };
     const loadedCatalog = {
       configured: true,
       organization: "octo",
@@ -1595,9 +1600,7 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
         return { ok: true, body: {} };
       },
       updateCatalog: (cat) => {
-        if (freshDash) {
-          freshDash.laneCatalog = cat;
-        }
+        latestDash.current.laneCatalog = cat;
       },
     });
     startApp({
@@ -1615,12 +1618,13 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
     genBtn.dispatch("click");
     assert.match(inspectorHost.collectText(), /Load lane catalog/);
 
-    freshDash = makeSampleDashboard([
+    const freshDash = makeSampleDashboard([
       makeAccount("alpha@example.com", {
         roster: { alias: "Alpha Fresh", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
       }),
     ]);
     freshDash.laneCatalog = { configured: true, organization: "octo", roles: [] };
+    latestDash.current = freshDash;
     const hooks = api.getHooks();
     hooks.onDashboard(freshDash, [], null);
 
@@ -1639,5 +1643,84 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
+  }
+});
+
+test("open edit accordion preserves unsaved notes across non-forced dashboard polls after blur", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { viewRoot, inspectorHost } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", notes: "original", ciRoles: [] },
+    });
+    const api = makeStubApi();
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard([alpha]),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
+    openBtn.dispatch("click");
+    const accordion = inspectorHost.findAll((n) => n.className === "drawer-accordion")[0];
+    assert.ok(accordion);
+    accordion.open = true;
+
+    const notesArea = inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0];
+    notesArea.focus();
+    notesArea.value = "unsaved draft notes";
+    notesArea.blur();
+
+    const polledAlpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha Polled", notes: "original", ciRoles: [] },
+    });
+    api.getHooks().onDashboard(makeSampleDashboard([polledAlpha]), [], null);
+
+    const notesAfterPoll = inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0];
+    assert.equal(notesAfterPoll, notesArea);
+    assert.equal(notesAfterPoll.value, "unsaved draft notes");
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("accounts view ignores Burn-only locationFilter so live and parked accounts both appear", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const { createAccountsView } = await import(
+      pathToFileURL(path.join(WWWROOT, "modules/views/accounts-view.js")).href
+    );
+    const liveAcct = makeAccount("live@example.com", {
+      isLive: true,
+      roster: { alias: "Live One", ciRoles: [] },
+    });
+    const parkedAcct = makeAccount("parked@example.com", {
+      isLive: false,
+      roster: { alias: "Parked One", ciRoles: [] },
+    });
+    const dom = createAccountsView().render({
+      dashboard: makeSampleDashboard([liveAcct, parkedAcct]),
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2, locationFilter: "parked", search: "" },
+      api: makeStubApi(),
+      onStateChange: () => {},
+      onInspect: () => {},
+      onAddAccount: () => {},
+      onRerender: () => {},
+    });
+    const text = dom.collectText();
+    assert.match(text, /Live One/);
+    assert.match(text, /Parked One/);
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

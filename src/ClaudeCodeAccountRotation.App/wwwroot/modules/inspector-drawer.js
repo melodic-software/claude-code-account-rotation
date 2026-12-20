@@ -210,11 +210,11 @@ function buildEditForm(account, dashboard, api, onSaved) {
       body.ciTokenGeneratedOn = date;
     }
     const dayChange = changedApiCreditResetDay(account.roster, resetDay.value);
-    if (dayChange?.error) {
+    if ("error" in dayChange) {
       api.showToast(dayChange.error, "error");
       return;
     }
-    if (dayChange?.changed) {
+    if (dayChange.changed) {
       body.apiCreditResetDay = dayChange.value;
     }
     const removed = removedCiRoles(
