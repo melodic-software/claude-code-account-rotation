@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -142,7 +143,20 @@ public sealed record PeerDashboard(
     JsonObject? LiveAccountBlock = null,
     StatuslineSnapshot? Tee = null,
     DateTimeOffset? LoginExpiresAt = null,
-    bool LiveLoginDead = false);
+    bool LiveLoginDead = false)
+{
+    /// <summary>
+    /// Wire protocol version reported by the peer, or null when omitted by a
+    /// peer predating protocol-version negotiation.
+    /// </summary>
+    public int? ProtocolVersion { get; init; }
+
+    /// <summary>
+    /// Effective protocol version, mapping an absent <see cref="ProtocolVersion"/>
+    /// to <see cref="Fleet.ProtocolVersion.LegacyDefault"/>.
+    /// </summary>
+    public ProtocolVersion EffectiveProtocolVersion => Fleet.ProtocolVersion.FromWire(ProtocolVersion);
+}
 
 /// <summary>How a usage read the leader asked another side to make came out.</summary>
 public enum PeerUsageOutcome
