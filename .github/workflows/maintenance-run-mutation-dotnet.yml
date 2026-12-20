@@ -35,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          last_sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/maintenance-run-mutation-dotnet.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
+          last_sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/maintenance-run-mutation-dotnet.yml/runs?branch=main&event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
           test "$last_sha" != "$GITHUB_SHA" && echo "should-run=true" >> "$GITHUB_OUTPUT" || echo "should-run=false" >> "$GITHUB_OUTPUT"
 
   run-mutation-dotnet:

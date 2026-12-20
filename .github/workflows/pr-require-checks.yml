@@ -208,6 +208,7 @@ jobs:
         repo-checks:
           eng/**
           hooks/**
+          src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js
           tests/js/**
           .node-version
           automation.json
