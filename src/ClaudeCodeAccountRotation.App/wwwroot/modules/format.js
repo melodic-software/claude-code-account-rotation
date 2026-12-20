@@ -1,0 +1,300 @@
+export const STALE_SECONDS = 30 * 60;
+export const LOGIN_WARN_SECONDS = 7 * 24 * 3600;
+export const WEEK_MS = 7 * 24 * 3600 * 1000;
+export const HERE = "This machine";
+
+const OLD_CREDENTIAL_AREAS = {
+  quarantine: "quarantined",
+  superseded: "superseded family",
+  "recovery-stale": "stale recovery file",
+};
+const STALE_RECOVERY_WARNING =
+  "may be the only remaining copy of this login; delete only if you have signed in to it since";
+
+export function localPart(email) {
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(0, at) : email;
+}
+
+export function displayName(account) {
+  const alias = account.roster?.alias;
+  return alias || localPart(account.email);
+}
+
+export function uniqueName(account, accounts) {
+  const name = displayName(account);
+  const shared = accounts.some(
+    (other) =>
+      other.email !== account.email && displayName(other).toLowerCase() === name.toLowerCase(),
+  );
+  return shared ? account.email : name;
+}
+
+export function renameLabel(account, accounts) {
+  return `Rename ${uniqueName(account, accounts)}`;
+}
+
+export function sideLabel(name) {
+  if (!name) {
+    return HERE;
+  }
+  return name.length <= 3 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+export function shortSideLabel(name) {
+  if (!name) {
+    return "Win";
+  }
+  const clean = String(name).trim();
+  if (clean.length <= 4) {
+    return clean.toUpperCase();
+  }
+  return clean.charAt(0).toUpperCase() + clean.slice(1, 4);
+}
+
+export function percentText(percent) {
+  return `${Math.round(percent)}%`;
+}
+
+export function tier(percent) {
+  if (percent >= 90) {
+    return "crit";
+  }
+  if (percent >= 75) {
+    return "high";
+  }
+  if (percent >= 50) {
+    return "warn";
+  }
+  return "ok";
+}
+
+export function meterTone(limit) {
+  if (limit.notApplicable === true) {
+    return "muted";
+  }
+  if (!limit.known || limit.windowReset || limit.percent === null) {
+    return "";
+  }
+  return tier(limit.percent);
+}
+
+export function barWidth(limit) {
+  if (!limit.known || limit.windowReset || limit.percent === null) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, limit.percent));
+}
+
+export function reading(limit) {
+  if (limit.notApplicable === true) {
+    return "n/a";
+  }
+  if (!limit.known) {
+    return "unknown";
+  }
+  if (limit.windowReset) {
+    return "window reset since last read";
+  }
+  return limit.percent === null ? "unknown" : percentText(limit.percent);
+}
+
+export function secondsUntil(instant, from) {
+  return Math.max(0, Math.round((new Date(instant).getTime() - from) / 1000));
+}
+
+export function span(seconds) {
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.round(hours / 24)} d`;
+}
+
+export function unbroken(text) {
+  return text
+    .replace(/(\d) (s|min|h|d)\b/g, "$1\u00a0$2")
+    .replace(/(\u00a0[hd]) (?=\d)/g, "$1\u00a0");
+}
+
+export function relative(instant, from) {
+  return `in ${span(secondsUntil(instant, from))}`;
+}
+
+export function countdown(seconds) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 24 * 60) {
+    return span(seconds);
+  }
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days >= 7 || hours % 24 === 0) {
+    return `${days} d`;
+  }
+  return `${days} d ${hours % 24} h`;
+}
+
+export function resetIn(instant, from) {
+  return `in ${countdown(secondsUntil(instant, from))}`;
+}
+
+export function resetLine(limit, at) {
+  return limit.resetsAt && !limit.windowReset ? `resets ${resetIn(limit.resetsAt, at)}` : null;
+}
+
+export function resetTitle(instant, locale, zone) {
+  return new Date(instant).toLocaleString(locale, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+  });
+}
+
+export function localStamps(text, locale, zone) {
+  return String(text).replace(
+    /\b(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)Z\b/g,
+    (stamp, day, time) => {
+      const instant = new Date(`${day}T${time}Z`);
+      if (Number.isNaN(instant.getTime())) {
+        return stamp;
+      }
+      return instant.toLocaleString(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: zone,
+      });
+    },
+  );
+}
+
+export function ago(instant, from) {
+  return `${span(Math.max(0, Math.round((from - new Date(instant).getTime()) / 1000)))} ago`;
+}
+
+export function stale(capturedAt, from) {
+  return (from - new Date(capturedAt).getTime()) / 1000 > STALE_SECONDS;
+}
+
+export function asOf(capturedAt, source, from) {
+  const taken = new Date(capturedAt);
+  const sameDay = taken.toDateString() === new Date(from).toDateString();
+  const time = { hour: "numeric", minute: "2-digit" };
+  const stamp = sameDay
+    ? taken.toLocaleTimeString([], time)
+    : taken.toLocaleString([], { month: "short", day: "numeric", ...time });
+  const staleSuffix = stale(capturedAt, from) ? "; may be out of date" : "";
+  return `as of ${stamp}, ${ago(capturedAt, from)} via ${source}${staleSuffix}`;
+}
+
+export function roleWhere(role) {
+  return role.repository || `org ${role.organization}`;
+}
+
+export function browserLine(browser, profile) {
+  return browser + (profile ? ` / ${profile}` : "");
+}
+
+export function historyLines(entries) {
+  return (entries || [])
+    .slice()
+    .reverse()
+    .map((entry) => {
+      const role = entry.role || {};
+      const name = `${role.tokenSecret || role.prefix || "legacy (review lanes)"} in ${roleWhere(role)}`;
+      const moved = `${entry.previous || "no account"} \u2192 ${entry.account || "no account"}`;
+      return `${String(entry.at).slice(0, 16).replace("T", " ")} UTC \u00b7 ${name} ${entry.half}: ${moved} (${entry.via})`;
+    });
+}
+
+export function historyReadLines(read) {
+  if (!read.ok) {
+    return [`Could not read the history${read.status ? ` (HTTP ${read.status})` : ""}`];
+  }
+  const lines = historyLines(read.entries);
+  return lines.length ? lines : ["No role changes in the last 30 days."];
+}
+
+function oldCredentialSize(bytes) {
+  return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
+}
+
+function oldCredentialWarning(entry) {
+  return entry.area === "recovery-stale" ? `: ${STALE_RECOVERY_WARNING}` : "";
+}
+
+export function oldCredentialLine(entry) {
+  const area = OLD_CREDENTIAL_AREAS[entry.area] || entry.area;
+  const facts = `${span(entry.ageSeconds)} old \u00b7 ${oldCredentialSize(entry.sizeBytes)}`;
+  return `${entry.path} \u00b7 ${area} \u00b7 ${facts}${oldCredentialWarning(entry)}`;
+}
+
+export function oldCredentialQuestion(entries) {
+  const plural = entries.length === 1 ? "" : "s";
+  const lines = entries.map((entry) => `${entry.path}${oldCredentialWarning(entry)}`);
+  return `Delete ${entries.length} old credential file${plural}? This cannot be undone.\n\n${lines.join("\n")}`;
+}
+
+export function cellReading(limit) {
+  if (!limit || limit.notApplicable === true) {
+    return { text: "\u2013", title: "not on this plan", muted: true };
+  }
+  if (!limit.known || limit.percent === null) {
+    return { text: "\u2013", title: "unknown", muted: true };
+  }
+  if (limit.windowReset) {
+    return { text: "reset", title: "window reset since last read", muted: true };
+  }
+  return { text: percentText(limit.percent), title: null, muted: false };
+}
+
+function shortIsoDay(isoDay) {
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const parts = String(isoDay).split("-");
+  const month = months[Number(parts[1]) - 1];
+  return month ? `${month} ${Number(parts[2])}` : isoDay;
+}
+
+export function compactNotice(text) {
+  if (!text) {
+    return "";
+  }
+  const login = /^(?:logged in [^·]+· )?(login (?:expired|expires [^·]+))$/i.exec(text);
+  if (login) {
+    return login[1];
+  }
+  const ciFuture = /^When the CI token expires on (\d{4}-\d{2}-\d{2})/.exec(text);
+  if (ciFuture) {
+    return `CI expires ${shortIsoDay(ciFuture[1])}`;
+  }
+  const ciPast = /^The CI token expired on (\d{4}-\d{2}-\d{2})/.exec(text);
+  if (ciPast) {
+    return `CI expired ${shortIsoDay(ciPast[1])}`;
+  }
+  const staleMatch = /^as of [^,]+, (.+?) ago via .+; may be out of date$/i.exec(text);
+  if (staleMatch) {
+    return `Read ${staleMatch[1]} ago \u00b7 stale`;
+  }
+  return text;
+}

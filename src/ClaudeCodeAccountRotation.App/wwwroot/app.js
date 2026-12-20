@@ -1,313 +1,75 @@
-(function () {
-  "use strict";
-
-  var STALE_SECONDS = 30 * 60;
-
-  var CONSOLE_KEY_NAME = "github-actions";
-
-  var LOGIN_WARN_SECONDS = 7 * 24 * 3600;
-
-  var VIEW_KEY = "ccar.view.v1";
-  var VIEW_ORDERS = ["burn", "reset7", "reset5", "left", "name"];
-  var VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
-  var VIEW_DENSITIES = ["compact", "detailed"];
-  var VIEW_THEMES = ["system", "light", "dark"];
-  var REFRESH_ERRORS = ["stranded", "lost", "token-refresh-failed", "read-failed", "login-dead", "rate-limited", "budget-refused"];
-  var SEND_CHOICES = [
-    { value: "both", label: "Token + key" },
-    { value: "token", label: "Token only" },
-    { value: "key", label: "Key only" }
-  ];
-  var ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
-  var OLD_CREDENTIAL_AREAS = {
-    "quarantine": "quarantined",
-    "superseded": "superseded family",
-    "recovery-stale": "stale recovery file"
-  };
-  var STALE_RECOVERY_WARNING = "may be the only remaining copy of this login; delete only if you have signed in to it since";
-
+(() => {
   if (typeof document === "undefined") {
-    module.exports = {
-      takeTokenFromHash: takeTokenFromHash,
-      switchBlocked: switchBlocked,
-      headroom: headroom,
-      recommended: recommended,
-      switchPrompts: switchPrompts,
-      promptWording: promptWording,
-      uniqueName: uniqueName,
-      renameLabel: renameLabel,
-      nearestLimit: nearestLimit,
-      tier: tier,
-      asOf: asOf,
-      usageAge: usageAge,
-      sentence: sentence,
-      ciRoleBadges: ciRoleBadges,
-      ciTokenExpiries: ciTokenExpiries,
-      ciExpirySentence: ciExpirySentence,
-      removedCiRoles: removedCiRoles,
-      changedCiTokenDate: changedCiTokenDate,
-      ciTag: ciTag,
-      ciSecretBody: ciSecretBody,
-      repairOffers: repairOffers,
-      repairSecrets: repairSecrets,
-      remoteControlQuestion: remoteControlQuestion,
-      switchedToast: switchedToast,
-      historyLines: historyLines,
-      historyReadLines: historyReadLines
-    };
-    module.exports.ciPanelChecked = ciPanelChecked;
-    module.exports.unbroken = unbroken;
-    module.exports.meterTicks = meterTicks;
-    module.exports.alertLines = alertLines;
-    module.exports.bestSpareActions = bestSpareActions;
-    module.exports.apiKeyBody = apiKeyBody;
-    module.exports.apiKeyBadge = apiKeyBadge;
-    module.exports.keptKeyToast = keptKeyToast;
-    module.exports.roleCheckLines = roleCheckLines;
-    module.exports.assignableRoles = assignableRoles;
-    module.exports.assignTargets = assignTargets;
-    module.exports.catalogNotice = catalogNotice;
-    module.exports.newRoleItem = newRoleItem;
-    module.exports.ciPanelWords = ciPanelWords;
-    module.exports.ciNoRolesWords = ciNoRolesWords;
-    module.exports.keyStoredWords = keyStoredWords;
-    module.exports.browserLine = browserLine;
-    module.exports.roleWhere = roleWhere;
-    module.exports.oldCredentialLine = oldCredentialLine;
-    module.exports.oldCredentialQuestion = oldCredentialQuestion;
-    module.exports.apiKeyCheckToast = apiKeyCheckToast;
-    module.exports.killSwitchRows = killSwitchRows;
-    module.exports.toggleKillSwitch = toggleKillSwitch;
-    module.exports.limitStopSources = limitStopSources;
-    module.exports.keyRoleChoices = keyRoleChoices;
-    module.exports.costSettingsBody = costSettingsBody;
-    module.exports.limitStopNotice = limitStopNotice;
-    module.exports.limitStopGate = limitStopGate;
-    module.exports.ciTokenBadge = ciTokenBadge;
-    module.exports.assignHalves = assignHalves;
-    module.exports.assignRows = assignRows;
-    module.exports.SEND_CHOICES = SEND_CHOICES;
-    module.exports.roleTitle = roleTitle;
-    module.exports.assignGroups = assignGroups;
-    module.exports.changeSummary = changeSummary;
-    module.exports.seededChoices = seededChoices;
-    module.exports.seedValue = seedValue;
-    module.exports.applyState = applyState;
-    module.exports.keyAccounts = keyAccounts;
-    module.exports.batchBody = batchBody;
-    module.exports.jobRowView = jobRowView;
-    module.exports.jobSummary = jobSummary;
-    module.exports.ciTokenValueBody = ciTokenValueBody;
-    module.exports.stateChip = stateChip;
-    module.exports.loginLine = loginLine;
-    module.exports.loginOffered = loginOffered;
-    module.exports.countdown = countdown;
-    module.exports.apiCreditNotice = apiCreditNotice;
-    module.exports.changedApiCreditResetDay = changedApiCreditResetDay;
-    module.exports.resetWindowOf = resetWindowOf;
-    module.exports.resetTitle = resetTitle;
-    module.exports.parseView = parseView;
-    module.exports.readView = readView;
-    module.exports.writeView = writeView;
-    module.exports.groupOf = groupOf;
-    module.exports.groupHeading = groupHeading;
-    module.exports.needsAttention = needsAttention;
-    module.exports.shows = shows;
-    module.exports.filterCounts = filterCounts;
-    module.exports.arrange = arrange;
-    module.exports.layoutKey = layoutKey;
-    module.exports.reordered = reordered;
-    module.exports.fleetSummary = fleetSummary;
-    module.exports.fiveHourShown = fiveHourShown;
-    module.exports.modelLabel = modelLabel;
-    module.exports.ciSummary = ciSummary;
-    module.exports.cellReading = cellReading;
-    module.exports.rowNotices = rowNotices;
-    module.exports.figuresAsOf = figuresAsOf;
-    module.exports.alertRole = alertRole;
-    module.exports.motionKeys = motionKeys;
-    module.exports.motionPlan = motionPlan;
-    module.exports.pickControl = pickControl;
-    module.exports.viewAnnouncement = viewAnnouncement;
-    module.exports.credentialBlocked = credentialBlocked;
-    module.exports.usableNow = usableNow;
-    module.exports.rowStatus = rowStatus;
-    module.exports.localStamps = localStamps;
-    module.exports.fiveHourSparse = fiveHourSparse;
-    module.exports.extraUsageStatus = extraUsageStatus;
-    module.exports.compactNotice = compactNotice;
-    module.exports.creditsLine = creditsLine;
-    module.exports.typedRoleNeedsKey = typedRoleNeedsKey;
-    module.exports.extraDetailLimits = extraDetailLimits;
+    const domain = require("./modules/domain.js");
+    const roles = require("./modules/roles.js");
+    const store = require("./modules/store.js");
+    module.exports = { ...domain, ...roles, ...store };
     return;
   }
 
-  var POLL_MS = 10000;
-  var BROWSERS = ["", "chrome", "edge", "brave"];
-  var OTHER = "other";
-  var cards = document.getElementById("cards");
-  var ledger = cards.parentNode;
-  var banner = document.getElementById("banner");
-  var setup = document.getElementById("setup");
-  var warnings = document.getElementById("warnings");
-  var alertStrip = element("ul", "alerts");
-  alertStrip.hidden = true;
-  warnings.parentNode.insertBefore(alertStrip, warnings);
-  var alertsOpen = false;
-  var warningsOpen = false;
-  [[alertStrip, "alerts"], [warnings, "warnings"]].forEach(function (pair) {
-    pair[0].addEventListener("click", function (event) {
-      var fold = event.target.closest && event.target.closest("button.fold");
-      if (!fold) { return; }
-      var open = pair[1] === "alerts" ? (alertsOpen = !alertsOpen) : (warningsOpen = !warningsOpen);
-      fold.setAttribute("aria-expanded", String(open));
-    });
-  });
-  var captured = document.getElementById("captured");
-  var refreshAllButton = document.getElementById("refresh-all");
-  var refreshStateLine = document.getElementById("refresh-state");
-  var toast = document.getElementById("toast");
-  var nowLine = document.getElementById("now");
-  var lastAccounts = [];
-  var lastRoleCheck = null;
-  var lastDashboard = null;
-  var lastSides = [];
-  var renderedSides = "";
-  var HERE = "This machine";
-  var addForm = document.getElementById("add");
-  var addEmail = document.getElementById("add-email");
-  var toastTimer = null;
-  var busy = false;
-  var profileCatalog = [];
-  var addFields = null;
-  var cardNodes = {};
-  var renderedOrder = [];
-  var motionNodes = {};
-  var settleRun = 0;
-  var lastInputWasKey = false;
-  var viewStatus = document.getElementById("view-status");
-  var view = readView(viewStorage());
-  applyTheme(view.theme);
-  var viewBar = buildViewBar();
-  var instanceToken = readInstanceToken();
-  var polling = null;
+  const POLL_MS = 10000;
+  const RESTART =
+    "Start it again with claude-code-account-rotation --open, or on Windows from the Start-menu shortcut.";
+
+  let instanceToken = readInstanceToken();
+  let busy = false;
+  let polling = null;
+  let booted = false;
+  let lastDashboard = null;
+  let lastSides = [];
+  let lastRoleCheck = null;
+  let profileCatalog = [];
+  let toastTimer = null;
+  let hooks = null;
+
+  const toast = document.getElementById("toast");
 
   function readInstanceToken() {
-    var meta = document.querySelector('meta[name="ccar-instance-token"]');
-    var value = meta ? (meta.getAttribute("content") || "") : "";
-    return value.trim();
-  }
-
-  function switchBlocked(account, dashboard, isBusy) {
-    return !account.canSwitchHere || isBusy || !!dashboard.banner;
-  }
-
-  function headroom(account) {
-    var used = account.usage.limits.filter(function (limit) {
-      return (limit.kind === "session" || limit.kind === "weekly_all") && limit.known && !limit.windowReset && limit.percent !== null;
-    }).map(function (limit) { return limit.percent; });
-    return used.length ? Math.max(0, Math.round(100 - Math.max.apply(null, used))) : null;
-  }
-
-  function current(account, at) {
-    var age = usageAge(account, at);
-    return age !== null && age <= STALE_SECONDS && unknownWindow(account) === null;
-  }
-
-  function unknownWindow(account) {
-    var missing = [["session", "5-hour"], ["weekly_all", "7-day"]].filter(function (window) {
-      return !account.usage.limits.some(function (limit) {
-        return limit.kind === window[0] && (limit.known || (limit.kind === "session" && limit.notApplicable === true));
-      });
-    })[0];
-    return missing ? missing[1] : null;
-  }
-
-  function usableFor(accounts, takes) {
-    return accounts.filter(function (account) { return account.standing === "usable" && takes(account); });
-  }
-
-  function takesHere(account) { return account.canSwitchHere; }
-
-  function takesOn(side) {
-    return function (account) { return (account.offeredTo || []).indexOf(side) !== -1; };
-  }
-
-  function recommended(accounts, takes, at) {
-    return usableFor(accounts, takes).filter(function (account) { return current(account, at); })[0] || null;
-  }
-
-  function unverified(accounts, takes, at) {
-    return usableFor(accounts, takes).filter(function (account) { return !current(account, at); })[0] || null;
-  }
-
-  function switchPrompts(accounts, sides, at) {
-    function atLimit(email) {
-      var account = accounts.filter(function (candidate) { return candidate.email === email; })[0];
-      return !!account && (account.standing === "model-limited" || account.usage.limits.some(function (limit) {
-        return (limit.kind === "session" || limit.kind === "weekly_all") && limit.percent >= 100 && !limit.windowReset;
-      }));
-    }
-    function prompt(side, from, takes) {
-      var to = recommended(accounts, takes, at);
-      var old = to ? null : unverified(accounts, takes, at);
-      return { side: side, from: from, to: to ? to.email : null, unverified: old ? old.email : null };
-    }
-    var prompts = [];
-    var live = accounts.filter(function (account) { return account.isLive; })[0];
-    if (live && atLimit(live.email)) {
-      prompts.push(prompt(null, live.email, takesHere));
-    }
-    sides.forEach(function (side) {
-      if (side.online && side.liveAccount && atLimit(side.liveAccount)) {
-        prompts.push(prompt(side.side, side.liveAccount, takesOn(side.side)));
-      }
-    });
-    return prompts;
+    const meta = document.querySelector('meta[name="ccar-instance-token"]');
+    return meta ? (meta.getAttribute("content") || "").trim() : "";
   }
 
   function takeTokenFromHash(loc, hist) {
-    if (loc.hash.indexOf("#t=") !== 0) { return ""; }
-    var raw = loc.hash.slice(3);
+    if (loc.hash.indexOf("#t=") !== 0) {
+      return "";
+    }
+    const raw = loc.hash.slice(3);
     hist.replaceState(null, "", loc.pathname + loc.search);
     try {
       return decodeURIComponent(raw).trim();
-    } catch (error) {
+    } catch {
       return "";
     }
   }
 
-  function showTokenForm() {
-    var loading = cards.querySelector(".loading");
-    if (loading) { loading.hidden = true; }
-    var form = document.getElementById("instance-token");
-    if (!form) {
-      form = element("form", "roster-form instance-token");
-      form.id = "instance-token";
-      var input = element("input");
-      input.type = "text";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.placeholder = "paste the instance token";
-      var label = element("label", "field");
-      label.appendChild(element("span", null, "Instance token"));
-      label.appendChild(input);
-      form.appendChild(label);
-      var button = element("button", null, "Continue");
-      button.type = "submit";
-      form.appendChild(button);
-      form.addEventListener("submit", function (event) {
-        event.preventDefault();
-        var value = input.value.trim();
-        input.value = "";
-        if (!value) { return; }
-        instanceToken = value;
-        form.hidden = true;
-        loadProfiles();
-      });
-      document.body.insertBefore(form, document.body.firstChild);
+  function withBearer(headers) {
+    headers.Authorization = `Bearer ${instanceToken}`;
+    return headers;
+  }
+
+  function showToast(text, kind) {
+    if (!toast) {
+      return;
     }
-    form.hidden = false;
+    toast.textContent = text;
+    toast.className = `toast ${kind || ""}`;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.hidden = true;
+    }, 6000);
+  }
+
+  function refused(body) {
+    return `Refused: ${body.message || body.error || body.refusal || "unknown reason"}`;
+  }
+
+  function accountPath(email, suffix) {
+    return `/api/accounts/${encodeURIComponent(email)}${suffix || ""}`;
+  }
+
+  function sidePath(side, suffix) {
+    return `/api/sides/${encodeURIComponent(side)}${suffix}`;
   }
 
   function loseToken() {
@@ -315,192 +77,57 @@
     showTokenForm();
   }
 
-  function withBearer(headers) {
-    headers.Authorization = "Bearer " + instanceToken;
-    return headers;
-  }
-
-  function showToast(text, kind) {
-    toast.textContent = text;
-    toast.className = "toast " + (kind || "");
-    toast.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toast.hidden = true; }, 6000);
-  }
-
-  function historyLines(entries) {
-    return (entries || []).slice().reverse().map(function (entry) {
-      var role = entry.role || {};
-      var name = (role.tokenSecret || role.prefix || "legacy (review lanes)")
-        + " in " + roleWhere(role);
-      var moved = (entry.previous || "no account") + " \u2192 " + (entry.account || "no account");
-      return String(entry.at).slice(0, 16).replace("T", " ") + " UTC \u00b7 " + name + " " + entry.half + ": " + moved + " (" + entry.via + ")";
-    });
-  }
-
-  function oldCredentialSize(bytes) {
-    return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
-  }
-
-  function oldCredentialWarning(entry) {
-    return entry.area === "recovery-stale" ? ` \u2014 ${STALE_RECOVERY_WARNING}` : "";
-  }
-
-  function oldCredentialLine(entry) {
-    const area = OLD_CREDENTIAL_AREAS[entry.area] || entry.area;
-    const facts = `${span(entry.ageSeconds)} old \u00b7 ${oldCredentialSize(entry.sizeBytes)}`;
-    return `${entry.path} \u00b7 ${area} \u00b7 ${facts}${oldCredentialWarning(entry)}`;
-  }
-
-  function oldCredentialQuestion(entries) {
-    const plural = entries.length === 1 ? "" : "s";
-    const lines = entries.map((entry) => `${entry.path}${oldCredentialWarning(entry)}`);
-    return `Delete ${entries.length} old credential file${plural}? This cannot be undone.\n\n${lines.join("\n")}`;
-  }
-
-  function historyReadLines(read) {
-    if (!read.ok) {
-      return ["Could not read the history" + (read.status ? " (HTTP " + read.status + ")" : "")];
+  function showTokenForm() {
+    const shell = document.getElementById("app-shell");
+    if (shell) {
+      shell.hidden = true;
     }
-    var lines = historyLines(read.entries);
-    return lines.length ? lines : ["No role changes in the last 30 days."];
-  }
+    let form = document.getElementById("instance-token");
+    if (!form) {
+      form = document.createElement("form");
+      form.id = "instance-token";
+      form.className = "roster-form instance-token";
+      const title = document.createElement("h1");
+      title.textContent = "Account rotation";
+      form.appendChild(title);
+      const copy = document.createElement("p");
+      copy.className = "muted";
+      copy.textContent = "Paste the instance token to open the dashboard.";
+      form.appendChild(copy);
 
-  function element(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) { node.className = className; }
-    if (text !== undefined) { node.textContent = text; }
-    return node;
-  }
+      const label = document.createElement("label");
+      label.className = "field";
+      const span = document.createElement("span");
+      span.textContent = "Instance token";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = "Paste the instance token";
+      label.appendChild(span);
+      label.appendChild(input);
+      form.appendChild(label);
 
-  function wrappableEmail(address) {
-    var node = element("span");
-    address.split(/(?<=[@.])/).forEach(function (part, index) {
-      if (index) { node.appendChild(element("wbr")); }
-      node.appendChild(document.createTextNode(part));
-    });
-    return node;
-  }
+      const button = document.createElement("button");
+      button.type = "submit";
+      button.className = "btn primary";
+      button.textContent = "Continue";
+      form.appendChild(button);
 
-  function labeled(container, text, field) {
-    var row = element("label", "field");
-    row.appendChild(element("span", null, text));
-    row.appendChild(field);
-    container.appendChild(row);
-    return row;
-  }
-
-  function profileLabel(found) {
-    return found.name + (found.email ? " <" + found.email + ">" : "") + " (" + found.directory + ")";
-  }
-
-  function profileSelect() {
-    var select = element("select");
-    var none = element("option", null, "no browser profile mapped");
-    none.value = "";
-    select.appendChild(none);
-    var groups = {};
-    profileCatalog.forEach(function (found, index) {
-      if (!groups[found.browser]) {
-        groups[found.browser] = element("optgroup");
-        groups[found.browser].label = found.browser;
-        select.appendChild(groups[found.browser]);
-      }
-      var option = element("option", null, profileLabel(found));
-      option.value = String(index);
-      groups[found.browser].appendChild(option);
-    });
-    var other = element("option", null, "another profile (type the directory)");
-    other.value = OTHER;
-    select.appendChild(other);
-    return select;
-  }
-
-  function profileCardLabel(browser, directory) {
-    var index = indexOfProfile(browser, directory);
-    return index >= 0 ? profileCatalog[index].name + " (" + directory + ")" : directory;
-  }
-
-  function indexOfProfile(browser, directory) {
-    for (var i = 0; i < profileCatalog.length; i++) {
-      if (profileCatalog[i].browser === browser && profileCatalog[i].directory === directory) { return i; }
-    }
-    return -1;
-  }
-
-  function accountFields(container, entry) {
-    var values = entry || {};
-    var alias = element("input");
-    alias.type = "text";
-    alias.className = "alias";
-    alias.placeholder = "short display name, e.g. weekly";
-    alias.value = values.alias || "";
-    labeled(container, "Display name", alias);
-
-    var browser = element("select");
-    BROWSERS.forEach(function (name) {
-      var option = element("option", null, name === "" ? "no browser mapped" : name);
-      option.value = name;
-      browser.appendChild(option);
-    });
-    browser.value = values.browser || "";
-    labeled(container, "Browser", browser);
-
-    var profile = profileSelect();
-    labeled(container, "Browser profile", profile);
-
-    var typed = element("input");
-    typed.type = "text";
-    typed.placeholder = "e.g. Profile 3";
-    var typedRow = labeled(container, "Profile directory", typed);
-
-    var mapped = values.browserProfileDirectory
-      ? indexOfProfile(values.browser || "", values.browserProfileDirectory)
-      : -1;
-    if (mapped >= 0) {
-      profile.value = String(mapped);
-    } else if (values.browserProfileDirectory) {
-      profile.value = OTHER;
-      typed.value = values.browserProfileDirectory;
-    }
-
-    var handPicked = false;
-
-    function sync() { typedRow.hidden = profile.value !== OTHER; }
-
-    profile.addEventListener("change", function () {
-      handPicked = true;
-      var found = profile.value !== "" && profile.value !== OTHER ? profileCatalog[Number(profile.value)] : null;
-      if (found) { browser.value = found.browser; }
-      sync();
-    });
-    sync();
-
-    return {
-      read: function () {
-        var found = profile.value !== "" && profile.value !== OTHER ? profileCatalog[Number(profile.value)] : null;
-        return {
-          alias: alias.value.trim() || null,
-          browser: browser.value || null,
-          browserProfileDirectory: found ? found.directory : (profile.value === OTHER ? (typed.value.trim() || null) : null)
-        };
-      },
-      autoMatch: function (address) {
-        if (handPicked) { return; }
-        var wanted = (address || "").trim().toLowerCase();
-        var index = -1;
-        for (var i = 0; wanted && i < profileCatalog.length; i++) {
-          if (profileCatalog[i].email === wanted) { index = i; break; }
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const value = input.value.trim();
+        input.value = "";
+        if (!value) {
+          return;
         }
-        profile.value = index < 0 ? "" : String(index);
-        if (index >= 0) { browser.value = profileCatalog[index].browser; }
-        sync();
-      },
-      reset: function () {
-        handPicked = false;
-        sync();
-      }
-    };
+        instanceToken = value;
+        form.hidden = true;
+        void bootstrap();
+      });
+      document.body.insertBefore(form, document.body.firstChild);
+    }
+    form.hidden = false;
   }
 
   function send(path, method, body) {
@@ -508,341 +135,242 @@
       showTokenForm();
       return Promise.resolve({ ok: false, body: { error: "unauthorized" } });
     }
-    var options = {
-      method: method,
-      headers: withBearer({ "X-Claude-Code-Account-Rotation": "1", "Accept": "application/json" })
+    const options = {
+      method,
+      headers: withBearer({
+        "X-Claude-Code-Account-Rotation": "1",
+        Accept: "application/json",
+      }),
     };
     if (body) {
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    return fetch(path, options).then(function (response) {
-      if (response.status === 401) { loseToken(); }
-      return response.json().then(function (payload) { return { ok: response.ok, body: payload }; });
+    return fetch(path, options).then((response) => {
+      if (response.status === 401) {
+        loseToken();
+      }
+      return response.json().then((payload) => ({ ok: response.ok, body: payload }));
     });
-  }
-
-  function refused(body) {
-    return "Refused: " + (body.message || body.error || body.refusal || "unknown reason");
   }
 
   function mutate(path, method, body, onDone) {
     busy = true;
-    setButtonsDisabled(true);
     return send(path, method, body)
-      .then(function (result) {
-        if (onDone) { return onDone(result); }
-        if (!result.ok) { showToast(refused(result.body), "error"); }
+      .then((result) => {
+        if (onDone) {
+          return onDone(result);
+        }
+        if (!result.ok) {
+          showToast(refused(result.body), "error");
+        }
         return null;
       })
-      .catch(function (error) { showToast("Request failed: " + error, "error"); })
-      .then(function () { busy = false; setButtonsDisabled(false); return refresh(true); });
-  }
-
-  function accountPath(email, suffix) {
-    return "/api/accounts/" + encodeURIComponent(email) + (suffix || "");
-  }
-
-  function switchTo(email) {
-    var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
-    var name = account ? uniqueName(account, lastAccounts) : email;
-    busy = true;
-    setButtonsDisabled(true);
-    return send("/api/remote-control", "GET")
-      .then(function (result) { return remoteControlQuestion(result.ok ? result.body : null, name); }, function () { return remoteControlQuestion(null, name); })
-      .then(function (question) {
-        if (question && !window.confirm(question)) {
-          busy = false;
-          setButtonsDisabled(false);
-          return null;
-        }
-        return mutate(accountPath(email, "/switch"), "POST", null, function (result) {
-          if (!result.ok) {
-            showToast(refused(result.body), "error");
-            return;
-          }
-          var toast = switchedToast(result.body);
-          showToast(toast.text, toast.kind);
-        });
+      .catch((error) => {
+        showToast(`Request failed: ${error}`, "error");
+      })
+      .then(() => {
+        busy = false;
+        return refresh(true);
       });
   }
 
   function remoteControlQuestion(remoteControl, name) {
     if (!remoteControl || remoteControl.running === null || remoteControl.running === undefined) {
-      return "Switch to " + name + "? Remote Control's state could not be read. If it is running, it restarts under " + name
-        + "; live Remote Control sessions on this machine drop and reopen in " + name + "'s Claude app.";
+      return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
     }
-    if (!remoteControl.running) { return null; }
-    return "Switch to " + name + "? Remote Control restarts under " + name
-      + "; live Remote Control sessions on this machine drop and reopen in " + name + "'s Claude app.";
+    if (!remoteControl.running) {
+      return null;
+    }
+    return `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
   }
 
   function switchedToast(body) {
-    var text = "Switched to " + body.now;
-    if (body.parkedAs) { text += "; parked " + body.parkedAs; }
-    if (body.identityMismatchWarning) { text += ". The CLI reports " + body.cliEmail + "; check /status"; }
-    if (body.cliError) { text += ". The CLI did not confirm the login: " + body.cliError + "; check /status"; }
-    if (body.remoteControlRestarted) { text += ". Remote Control restarted."; }
-    if (body.remoteControlWarning) { text += ". " + body.remoteControlWarning; }
-    return { text: text, kind: body.identityMismatchWarning || body.cliError || body.remoteControlWarning ? "warn" : "ok" };
-  }
-
-  function promptWording(prompt, accounts, at) {
-    function named(email) {
-      var account = accounts.filter(function (candidate) { return candidate.email === email; })[0];
-      return account ? uniqueName(account, accounts) : email;
+    let text = `Switched to ${body.now}`;
+    if (body.parkedAs) {
+      text += `; parked ${body.parkedAs}`;
     }
-    var line = (prompt.side ? prompt.side + " side: " : "") + named(prompt.from) + " is at its usage limit.";
-    var old = prompt.unverified ? accounts.filter(function (candidate) { return candidate.email === prompt.unverified; })[0] : null;
-    return {
-      text: prompt.to ? line : line + " " + (old ? unverifiedLine(old, accounts, at) : "No other account has headroom."),
-      button: prompt.to ? "Switch now to " + named(prompt.to) : null
-    };
+    if (body.identityMismatchWarning) {
+      text += `. The CLI reports ${body.cliEmail}; check /status`;
+    }
+    if (body.cliError) {
+      text += `. The CLI did not confirm the login: ${body.cliError}; check /status`;
+    }
+    if (body.remoteControlRestarted) {
+      text += ". Remote Control restarted.";
+    }
+    if (body.remoteControlWarning) {
+      text += `. ${body.remoteControlWarning}`;
+    }
+    const warned = body.identityMismatchWarning || body.cliError || body.remoteControlWarning;
+    return { text, kind: warned ? "warn" : "ok" };
   }
 
-  function unverifiedLine(account, accounts, at) {
-    var age = usageAge(account, at);
-    var gap = unknownWindow(account);
-    return "No account to switch to has usage read in the last " + span(STALE_SECONDS) + ". "
-      + uniqueName(account, accounts) + " is unverified, "
-      + (gap ? "its " + gap + " figure unknown" : age === null ? "with no figures" : "figures " + span(age) + " old")
-      + "; refresh before switching.";
+  function keptKeyToast(done, result) {
+    if (!result.ok) {
+      return { text: refused(result.body), kind: "error" };
+    }
+    const warning = result.body?.warning;
+    return warning ? { text: `${done}. ${warning}`, kind: "warn" } : { text: done, kind: "ok" };
   }
 
-  function sidePath(side, suffix) {
-    return "/api/sides/" + encodeURIComponent(side) + suffix;
+  function switchTo(email) {
+    const account = (lastDashboard?.accounts || []).find((c) => c.email === email);
+    const name = account?.roster?.alias || email;
+    busy = true;
+    return send("/api/remote-control", "GET")
+      .then(
+        (res) => remoteControlQuestion(res.ok ? res.body : null, name),
+        () => remoteControlQuestion(null, name),
+      )
+      .then((question) => {
+        if (question && !window.confirm(question)) {
+          busy = false;
+          return null;
+        }
+        return mutate(accountPath(email, "/switch"), "POST", null, (result) => {
+          if (!result.ok) {
+            showToast(refused(result.body), "error");
+            return;
+          }
+          const msg = switchedToast(result.body);
+          showToast(msg.text, msg.kind);
+        });
+      });
   }
 
   function switchSide(side, email) {
-    if (!email) { return; }
-    return mutate(sidePath(side, "/accounts/" + encodeURIComponent(email) + "/switch"), "POST", null, function (result) {
-      if (!result.ok) {
-        showToast(refused(result.body), "error");
-        return;
-      }
-      var text = "The " + result.body.side + " side now holds " + result.body.now;
-      if (result.body.parkedAs) { text += "; parked " + result.body.parkedAs; }
-      if (result.body.loggedOut) { text += "; its CLI had logged out of " + result.body.loggedOut + ", which needs a login"; }
-      showToast(text, "ok");
-    });
+    if (!email) {
+      return Promise.resolve();
+    }
+    return mutate(
+      sidePath(side, `/accounts/${encodeURIComponent(email)}/switch`),
+      "POST",
+      null,
+      (res) => {
+        if (!res.ok) {
+          showToast(refused(res.body), "error");
+          return;
+        }
+        let text = `The ${res.body.side} side now holds ${res.body.now}`;
+        if (res.body.parkedAs) {
+          text += `; parked ${res.body.parkedAs}`;
+        }
+        if (res.body.loggedOut) {
+          text += `; its CLI had logged out of ${res.body.loggedOut}, which needs a login`;
+        }
+        showToast(text, "ok");
+      },
+    );
   }
 
   function releaseSide(side, holding) {
-    if (!window.confirm("Hand " + holding + " back to the store from the " + side + " side?\n\nThat side keeps no login afterwards; the account is parked here and either side can take it.")) {
-      return;
-    }
-    return mutate(sidePath(side, "/release"), "POST", null, function (result) {
-      if (!result.ok) {
-        if (result.body.refusal === "ForeignFamily"
-          && window.confirm(result.body.message + "\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.")) {
-          mutate(sidePath(side, "/release") + "?quarantineForeignFamily=true", "POST", null, function (retry) {
-            showToast(retry.ok
-              ? "The " + retry.body.side + " side holds nothing; a superseded family was quarantined at " + retry.body.quarantinedAt
-              : refused(retry.body), retry.ok ? "warn" : "error");
-          });
-          return;
-        }
-        showToast(refused(result.body), "error");
-        return;
-      }
-      showToast(result.body.loggedOut
-        ? "The " + result.body.side + " side holds nothing; its CLI had logged out of " + result.body.loggedOut + ", which needs a login"
-        : "The " + result.body.side + " side holds nothing; " + (result.body.parkedAs || holding) + " is parked here", "ok");
-    });
-  }
-
-  function loginFromSide(side, email) {
-    var released = false;
-    return mutate(sidePath(side, "/release"), "POST", null, function (result) {
-      released = result.ok;
-      if (!released) { showToast(refused(result.body), "error"); }
-    }).then(function () { return released ? startLogin(email) : null; });
-  }
-
-  function sideLabel(name) {
-    if (!name) { return HERE; }
-    return name.length <= 3 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1);
-  }
-
-  function sideWords(text) {
-    return lastSides.reduce(function (said, side) {
-      return said.split(" " + side.side).join(" " + sideLabel(side.side));
-    }, text);
-  }
-
-  function accountByEmail(email) {
-    return lastAccounts.filter(function (candidate) { return candidate.email === email; })[0] || null;
-  }
-
-  function blockable(button, blocked) {
-    button.disabled = busy || blocked;
-    if (blocked) { button.setAttribute("data-blocked", ""); }
-    return button;
-  }
-
-  function refusable(button, refused) {
-    if (refused) { button.setAttribute("data-refused", ""); }
-    return button;
-  }
-
-  function takeButton(label, target, at, options) {
-    var button = actionButton("", "lg " + (options.primary ? "primary" : "secondary"), options.onClick);
-    button.setAttribute("data-target", target.email);
-    button.appendChild(element("span", null, label)).title = label;
-    var weekly = target.usage.limits.filter(function (limit) { return limit.kind === "weekly_all"; })[0];
-    if (weekly && weekly.known) {
-      var reset = resetLine(weekly, at);
-      button.appendChild(element("small", null, "7-day at " + reading(weekly) + (reset ? ", " + reset : "")));
-    }
-    return blockable(button, options.blocked);
-  }
-
-  function nowStrip(side, account, at) {
-    var name = side ? side.side : null;
-    var say = account ? sentence(account, at) : null;
-    var strip = element("section", "side-card");
-    strip.setAttribute("aria-label", sideLabel(name));
-    var head = element("div", "sh");
-    var who = element("div", "who");
-    var where = element("div", "where");
-    where.appendChild(element("span", "dot " + (say ? say.kind : "")));
-    where.appendChild(element("span", null, sideLabel(name)));
-    if (side && side.detail) { where.appendChild(element("span", "detail", side.detail)).title = side.detail; }
-    who.appendChild(where);
-    if (account) {
-      who.appendChild(element("h2", null, displayName(account))).title = displayName(account);
-      var address = element("div", "em");
-      address.title = account.email;
-      address.appendChild(wrappableEmail(account.email));
-      var tag = ciTag(account.roster);
-      if (tag) { address.appendChild(element("span", "tag", tag)); }
-      who.appendChild(address);
-    } else {
-      who.appendChild(element("h2", "empty", side && !side.online ? "Not answering" : (side && side.liveAccount) || "Holding nothing"));
-    }
-    head.appendChild(who);
-    var room = account ? headroom(account) : null;
-    if (room !== null) {
-      var figure = element("div", "hr");
-      figure.appendChild(element("span", "n " + tier(100 - room), room + "%"));
-      figure.appendChild(element("span", null, "left"));
-      head.appendChild(figure);
-    }
-    strip.appendChild(head);
-
-    if (account) {
-      strip.appendChild(sayLine(say, account, at));
-      if (account.cliLoggedOut) { strip.appendChild(element("p", "cli-logout", sideWords(account.cliLoggedOut))); }
-      var meters = element("div", "mt");
-      account.usage.limits.forEach(function (limit) {
-        if (limit.known || limit.kind === "session" || limit.kind === "weekly_all") {
-          meters.appendChild(meter(limit, at, limit.kind === "weekly_all" ? meterTicks(account, lastDashboard && lastDashboard.alertThresholds) : []));
-        }
-      });
-      strip.appendChild(meters);
-      account.usage.limits.forEach(function (limit) {
-        if (!limit.source || !stale(limit.capturedAt, at)) { return; }
-        strip.appendChild(element("p", "source stale", limit.label + " read " + ago(limit.capturedAt, at) + ", may be out of date")).title = limit.label + " " + asOf(limit.capturedAt, limit.source, at);
-      });
-    }
-
-    var go = element("div", "go");
-    var blocked = !!lastDashboard.banner;
-    var prompt = switchPrompts(lastAccounts, lastSides, at).filter(function (candidate) { return candidate.side === name; })[0];
-    var wording = prompt ? promptWording(prompt, lastAccounts, at) : null;
-    if (wording) { strip.appendChild(element("p", "prompt", wording.text)); }
-    var urgent = !!wording || (!!say && say.kind === "crit");
-    function refreshInstead(takes) {
-      var old = unverified(lastAccounts, takes, at);
-      if (!old) { return; }
-      if (!wording) { strip.appendChild(element("p", "prompt", unverifiedLine(old, lastAccounts, at))); }
-      go.appendChild(blockable(actionButton("Refresh usage", "lg " + (urgent ? "primary" : "secondary"), function () {
-        mutate("/api/refresh", "POST", null, started);
-      }), false));
-    }
-    if (!side) {
-      var here = recommended(lastAccounts, takesHere, at);
-      if (here) {
-        go.appendChild(takeButton(wording ? wording.button : "Switch to " + uniqueName(here, lastAccounts), here, at, {
-          primary: urgent,
-          blocked: switchBlocked(here, lastDashboard, false),
-          onClick: function () { switchTo(here.email); }
-        }));
-      } else {
-        refreshInstead(takesHere);
-      }
-    } else if (side.online) {
-      if (account && account.roster && account.loggedOutOn === side.side) {
-        go.appendChild(actionButton("Log in again on " + sideLabel(name), "secondary lg fix login-side", function () { loginFromSide(side.side, account.email); }));
-      }
-      var there = recommended(lastAccounts, takesOn(side.side), at);
-      if (there) {
-        go.appendChild(takeButton(wording ? wording.button : "Switch " + sideLabel(name) + " to " + uniqueName(there, lastAccounts), there, at, {
-          primary: urgent,
-          blocked: blocked,
-          onClick: function () { switchSide(side.side, there.email); }
-        }));
-      } else {
-        refreshInstead(takesOn(side.side));
-      }
-      if (side.liveAccount) {
-        go.appendChild(blockable(actionButton("Hand back", "secondary sm hand-back", function () { releaseSide(side.side, side.liveAccount); }), false));
-      }
-    } else if (side.canStart) {
-      go.appendChild(blockable(actionButton("Start " + sideLabel(name) + " side", "secondary", function () { mutate(sidePath(side.side, "/start"), "POST", null, null); }), false));
-    }
-    if (go.children.length) { strip.appendChild(go); }
-    return strip;
-  }
-
-  function renderNow() {
-    if (!lastDashboard) { return; }
-    var at = new Date(lastDashboard.capturedAt).getTime();
-    var strips = [nowStrip(null, lastAccounts.filter(function (account) { return account.isLive; })[0] || null, at)];
-    lastSides.forEach(function (side) {
-      strips.push(nowStrip(side, side.liveAccount ? accountByEmail(side.liveAccount) : null, at));
-    });
-    strips.forEach(function (strip, index) {
-      var old = nowLine.children[index];
-      if (!old) {
-        nowLine.appendChild(strip);
-      } else if (old.outerHTML !== strip.outerHTML) {
-        nowLine.replaceChild(strip, old);
-      }
-    });
-    while (nowLine.children.length > strips.length) { nowLine.removeChild(nowLine.lastChild); }
-  }
-
-  function setPaused(email, paused) {
-    return mutate(accountPath(email), "PATCH", { paused: paused }, function (result) {
-      showToast(result.ok ? (paused ? email + " is out of the rotation" : email + " is back in the rotation") : refused(result.body), result.ok ? "ok" : "error");
-    });
-  }
-
-  function adopt(email) {
-    return mutate(accountPath(email, "/adopt-live"), "POST", null, function (result) {
-      showToast(result.ok ? email + " is on the roster" : refused(result.body), result.ok ? "ok" : "error");
-    });
-  }
-
-  function remove(email) {
-    if (!window.confirm("Remove " + email + "? The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.")) {
+    const confirmMsg = `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and either side can take it.`;
+    if (!window.confirm(confirmMsg)) {
       return Promise.resolve();
     }
-    return mutate(accountPath(email), "DELETE", null, function (result) {
-      if (result.ok) {
-        showToast(email + " removed" + (result.body.warning ? ". " + result.body.warning : " and logged out"), result.body.warning ? "warn" : "ok");
+    return mutate(sidePath(side, "/release"), "POST", null, (result) => {
+      if (!result.ok) {
+        const foreignMsg = `${result.body.message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`;
+        if (result.body.refusal === "ForeignFamily" && window.confirm(foreignMsg)) {
+          return mutate(
+            `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
+            "POST",
+            null,
+            (retry) => {
+              const msg = retry.ok
+                ? `The ${retry.body.side} side holds nothing; a superseded family was quarantined at ${retry.body.quarantinedAt}`
+                : refused(retry.body);
+              showToast(msg, retry.ok ? "warn" : "error");
+            },
+          );
+        }
+        showToast(refused(result.body), "error");
         return null;
       }
-      if (result.body.refusal === "LogoutFailed" && window.confirm(result.body.message + "\n\nDelete the folder anyway, without logging out?")) {
-        return send(accountPath(email) + "?logout=false", "DELETE", null).then(function (forced) {
-          showToast(forced.ok ? email + " removed. " + forced.body.warning : refused(forced.body), forced.ok ? "warn" : "error");
+      const msg = result.body.loggedOut
+        ? `The ${result.body.side} side holds nothing; its CLI had logged out of ${result.body.loggedOut}, which needs a login`
+        : `The ${result.body.side} side holds nothing; ${result.body.parkedAs || holding} is parked here`;
+      showToast(msg, "ok");
+      return null;
+    });
+  }
+
+  function startSide(side) {
+    return mutate(sidePath(side, "/start"), "POST", null, null);
+  }
+
+  function startLogin(email, onSession) {
+    busy = true;
+    const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
+    return send(accountPath(email, "/login"), "POST", null)
+      .then((result) => {
+        if (result.ok) {
+          handle(result.body);
+          return null;
+        }
+        const supersedeQuestion = `${result.body.message}\n\nLog in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
+        if (result.body.refusal === "HeldByOtherSide" && window.confirm(supersedeQuestion)) {
+          return send(`${accountPath(email, "/login")}?supersede=true`, "POST", null).then(
+            (forced) => {
+              if (forced.ok) {
+                handle(forced.body);
+              } else {
+                showToast(refused(forced.body), "error");
+              }
+            },
+          );
+        }
+        showToast(refused(result.body), "error");
+        return null;
+      })
+      .catch((error) => showToast(`Request failed: ${error}`, "error"))
+      .then(() => {
+        busy = false;
+      });
+  }
+
+  function loginFromSide(side, email, onSession) {
+    let released = false;
+    return mutate(sidePath(side, "/release"), "POST", null, (result) => {
+      released = result.ok;
+      if (!released) {
+        showToast(refused(result.body), "error");
+      }
+    }).then(() => (released ? startLogin(email, onSession) : null));
+  }
+
+  function removeAccount(email) {
+    const question = `Remove ${email}? The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.`;
+    if (!window.confirm(question)) {
+      return Promise.resolve();
+    }
+    return mutate(accountPath(email), "DELETE", null, (result) => {
+      if (result.ok) {
+        const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
+        showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
+        return null;
+      }
+      if (
+        result.body.refusal === "LogoutFailed" &&
+        window.confirm(`${result.body.message}\n\nDelete the folder anyway, without logging out?`)
+      ) {
+        return send(`${accountPath(email)}?logout=false`, "DELETE", null).then((forced) => {
+          showToast(
+            forced.ok ? `${email} removed. ${forced.body.warning}` : refused(forced.body),
+            forced.ok ? "warn" : "error",
+          );
         });
       }
-      if (result.body.refusal === "StoredKeyKept" && window.confirm(result.body.message + "\n\nRemove the account anyway and leave the key in the OS store?")) {
-        return send(accountPath(email) + "?keepStoredKey=true", "DELETE", null).then(function (forced) {
-          var toastFor = keptKeyToast(email + " removed", forced);
-          showToast(toastFor.text, toastFor.kind);
+      if (
+        result.body.refusal === "StoredKeyKept" &&
+        window.confirm(
+          `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+        )
+      ) {
+        return send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null).then((forced) => {
+          const msg = keptKeyToast(`${email} removed`, forced);
+          showToast(msg.text, msg.kind);
         });
       }
       showToast(refused(result.body), "error");
@@ -850,3518 +378,296 @@
     });
   }
 
-  function startLogin(email) {
-    busy = true;
-    setButtonsDisabled(true);
-    return send(accountPath(email, "/login"), "POST", null)
-      .then(function (result) {
-        if (result.ok) {
-          openLoginPanel(email, result.body);
-          return null;
-        }
-        if (result.body.refusal === "HeldByOtherSide"
-          && window.confirm(result.body.message + "\n\nLog in again here anyway? That side keeps the login it has, so " + email + " will have two. The one it keeps is quarantined when that side is switched off the account.")) {
-          return send(accountPath(email, "/login") + "?supersede=true", "POST", null).then(function (forced) {
-            if (forced.ok) {
-              openLoginPanel(email, forced.body);
-            } else {
-              showToast(refused(forced.body), "error");
-            }
-          });
-        }
-        showToast(refused(result.body), "error");
-        return null;
-      })
-      .catch(function (error) { showToast("Request failed: " + error, "error"); })
-      .then(function () { busy = false; setButtonsDisabled(false); });
-  }
-
-  function openLoginPanel(email, session) {
-    var card = cardFor(email);
-    if (!card) { return; }
-
-    var panel = element("details", "login");
-    panel.open = true;
-    panel.appendChild(element("summary", null, "Signing " + email + " in"));
-
-    var link = element("a", null, "Open the sign-in page");
-    link.href = session.signInUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    panel.appendChild(link);
-
-    if (session.browserError) {
-      panel.appendChild(element("p", "muted", "The mapped browser did not open: " + session.browserError + " Use the link above."));
-    }
-
-    var status = element("p", "muted panel-status", "Sign in, then paste the code that page shows. This login expires in ten minutes.");
-    panel.appendChild(status);
-
-    var form = element("form", "roster-form");
-    var code = element("input");
-    code.type = "text";
-    code.autocomplete = "off";
-    code.placeholder = "paste the code here";
-    var submit = element("button", "primary", "Submit code");
-    submit.type = "submit";
-    labeled(form, "Sign-in code", code);
-    var actions = element("div", "form-actions");
-    actions.appendChild(submit);
-    form.appendChild(actions);
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      submitCode(session.id, email, code, status, panel);
-    });
-    panel.appendChild(form);
-
-    card.appendChild(panel);
-    code.focus();
-  }
-
-  function submitCode(id, email, field, status, panel) {
-    var code = field.value.trim();
-    if (!code) { return Promise.resolve(); }
-    busy = true;
-    setButtonsDisabled(true);
-    status.textContent = "Checking that code...";
-    return send("/api/login-sessions/" + encodeURIComponent(id) + "/code", "POST", { code: code })
-      .then(function (result) {
-        field.value = "";
-        if (!result.ok) {
-          status.textContent = refused(result.body);
-          return null;
-        }
-        if (result.body.state !== "Completed") {
-          status.textContent = result.body.message || "Still waiting on the sign-in page.";
-          return null;
-        }
-        panel.parentNode.removeChild(panel);
-        showToast(result.body.message || (email + " is logged in"), "ok");
-        return refresh(true);
-      })
-      .catch(function (error) { status.textContent = "Request failed: " + error; })
-      .then(function () { busy = false; setButtonsDisabled(false); });
-  }
-
-  function openCiTokenPanel(account) {
-    var card = cardFor(account.email);
-    if (!card) { return; }
-    var existing = card.querySelector("details.ci-token");
-    if (existing) { existing.parentNode.removeChild(existing); }
-
-    var panel = element("details", "login ci-token");
-    panel.open = true;
-    panel.appendChild(element("summary", null, "CI token for " + account.email));
-    var roster = account.roster;
-    var words = ciPanelWords(roster, cardProfileLabel(roster));
-    panel.appendChild(element("p", null, words.intro));
-    panel.appendChild(element("p", "muted", words.detail));
-
-    var catalog = lastDashboard && lastDashboard.laneCatalog;
-    var cataloged = !!(catalog && (catalog.roles || []).length);
-    var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
-    var notice = catalogNotice(catalog, Date.now());
-    if (notice) { panel.appendChild(catalogLoader(account, notice)); }
-    else if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
-    var form = element("form", "roster-form");
-    var checked = ciPanelChecked(roles, account.email);
-    var boxes = roles.map(function (role, index) {
-      var box = element("input");
-      box.type = "checkbox";
-      box.checked = checked[index];
-      labeled(form, role.label, box);
-      return box;
-    });
-    var prefix = element("input");
-    prefix.type = "text";
-    prefix.placeholder = "INTAKE";
-    var where = element("input");
-    where.type = "text";
-    where.placeholder = "octo-org";
-    if (!cataloged) {
-      labeled(form, "New role (prefix, optional)", prefix);
-      labeled(form, "New role's organization", where);
-    }
-
-    var cost = roles.some(function (role) { return role.keyed; }) || !cataloged ? costQuestions(form, account) : null;
-    function syncCost() {
-      if (!cost) { return; }
-      var keyedChecked = roles.some(function (role, index) { return boxes[index].checked && role.keyed; });
-      var typedKeyed = !cataloged && typedRoleNeedsKey(prefix.value, lastDashboard && lastDashboard.tokenOnlyRolePrefixes);
-      var needsKey = keyedChecked || typedKeyed;
-      cost.container.hidden = !needsKey;
-      start.disabled = needsKey && cost.blocked;
-    }
-    var actions = element("div", "form-actions");
-    var start = element("button", "primary", words.start);
-    start.type = "submit";
-    actions.appendChild(start);
-    actions.appendChild(actionButton("Cancel", "quiet", function () { panel.parentNode.removeChild(panel); }));
-    form.appendChild(actions);
-    boxes.forEach(function (box) { box.addEventListener("change", syncCost); });
-    if (!cataloged) { prefix.addEventListener("input", syncCost); }
-    syncCost();
-    var status = element("p", "muted panel-status");
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var keyedPicked = roles.some(function (role, index) { return boxes[index].checked && role.keyed; });
-      var picked = roles.filter(function (_, index) { return boxes[index].checked; }).map(function (role) { return role.item; });
-      var created = newRoleItem(prefix.value, where.value, lastRoleCheck, lastDashboard && lastDashboard.tokenOnlyRolePrefixes);
-      if (created && created.error) { status.textContent = created.error; return; }
-      if (created) {
-        if (!window.confirm(created.confirm)) { return; }
-        picked.push(created.item);
-      }
-      if (!picked.length) { status.textContent = "Pick at least one role."; return; }
-      var body = { roles: picked };
-      if (cost && (keyedPicked || created)) {
-        var reading = cost.read();
-        var answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
-        if (answered.error && keyedPicked) { status.textContent = answered.error; return; }
-        if (!answered.error) { body.costSettings = answered.costSettings; }
-      }
-      var go = function () { startCiToken(account.email, body, form, status, panel); };
-      var sources = limitStopSources(picked, lastAccounts, account.email);
-      if (!sources.length) { go(); return; }
-      checkLimitStops(sources, panel, status, go);
-    });
-    panel.appendChild(form);
-    panel.appendChild(status);
-    card.appendChild(panel);
-    start.focus();
-  }
-
-  function catalogLoader(account, notice, reopen) {
-    var box = element("form", "roster-form role-check");
-    box.appendChild(element("p", "muted", notice));
-    var load = element("button", "secondary", "Load lane catalog");
-    load.type = "submit";
-    box.appendChild(load);
-    var status = element("p", "muted");
-    box.appendChild(status);
-    box.addEventListener("submit", function (event) {
-      event.preventDefault();
-      busy = true;
-      setButtonsDisabled(true);
-      status.textContent = "Reading the lane catalog...";
-      send("/api/lane-catalog/refresh", "POST")
-        .then(function (result) {
-          if (!result.ok) { status.textContent = refused(result.body); return false; }
-          if (lastDashboard) { lastDashboard.laneCatalog = result.body; }
-          return true;
-        })
-        .catch(function (error) { status.textContent = "Request failed: " + error; return false; })
-        .then(function (loaded) {
-          busy = false;
-          setButtonsDisabled(false);
-          if (loaded) { (reopen || openCiTokenPanel)(account); }
-        });
-    });
-    return box;
-  }
-
-  function inlineRoleCheck(account) {
-    var box = element("form", "roster-form role-check");
-    box.appendChild(element("p", "muted", ciNoRolesWords(lastRoleCheck)));
-    var organization = element("input");
-    organization.type = "text";
-    organization.autocomplete = "off";
-    organization.placeholder = "octo-org";
-    labeled(box, "Organization (optional when a role names one)", organization);
-    var check = element("button", "secondary", "Check roles");
-    check.type = "submit";
-    box.appendChild(check);
-    var status = element("p", "muted");
-    box.appendChild(status);
-    box.addEventListener("submit", function (event) {
-      event.preventDefault();
-      busy = true;
-      setButtonsDisabled(true);
-      status.textContent = "Reading GitHub secrets...";
-      checkRoles(organization.value, send)
-        .then(function (result) {
-          if (!result.ok) { status.textContent = refused(result.body); return false; }
-          return true;
-        })
-        .catch(function (error) { status.textContent = "Request failed: " + error; return false; })
-        .then(function (found) {
-          busy = false;
-          setButtonsDisabled(false);
-          if (found) { openCiTokenPanel(account); }
-        });
-    });
-    return box;
-  }
-
-  function checkLimitStops(sources, panel, status, go) {
-    var existing = panel.querySelector(".limit-stops");
-    if (existing) { existing.parentNode.removeChild(existing); }
-    var ask = function (notice) {
-      return new Promise(function (resolve) {
-        var box = element("div", "limit-stops");
-        notice.forEach(function (line) { box.appendChild(element("p", "say " + line.kind, line.text)); });
-        var close = function (answer) { box.parentNode.removeChild(box); resolve(answer); };
-        var actions = element("div", "form-actions");
-        actions.appendChild(actionButton("Move anyway", "primary", function () { close(true); }));
-        actions.appendChild(actionButton("Cancel", "quiet", function () { close(false); }));
-        box.appendChild(actions);
-        panel.insertBefore(box, status);
-        box.scrollIntoView({ block: "nearest" });
-      });
-    };
-    return limitStopGate(sources, lastAccounts, ask).then(function (proceed) {
-      if (proceed) { go(); }
-    });
-  }
-
-  function typedRoleNeedsKey(prefix, tokenOnly) {
-    var name = (prefix || "").trim().toUpperCase();
-    return !!name && (tokenOnly || []).indexOf(name) < 0;
-  }
-
-  function extraUsageStatus(account) {
-    var credits = account && account.usage && account.usage.credits;
-    if (credits && credits.enabled === true) {
-      return { state: "on", value: "on", text: "Extra usage is on (last usage read) — turn it off on claude.ai and refresh usage first." };
-    }
-    if (credits && credits.enabled === false) {
-      return { state: "off", value: "off", text: "Extra usage is off (verified from last usage read)" };
-    }
-    return { state: "unknown", value: "", text: "Confirm extra usage is off on claude.ai (not yet read)" };
-  }
-
-  function costQuestions(form, account) {
-    var box = element("div", "cost-gate");
-    box.appendChild(element("span", "cost-gate-title", "Billing safety check (API key)"));
-    var autoBox = element("input");
-    autoBox.type = "checkbox";
-    autoBox.checked = true;
-    labeled(box, "Auto-reload is off in Console Billing", autoBox);
-    var confirmedOn = account && account.roster && account.roster.costSettingsConfirmedOn;
-    if (confirmedOn) {
-      box.appendChild(element("p", "cost-gate-meta", "Last confirmed off on " + confirmedOn));
-    }
-    var extra = extraUsageStatus(account);
-    var extraBox = null;
-    if (extra.state === "off") {
-      box.appendChild(element("p", "cost-gate-status ok", "\u2713 " + extra.text));
-    } else if (extra.state === "on") {
-      box.appendChild(element("p", "cost-gate-status crit", extra.text));
-    } else {
-      extraBox = element("input");
-      extraBox.type = "checkbox";
-      extraBox.checked = false;
-      labeled(box, extra.text, extraBox);
-    }
-    form.appendChild(box);
-    return {
-      container: box,
-      blocked: extra.state === "on",
-      read: function () {
-        return {
-          autoReload: autoBox.checked ? "off" : "on",
-          extraUsage: extra.state === "on" ? "on" : extra.state === "off" ? "off" : (extraBox.checked ? "off" : "")
-        };
-      }
-    };
-  }
-
-  function openApiKeyPanel(account, admin) {
-    var key = keyKind(admin);
-    var card = cardFor(account.email);
-    if (!card) { return; }
-    var existing = card.querySelector("details.api-key");
-    if (existing) { existing.parentNode.removeChild(existing); }
-
-    var roster = account.roster || {};
-    var stored = !admin && !!roster.consoleApiKeySetOn;
-    var panel = element("details", "login api-key");
-    panel.open = true;
-    panel.appendChild(element("summary", null, key.title + " for " + account.email));
-    panel.appendChild(element("p", "muted",
-      (admin
-        ? "Used only when you click Check API key. Kept only in this machine's OS store and never shown again."
-        : "Name the key " + CONSOLE_KEY_NAME + " in Console. Kept only in this machine's OS store and never shown again.")));
-    var catalog = lastDashboard && lastDashboard.laneCatalog;
-    var notice = catalogNotice(catalog, Date.now());
-    if (!admin && notice) {
-      panel.appendChild(catalogLoader(account, notice, function (again) { openApiKeyPanel(again); }));
-    }
-    var form = element("form", "roster-form");
-    var field = element("input");
-    field.type = "password";
-    field.autocomplete = "off";
-    field.spellcheck = false;
-    labeled(form, stored ? key.label + " (blank keeps the stored key)" : key.label, field);
-    var choices = admin ? [] : keyRoleChoices(lastAccounts, catalog, account.email);
-    var boxes = choices.map(function (choice) {
-      var box = element("input");
-      box.type = "checkbox";
-      box.checked = choice.checked;
-      labeled(form, choice.label, box);
-      return box;
-    });
-    var cost = !admin ? costQuestions(form, account) : null;
-    var actions = element("div", "form-actions");
-    var save = element("button", "primary", choices.length ? "Save and send" : "Save");
-    save.type = "submit";
-    actions.appendChild(save);
-    function syncCost() {
-      var anyPicked = boxes.some(function (box) { return box.checked; });
-      if (cost) { cost.container.hidden = !anyPicked && !(lastDashboard && lastDashboard.apiKeyAutoRotation && lastDashboard.apiKeyAutoRotation.enabled); }
-      save.textContent = anyPicked ? "Save and send" : "Save";
-      save.disabled = anyPicked && !!cost && cost.blocked;
-    }
-    boxes.forEach(function (box) { box.addEventListener("change", syncCost); });
-    syncCost();
-    actions.appendChild(actionButton("Open Console", "secondary", function () {
-      busy = true;
-      setButtonsDisabled(true);
-      status.textContent = "Opening the Console...";
-      send(accountPath(account.email, "/console-page"), "POST", { page: key.page.name })
-        .then(function (result) {
-          status.textContent = result.ok
-            ? "Opened the Console's " + key.page.title + " page in this account's browser profile. Create a key there, then paste it here."
-            : refused(result.body);
-        })
-        .catch(function (error) { status.textContent = "Request failed: " + error; })
-        .then(function () { busy = false; setButtonsDisabled(false); });
-    }));
-    actions.appendChild(actionButton("Cancel", "quiet", function () { panel.parentNode.removeChild(panel); }));
-    form.appendChild(actions);
-    var status = element("p", "muted panel-status");
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var picked = choices.filter(function (_, index) { return boxes[index].checked; });
-      var reading = cost && !cost.container.hidden ? cost.read() : null;
-      var answered = reading ? costSettingsBody(reading.autoReload, reading.extraUsage, account.email) : null;
-      if (picked.length && answered && answered.error) { status.textContent = answered.error; return; }
-      var body = apiKeyBody(field.value);
-      if (body && answered && answered.costSettings) { body.costSettings = answered.costSettings; }
-      if (!body && !stored) { status.textContent = "Paste the key first."; return; }
-      if (!body && !picked.length) { status.textContent = "Paste a new key, or pick a role to send the stored one to."; return; }
-      var go = function () {
-        field.value = "";
-        busy = true;
-        setButtonsDisabled(true);
-        var said = [];
-        var saved = body ? send(accountPath(account.email, key.path), "PUT", body) : Promise.resolve({ ok: true, body: null });
-        saved
-          .then(function (result) {
-            if (!result.ok) { status.textContent = refused(result.body); return null; }
-            if (result.body) { said.push(keyStoredWords(result.body, admin)); }
-            if (!picked.length) { return true; }
-            return send(accountPath(account.email, "/api-key/push"), "POST", {
-              roles: picked.map(function (choice) { return choice.item; }),
-              costSettings: answered.costSettings
-            }).then(function (pushed) {
-              if (!pushed.ok) { said.push(refused(pushed.body)); return false; }
-              said.push(pushed.body.message);
-              return !pushed.body.failed;
-            });
-          })
-          .then(function (done) {
-            if (done === null) { return null; }
-            form.parentNode.removeChild(form);
-            status.textContent = said.join(" ");
-            panel.appendChild(actionButton("Close", "secondary", function () {
-              if (panel.parentNode) { panel.parentNode.removeChild(panel); }
-            }));
-            showToast(said.join(" "), done ? "ok" : "warn");
-            return refresh(true).then(function () {
-              var redrawn = cardFor(account.email);
-              if (redrawn && panel.parentNode !== redrawn) { redrawn.appendChild(panel); }
-            });
-          })
-          .catch(function (error) { status.textContent = "Request failed: " + error; })
-          .then(function () { busy = false; setButtonsDisabled(false); });
-      };
-      var sources = [];
-      picked.forEach(function (choice) {
-        if (choice.holder && choice.holder !== account.email && sources.indexOf(choice.holder) < 0) { sources.push(choice.holder); }
-      });
-      if (!sources.length) { go(); return; }
-      checkLimitStops(sources, panel, status, go);
-    });
-    panel.appendChild(form);
-    if (!admin && !roster.adminKeySetOn) {
-      var adminLink = element("p", "muted panel-link");
-      adminLink.appendChild(actionButton("Set Admin key (Console organizations only)", "quiet", function () { openApiKeyPanel(account, true); }));
-      panel.appendChild(adminLink);
-    }
-    panel.appendChild(status);
-    card.appendChild(panel);
-    field.focus();
-  }
-
-  function keyRoleChoices(accounts, catalog, email) {
-    var cataloged = catalog && (catalog.roles || []).length ? catalog.roles : null;
-    var seen = {};
-    var choices = [];
-    function holderOf(id) {
-      var found = (accounts || []).filter(function (account) {
-        return ((account.roster && account.roster.ciRoles) || []).some(function (held) {
-          return held.keySetOn && held.keySecret && (held.keySecret + "@" + held.organization).toLowerCase() === id;
-        });
-      })[0];
-      return found ? found.email : null;
-    }
-    function add(prefix, organization, keySecret) {
-      if (!keySecret || !organization) { return; }
-      var id = (keySecret + "@" + organization).toLowerCase();
-      if (seen[id]) { return; }
-      seen[id] = true;
-      var holder = holderOf(id);
-      choices.push({
-        item: { prefix: prefix, organization: organization },
-        holder: holder,
-        checked: holder === email,
-        label: prefix + " in org " + organization + " · " + keySecret + " · " + (holder ? "key from " + holder : "no key yet")
-      });
-    }
-    if (cataloged) {
-      cataloged.forEach(function (role) { if (role.keyed) { add(role.prefix, role.organization, role.keySecret); } });
-    } else {
-      (accounts || []).forEach(function (account) {
-        ((account.roster && account.roster.ciRoles) || []).forEach(function (role) { add(role.prefix, role.organization, role.keySecret); });
-      });
-    }
-    return choices;
-  }
-
-  function costSettingsBody(autoReload, extraUsage, email) {
-    if (!autoReload || !extraUsage) {
-      return { error: "Answer both: is auto-reload off, and is extra usage off, for " + email + "?" };
-    }
-    if (autoReload === "on" || extraUsage === "on") {
-      return { error: "Turn auto-reload and extra usage off for " + email + " first: no lane key is sent while either is on." };
-    }
-    return { costSettings: { autoReload: autoReload, extraUsage: extraUsage } };
-  }
-
-  function openCiTokenValuePanel(account) {
-    var card = cardFor(account.email);
-    if (!card) { return; }
-    var existing = card.querySelector("details.ci-token-value");
-    if (existing) { existing.parentNode.removeChild(existing); }
-    var panel = element("details", "login ci-token-value");
-    panel.open = true;
-    panel.appendChild(element("summary", null, "CI token for " + account.email));
-    panel.appendChild(element("p", "muted",
-      "Paste a token `claude setup-token` printed for this account. It is kept only in this machine's OS store, never in a file of this tool's, and is not shown here again. Assign to role sends it to a role."));
-    var form = element("form", "roster-form");
-    var field = element("input");
-    field.type = "password";
-    field.autocomplete = "off";
-    field.spellcheck = false;
-    labeled(form, "CI token", field);
-    var actions = element("div", "form-actions");
-    var save = element("button", "primary", "Store");
-    save.type = "submit";
-    actions.appendChild(save);
-    actions.appendChild(actionButton("Cancel", "quiet", function () { panel.parentNode.removeChild(panel); }));
-    form.appendChild(actions);
-    var status = element("p", "muted panel-status");
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var body = ciTokenValueBody(field.value);
-      field.value = "";
-      if (!body) { status.textContent = "Paste the token first."; return; }
-      mutate(accountPath(account.email, "/ci-token-value"), "PUT", body, function (result) {
-        if (!result.ok) { status.textContent = refused(result.body); return null; }
-        if (panel.parentNode) { panel.parentNode.removeChild(panel); }
-        showToast("CI token stored for " + account.email + " in " + result.body.storedIn + ".", "ok");
-        return null;
-      });
-    });
-    panel.appendChild(form);
-    panel.appendChild(status);
-    card.appendChild(panel);
-    field.focus();
-  }
-
-  function clearCiTokenValue(email) {
-    if (!window.confirm("Delete " + email + "'s CI token from this machine's OS store? Secrets it was sent to keep it.")) {
+  function clearApiKey(email, admin) {
+    const path = admin ? "/admin-key" : "/api-key";
+    const title = admin ? "Admin key" : "Console API key";
+    const label = admin ? "Admin key" : "API key";
+    if (!window.confirm(`Delete ${email}'s ${title} from this machine's OS store?`)) {
       return Promise.resolve();
     }
-    return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, function (result) {
-      showToast(result.ok ? "CI token deleted for " + email : refused(result.body), result.ok ? "ok" : "error");
+    return mutate(accountPath(email, path), "DELETE", null, (result) => {
+      if (
+        !result.ok &&
+        result.body.refusal === "StoredKeyKept" &&
+        window.confirm(`${result.body.message}\n\nForget it here and leave it in the OS store?`)
+      ) {
+        return send(`${accountPath(email, path)}?keepStoredKey=true`, "DELETE", null).then(
+          (forced) => {
+            const msg = keptKeyToast(`${label} forgotten here for ${email}`, forced);
+            showToast(msg.text, msg.kind);
+          },
+        );
+      }
+      showToast(
+        result.ok ? `${label} deleted for ${email}` : refused(result.body),
+        result.ok ? "ok" : "error",
+      );
       return null;
     });
   }
 
+  function clearCiTokenValue(email) {
+    const question = `Delete ${email}'s CI token from this machine's OS store? Secrets it was sent to keep it.`;
+    if (!window.confirm(question)) {
+      return Promise.resolve();
+    }
+    return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, (result) => {
+      showToast(
+        result.ok ? `CI token deleted for ${email}` : refused(result.body),
+        result.ok ? "ok" : "error",
+      );
+    });
+  }
+
+  function stopService() {
+    const names = lastSides.map((side) => side.side);
+    const also = names.length ? ` and its ${names.join(", ")} side` : "";
+    if (
+      !window.confirm(
+        `Stop claude-code-account-rotation${also}?\n\nThe page cannot restart the tool. ${RESTART}`,
+      )
+    ) {
+      return;
+    }
+    busy = true;
+    send("/api/stop", "POST", null)
+      .then((result) => {
+        if (!result.ok) {
+          showToast(refused(result.body), "error");
+          return;
+        }
+        clearInterval(polling);
+        hooks?.onStopped(result.body.sides || [], RESTART);
+      })
+      .catch((error) => showToast(`Request failed: ${error}`, "error"))
+      .then(() => {
+        busy = false;
+      });
+  }
+
   function followAssignJob(job, show) {
-    var gone = false;
-    function leave() { gone = true; }
+    let gone = false;
+    const leave = () => {
+      gone = true;
+    };
     window.addEventListener("pagehide", leave);
-    return new Promise(function (resolve) {
+    return new Promise((resolve) => {
       function lost(reason) {
-        showToast("Stopped following the role changes: " + reason, "error");
+        showToast(`Stopped following the role changes: ${reason}`, "error");
         resolve(null);
       }
       function step(current) {
         show(current);
-        if (current.done) { resolve(current); return; }
-        setTimeout(function () {
-          if (gone) { resolve(null); return; }
-          send("/api/assign/" + encodeURIComponent(job.id), "GET").then(function (result) {
-            if (!result.ok) { lost(refused(result.body)); return; }
+        if (current.done) {
+          resolve(current);
+          return;
+        }
+        setTimeout(() => {
+          if (gone) {
+            resolve(null);
+            return;
+          }
+          send(`/api/assign/${encodeURIComponent(job.id)}`, "GET").then((result) => {
+            if (!result.ok) {
+              lost(refused(result.body));
+              return;
+            }
             step(result.body);
           }, lost);
         }, 1000);
       }
       step(job);
-    }).then(function (done) {
+    }).then((done) => {
       window.removeEventListener("pagehide", leave);
-      if (gone) { return null; }
-      if (done) {
-        var summary = jobSummary(done);
-        showToast(summary.text, summary.tone);
+      if (gone) {
+        return null;
       }
-      return refresh(!cards.querySelector("details.assign-role[open]")).then(function () { return done; });
+      return refresh(true).then(() => done);
     });
   }
 
-  function openAssignPanel(account) {
-    var card = cardFor(account.email);
-    if (!card) { return; }
-    var existing = card.querySelector("details.assign-role");
-    if (existing) { existing.parentNode.removeChild(existing); }
-    var roster = account.roster || {};
-    var panel = element("details", "login assign-role");
-    panel.open = true;
-    panel.appendChild(element("summary", null, "Assign " + account.email + " to a role"));
-    var catalog = lastDashboard && lastDashboard.laneCatalog;
-    var notice = catalogNotice(catalog, Date.now());
-    if (notice) { panel.appendChild(catalogLoader(account, notice, function (again) { openAssignPanel(again); })); }
-    var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
-    if (!roles.length) { panel.appendChild(inlineRoleCheck(account)); }
-    var form = element("form", "roster-form");
-    var picker = element("select");
-    roles.forEach(function (role, index) {
-      var option = element("option", null, role.label);
-      option.value = String(index);
-      picker.appendChild(option);
-    });
-    labeled(form, "Role", picker);
-    var halves = element("select");
-    labeled(form, "Send", halves);
-    var note = element("p", "muted");
-    note.hidden = true;
-    form.appendChild(note);
-    var cost = costQuestions(form, account);
-    var actions = element("div", "form-actions");
-    var assign = element("button", "primary", "Assign");
-    assign.type = "submit";
-    actions.appendChild(assign);
-    actions.appendChild(actionButton("Cancel", "quiet", function () { panel.parentNode.removeChild(panel); }));
-    form.appendChild(actions);
-    var status = element("p", "muted panel-status");
-    var running = false;
-    function syncCost() {
-      var needsKey = !!halves.value && halves.value !== "token";
-      cost.container.hidden = !needsKey;
-      assign.toggleAttribute("data-blocked", running);
-      assign.disabled = running || !halves.value || (needsKey && cost.blocked);
+  async function fetchJson(path) {
+    const response = await fetch(path, { headers: withBearer({ Accept: "application/json" }) });
+    if (response.status === 401) {
+      loseToken();
+      return { unauthorized: true };
     }
-    function say(text, tone) {
-      status.textContent = text;
-      status.className = "panel-status say " + tone;
+    if (!response.ok) {
+      return { ok: false, status: response.status };
     }
-    function redraw() {
-      var role = roles[Number(picker.value)];
-      var offered = assignHalves(roster, role);
-      halves.textContent = "";
-      offered.choices.forEach(function (choice) {
-        var option = element("option", null, choice.label);
-        option.value = choice.value;
-        halves.appendChild(option);
-      });
-      note.textContent = offered.why ? "Not offered: " + offered.why + "." : "";
-      note.hidden = !offered.why;
-      syncCost();
+    return { ok: true, data: await response.json() };
+  }
+
+  async function refresh() {
+    if (!instanceToken) {
+      return;
     }
-    picker.addEventListener("change", redraw);
-    halves.addEventListener("change", syncCost);
-    redraw();
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var role = roles[Number(picker.value)];
-      if (!role || !halves.value) { status.textContent = "Pick a role and what to send."; return; }
-      var body = { rows: [{ account: account.email, role: role.item, halves: halves.value }], costSettings: {} };
-      if (halves.value !== "token") {
-        var reading = cost.read();
-        var answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
-        if (answered.error) { status.textContent = answered.error; return; }
-        body.costSettings[account.email] = answered.costSettings;
+    try {
+      const dash = await fetchJson("/api/dashboard");
+      if (dash.unauthorized || !dash.ok) {
+        return;
       }
-      var go = function () {
-        busy = true;
-        setButtonsDisabled(true);
-        send("/api/assign", "POST", body)
-          .then(function (result) {
-            busy = false;
-            setButtonsDisabled(false);
-            if (!result.ok) { say(refused(result.body), "crit"); return null; }
-            running = true;
-            syncCost();
-            return followAssignJob(result.body, function (job) {
-              var view = jobRowView(job.rows[0]);
-              say(view.title || view.text, view.tone);
-            }).then(function () {
-              running = false;
-              syncCost();
-            });
-          })
-          .catch(function (error) {
-            busy = false;
-            running = false;
-            setButtonsDisabled(false);
-            syncCost();
-            say("Request failed: " + error, "crit");
-          });
-      };
-      var sources = limitStopSources([role.item], lastAccounts, account.email);
-      if (!sources.length) { go(); return; }
-      checkLimitStops(sources, panel, status, go);
-    });
-    panel.appendChild(form);
-    panel.appendChild(status);
-    card.appendChild(panel);
-    picker.focus();
-  }
-
-  function assignToBestSpare(action) {
-    return mutate(accountPath(action.spare, "/assign"), "POST", action.body, function (result) {
-      showToast(result.ok ? result.body.message : refused(result.body), result.ok ? (result.body.failed ? "warn" : "ok") : "error");
-      return null;
-    });
-  }
-
-  function clearApiKey(email, admin) {
-    var key = keyKind(admin);
-    if (!window.confirm("Delete " + email + "'s " + key.title + " from this machine's OS store?")) {
-      return Promise.resolve();
-    }
-    return mutate(accountPath(email, key.path), "DELETE", null, function (result) {
-      if (!result.ok && result.body.refusal === "StoredKeyKept" && window.confirm(result.body.message + "\n\nForget it here and leave it in the OS store?")) {
-        return send(accountPath(email, key.path) + "?keepStoredKey=true", "DELETE", null).then(function (forced) {
-          var toastFor = keptKeyToast(key.label + " forgotten here for " + email, forced);
-          showToast(toastFor.text, toastFor.kind);
-        });
+      lastDashboard = dash.data;
+      const sidesRes = await fetchJson("/api/sides");
+      if (sidesRes.unauthorized) {
+        return;
       }
-      showToast(result.ok ? key.label + " deleted for " + email : refused(result.body), result.ok ? "ok" : "error");
-      return null;
-    });
+      lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
+      hooks?.onDashboard(lastDashboard, lastSides);
+    } catch (error) {
+      showToast(`Dashboard unavailable: ${error}`, "error");
+    }
   }
 
-  function openAccountPage(email, page, title) {
-    return mutate(accountPath(email, "/console-page"), "POST", { page: page }, function (result) {
-      showToast(result.ok ? "Opened " + title + " in " + email + "'s browser profile." : refused(result.body), result.ok ? "ok" : "error");
-      return null;
-    });
-  }
-
-  function keyKind(admin) {
-    return admin
-      ? { path: "/admin-key", title: "Admin key", label: "Admin key", page: { name: "admin-keys", title: "Admin keys" } }
-      : { path: "/api-key", title: "Console API key", label: "API key", page: { name: "keys", title: "API keys" } };
-  }
-
-  function checkApiKey(email) {
-    return mutate(accountPath(email, "/api-key/check"), "POST", null, function (result) {
-      var toastFor = apiKeyCheckToast(result);
-      showToast(toastFor.text, toastFor.kind);
-      return null;
-    });
-  }
-
-  function startCiToken(email, body, form, status, panel) {
-    busy = true;
-    setButtonsDisabled(true);
-    status.textContent = "Starting claude setup-token...";
-    return send(accountPath(email, "/ci-token"), "POST", body)
-      .then(function (result) {
-        if (!result.ok) {
-          status.textContent = refused(result.body);
+  const api = {
+    isBusy: () => busy,
+    send,
+    mutate,
+    showToast,
+    refresh,
+    refreshAll: () =>
+      mutate("/api/refresh", "POST", null, (res) =>
+        showToast(res.ok ? "Refresh started" : refused(res.body), res.ok ? "ok" : "error"),
+      ),
+    refreshAccount: (email) =>
+      mutate(accountPath(email, "/refresh"), "POST", null, (res) =>
+        showToast(res.ok ? "Refresh started" : refused(res.body), res.ok ? "ok" : "error"),
+      ),
+    switchTo,
+    switchSide,
+    releaseSide,
+    startSide,
+    startLogin,
+    loginFromSide,
+    removeAccount,
+    clearApiKey,
+    clearCiTokenValue,
+    stopService,
+    followAssignJob,
+    adopt: (email) =>
+      mutate(accountPath(email, "/adopt-live"), "POST", null, (res) =>
+        showToast(
+          res.ok ? `${email} is on the roster` : refused(res.body),
+          res.ok ? "ok" : "error",
+        ),
+      ),
+    setPaused: (email, paused) =>
+      mutate(accountPath(email), "PATCH", { paused }, (res) => {
+        const msg = paused ? `${email} is out of the rotation` : `${email} is back in the rotation`;
+        showToast(res.ok ? msg : refused(res.body), res.ok ? "ok" : "error");
+      }),
+    openAccountPage: (email, page, title) =>
+      mutate(accountPath(email, "/console-page"), "POST", { page }, (res) =>
+        showToast(
+          res.ok ? `Opened ${title} in ${email}'s browser profile.` : refused(res.body),
+          res.ok ? "ok" : "error",
+        ),
+      ),
+    assignToBestSpare: (action) =>
+      mutate(accountPath(action.spare, "/assign"), "POST", action.body, (res) =>
+        showToast(
+          res.ok ? res.body.message : refused(res.body),
+          res.ok ? (res.body.failed ? "warn" : "ok") : "error",
+        ),
+      ),
+    checkApiKey: (email) =>
+      mutate(accountPath(email, "/api-key/check"), "POST", null, (res) => {
+        if (!res.ok) {
+          showToast(refused(res.body), "error");
           return;
         }
-        var session = result.body;
-        form.parentNode.removeChild(form);
-        var link = element("a", null, "Open the sign-in page");
-        link.href = session.signInUrl;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        panel.insertBefore(link, status);
-        if (session.browserError) {
-          panel.insertBefore(element("p", "muted", "The mapped browser did not open: " + session.browserError + " Use the link above."), status);
-        }
-        status.textContent = "Sign in as " + email + ", then paste the code that page shows. This expires in ten minutes.";
-        var codeForm = element("form", "roster-form");
-        var code = element("input");
-        code.type = "text";
-        code.autocomplete = "off";
-        code.placeholder = "paste the code here";
-        var submit = element("button", null, "Submit code");
-        submit.type = "submit";
-        labeled(codeForm, "Sign-in code", code);
-        codeForm.appendChild(submit);
-        codeForm.addEventListener("submit", function (event) {
-          event.preventDefault();
-          submitCiTokenCode(session.id, email, { field: code, status: status, panel: panel, codeForm: codeForm });
-        });
-        panel.appendChild(codeForm);
-        code.focus();
-      })
-      .catch(function (error) { status.textContent = "Request failed: " + error; })
-      .then(function () { busy = false; setButtonsDisabled(false); });
-  }
-
-  function submitCiTokenCode(id, email, ui) {
-    var code = ui.field.value.trim();
-    if (!code) { return Promise.resolve(); }
-    busy = true;
-    setButtonsDisabled(true);
-    ui.status.textContent = "Checking that code and setting the secret...";
-    return send("/api/ci-token-sessions/" + encodeURIComponent(id) + "/code", "POST", { code: code })
-      .then(function (result) {
-        ui.field.value = "";
-        if (!result.ok) {
-          ui.status.textContent = refused(result.body);
-          return null;
-        }
-        ui.codeForm.parentNode.removeChild(ui.codeForm);
-        return settleCiToken(id, email, result.body, ui.status, ui.panel);
-      })
-      .catch(function (error) { ui.status.textContent = "Request failed: " + error; })
-      .then(function () { busy = false; setButtonsDisabled(false); });
-  }
-
-  function settleCiToken(id, email, session, status, panel) {
-    if (session.state === "Pending") {
-      status.textContent = "Still working: waiting on claude setup-token and gh...";
-      return new Promise(function (resolve) { setTimeout(resolve, 2000); })
-        .then(function () { return send("/api/ci-token-sessions/" + encodeURIComponent(id), "GET", null); })
-        .then(function (result) {
-          if (!result.ok) {
-            status.textContent = refused(result.body);
-            return null;
-          }
-          return settleCiToken(id, email, result.body, status, panel);
-        });
-    }
-    if (session.state !== "Completed") {
-      status.textContent = session.message || "That did not work. Start again.";
-      return refresh(true);
-    }
-    if (panel.parentNode) { panel.parentNode.removeChild(panel); }
-    showToast(session.message || ("CI token set from " + email), "ok");
-    return refresh(true);
-  }
-
-  function editPanel(account, offerLogin) {
-    var panel = element("details", "edit");
-    panel.appendChild(element("summary", null, "Edit"));
-    var form = element("form", "roster-form edit-form");
-    var left = form.appendChild(element("div", "edit-col"));
-    var right = form.appendChild(element("div", "edit-col"));
-    var fields = accountFields(left, account.roster);
-    var notes = element("textarea");
-    notes.rows = 3;
-    notes.value = (account.roster && account.roster.notes) || "";
-    notes.placeholder = "warnings belong here, not in the name";
-    labeled(right, "Notes", notes);
-    var ciToken = element("input");
-    ciToken.type = "date";
-    ciToken.value = (account.roster && account.roster.ciTokenGeneratedOn) || "";
-    labeled(right, "CI token generated on", ciToken);
-    var resetDay = element("input");
-    resetDay.type = "number";
-    resetDay.min = "1";
-    resetDay.max = "31";
-    resetDay.step = "1";
-    resetDay.placeholder = "billing day of month (1-31)";
-    resetDay.value = account.roster && account.roster.apiCreditResetDay ? String(account.roster.apiCreditResetDay) : "";
-    labeled(right, "API credit reset day", resetDay);
-    var ciRoles = (account.roster && account.roster.ciRoles) || [];
-    var places = ciRoles.map(roleWhere).filter(function (place, index, all) { return all.indexOf(place) === index; });
-    var roleBox = ciRoles.length ? form.insertBefore(element("div", "edit-col"), right.nextSibling).appendChild(element("div", "fields role-list")) : null;
-    if (roleBox) { roleBox.appendChild(element("span", "group-label", places.length === 1 ? "Backs these roles in " + places[0] : "Backs these roles")); }
-    var ciKeep = ciRoles.map(function (role) {
-      var box = element("input");
-      box.type = "checkbox";
-      box.checked = true;
-      var roleName = role.prefix ? role.name.toLowerCase() : role.name;
-      labeled(roleBox, places.length === 1 ? roleName : roleName + " in " + roleWhere(role), box);
-      return box;
-    });
-    var repair = element("details", "repair");
-    repair.appendChild(element("summary", null, "Repair a role record"));
-    repair.appendChild(element("p", "muted",
-      "Use this only when a CI token secret was set but this card does not show its role: tick each role this account's token is in, or name a secret below, and Save records them with the date above."));
-    var offered = element("div");
-    var offerBoxes = [];
-    repair.appendChild(offered);
-    repair.addEventListener("toggle", function () {
-      if (!repair.open) { return; }
-      var kept = offerBoxes.filter(function (offer) { return offer.box.checked; }).map(function (offer) { return offer.secret.name + "@" + offer.secret.organization; });
-      offered.replaceChildren();
-      var offers = repairOffers(lastRoleCheck, lastAccounts);
-      if (!offers.length) {
-        offered.appendChild(element("p", "muted", lastRoleCheck ? "The last Check roles found no unclaimed token." : "Run Check roles to list the unclaimed roles here."));
-      }
-      offerBoxes = offers.map(function (offer) {
-        var box = element("input");
-        box.type = "checkbox";
-        box.checked = kept.indexOf(offer.secret.name + "@" + offer.secret.organization) >= 0;
-        labeled(offered, offer.label, box);
-        return { box: box, secret: offer.secret };
-      });
-    });
-    var ciSecretName = element("input");
-    ciSecretName.type = "text";
-    ciSecretName.placeholder = "CLAUDE_CODE_OAUTH_TOKEN";
-    labeled(repair, "CI secret name", ciSecretName);
-    var ciSecretWhere = element("input");
-    ciSecretWhere.type = "text";
-    ciSecretWhere.placeholder = "owner/repository, or an organization";
-    labeled(repair, "CI secret in", ciSecretWhere);
-    form.appendChild(repair);
-    var actions = form.appendChild(element("div", "form-actions"));
-    var save = element("button", "primary", "Save");
-    save.type = "submit";
-    actions.appendChild(save);
-    actions.appendChild(actionButton("Cancel", "quiet", function () { panel.open = false; }));
-    if (offerLogin) {
-      actions.appendChild(actionButton("Log in again", "secondary login-again", function () { startLogin(account.email); }));
-    }
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      panel.open = false;
-      var body = fields.read();
-      body.notes = notes.value.trim() || null;
-      var date = changedCiTokenDate(account.roster, ciToken.value);
-      if (date !== undefined) { body.ciTokenGeneratedOn = date; }
-      var dayChange = changedApiCreditResetDay(account.roster, resetDay.value);
-      if (dayChange && dayChange.error) { showToast(dayChange.error, "error"); return; }
-      if (dayChange && dayChange.changed) { body.apiCreditResetDay = dayChange.value; }
-      var removed = removedCiRoles(ciRoles, ciKeep.map(function (box) { return box.checked; }));
-      if (removed) { body.removeCiRoles = removed; }
-      var ticked = offerBoxes.filter(function (offer) { return offer.box.checked; }).map(function (offer) { return offer.secret; });
-      var secrets = repairSecrets(ticked, ciSecretBody(ciSecretName.value, ciSecretWhere.value));
-      if (secrets) { body.ciTokenSecrets = secrets; }
-      mutate(accountPath(account.email), "PATCH", body, function (result) {
-        showToast(result.ok ? account.email + " updated" : refused(result.body), result.ok ? "ok" : "error");
-      });
-    });
-    panel.appendChild(form);
-    return panel;
-  }
-
-  function actionButton(label, className, onClick) {
-    var button = element("button", className, label);
-    button.type = "button";
-    button.addEventListener("click", onClick);
-    return button;
-  }
-
-  function secondsUntil(instant, from) {
-    return Math.max(0, Math.round((new Date(instant).getTime() - from) / 1000));
-  }
-
-  function span(seconds) {
-    if (seconds < 60) { return seconds + " s"; }
-    var minutes = Math.round(seconds / 60);
-    if (minutes < 60) { return minutes + " min"; }
-    var hours = Math.floor(minutes / 60);
-    return hours < 48 ? hours + " h " + (minutes % 60) + " min" : Math.round(hours / 24) + " d";
-  }
-
-  function unbroken(text) {
-    return text.replace(/(\d) (s|min|h|d)\b/g, "$1\u00a0$2").replace(/(\u00a0[hd]) (?=\d)/g, "$1\u00a0");
-  }
-
-  function relative(instant, from) {
-    return "in " + span(secondsUntil(instant, from));
-  }
-
-  function countdown(seconds) {
-    var minutes = Math.round(seconds / 60);
-    if (minutes < 24 * 60) { return span(seconds); }
-    var hours = Math.floor(minutes / 60);
-    var days = Math.floor(hours / 24);
-    return days >= 7 || hours % 24 === 0 ? days + " d" : days + " d " + (hours % 24) + " h";
-  }
-
-  function resetIn(instant, from) {
-    return "in " + countdown(secondsUntil(instant, from));
-  }
-
-  function resetTitle(instant, locale, zone) {
-    return new Date(instant).toLocaleString(locale, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone });
-  }
-
-  function localStamps(text, locale, zone) {
-    return String(text).replace(/\b(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)Z\b/g, function (stamp, day, time) {
-      var instant = new Date(day + "T" + time + "Z");
-      return isNaN(instant.getTime()) ? stamp
-        : instant.toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone });
-    });
-  }
-
-  function ago(instant, from) {
-    return span(Math.max(0, Math.round((from - new Date(instant).getTime()) / 1000))) + " ago";
-  }
-
-  function loginExpired(account, at) {
-    return !!account.loginDead || (!!account.loginExpiresAt && new Date(account.loginExpiresAt).getTime() <= at);
-  }
-
-  function loginSoon(account, at) {
-    return loginExpired(account, at) || (!!account.loginExpiresAt && secondsUntil(account.loginExpiresAt, at) <= LOGIN_WARN_SECONDS);
-  }
-
-  function loginLine(account, at) {
-    var parts = [];
-    if (account.loggedInAt) { parts.push("logged in " + ago(account.loggedInAt, at)); }
-    if (account.loginExpiresAt || account.loginDead) {
-      parts.push(loginExpired(account, at) ? "login expired" : "login expires " + relative(account.loginExpiresAt, at));
-    }
-    return parts.length ? parts.join(" \u00b7 ") : null;
-  }
-
-  function loginOffered(account, at) {
-    return !account.heldAway && !account.liveOn && (!account.hasCredentials || !!account.loginPaused || loginSoon(account, at));
-  }
-
-  function stateChip(account, at) {
-    if (account.cliLoggedOut) { return "logged out"; }
-    if (account.isLive) { return "live"; }
-    if (account.roster && account.roster.paused) { return "paused"; }
-    if (account.heldAway) { return null; }
-    if (!account.hasCredentials) { return "needs login"; }
-    if (loginExpired(account, at)) { return "login expired"; }
-    if (account.loginPaused) { return "login paused"; }
-    if (account.refresh.state === "stranded") { return "error"; }
-    return "ready";
-  }
-
-  function asOf(capturedAt, source, from) {
-    var taken = new Date(capturedAt);
-    var sameDay = taken.toDateString() === new Date(from).toDateString();
-    var time = { hour: "numeric", minute: "2-digit" };
-    return "as of " + (sameDay ? taken.toLocaleTimeString([], time) : taken.toLocaleString([], Object.assign({ month: "short", day: "numeric" }, time))) + ", " + ago(capturedAt, from)
-      + " via " + source + (stale(capturedAt, from) ? "; may be out of date" : "");
-  }
-
-  function stale(capturedAt, from) {
-    return (from - new Date(capturedAt).getTime()) / 1000 > STALE_SECONDS;
-  }
-
-  function asOfClass(capturedAt, from) {
-    return stale(capturedAt, from) ? "asof stale" : "asof";
-  }
-
-  function usageAge(account, from) {
-    var oldest = null;
-    account.usage.limits.forEach(function (limit) {
-      if ((limit.kind !== "session" && limit.kind !== "weekly_all" && limit.kind !== "weekly_scoped") || !(limit.known || limit.notApplicable === true)) { return; }
-      var taken = limit.capturedAt || account.usage.capturedAt;
-      if (!taken) { return; }
-      var age = Math.max(0, Math.round((from - new Date(taken).getTime()) / 1000));
-      oldest = oldest === null || age > oldest ? age : oldest;
-    });
-    return oldest;
-  }
-
-  function reading(limit) {
-    if (limit.notApplicable === true) { return "n/a"; }
-    if (!limit.known) { return "unknown"; }
-    if (limit.windowReset) { return "window reset since last read"; }
-    return limit.percent === null ? "unknown" : percentText(limit.percent);
-  }
-
-  function barWidth(limit) {
-    if (!limit.known || limit.windowReset || limit.percent === null) { return 0; }
-    return Math.max(0, Math.min(100, limit.percent));
-  }
-
-  function creditsLine(credits) {
-    var reason = credits.disabledReason && credits.disabledReason !== "disabled_by_user"
-      ? " (" + String(credits.disabledReason).replace(/_/g, " ") + ")"
-      : "";
-    var text = "Extra usage: " + (credits.enabled ? "on" : "off" + reason);
-    return credits.spendLimitReached ? text + "; spend limit reached" : text;
-  }
-
-  function refreshState(account, dashboard) {
-    var state = account.refresh.state;
-    if (dashboard.refresh.inProgress && state === "idle") { return "refreshing..."; }
-    if (state === "idle" || state === "read") { return null; }
-    return account.refresh.message || state;
-  }
-
-  function meterTone(limit) {
-    if (limit.notApplicable === true) { return "muted"; }
-    if (!limit.known || limit.windowReset || limit.percent === null) { return ""; }
-    return tier(limit.percent);
-  }
-
-  function tier(percent) {
-    return percent >= 90 ? "crit" : percent >= 75 ? "high" : percent >= 50 ? "warn" : "ok";
-  }
-
-  function bar(limit, ticks) {
-    var track = element("div", "bar");
-    var fill = element("i", meterTone(limit));
-    fill.style.width = barWidth(limit) + "%";
-    track.appendChild(fill);
-    (ticks || []).forEach(function (percent) {
-      var tick = element("b", "tick");
-      tick.style.left = percent + "%";
-      tick.title = "CI role alert threshold " + percentText(percent);
-      track.appendChild(tick);
-    });
-    if (ticks && ticks.length) { track.title = "Marks: CI role alerts at " + ticks.map(percentText).join(" and "); }
-    return track;
-  }
-
-  function resetLine(limit, at) {
-    return limit.resetsAt && !limit.windowReset ? "resets " + resetIn(limit.resetsAt, at) : null;
-  }
-
-  function meter(limit, at, ticks) {
-    var box = element("div", "meter");
-    var line = element("div", "l");
-    line.appendChild(element("span", "label", limit.label));
-    var figure = cellReading(limit);
-    var pct = line.appendChild(element("span", "pct " + meterTone(limit), figure.muted ? figure.text : figure.text + " used"));
-    if (figure.title) { pct.title = figure.title; }
-    box.appendChild(line);
-    box.appendChild(bar(limit, ticks));
-    var reset = resetLine(limit, at);
-    if (reset) { box.appendChild(element("small", null, reset.replace(/^resets in /, "resets "))).title = reset + "\n" + resetTitle(limit.resetsAt); }
-    return box;
-  }
-
-  function ciRoleBadges(roster, at, accounts, email) {
-    if (!roster) { return []; }
-    var roles = roster.ciRoles || [];
-    if (!roles.length) {
-      var marker = roster.ciTokenGeneratedOn ? tokenExpiry("CI token", roster.ciTokenGeneratedOn, "", at) : null;
-      if (marker && marker.kind === "ok") { marker.text += " · " + roster.ciTokenGeneratedOn; }
-      return marker ? [marker] : [];
-    }
-    return roles.map(function (role) {
-      var where = roleWhere(role);
-      var halves = [role.tokenSetOn ? "token" : null, role.keySetOn ? "key" : null].filter(Boolean).join("+");
-      var partner = splitPartner(role, accounts, email);
-      var split = partner !== null;
-      var text = ciRoleLabel(role) + " · " + halves + (split ? " · split" : "");
-      var title = role.tokenSecret + (role.keySecret ? " and " + role.keySecret : "") + " in " + where + ". "
-        + (role.keySetOn ? "Key set " + role.keySetOn + ". " : "")
-        + (split ? "split: token from " + (role.tokenSetOn ? email : partner) + ", key from " + (role.keySetOn ? email : partner)
-          + (role.keySetOn ? "; Generate CI token re-sends the token. " : "; Push API key re-sends the key. ") : "");
-      var badge = (role.tokenSetOn && tokenExpiry(text, role.tokenSetOn, title, at)) || { kind: "ok", text: text, title: title.trim() };
-      if (split && badge.kind === "ok") { badge.kind = "warn"; }
-      return badge;
-    });
-  }
-
-  function splitPartner(role, accounts, email) {
-    if (!role.keySecret || !role.tokenSetOn === !role.keySetOn) { return null; }
-    var owner = (role.repository || role.organization || "").toLowerCase();
-    var found = (accounts || []).filter(function (account) {
-      return account.email !== email && ((account.roster && account.roster.ciRoles) || []).some(function (other) {
-        return other.tokenSecret.toLowerCase() === role.tokenSecret.toLowerCase()
-          && (other.repository || other.organization || "").toLowerCase() === owner
-          && (role.tokenSetOn ? other.keySetOn && !other.tokenSetOn : other.tokenSetOn && !other.keySetOn);
-      });
-    })[0];
-    return found ? found.email : null;
-  }
-
-  function ciTokenExpiries(roster, at, accounts, email) {
-    var groups = {};
-    ((roster && roster.ciRoles) || []).forEach(function (role) {
-      if (!role.tokenSetOn) { return; }
-      var life = tokenLife(role.tokenSetOn, at);
-      if (!life || !life.tone) { return; }
-      var key = life.expires.toISOString().slice(0, 10);
-      var group = groups[key] || (groups[key] = { expiresOn: key, tone: life.tone, fallback: [], stop: [] });
-      (role.keySetOn || splitPartner(role, accounts, email) ? group.fallback : group.stop).push(ciRoleLabel(role));
-    });
-    return Object.keys(groups).sort().map(function (key) { return groups[key]; });
-  }
-
-  function ciExpirySentence(expiry) {
-    var past = expiry.tone === "crit";
-    var parts = [];
-    if (expiry.fallback.length) { parts.push((past ? "these roles now run on their API key only: " : "these roles fall back to their API key only: ") + expiry.fallback.join(", ")); }
-    if (expiry.stop.length) { parts.push((past ? "these roles stopped: " : "these roles stop: ") + expiry.stop.join(", ")); }
-    return (past ? "The CI token expired on " + expiry.expiresOn + "; " : "When the CI token expires on " + expiry.expiresOn + ", ") + parts.join("; ");
-  }
-
-  function ciRoleLabel(role) {
-    return (role.prefix ? role.name.toLowerCase() : role.name)
-      + (role.repository ? " (" + role.repository.split("/")[1] + ")" : "");
-  }
-
-  function ciTag(roster) {
-    return roster && (roster.ciTokenGeneratedOn || (roster.ciRoles || []).length) ? "CI" : null;
-  }
-
-  // `claude setup-token` makes a one-year token, so it expires 365 days after the day it was set:
-  // https://code.claude.com/docs/en/authentication#generate-a-long-lived-token
-  function tokenLife(setOn, at) {
-    var made = Date.parse(setOn + "T00:00:00Z");
-    if (isNaN(made)) { return null; }
-    var expires = new Date(made + 365 * 86400000);
-    var days = Math.floor((expires.getTime() - at) / 86400000);
-    return { expires: expires, days: days, tone: days < 0 ? "crit" : days <= 30 ? "warn" : null };
-  }
-
-  function tokenExpiry(text, setOn, title, at) {
-    var life = tokenLife(setOn, at);
-    if (!life) { return null; }
-    var expires = life.expires;
-    var days = life.days;
-    title += "Token generated " + setOn + "; expires about " + expires.toISOString().slice(0, 10) + ".";
-    if (life.tone === "crit") { return { kind: "crit", text: text + " · expired", title: title }; }
-    if (life.tone === "warn") { return { kind: "warn", text: text + " · " + days + " d left", title: title }; }
-    return { kind: "ok", text: text, title: title };
-  }
-
-  function removedCiRoles(roles, keep) {
-    var removed = roles.filter(function (_, index) { return !keep[index]; }).map(function (role) {
-      return { tokenSecret: role.tokenSecret, repository: role.repository, organization: role.organization };
-    });
-    return removed.length ? removed : null;
-  }
-
-  function changedCiTokenDate(roster, value) {
-    return value === ((roster && roster.ciTokenGeneratedOn) || "") ? undefined : value || null;
-  }
-
-  function changedApiCreditResetDay(roster, raw) {
-    var trimmed = String(raw == null ? "" : raw).trim();
-    var current = roster && roster.apiCreditResetDay != null ? roster.apiCreditResetDay : null;
-    if (!trimmed) {
-      return current === null ? { changed: false } : { changed: true, value: null };
-    }
-    if (!/^\d+$/.test(trimmed)) {
-      return { error: "API credit reset day must be a whole number between 1 and 31." };
-    }
-    var parsed = Number(trimmed);
-    if (parsed < 1 || parsed > 31) {
-      return { error: "API credit reset day must be a whole number between 1 and 31." };
-    }
-    return parsed === current ? { changed: false } : { changed: true, value: parsed };
-  }
-
-  function apiCreditNotice(roster) {
-    if (!roster || !roster.apiCreditExhausted) { return null; }
-    if (roster.apiCreditResetsAt) {
-      return "API credit spent · resets " + roster.apiCreditResetsAt.slice(0, 10) + " UTC";
-    }
-    return "API credit spent";
-  }
-
-  function ciSecretBody(name, where) {
-    var trimmedName = (name || "").trim();
-    var trimmedWhere = (where || "").trim();
-    if (!trimmedName || !trimmedWhere) { return null; }
-    return trimmedWhere.indexOf("/") >= 0
-      ? { name: trimmedName, repository: trimmedWhere }
-      : { name: trimmedName, organization: trimmedWhere };
-  }
-
-  function repairOffers(check, accounts) {
-    var held = {};
-    (accounts || []).forEach(function (account) {
-      ((account.roster && account.roster.ciRoles) || []).forEach(function (role) {
-        held[(role.tokenSecret + "@" + (role.repository || role.organization)).toLowerCase()] = true;
-      });
-    });
-    return ((check && check.roles) || []).filter(function (role) {
-      return role.token === "unclaimed" && !held[(role.tokenSecret + "@" + role.organization).toLowerCase()];
-    }).map(function (role) {
-      return {
-        label: "Record " + (role.prefix ? role.name.toLowerCase() : role.name) + " in org " + role.organization + " (" + role.tokenSecret + ")",
-        secret: { name: role.tokenSecret, organization: role.organization }
-      };
-    });
-  }
-
-  function repairSecrets(ticked, typed) {
-    var secrets = ticked.slice();
-    var key = function (secret) { return (secret.name + "@" + (secret.repository || secret.organization)).toLowerCase(); };
-    if (typed && !secrets.some(function (secret) { return key(secret) === key(typed); })) { secrets.push(typed); }
-    return secrets.length ? secrets : null;
-  }
-
-  function ciPanelWords(roster, profile) {
-    var browser = roster && roster.browser;
-    return {
-      intro: "Pick the roles, then Start sign-in opens Anthropic's sign-in in this account's browser profile; paste the code it shows here.",
-      detail: "The tool runs `claude setup-token` once and sets each role's token secret from it, and each role's key secret from this account's stored Console key. "
-        + "Neither is shown here or written to disk. A role with a key half needs the Console key stored first (Set API key).",
-      start: browser
-        ? "Start sign-in (opens " + browserLine(browser, profile) + ")"
-        : "Start sign-in (no browser mapped: you will get a link)"
-    };
-  }
-
-  function browserLine(browser, profile) {
-    return browser + (profile ? " / " + profile : "");
-  }
-
-  function cardProfileLabel(roster) {
-    return roster && roster.browser && roster.browserProfileDirectory
-      ? profileCardLabel(roster.browser, roster.browserProfileDirectory) : null;
-  }
-
-  function roleWhere(role) {
-    return role.repository || "org " + role.organization;
-  }
-
-  function ciNoRolesWords(check) {
-    if (!check) {
-      return "No roles known yet: Check roles reads your organization's role secrets from GitHub, or name a new role below.";
-    }
-    var failed = (check.failures || []).map(function (failure) { return "org " + failure.organization + " (" + failure.error + ")"; });
-    return failed.length
-      ? "Check roles could not read " + failed.join(", ") + ": check again, or name a new role below."
-      : "Check roles found no role secrets: name a new role below.";
-  }
-
-  function keyStoredWords(view, admin) {
-    var stored = "Stored in " + view.storedIn + " on this machine.";
-    if (admin) { return stored + " It is used only when you click Check API key."; }
-    return stored + " " + ((view.pushesTo || []).length
-      ? "Push API key sends it to " + view.pushesTo.join(", ") + "."
-      : "No GitHub secret yet: use Generate CI token and pick a role with a key half.");
-  }
-
-  function checkRoles(organization, post) {
-    return post("/api/roles/check", "POST", { organization: organization.trim() }).then(function (result) {
-      if (result.ok) { lastRoleCheck = result.body; }
-      return result;
-    });
-  }
-
-  function assignableRoles(accounts, check, catalog) {
-    var cataloged = catalog && (catalog.roles || []).length ? catalog.roles : null;
-    var seen = {};
-    var roles = [];
-    function add(role, holder) {
-      var where = role.repository || role.organization;
-      var key = (role.tokenSecret + "@" + where).toLowerCase();
-      if (seen[key]) { return; }
-      seen[key] = true;
-      var item = { tokenSecret: role.tokenSecret };
-      item[role.repository ? "repository" : "organization"] = where;
-      roles.push({
-        item: item,
-        holder: holder,
-        keyed: !!role.keySecret,
-        name: ciRoleLabel(role),
-        where: roleWhere(role),
-        label: ciRoleLabel(role) + " in " + roleWhere(role)
-          + (role.keySecret ? " · token+key" : " · token only") + " · " + (holder ? "backed by " + holder : "no holder")
-      });
-    }
-    function holderOf(role) {
-      var key = (role.tokenSecret + "@" + role.organization).toLowerCase();
-      var backer = (accounts || []).filter(function (account) {
-        return ((account.roster && account.roster.ciRoles) || []).some(function (held) {
-          return (held.tokenSecret + "@" + (held.repository || held.organization)).toLowerCase() === key;
-        });
-      })[0];
-      return backer ? backer.email : null;
-    }
-    (cataloged || []).forEach(function (role) {
-      var extra = role.category === "extra";
-      add({ name: extra ? role.tokenSecret : role.prefix, prefix: extra ? "" : role.prefix, repository: null, organization: role.organization, tokenSecret: role.tokenSecret, keySecret: role.keySecret }, holderOf(role));
-    });
-    (accounts || []).forEach(function (account) {
-      ((account.roster && account.roster.ciRoles) || []).forEach(function (role) { add(role, account.email); });
-    });
-    if (!cataloged) {
-      ((check && check.roles) || []).forEach(function (role) { add(role, role.holder || null); });
-    }
-    return roles;
-  }
-
-  function assignTargets(accounts, check, catalog) {
-    var roles = assignableRoles(accounts, check, catalog);
-    var cataloged = catalog && (catalog.roles || []).length ? catalog.roles : null;
-    if (!cataloged) { return roles; }
-    var listed = {};
-    cataloged.forEach(function (role) { listed[(role.tokenSecret + "@" + role.organization).toLowerCase()] = true; });
-    return roles.filter(function (role) {
-      return !role.item.repository && listed[(role.item.tokenSecret + "@" + role.item.organization).toLowerCase()];
-    });
-  }
-
-  function catalogNotice(catalog, at) {
-    if (!catalog || !catalog.configured) { return null; }
-    if ((catalog.roles || []).length) {
-      return catalog.error && catalog.readAt
-        ? "Using the lane catalog read " + ago(catalog.readAt, at) + "; the last re-read failed (" + catalog.error + "), so writes that send an API key are refused until a re-read works."
-        : null;
-    }
-    return catalog.error
-      ? "The lane catalog could not be read (" + catalog.error + "), so Generate CI token and Push API key are refused until it is."
-      : "The lane catalog has not been read yet; load it to see the roles and which of them take a key.";
-  }
-
-  function ciPanelChecked(roles, email) {
-    return roles.map(function (role) { return role.holder === email; });
-  }
-
-  function backsCiRole(account) {
-    return !!(account && account.roster && account.roster.backsCiRole);
-  }
-
-  function meterTicks(account, thresholds) {
-    return backsCiRole(account) ? (thresholds || []) : [];
-  }
-
-  function percentText(percent) {
-    return Math.round(percent) + "%";
-  }
-
-  function alertLines(alerts, accounts) {
-    var groups = [];
-    (alerts || []).forEach(function (alert, index) {
-      var part = alert.window + " " + percentText(alert.percent) + ", past " + percentText(alert.threshold);
-      var kind = alert.level === "critical" ? "crit" : "warn";
-      var group = groups.filter(function (candidate) { return candidate.account === alert.account; })[0];
-      if (group) {
-        group.parts.push(part);
-        if (kind === "crit") { group.kind = "crit"; }
-        return;
-      }
-      var account = (accounts || []).filter(function (candidate) { return candidate.email === alert.account; })[0];
-      var shared = (accounts || []).some(function (other) { return other.email !== alert.account && localPart(other.email) === localPart(alert.account); });
-      groups.push({ account: alert.account, name: account && !shared ? localPart(alert.account) : alert.account, title: account ? displayName(account) : alert.account, parts: [part], kind: kind, first: index });
-    });
-    return groups.map(function (group) {
-      return { kind: group.kind, text: group.name + " · " + group.parts.join(" · "), title: group.title, first: group.first };
-    });
-  }
-
-  function alertRole(label) {
-    var end = label.lastIndexOf(" to best spare ");
-    return label.indexOf("Assign ") === 0 && end > 7 ? label.slice(7, end) : label;
-  }
-
-  function bestSpareActions(alerts, accounts) {
-    var seen = {};
-    return (alerts || []).map(function (alert) {
-      if (seen[alert.account]) { return []; }
-      seen[alert.account] = true;
-      var find = function (email) { return (accounts || []).filter(function (candidate) { return candidate.email === email; })[0]; };
-      var alerted = find(alert.account);
-      var spare = alert.bestSpare ? find(alert.bestSpare) : null;
-      if (!alerted || !spare || !(spare.roster && spare.roster.ciTokenStoredOn)) { return []; }
-      return ((alerted.roster && alerted.roster.ciRoles) || []).filter(function (role) { return role.tokenSetOn; }).map(function (role) {
-        var item = { tokenSecret: role.tokenSecret };
-        item[role.repository ? "repository" : "organization"] = role.repository || role.organization;
-        return {
-          spare: spare.email,
-          body: { role: item, halves: "token" },
-          label: "Assign " + ciRoleLabel(role) + " to best spare " + uniqueName(spare, accounts)
-        };
-      });
-    });
-  }
-
-  function newRoleItem(prefix, where, check, tokenOnly) {
-    var name = (prefix || "").trim().toUpperCase();
-    var place = (where || "").trim();
-    if (!name) { return null; }
-    if (place.indexOf("/") >= 0) {
-      return { error: "A role's secrets are set on the organization, never on one repository: name an organization." };
-    }
-    var item = { prefix: name, organization: place };
-    var secrets = (tokenOnly || []).indexOf(name) >= 0
-      ? [name + "_CLAUDE_CODE_OAUTH_TOKEN"]
-      : [name + "_CLAUDE_CODE_OAUTH_TOKEN", name + "_CLAUDE_API_KEY"];
-    var listed = function (secret) {
-      return ((check && check.roles) || []).some(function (role) {
-        return (role.organization || "").toLowerCase() === place.toLowerCase()
-          && ((role.hasToken && role.tokenSecret === secret) || (role.hasKey && role.keySecret === secret));
-      });
-    };
-    var created = secrets.filter(function (secret) { return !listed(secret); });
-    var kept = secrets.filter(listed);
-    var parts = [];
-    if (created.length) { parts.push("creates " + created.join(" and ") + ", visible to all repositories"); }
-    if (kept.length) { parts.push("sets " + kept.join(" and ") + ", keeping who may read " + (kept.length > 1 ? "them" : "it")); }
-    return { item: item, confirm: "In org " + place + " this " + parts.join(", and ") + ". Go ahead?" };
-  }
-
-  function limitStopSources(picked, accounts, email) {
-    function key(role) {
-      var secret = role.tokenSecret || (role.prefix + "_CLAUDE_CODE_OAUTH_TOKEN");
-      return (secret + "@" + (role.repository || role.organization || "")).toLowerCase();
-    }
-    var wanted = (picked || []).map(key);
-    var sources = [];
-    (accounts || []).forEach(function (other) {
-      if (other.email === email || sources.indexOf(other.email) >= 0) { return; }
-      var holds = ((other.roster && other.roster.ciRoles) || []).some(function (role) {
-        return (role.tokenSetOn || role.keySetOn) && wanted.indexOf(key(role)) >= 0;
-      });
-      if (holds) { sources.push(other.email); }
-    });
-    return sources;
-  }
-
-  function limitStopGate(sources, accounts, confirm) {
-    var notice = limitStopNotice(sources, accounts);
-    return Promise.resolve(notice ? confirm(notice) : true);
-  }
-
-  function limitStopNotice(sources, accounts) {
-    var lines = [];
-    sources.forEach(function (from) {
-      var account = (accounts || []).filter(function (other) { return other.email === from; })[0];
-      var known = ((account && account.usage && account.usage.limits) || []).filter(function (limit) {
-        return (limit.kind === "session" || limit.kind === "weekly_all") && limit.known && (limit.windowReset || typeof limit.percent === "number");
-      });
-      if (!known.length) {
-        lines.push({ kind: "warn", text: from + ": no usage read yet, so its limits were not checked." });
-        return;
-      }
-      known.forEach(function (limit) {
-        if (limit.windowReset || limit.percent < 90) { return; }
-        lines.push({
-          kind: "crit",
-          text: from + ": at " + limit.percent + "% of its " + limit.label + " limit"
-            + (limit.resetsAt ? ", resets " + new Date(limit.resetsAt).toLocaleString() : "") + "."
-        });
-      });
-    });
-    if (lines.length) { lines.push({ kind: "warn", text: "Credit stops on Console keys are not checked." }); }
-    return lines.length ? lines : null;
-  }
-
-  function apiKeyBody(pasted) {
-    var key = (pasted || "").trim();
-    return key ? { key: key } : null;
-  }
-
-  function keptKeyToast(done, result) {
-    if (!result.ok) { return { text: refused(result.body), kind: "error" }; }
-    var warning = result.body && result.body.warning;
-    return warning ? { text: done + ". " + warning, kind: "warn" } : { text: done, kind: "ok" };
-  }
-
-  function ciTokenBadge(roster) {
-    var setOn = roster && roster.ciTokenStoredOn;
-    return setOn ? { text: "CI token", title: "CI token stored in this machine's OS store on " + setOn + "; Assign to role can send it." } : null;
-  }
-
-  function assignHalves(roster, role) {
-    var token = !!(roster && roster.ciTokenStoredOn);
-    var key = !!(roster && roster.consoleApiKeySetOn) && !!(role && role.keyed);
-    var choices = [];
-    if (token && key) { choices.push({ value: "both", label: "Token and key" }); }
-    if (token) { choices.push({ value: "token", label: "Token only" }); }
-    if (key) { choices.push({ value: "key", label: "Key only" }); }
-    var missing = [];
-    if (!token) { missing.push("no CI token is stored (Generate CI token or Store CI token)"); }
-    if (role && role.keyed && !(roster && roster.consoleApiKeySetOn)) { missing.push("no API key is stored (Set API key)"); }
-    if (role && !role.keyed && roster && roster.consoleApiKeySetOn) { missing.push("the key, since this role's lanes read a token only (lane catalog)"); }
-    return { choices: choices, why: missing.length ? missing.join("; ") : null };
-  }
-
-  function assignRows(accounts, roles, choices, sends) {
-    function holds(account, item, half) {
-      var key = (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
-      return ((account && account.roster && account.roster.ciRoles) || []).some(function (held) {
-        return !!held[half] && (held.tokenSecret + "@" + (held.repository || held.organization)).toLowerCase() === key;
-      });
-    }
-    return (roles || []).map(function (role, index) {
-      var chosen = (choices || [])[index] || null;
-      var account = chosen ? (accounts || []).filter(function (candidate) { return candidate.email === chosen; })[0] : null;
-      var roster = (account && account.roster) || {};
-      var halves = role.keyed ? (sends || [])[index] || "both" : "token";
-      var token = halves !== "key";
-      var key = halves !== "token";
-      var missing = [];
-      if (chosen && token && !roster.ciTokenStoredOn) { missing.push("no CI token stored"); }
-      if (chosen && key && !roster.consoleApiKeySetOn) { missing.push("no API key stored"); }
-      var held = (!token || holds(account, role.item, "tokenSetOn")) && (!key || holds(account, role.item, "keySetOn"));
-      return { role: role, current: role.holder || null, chosen: chosen, changed: !!chosen && !held, halves: halves, missing: missing };
-    });
-  }
-
-  function jobRowView(row) {
-    var states = {
-      pending: { label: "Pending", tone: "paused" },
-      sending: { label: "Sending", tone: "" },
-      sent: { label: "Sent", tone: "ok" },
-      failed: { label: "Failed", tone: "crit" },
-      notSent: { label: "Not sent", tone: "warn" }
-    };
-    var state = states[row.state] || { label: row.state, tone: "" };
-    var full = state.label + (row.message ? ": " + row.message : "");
-    return row.state === "sent" ? { text: state.label, tone: state.tone, title: full } : { text: full, tone: state.tone, title: "" };
-  }
-
-  function jobSummary(job) {
-    var count = (job.rows || []).length;
-    var only = count === 1 ? job.rows[0] : null;
-    if (job.failedRows && only && only.message) { return { text: "Role change failed: " + only.message, tone: "warn" }; }
-    return job.failedRows
-      ? { text: job.failedRows + " of " + count + " role changes failed.", tone: "warn" }
-      : { text: "Applied " + count + (count === 1 ? " role change." : " role changes."), tone: "ok" };
-  }
-
-  function seedValue(accounts, last) {
-    var emails = (accounts || []).map(function (account) { return account.email; });
-    return emails.indexOf(last) >= 0 ? last : emails[0] || "";
-  }
-
-  function applyState(rows) {
-    var changed = (rows || []).filter(function (row) { return row.changed; });
-    var short = changed.some(function (row) { return row.missing.length > 0; });
-    return {
-      count: changed.length,
-      text: "Apply " + changed.length + (changed.length === 1 ? " change" : " changes"),
-      disabled: !changed.length || short
-    };
-  }
-
-  function keyAccounts(rows) {
-    var emails = [];
-    (rows || []).forEach(function (row) {
-      if (row.changed && row.halves !== "token" && emails.indexOf(row.chosen) < 0) { emails.push(row.chosen); }
-    });
-    return emails;
-  }
-
-  function batchBody(rows, costs) {
-    var costSettings = {};
-    var emails = keyAccounts(rows);
-    for (var i = 0; i < emails.length; i++) {
-      var reading = (costs || {})[emails[i]] || {};
-      var answered = costSettingsBody(reading.autoReload, reading.extraUsage, emails[i]);
-      if (answered.error) { return { error: answered.error }; }
-      costSettings[emails[i]] = answered.costSettings;
-    }
-    return {
-      rows: (rows || []).filter(function (row) { return row.changed; }).map(function (row) {
-        return { account: row.chosen, role: row.role.item, halves: row.halves };
+        const v = res.body;
+        const msg =
+          v.outcome === "found"
+            ? `The Console API key${v.name ? ` "${v.name}"` : ""} is ${v.flag || v.status}.`
+            : `Cannot tell which listed key is this account's Console API key: ${v.reason}.`;
+        showToast(msg, v.outcome === "found" && !v.flag ? "ok" : "warn");
       }),
-      costSettings: costSettings
-    };
-  }
-
-  function roleTitle(name) {
-    var base = String(name || "").replace(/_?CLAUDE_CODE_OAUTH_TOKEN$/i, "");
-    if (!base) { return "Default token"; }
-    var text = base.toLowerCase().split(/[_\s]+/).filter(Boolean).map(function (word) { return ROLE_ACRONYMS[word] || word; }).join(" ");
-    return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-  function assignGroups(roles) {
-    var places = [];
-    (roles || []).forEach(function (role) { if (places.indexOf(role.where) < 0) { places.push(role.where); } });
-    var groups = [];
-    places.forEach(function (where) {
-      [true, false].forEach(function (keyed) {
-        var indexes = [];
-        roles.forEach(function (role, index) { if (role.where === where && !!role.keyed === keyed) { indexes.push(index); } });
-        if (indexes.length) {
-          groups.push({ title: (places.length > 1 ? where + " · " : "") + (keyed ? "Token and key" : "Token only"), indexes: indexes });
-        }
-      });
-    });
-    return groups;
-  }
-
-  function changeSummary(rows) {
-    var changed = (rows || []).filter(function (row) { return row.changed; });
-    if (!changed.length) { return "No changes yet."; }
-    var counts = {};
-    changed.forEach(function (row) { counts[row.halves] = (counts[row.halves] || 0) + 1; });
-    return "Sends " + SEND_CHOICES.filter(function (choice) { return counts[choice.value]; }).map(function (choice) {
-      return counts[choice.value] + " " + choice.label.toLowerCase();
-    }).join(", ") + ".";
-  }
-
-  function seededChoices(roles, email, send, prior) {
-    return (roles || []).map(function (role, index) {
-      return role.keyed || send !== "key" ? email || null : (prior || [])[index] || null;
-    });
-  }
-
-  function ciTokenValueBody(value) {
-    var token = String(value || "").trim();
-    return token ? { token: token } : null;
-  }
-
-  function apiKeyBadge(roster) {
-    var setOn = roster && roster.consoleApiKeySetOn;
-    return setOn ? { text: "API key", title: "Console API key stored in this machine's OS store on " + setOn + "." } : null;
-  }
-
-  function apiKeyCheckToast(result) {
-    if (!result.ok) { return { text: refused(result.body), kind: "error" }; }
-    var view = result.body;
-    if (view.outcome !== "found") {
-      return { text: "Cannot tell which listed key is this account's Console API key: " + view.reason + ".", kind: "warn" };
-    }
-    var named = "The Console API key" + (view.name ? " \"" + view.name + "\"" : "");
-    var expires = view.expiresAt ? String(view.expiresAt).slice(0, 10) : null;
-    switch (view.flag) {
-      case "archived":
-      case "inactive":
-        return { text: named + " is " + view.flag + ".", kind: "error" };
-      case "expired":
-        return { text: named + " has expired" + (expires ? " (" + expires + ")" : "") + ".", kind: "error" };
-      case "expiresSoon":
-        return { text: named + " expires on " + expires + ".", kind: "warn" };
-      default:
-        return { text: named + " is " + view.status + (expires ? ", expiring " + expires : "") + ".", kind: "ok" };
-    }
-  }
-
-  function roleCheckLines(view) {
-    var words = {
-      ok: "ok",
-      changed: "changed outside the tool",
-      unknown: "unknown",
-      missing: "missing",
-      unclaimed: "unclaimed"
-    };
-    var reasons = {
-      noInstant: "unknown (only the day it was set is recorded, and GitHub shows that same day)",
-      olderThanWrite: "unknown (GitHub lists it as older than the tool's write)",
-      noListedTime: "unknown (GitHub listed no readable update time)"
-    };
-    var lines = (view.roles || []).map(function (role) {
-      var halves = [role.hasToken ? "token" : null, role.hasKey ? "key" : null].filter(Boolean).join("+") || "no secrets";
-      var verdicts = [["token", role.token, role.tokenReason], ["key", role.key, role.keyReason]].filter(function (pair) { return pair[1]; });
-      var text = (role.prefix ? role.name.toLowerCase() : role.name) + " in org " + role.organization + " · " + halves
-        + " · " + (role.holder || "no holder")
-        + verdicts.map(function (pair) { return " · " + pair[0] + ": " + ((pair[1] === "unknown" && reasons[pair[2]]) || words[pair[1]] || pair[1]); }).join("");
-      var values = verdicts.map(function (pair) { return pair[1]; });
-      var kind = values.some(function (value) { return value === "changed" || value === "missing"; }) ? "crit"
-        : values.some(function (value) { return value === "unclaimed" || value === "unknown"; }) ? "warn" : "ok";
-      return { kind: kind, text: text, title: role.tokenSecret + (role.keySecret ? " and " + role.keySecret : "") };
-    });
-    (view.failures || []).forEach(function (failure) {
-      lines.push({ kind: "crit", text: "org " + failure.organization + " could not be read: " + failure.error, title: "" });
-    });
-    (view.released || []).forEach(function (role) {
-      lines.push({ kind: "ok", text: "Released " + role + " from the roster: the lane catalog no longer lists it and neither of its secrets is left.", title: "" });
-    });
-    return lines;
-  }
-
-  function killSwitchRows(view) {
-    return (view.killSwitches || []).map(function (item) {
-      var where = item.scope === "repository" ? " in " + item.owner : " in org " + item.owner;
-      var said = item.error ? "could not be read: " + item.error
-        : item.state === "not set" ? "not set, or not visible to this sign-in"
-        : item.state + " (" + (item.exists ? item.value : "not set") + ")";
-      var toggle = null;
-      if (item.writable && item.scope === "organization" && item.exists && item.state && item.toggleValue) {
-        var stopping = item.state !== "stopped";
-        toggle = {
-          label: stopping ? "Stop" : "Start",
-          question: (stopping ? "Stop" : "Start") + " every lane " + item.name + " governs in org " + item.owner + "?\n\n"
-            + "This sets the organization variable " + item.name + " to " + item.toggleValue + " on GitHub, sending back the visibility it has now.",
-          body: { org: item.owner, name: item.name, value: item.toggleValue }
-        };
-      }
-      return {
-        kind: item.error ? "crit" : item.state === "running" ? "ok" : "warn",
-        text: item.name + where + " · " + said + (item.writable ? "" : " · read-only"),
-        toggle: toggle
-      };
-    });
-  }
-
-  function toggleKillSwitch(toggle, ask, post) {
-    if (!toggle || !ask(toggle.question)) { return Promise.resolve(null); }
-    return post("/api/kill-switches", "POST", toggle.body);
-  }
-
-  function sentence(account, at) {
-    if (account.cliLoggedOut) {
-      return { kind: "crit", text: "Logged out" + (account.loggedOutOn ? " on " + sideLabel(account.loggedOutOn) : "") };
-    }
-    var chip = stateChip(account, at);
-    if (chip === "login expired") { return { kind: "crit", text: "Login expired" }; }
-    if (chip === "error") { return { kind: "crit", text: account.refresh.message || "Refresh failed" }; }
-    if (chip === "needs login") { return { kind: "warn", text: "Needs login" }; }
-    if (account.standing === "exhausted") {
-      return { kind: "crit", text: account.nextResetAt ? "Exhausted, usable " + resetIn(account.nextResetAt, at) : "Exhausted" };
-    }
-    if (account.standing === "limited") {
-      return { kind: "crit", text: "5-hour limit reached" + (account.nextResetAt ? ", resets " + resetIn(account.nextResetAt, at) : "") };
-    }
-    if (account.standing === "model-limited") {
-      return { kind: "crit", text: (account.limitedModel || "Model") + " weekly limit reached" + (account.nextResetAt ? ", resets " + resetIn(account.nextResetAt, at) : "") };
-    }
-    if (chip === "paused" || account.standing === "paused") { return { kind: "paused", text: "Paused" }; }
-    if (account.standing === "unread") { return { kind: "", text: "No usage read yet" }; }
-    var age = usageAge(account, at);
-    var outOfDate = age !== null && age > STALE_SECONDS ? "; read " + span(age) + " ago, may be out of date" : "";
-    var near = nearestLimit(account.usage.limits);
-    if (near) {
-      var reset = resetLine(near, at);
-      return { kind: meterTone(near), text: "Near the " + near.label + " limit" + (reset ? ", " + reset : "") + outOfDate };
-    }
-    if (outOfDate) { return { kind: "warn", text: "Was usable" + outOfDate }; }
-    var gap = unknownWindow(account);
-    if (gap) { return { kind: "warn", text: "Not verified: " + gap + " figure unknown" }; }
-    return { kind: "ok", text: "Usable now" };
-  }
-
-  function rowStatus(account, at) {
-    var say = sentence(account, at);
-    var chip = stateChip(account, at);
-    if (account.cliLoggedOut || ["login expired", "error", "needs login"].indexOf(chip) !== -1) { return say; }
-    if (account.standing === "exhausted") { return { kind: "crit", text: "Exhausted" }; }
-    if (account.standing === "limited") { return { kind: "crit", text: "5-hour limit reached" }; }
-    if (account.standing === "model-limited") { return { kind: "crit", text: (account.limitedModel || "Model") + " limit reached" }; }
-    if (say.kind === "paused" || account.standing === "unread") { return say; }
-    var near = nearestLimit(account.usage.limits);
-    if (near) { return { kind: meterTone(near), text: "Near " + near.label + " limit" }; }
-    var age = usageAge(account, at);
-    if (age !== null && age > STALE_SECONDS) { return { kind: "warn", text: "May be out of date" }; }
-    if (say.kind !== "ok") { return say; }
-    if (chip === "login paused") { return { kind: "warn", text: "Login paused" }; }
-    return { kind: "ok", text: "" };
-  }
-
-  function sayLine(say, account, at) {
-    var line = element("p", "say " + say.kind, unbroken(say.text));
-    var named = [account.nextResetAt].concat(account.usage.limits.map(function (limit) { return limit.resetsAt; })).filter(function (instant) {
-      return instant && say.text.indexOf(resetIn(instant, at)) !== -1;
-    })[0];
-    if (named) { line.title = resetTitle(named); }
-    return line;
-  }
-
-  function parseView(raw) {
-    var stored = null;
-    try { stored = JSON.parse(raw); } catch (error) { stored = null; }
-    if (!stored || typeof stored !== "object" || Array.isArray(stored)) { stored = {}; }
-    function pick(list, value) { return list.indexOf(value) !== -1 ? value : list[0]; }
-    return {
-      order: pick(VIEW_ORDERS, stored.order),
-      group: typeof stored.group === "boolean" ? stored.group : true,
-      show: pick(VIEW_SHOWS, stored.show),
-      density: pick(VIEW_DENSITIES, stored.density),
-      theme: pick(VIEW_THEMES, stored.theme)
-    };
-  }
-
-  function readView(storage) {
-    try {
-      return parseView(storage ? storage.getItem(VIEW_KEY) : null);
-    } catch (error) {
-      return parseView(null);
-    }
-  }
-
-  function writeView(storage, view) {
-    try {
-      storage.setItem(VIEW_KEY, JSON.stringify(parseView(JSON.stringify(view))));
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  function credentialBlocked(account, at) {
-    if (account.cliLoggedOut) { return true; }
-    if (account.isLive || account.heldAway) { return false; }
-    return account.hasCredentials === false || loginExpired(account, at) || !!(account.refresh && account.refresh.state === "stranded");
-  }
-
-  function usableNow(account, at) {
-    return account.standing === "usable" && !credentialBlocked(account, at);
-  }
-
-  function groupOf(account, at) {
-    return account.standing === "unread" && (account.isLive || account.heldAway) ? "unread-in-use" : account.standing;
-  }
-
-  function groupHeading(key, count, order, model) {
-    var usable = { burn: "soonest 7-day reset first", reset7: "soonest 7-day reset first", reset5: "soonest 5-hour reset first", left: "most left first", name: "by name" };
-    var headings = {
-      usable: ["Usable", usable[order]],
-      "unread-in-use": ["In use, not read", "no figures yet"],
-      "model-limited": [(model || "Model") + " limit reached", "usable again at the " + (model || "model's") + " weekly reset"],
-      limited: ["5-hour limit reached", "usable again at the 5-hour reset"],
-      exhausted: ["Exhausted", "usable again at the 7-day reset"],
-      unread: ["Not read", "no figures yet"],
-      paused: ["Paused", "left out of rotation"]
-    };
-    var heading = headings[key] || [key, ""];
-    return { key: key, label: heading[0], count: count, meaning: heading[1], text: [heading[0], count].concat(heading[1] ? [heading[1]] : []).join(" · ") };
-  }
-
-  function needsAttention(account, at, accounts) {
-    var age = usageAge(account, at);
-    var chip = stateChip(account, at);
-    var near = account.standing === "usable" ? nearestLimit(account.usage.limits) : null;
-    return !!account.cliLoggedOut
-      || !!account.browserProfileWarning
-      || !!(account.roster && account.roster.apiCreditExhausted)
-      || (!!near && meterTone(near) === "crit")
-      || ["error", "needs login", "login expired", "login paused"].indexOf(chip) !== -1
-      || loginSoon(account, at)
-      || (age !== null && age > STALE_SECONDS)
-      || REFRESH_ERRORS.indexOf(account.refresh && account.refresh.state) !== -1
-      || ciTokenExpiries(account.roster, at, accounts, account.email).length > 0;
-  }
-
-  function spent(account) {
-    return ["limited", "model-limited", "exhausted"].indexOf(account.standing) !== -1;
-  }
-
-  function shows(account, show, at, accounts) {
-    if (show === "usable") { return account.standing === "usable"; }
-    if (show === "spent") { return spent(account); }
-    if (show === "paused") { return account.standing === "paused" || !!(account.roster && account.roster.paused); }
-    if (show === "attention") { return needsAttention(account, at, accounts); }
-    return true;
-  }
-
-  function filterCounts(accounts, at) {
-    var counts = {};
-    VIEW_SHOWS.forEach(function (show) {
-      counts[show] = accounts.filter(function (account) { return shows(account, show, at, accounts); }).length;
-    });
-    return counts;
-  }
-
-  function windowReset(account, kind) {
-    var limit = account.usage.limits.filter(function (candidate) { return candidate.kind === kind; })[0];
-    return limit && limit.resetsAt && !limit.windowReset ? limit.resetsAt : null;
-  }
-
-  function arrange(accounts, view, at) {
-    var runs = [];
-    var rows = accounts.map(function (account, index) {
-      var key = groupOf(account, at);
-      if (!runs.length || runs[runs.length - 1].key !== key) { runs.push({ key: key, model: account.limitedModel || null, count: 0 }); }
-      var resetAt = view.order === "reset7" ? windowReset(account, "weekly_all")
-        : view.order === "reset5" ? windowReset(account, "session")
-        : account.nextResetAt || null;
-      var room = view.order === "left" ? headroom(account) : null;
-      var rank = view.order === "reset7" || view.order === "reset5" ? (resetAt ? Date.parse(resetAt) : null)
-        : view.order === "left" ? (room === null ? null : -room)
-        : view.order === "name" ? displayName(account).toLowerCase() + "\u0000" + account.email
-        : null;
-      var hidden = !shows(account, view.show, at, accounts);
-      if (!hidden) { runs[runs.length - 1].count += 1; }
-      return { account: account, index: index, run: runs.length - 1, rank: rank, hidden: hidden, resetAt: resetAt };
-    });
-    function byRank(left, right) {
-      if (left === right) { return 0; }
-      if (left === null) { return 1; }
-      if (right === null) { return -1; }
-      return left < right ? -1 : 1;
-    }
-    rows.sort(function (a, b) {
-      return (view.group ? a.run - b.run : 0) || byRank(a.rank, b.rank) || a.index - b.index;
-    });
-    var items = [];
-    var last = -1;
-    rows.forEach(function (row) {
-      if (view.group && row.run !== last) {
-        var run = runs[row.run];
-        items.push({ group: groupHeading(run.key, run.count, view.order, run.model), hidden: run.count === 0 });
-        last = row.run;
-      }
-      items.push({ account: row.account, hidden: row.hidden, resetAt: row.resetAt });
-    });
-    return items;
-  }
-
-  function layoutKey(items, density) {
-    var shown = items.filter(function (item) { return !item.hidden; });
-    var key = shown.map(function (item) { return item.group ? "g:" + item.group.key : item.account.email; });
-    if (!shown.some(function (item) { return item.account; })) { key.push("empty"); }
-    key.push("d:" + density);
-    return key;
-  }
-
-  function motionKeys(items) {
-    var seen = {};
-    return items.map(function (item) {
-      if (!item.group) { return "r:" + item.account.email; }
-      seen[item.group.key] = (seen[item.group.key] || 0) + 1;
-      return "g:" + item.group.key + ":" + seen[item.group.key];
-    });
-  }
-
-  function motionPlan(before, after) {
-    return Object.keys(after).reduce(function (plan, key) {
-      if (!Object.prototype.hasOwnProperty.call(before, key)) {
-        plan.push({ key: key, enter: true });
-      } else if (Math.abs(before[key] - after[key]) >= 1) {
-        plan.push({ key: key, dy: before[key] - after[key] });
-      }
-      return plan;
-    }, []);
-  }
-
-  function pickControl(labels, saved) {
-    if (labels[saved.index] === saved.label) { return saved.index; }
-    return labels.indexOf(saved.label);
-  }
-
-  function viewAnnouncement(view, shown, total) {
-    var orders = { burn: "burn order", reset7: "7-day reset", reset5: "5-hour reset", left: "most left", name: "name" };
-    var filters = { usable: "Usable", attention: "Needs attention", spent: "Spent", paused: "Paused" };
-    var parts = ["Sorted by " + orders[view.order]];
-    if (!view.group) { parts.push("not grouped"); }
-    parts.push(view.show === "all"
-      ? shown + (shown === 1 ? " account" : " accounts") + " shown"
-      : shown + " of " + total + " accounts shown: " + filters[view.show]);
-    if (view.density === "detailed") { parts.push("detailed rows"); }
-    return parts.join(", ");
-  }
-
-  function reordered(arriving, rendered) {
-    return arriving.length !== rendered.length
-      || arriving.some(function (part, index) { return part !== rendered[index]; });
-  }
-
-  function fleetSummary(accounts, at) {
-    var usable = accounts.filter(function (account) { return usableNow(account, at); });
-    var left = null;
-    usable.forEach(function (account) {
-      var weekly = account.usage.limits.filter(function (limit) { return limit.kind === "weekly_all"; })[0];
-      if (!weekly || !weekly.known || (!weekly.windowReset && weekly.percent === null)) { return; }
-      left = (left || 0) + (weekly.windowReset ? 1 : Math.max(0, 100 - weekly.percent) / 100);
-    });
-    function soonest(list) {
-      return list.filter(function (account) { return account.nextResetAt && Date.parse(account.nextResetAt) > at; }).reduce(function (best, account) {
-        return !best || Date.parse(account.nextResetAt) < Date.parse(best.resetAt) ? { account: account, resetAt: account.nextResetAt } : best;
-      }, null);
-    }
-    return {
-      usable: usable.length,
-      total: accounts.length,
-      weeklyLeft: left === null ? null : Math.round(left * 10) / 10,
-      nextReset: soonest(usable),
-      nextBack: soonest(accounts.filter(spent))
-    };
-  }
-
-  function fiveHourShown(accounts) {
-    return accounts.some(function (account) {
-      return account.usage.limits.some(function (limit) { return limit.kind === "session" && limit.notApplicable !== true; });
-    });
-  }
-
-  function fiveHourSparse(accounts) {
-    var known = accounts.filter(function (account) {
-      return account.usage.limits.some(function (limit) { return limit.kind === "session" && limit.known && limit.percent !== null; });
-    }).length;
-    return known < accounts.length / 5;
-  }
-
-  function modelLabel(accounts) {
-    var labels = [];
-    accounts.forEach(function (account) {
-      account.usage.limits.forEach(function (limit) {
-        if (limit.kind === "weekly_scoped" && limit.known && limit.label && labels.indexOf(limit.label) === -1) { labels.push(limit.label); }
-      });
-    });
-    return labels.length === 1 ? labels[0] : "Model weekly";
-  }
-
-  function modelShort(label) {
-    return label === "Model weekly" ? "Model" : label;
-  }
-
-  function ciSummary(roster, badges) {
-    var count = ((roster && roster.ciRoles) || []).length;
-    if (!count) { return null; }
-    var kind = badges.some(function (badge) { return badge.kind === "crit"; }) ? "crit"
-      : badges.some(function (badge) { return badge.kind === "warn"; }) ? "warn" : "ok";
-    var text = "CI · " + count + (count === 1 ? " role" : " roles");
-    return { kind: kind, text: text, title: [text].concat(badges.map(function (badge) { return badge.text; })).join("\n") };
-  }
-
-  function cellReading(limit) {
-    if (!limit || limit.notApplicable === true) { return { text: "–", title: "not on this plan", muted: true }; }
-    if (!limit.known || limit.percent === null) { return { text: "–", title: "unknown", muted: true }; }
-    if (limit.windowReset) { return { text: "reset", title: "window reset since last read", muted: true }; }
-    return { text: percentText(limit.percent), title: null, muted: false };
-  }
-
-  function shortIsoDay(isoDay) {
-    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    var parts = String(isoDay).split("-");
-    var month = months[Number(parts[1]) - 1];
-    return month ? month + " " + Number(parts[2]) : isoDay;
-  }
-
-  function compactNotice(text) {
-    if (!text) { return ""; }
-    var login = text.match(/^(?:logged in [^·]+· )?(login (?:expired|expires [^·]+))$/i);
-    if (login) { return login[1]; }
-    var ciFuture = text.match(/^When the CI token expires on (\d{4}-\d{2}-\d{2})/);
-    if (ciFuture) { return "CI expires " + shortIsoDay(ciFuture[1]); }
-    var ciPast = text.match(/^The CI token expired on (\d{4}-\d{2}-\d{2})/);
-    if (ciPast) { return "CI expired " + shortIsoDay(ciPast[1]); }
-    var stale = text.match(/^as of [^,]+, (.+?) ago via .+; may be out of date$/i);
-    if (stale) { return "Read " + stale[1] + " ago · stale"; }
-    return text;
-  }
-
-  function rowNotices(account, dashboard, at, accounts) {
-    var notices = [];
-    if (account.cliLoggedOut) { notices.push(account.cliLoggedOut); }
-    var age = usageAge(account, at);
-    if (age !== null && age > STALE_SECONDS) {
-      var dated = [];
-      if (account.usage.source && stale(account.usage.capturedAt, at)) { dated.push(asOf(account.usage.capturedAt, account.usage.source, at)); }
-      account.usage.limits.forEach(function (limit) {
-        if (limit.source && stale(limit.capturedAt, at)) { dated.push(limit.label + " " + asOf(limit.capturedAt, limit.source, at)); }
-      });
-      Array.prototype.push.apply(notices, dated.length ? dated : ["read " + span(age) + " ago, may be out of date"]);
-    }
-    if (REFRESH_ERRORS.indexOf(account.refresh && account.refresh.state) !== -1) { notices.push(refreshState(account, dashboard)); }
-    if (loginSoon(account, at) && loginLine(account, at)) { notices.push(loginLine(account, at)); }
-    if (account.browserProfileWarning) { notices.push(account.browserProfileWarning); }
-    var creditNotice = apiCreditNotice(account.roster);
-    if (creditNotice) { notices.push(creditNotice); }
-    ciTokenExpiries(account.roster, at, accounts, account.email).forEach(function (expiry) { notices.push(ciExpirySentence(expiry)); });
-    return notices;
-  }
-
-  function figuresAsOf(accounts) {
-    var counts = {};
-    accounts.forEach(function (account) {
-      var taken = account.usage.capturedAt;
-      if (taken) { counts[taken] = (counts[taken] || 0) + 1; }
-    });
-    return Object.keys(counts).reduce(function (best, taken) {
-      return !best || counts[taken] > counts[best] || (counts[taken] === counts[best] && Date.parse(taken) > Date.parse(best)) ? taken : best;
-    }, null);
-  }
-
-  function nearestLimit(limits) {
-    return limits.filter(function (limit) {
-      var tone = meterTone(limit);
-      return (limit.kind === "session" || limit.kind === "weekly_all") && (tone === "crit" || tone === "high");
-    }).reduce(function (worst, limit) {
-      return !worst || limit.percent > worst.percent || (limit.percent === worst.percent && limit.kind === "weekly_all") ? limit : worst;
-    }, null);
-  }
-
-  function extraDetailLimits(limits) {
-    var list = limits || [];
-    var shownScoped = list.filter(function (limit) { return limit.kind === "weekly_scoped"; })[0] || null;
-    return list.filter(function (limit) {
-      return limit.known && limit.kind !== "session" && limit.kind !== "weekly_all" && limit !== shownScoped;
-    });
-  }
-
-  function statusLines(account, dashboard, at) {
-    var lines = element("div", "lines");
-    if (account.cliLoggedOut) { lines.appendChild(element("p", "cli-logout", account.cliLoggedOut)); }
-    if (account.usage.source) { lines.appendChild(element("p", asOfClass(account.usage.capturedAt, at), asOf(account.usage.capturedAt, account.usage.source, at))); }
-    extraDetailLimits(account.usage.limits).forEach(function (limit) {
-      var reset = resetLine(limit, at);
-      var other = lines.appendChild(element("p", "asof", limit.label + " " + reading(limit) + (reset ? ", " + reset : "")));
-      if (reset) { other.title = resetTitle(limit.resetsAt); }
-    });
-    account.usage.limits.forEach(function (limit) {
-      if (limit.source) { lines.appendChild(element("p", asOfClass(limit.capturedAt, at), limit.label + " " + asOf(limit.capturedAt, limit.source, at))); }
-    });
-    if (account.usage.credits) { lines.appendChild(element("p", "asof", creditsLine(account.usage.credits))); }
-    if (account.usageNote) { lines.appendChild(element("p", "muted", account.usageNote)); }
-    var state = refreshState(account, dashboard);
-    if (state) { lines.appendChild(element("p", "refresh-state", state)); }
-    var login = loginLine(account, at);
-    if (login) {
-      var line = element("p", "login-expiry" + (loginSoon(account, at) ? " warn" : ""), login);
-      if (account.loginExpiresAt) { line.title = new Date(account.loginExpiresAt).toLocaleString(); }
-      lines.appendChild(line);
-    }
-    var roster = account.roster;
-    if (roster && roster.browser) {
-      var browser = browserLine(roster.browser, cardProfileLabel(roster));
-      lines.appendChild(element("p", "muted browser", browser)).title = browser;
-    }
-    if (account.browserProfileWarning) { lines.appendChild(element("p", "browser-profile-warning warn", account.browserProfileWarning)); }
-    var detailCredit = apiCreditNotice(roster);
-    if (detailCredit) { lines.appendChild(element("p", "warn", detailCredit)); }
-    Array.prototype.forEach.call(lines.children, function (line) {
-      if (!line.children.length) { line.textContent = unbroken(line.textContent); }
-    });
-    return lines;
-  }
-
-  function cell(limit, at, ticks, kind, label) {
-    var box = element("div", "u " + kind + (!limit || limit.notApplicable === true ? " none" : ""));
-    box.appendChild(element("span", "cell-label", (kind !== "mw" && limit && limit.known && limit.label) || label));
-    var figure = cellReading(limit);
-    box.appendChild(figure.muted && !(limit && limit.windowReset) ? element("span", "no-bar") : bar(limit, ticks));
-    var pct = box.appendChild(element("span", "pct " + (figure.muted ? "muted" : meterTone(limit)), figure.text));
-    if (figure.title) { pct.title = figure.title; }
-    var reset = limit ? resetLine(limit, at) : null;
-    if (reset) {
-      box.appendChild(element("small", "detail-only", unbroken(reset))).title = reset + "\n" + resetTitle(limit.resetsAt);
-      pct.title = [figure.title, reset, resetTitle(limit.resetsAt)].filter(Boolean).join("\n");
-    }
-    return box;
-  }
-
-  function resetWindowOf(order, account) {
-    return order === "reset5" ? "5-hour"
-      : order === "reset7" ? "7-day"
-      : account.standing === "limited" ? "5-hour"
-      : account.standing === "model-limited" ? (account.limitedModel || "Model") + " weekly" : "7-day";
-  }
-
-  function resetCell(resetAt, at, windowName, columnWindow) {
-    var box = element("div", "rs");
-    box.appendChild(element("span", "cell-label", "Resets"));
-    if (resetAt && Date.parse(resetAt) > at) {
-      if (windowName !== columnWindow) { box.appendChild(element("span", "window", windowName.replace(/ weekly$/, "").replace("5-hour", "5h") + " · ")); }
-      box.appendChild(element("span", "when", countdown(secondsUntil(resetAt, at)))).title = windowName + " reset, " + resetTitle(resetAt);
-    } else {
-      box.appendChild(element("span", "when muted", "–")).title = "no reset to count down to";
-    }
-    return box;
-  }
-
-  function passState(dashboard) {
-    if (dashboard.refresh.inProgress) { return "refreshing all accounts..."; }
-    if (dashboard.refresh.lockedUntil) {
-      return "rate limited, retry in " + secondsUntil(dashboard.refresh.lockedUntil, new Date(dashboard.capturedAt).getTime()) + " s";
-    }
-    return dashboard.refresh.summary || "";
-  }
-
-  function started(result) {
-    showToast(result.ok ? "Refresh started" : refused(result.body), result.ok ? "ok" : "error");
-  }
-
-  function refreshAccount(email) {
-    return mutate(accountPath(email, "/refresh"), "POST", null, started);
-  }
-
-  function localPart(email) {
-    var at = email.indexOf("@");
-    return at > 0 ? email.slice(0, at) : email;
-  }
-
-  function displayName(account) {
-    var alias = account.roster && account.roster.alias;
-    return alias || localPart(account.email);
-  }
-
-  function uniqueName(account, accounts) {
-    var name = displayName(account);
-    var shared = accounts.some(function (other) { return other.email !== account.email && displayName(other).toLowerCase() === name.toLowerCase(); });
-    return shared ? account.email : name;
-  }
-
-  function renameLabel(account, accounts) {
-    return "Rename " + uniqueName(account, accounts);
-  }
-
-  function renameAccount(account, alias) {
-    return mutate(accountPath(account.email), "PATCH", { alias: alias }, function (result) {
-      showToast(result.ok ? account.email + " renamed" : refused(result.body), result.ok ? "ok" : "error");
-    });
-  }
-
-  function showDisplayName(heading, account) {
-    heading.textContent = "";
-    if (!account.roster) {
-      heading.appendChild(element("span", "display-name", displayName(account)));
-      return;
-    }
-    var button = element("button", "rename");
-    button.type = "button";
-    button.title = "Rename this account";
-    button.setAttribute("aria-label", renameLabel(account, lastAccounts));
-    button.appendChild(element("span", "display-name", displayName(account))).title = displayName(account);
-    button.appendChild(element("span", "rename-label", "Rename"));
-    button.addEventListener("click", function () {
-      var aliasField = heading.closest(".card") && heading.closest(".card").querySelector("details.edit[open] input.alias");
-      if (aliasField) {
-        aliasField.focus();
-        if (aliasField.select) { aliasField.select(); }
-        return;
-      }
-      beginRename(heading, account);
-    });
-    heading.appendChild(button);
-  }
-
-  function beginRename(heading, account) {
-    var input = element("input", "rename");
-    input.type = "text";
-    input.value = (account.roster && account.roster.alias) || "";
-    input.placeholder = localPart(account.email);
-    input.setAttribute("aria-label", "Display name");
-    input.autocomplete = "off";
-    heading.textContent = "";
-    heading.appendChild(input);
-    input.focus();
-    if (input.select) { input.select(); }
-    var settled = false;
-    var pressed = null;
-    function onPointerDown(event) { pressed = event.target; }
-    document.addEventListener("pointerdown", onPointerDown, true);
-    function stopWatching() {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-    }
-    function typedAlias() {
-      return input.value.trim() || null;
-    }
-    function finish(save) {
-      if (settled) { return; }
-      settled = true;
-      stopWatching();
-      var alias = typedAlias();
-      var current = (account.roster && account.roster.alias) || null;
-      if (!save || alias === current) {
-        showDisplayName(heading, account);
-        return;
-      }
-      renameAccount(account, alias);
-    }
-    function keepEditOpen(panel) {
-      if (settled) { return; }
-      settled = true;
-      stopWatching();
-      var alias = typedAlias();
-      var current = (account.roster && account.roster.alias) || null;
-      var field = panel.querySelector("input.alias");
-      if (field) { field.value = alias || ""; }
-      showDisplayName(heading, account);
-      if (alias === current) { return; }
-      if (account.roster) { account.roster.alias = alias; }
-      send(accountPath(account.email), "PATCH", { alias: alias }).then(function (result) {
-        showToast(result.ok ? account.email + " renamed" : refused(result.body), result.ok ? "ok" : "error");
-        if (!result.ok && account.roster) {
-          account.roster.alias = current;
-          showDisplayName(heading, account);
-        }
-      });
-    }
-    input.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        finish(false);
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        finish(true);
-      }
-    });
-    input.addEventListener("blur", function () {
-      if (settled) { return; }
-      var target = pressed;
-      pressed = null;
-      var edit = target && target.closest && target.closest("details.edit");
-      if (edit) {
-        keepEditOpen(edit);
-        return;
-      }
-      var armed = target && target.closest && target.closest("button, summary, a, input, select, textarea");
-      if (armed) {
-        setTimeout(function () { finish(true); }, 0);
-        return;
-      }
-      finish(true);
-    });
-  }
-
-  function cardHeading(account) {
-    var heading = element("h2");
-    heading.title = displayName(account);
-    showDisplayName(heading, account);
-    return heading;
-  }
-
-  function menuItem(more, label, className, onClick) {
-    var button = actionButton(label, className, function () {
-      more.open = false;
-      onClick();
-    });
-    button.setAttribute("role", "menuitem");
-    return button;
-  }
-
-  function switchButtons(account, dashboard) {
-    var seg = element("span", "seg");
-    var name = uniqueName(account, lastAccounts);
-    if (account.isLive && !account.cliLoggedOut) {
-      seg.appendChild(element("span", "live", "Live on " + HERE.toLowerCase()));
-    } else {
-      var here = actionButton(HERE, "secondary sm", function () { switchTo(account.email); });
-      here.setAttribute("aria-label", "Switch " + HERE.toLowerCase() + " to " + name);
-      if (dashboard.banner) { here.title = "Switching is off"; }
-      seg.appendChild(refusable(blockable(here, switchBlocked(account, dashboard, false)), !account.canSwitchHere));
-    }
-    lastSides.forEach(function (side) {
-      if (side.liveAccount === account.email) {
-        seg.appendChild(element("span", "live", "Live on " + sideLabel(side.side)));
-        return;
-      }
-      var there = actionButton(sideLabel(side.side), "secondary sm", function () { switchSide(side.side, account.email); });
-      there.setAttribute("aria-label", "Switch " + sideLabel(side.side) + " to " + name);
-      var refused = (account.offeredTo || []).indexOf(side.side) === -1;
-      if (dashboard.banner) { there.title = "Switching is off"; }
-      seg.appendChild(refusable(blockable(there, refused || !!dashboard.banner), refused));
-    });
-    return seg;
-  }
-
-  function row(account, dashboard, at, next, resetAt) {
-    var roster = account.roster;
-    var paused = !!(roster && roster.paused);
-    var say = sentence(account, at);
-    var tone = say.kind === "ok" && loginSoon(account, at) ? "warn" : say.kind;
-    var card = element("section", "card" + (account.isLive && !account.cliLoggedOut ? " live" : "") + (account.cliLoggedOut ? " logged-out" : "") + (paused ? " paused" : "")
-      + (account.standing === "usable" ? "" : " quiet") + (spent(account) ? " spent" : "") + (next ? " next" : ""));
-    var line = element("div", "row");
-
-    var who = element("div", "nm");
-    var dot = who.appendChild(element("span", "dot " + tone));
-    var title = element("div", "title");
-    title.appendChild(cardHeading(account));
-    var badges = element("span", "badges");
-    if (next) { badges.appendChild(element("span", "badge next", "next up")); }
-    var chip = stateChip(account, at);
-    if (account.chip) { badges.appendChild(element("span", "badge store" + (account.chip === "parked" || account.cliLoggedOut ? " detail-only" : ""), sideWords(account.chip))); }
-    if (chip && (!account.chip || (chip !== "live" && chip !== "ready")) && !(chip === "paused" && say.kind === "paused") && chip !== say.text.toLowerCase()) {
-      badges.appendChild(element("span", "badge " + chip.replace(/ /g, "-"), chip));
-    }
-    if (!roster) { badges.appendChild(element("span", "badge off-roster", "not on roster")); }
-    var ciBadges = ciRoleBadges(roster, at, lastAccounts, account.email);
-    var tokenBadge = ciTokenBadge(roster);
-    var keyBadge = apiKeyBadge(roster);
-    var ciChip = ciSummary(roster, ciBadges.concat([tokenBadge, keyBadge].filter(Boolean)));
-    ciBadges.forEach(function (ci) {
-      var ciBadge = element("span", "badge ci-token " + ci.kind + (ciChip ? " detail-only" : ""), ci.text);
-      ciBadge.title = ci.title;
-      badges.appendChild(ciBadge);
-    });
-    if (ciChip) { badges.appendChild(element("span", "badge ci-token compact-only " + ciChip.kind, ciChip.text)).title = ciChip.title; }
-    if (tokenBadge) {
-      var tokenChip = element("span", "badge api-key detail-only", tokenBadge.text);
-      tokenChip.title = tokenBadge.title;
-      badges.appendChild(tokenChip);
-    }
-    if (keyBadge) {
-      var keyChip = element("span", "badge api-key detail-only", keyBadge.text);
-      keyChip.title = keyBadge.title;
-      badges.appendChild(keyChip);
-    }
-    Array.prototype.forEach.call(badges.children, function (chipNode) {
-      if (!chipNode.title) { chipNode.title = chipNode.textContent; }
-    });
-    title.appendChild(badges);
-    who.appendChild(title);
-    who.appendChild(element("p", "address")).appendChild(wrappableEmail(account.email));
-    who.lastChild.title = account.email;
-    line.appendChild(who);
-
-    var status = element("div", "st");
-    var full = sayLine(say, account, at);
-    full.title = say.text + (full.title ? "\n" + full.title : "");
-    var brief = rowStatus(account, at);
-    var notices = rowNotices(account, dashboard, at, lastAccounts).filter(function (text) { return text !== brief.text && text !== say.text; });
-    var noticeKind = account.cliLoggedOut || loginExpired(account, at) ? "crit" : "warn";
-    var briefNoticeTitle = "";
-    if (!brief.text && notices.length) {
-      briefNoticeTitle = notices.join(" · ");
-      brief = { kind: noticeKind, text: notices.map(compactNotice).join(" · ") };
-      notices = [];
-    }
-    var alerted = (dashboard.alerts || []).filter(function (alert) { return alert.account === account.email; })[0];
-    if (!brief.text && alerted) {
-      brief = { kind: alerted.level === "critical" ? "crit" : "warn", text: "Past " + alerted.window + " alert · " + percentText(alerted.threshold) };
-    }
-    var briefText = brief.text.charAt(0).toUpperCase() + brief.text.slice(1);
-    var briefLine = status.appendChild(element("p", "say brief " + brief.kind, unbroken(briefText)));
-    briefLine.title = briefNoticeTitle || (brief.text === say.text ? briefText + full.title.slice(say.text.length) : [briefText, full.title].filter(Boolean).join("\n"));
-    var worst = [brief.kind].concat(notices.length ? [noticeKind] : [], ciChip && ciChip.kind !== "ok" ? ["warn"] : []);
-    if (tone === "ok" && worst.some(function (kind) { return kind === "warn" || kind === "crit"; })) {
-      dot.className = "dot " + (worst.indexOf("crit") !== -1 ? "crit" : "warn");
-    }
-    if (account.standing === "usable" && credentialBlocked(account, at)) { dot.className = "dot warn"; }
-    full.className += " full";
-    status.appendChild(full);
-    status.appendChild(statusLines(account, dashboard, at));
-    ciTokenExpiries(roster, at, lastAccounts, account.email).forEach(function (expiry) {
-      status.appendChild(element("p", "say detail-only " + expiry.tone, ciExpirySentence(expiry)));
-    });
-    line.appendChild(status);
-
-    function limitOf(kind) { return account.usage.limits.filter(function (limit) { return limit.kind === kind; })[0]; }
-    var modelColumn = modelLabel(lastAccounts);
-    var resetWindow = resetWindowOf(view.order, account);
-    line.appendChild(cell(limitOf("weekly_all"), at, meterTicks(account, dashboard.alertThresholds), "d7", "7-day"));
-    line.appendChild(resetCell(resetAt, at, resetWindow, view.order === "reset5" ? "5-hour" : "7-day"));
-    line.appendChild(cell(limitOf("weekly_scoped"), at, [], "mw", modelShort(modelColumn)));
-    line.appendChild(cell(limitOf("session"), at, [], "h5", "5-hour"));
-
-    if (notices.length) {
-      card.className += " has-notice";
-      var notice = element("p", "notice compact-only " + noticeKind, unbroken(notices.map(compactNotice).join(" · ")));
-      notice.title = notices.join(" · ");
-      line.appendChild(notice);
-    }
-
-    var act = element("div", "act");
-    var extra = element("span", "extra");
-    act.appendChild(extra);
-    var needsLogin = loginOffered(account, at);
-    if (roster && !account.isLive && needsLogin) {
-      extra.appendChild(actionButton(account.hasCredentials ? "Log in again" : "Log in", "secondary sm fix", function () { startLogin(account.email); }));
-    }
-    if (roster && account.loggedOutOn) {
-      extra.appendChild(actionButton("Log in again", "secondary sm fix", function () { loginFromSide(account.loggedOutOn, account.email); }));
-    }
-    if (!roster && account.isLive) {
-      extra.appendChild(actionButton("Adopt", "secondary sm", function () { adopt(account.email); })).title = "Put the live account on the roster";
-    }
-    act.appendChild(switchButtons(account, dashboard));
-
-    var more = element("details", "more");
-    var summary = element("summary", "quiet sm", "···");
-    summary.setAttribute("aria-label", "More actions for " + uniqueName(account, lastAccounts));
-    summary.setAttribute("aria-haspopup", "menu");
-    more.appendChild(summary);
-    var menu = element("div", "menu");
-    menu.setAttribute("role", "menu");
-    var edit = roster ? editPanel(account, !account.isLive && !needsLogin) : null;
-    if (edit) {
-      menu.appendChild(menuItem(more, "Edit", "quiet sm", function () {
-        edit.open = true;
-        document.documentElement.style.scrollPaddingTop = (document.querySelector(".ledger-top").getBoundingClientRect().height + 8) + "px";
-        card.scrollIntoView({ block: "start" });
-        var first = edit.querySelector("input, select, textarea");
-        if (first) { first.focus({ preventScroll: true }); }
-      }));
-    }
-    menu.appendChild(blockable(menuItem(more, "Refresh usage", "quiet sm", function () { refreshAccount(account.email); }), false));
-    if (roster) {
-      menu.appendChild(element("hr"));
-      menu.appendChild(menuItem(more, "Open claude.ai", "quiet sm", function () { openAccountPage(account.email, "claude-ai", "claude.ai"); }));
-      menu.appendChild(menuItem(more, "Open Console", "quiet sm", function () { openAccountPage(account.email, "keys", "the Console's API keys page"); }));
-      menu.appendChild(element("hr"));
-      if (roster.ciTokenStoredOn || roster.consoleApiKeySetOn) {
-        menu.appendChild(menuItem(more, "Assign to role", "quiet sm", function () { openAssignPanel(account); }));
-      }
-      menu.appendChild(menuItem(more, "Generate CI token", "quiet sm", function () { openCiTokenPanel(account); }));
-      menu.appendChild(menuItem(more, roster.ciTokenStoredOn ? "Replace CI token" : "Store CI token", "quiet sm", function () { openCiTokenValuePanel(account); }));
-      menu.appendChild(menuItem(more, roster.consoleApiKeySetOn ? "API key & roles" : "Set API key", "quiet sm", function () { openApiKeyPanel(account); }));
-      if (roster.consoleApiKeySetOn) {
-        menu.appendChild(menuItem(
-          more,
-          roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
-          "quiet sm",
-          function () {
-            var next = !roster.apiCreditExhausted;
-            mutate(accountPath(account.email), "PATCH", { apiCreditExhausted: next }, function (result) {
-              showToast(
-                result.ok ? (next ? "Marked API credit spent for " : "Cleared API credit stop for ") + account.email : refused(result.body),
-                result.ok ? "ok" : "error");
-            });
-          }));
-      }
-      if (roster.adminKeySetOn) {
-        menu.appendChild(menuItem(more, "Replace Admin key", "quiet sm", function () { openApiKeyPanel(account, true); }));
-        if (roster.consoleApiKeySetOn) {
-          menu.appendChild(menuItem(more, "Check API key", "quiet sm", function () { checkApiKey(account.email); }));
-        }
-      }
-      menu.appendChild(element("hr"));
-      menu.appendChild(menuItem(more, paused ? "Resume rotation" : "Pause rotation", "quiet sm", function () { setPaused(account.email, !paused); }));
-    }
-    var deletes = [];
-    if (roster && roster.ciTokenStoredOn) {
-      deletes.push(menuItem(more, "Delete CI token", "danger sm", function () { clearCiTokenValue(account.email); }));
-    }
-    if (roster && roster.consoleApiKeySetOn) {
-      deletes.push(menuItem(more, "Delete API key", "danger sm", function () { clearApiKey(account.email); }));
-    }
-    if (roster && roster.adminKeySetOn) {
-      deletes.push(menuItem(more, "Delete Admin key", "danger sm", function () { clearApiKey(account.email, true); }));
-    }
-    if (!account.isLive) {
-      deletes.push(blockable(menuItem(more, "Remove account", "danger sm", function () { remove(account.email); }), account.heldAway));
-    }
-    if (deletes.length) {
-      menu.appendChild(element("hr"));
-      deletes.forEach(function (item) { menu.appendChild(item); });
-    }
-    more.appendChild(menu);
-    act.appendChild(more);
-    line.appendChild(act);
-
-    card.appendChild(line);
-    if (edit) { card.appendChild(edit); }
-    return card;
-  }
-
-  // The localStorage getter throws a SecurityError when the browser blocks site data:
-  // https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage#exceptions
-  function viewStorage() {
-    try {
-      return window.localStorage;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function cardFor(email) {
-    var card = cardNodes[email];
-    if (card) { card.hidden = false; }
-    return card;
-  }
-
-  function viewChoice(name, value, text, look) {
-    var label = element("label", "view-choice " + look);
-    var input = element("input");
-    input.type = "radio";
-    input.name = "view-" + name;
-    input.value = value;
-    input.addEventListener("change", function () {
-      var change = {};
-      change[name] = value;
-      changeView(change);
-    });
-    label.appendChild(input);
-    label.appendChild(element("span", null, text));
-    label.appendChild(element("span", "count"));
-    return label;
-  }
-
-  function buildViewBar() {
-    var bar = element("div", "view-bar");
-    var controls = element("div", "view-controls");
-    var orderField = element("label", "view-field");
-    orderField.appendChild(element("span", "view-name", "Order"));
-    var order = element("select");
-    order.name = "view-order";
-    [["burn", "Burn order"], ["reset7", "7-day reset"], ["reset5", "5-hour reset"], ["left", "Most left"], ["name", "Name"]].forEach(function (choice) {
-      var option = element("option", null, choice[1]);
-      option.value = choice[0];
-      order.appendChild(option);
-    });
-    order.addEventListener("change", function () { changeView({ order: order.value }); });
-    orderField.appendChild(order);
-    controls.appendChild(orderField);
-    var groupField = element("label", "view-field view-check");
-    var group = element("input");
-    group.type = "checkbox";
-    group.name = "view-group";
-    group.addEventListener("change", function () { changeView({ group: group.checked }); });
-    groupField.appendChild(group);
-    groupField.appendChild(element("span", null, "Group by status"));
-    controls.appendChild(groupField);
-    var show = element("div", "view-show");
-    show.setAttribute("role", "radiogroup");
-    show.setAttribute("aria-label", "Show");
-    show.appendChild(element("span", "view-name", "Show"));
-    [["all", "All"], ["usable", "Usable"], ["attention", "Needs attention"], ["spent", "Spent"], ["paused", "Paused"]].forEach(function (choice) {
-      show.appendChild(viewChoice("show", choice[0], choice[1], "chip"));
-    });
-    controls.appendChild(show);
-    var density = element("div", "view-density");
-    density.setAttribute("role", "radiogroup");
-    density.setAttribute("aria-label", "Density");
-    var segment = element("span", "toggle");
-    segment.appendChild(viewChoice("density", "compact", "Compact", "option"));
-    segment.appendChild(viewChoice("density", "detailed", "Detailed", "option"));
-    density.appendChild(segment);
-    controls.appendChild(density);
-    var theme = element("div", "view-theme");
-    theme.setAttribute("role", "radiogroup");
-    theme.setAttribute("aria-label", "Theme");
-    var themes = element("span", "toggle");
-    [["system", "System"], ["light", "Light"], ["dark", "Dark"]].forEach(function (choice) {
-      themes.appendChild(viewChoice("theme", choice[0], choice[1], "option"));
-    });
-    theme.appendChild(themes);
-    var stop = document.getElementById("stop");
-    if (stop && stop.parentNode) {
-      stop.parentNode.insertBefore(theme, stop);
-    } else {
-      controls.appendChild(theme);
-    }
-    bar.appendChild(controls);
-    var summary = element("div", "view-summary");
-    summary.appendChild(element("p", "fleet-summary"));
-    summary.appendChild(element("p", "figures-asof"));
-    bar.appendChild(summary);
-    var title = document.querySelector(".ledger-title");
-    title.parentNode.insertBefore(bar, title.nextSibling);
-    syncViewBar(bar);
-    return bar;
-  }
-
-  function applyTheme(theme) {
-    var root = document.documentElement;
-    var current = root.getAttribute("data-theme") || "system";
-    if (current !== theme) { root.setAttribute("data-theme-switching", ""); }
-    if (theme === "system") {
-      root.removeAttribute("data-theme");
-    } else {
-      root.setAttribute("data-theme", theme);
-    }
-    if (current !== theme) {
-      void root.offsetHeight;
-      root.removeAttribute("data-theme-switching");
-    }
-  }
-
-  function syncViewBar(bar) {
-    bar.querySelector("select[name='view-order']").value = view.order;
-    bar.querySelector("input[name='view-group']").checked = view.group;
-    Array.prototype.forEach.call(document.querySelectorAll("input[type='radio'][name^='view-']"), function (input) {
-      input.checked = view[input.name.slice(5)] === input.value;
-    });
-  }
-
-  function changeView(change) {
-    view = parseView(JSON.stringify(Object.assign({}, view, change)));
-    writeView(viewStorage(), view);
-    applyTheme(view.theme);
-    syncViewBar(viewBar);
-    if (lastDashboard) { render(lastDashboard, false, true); }
-  }
-
-  function drawViewCounts(dashboard) {
-    var at = new Date(dashboard.capturedAt).getTime();
-    var counts = filterCounts(dashboard.accounts, at);
-    Array.prototype.forEach.call(viewBar.querySelectorAll("input[name='view-show']"), function (input) {
-      input.parentNode.querySelector(".count").textContent = counts[input.value];
-    });
-    var summary = fleetSummary(dashboard.accounts, at);
-    var line = viewBar.querySelector(".fleet-summary");
-    line.replaceChildren();
-    function figure(value, words, title) {
-      var part = line.appendChild(element("span", "figure"));
-      part.appendChild(element("b", null, value));
-      part.appendChild(document.createTextNode(" " + words));
-      if (title) { part.title = title; }
-    }
-    figure(summary.usable + " of " + summary.total, "ready", "Usable and logged in: a switch to these goes through now");
-    if (summary.weeklyLeft !== null) { figure(summary.weeklyLeft.toFixed(1), "accounts of 7-day quota left"); }
-    [["Next reset", summary.nextReset], ["Next back", summary.nextBack]].forEach(function (pair) {
-      if (!pair[1]) { return; }
-      figure(pair[0] + " " + resetIn(pair[1].resetAt, at), uniqueName(pair[1].account, dashboard.accounts), resetTitle(pair[1].resetAt));
-    });
-    var taken = figuresAsOf(dashboard.accounts);
-    var asOfLine = viewBar.querySelector(".figures-asof");
-    asOfLine.textContent = taken ? "Figures as of " + new Date(taken).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " · read " + ago(taken, at) : "";
-    asOfLine.title = taken ? "When most rows' usage was read (" + new Date(taken).toLocaleTimeString() + "); Updated in the header is when the page last asked the service. A row read at another time says so in Detailed, and a stale one on its face" : "";
-    document.querySelector(".ledger-title").title = asOfLine.textContent;
-  }
-
-  function render(dashboard, force, viewChanged) {
-    lastDashboard = dashboard;
-    lastAccounts = dashboard.accounts;
-    captured.textContent = "Updated " + new Date(dashboard.capturedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    captured.title = "When the page last asked the service (" + new Date(dashboard.capturedAt).toLocaleTimeString() + "); the ledger's figures line says when the usage itself was read";
-    var pass = passState(dashboard);
-    refreshStateLine.textContent = pass.charAt(0).toUpperCase() + pass.slice(1);
-    refreshAllButton.disabled = busy;
-    banner.hidden = !dashboard.banner;
-    banner.replaceChildren();
-    if (dashboard.banner) {
-      banner.appendChild(element("b", null, "Switching is off"));
-      banner.appendChild(element("span", null, dashboard.banner));
-    }
-    setup.hidden = !dashboard.setup;
-    setup.textContent = dashboard.setup || "";
-    warnings.innerHTML = "";
-    warnings.hidden = dashboard.warnings.length === 0;
-    if (dashboard.warnings.length) {
-      var notesFold = warnings.appendChild(element("li", "warnings-head")).appendChild(element("button", "fold", "Notices · " + dashboard.warnings.length));
-      notesFold.type = "button";
-      notesFold.setAttribute("aria-expanded", String(warningsOpen));
-    }
-    dashboard.warnings.forEach(function (warning) { warnings.appendChild(element("li", null, localStamps(warning))); });
-    var alerts = alertLines(dashboard.alerts, dashboard.accounts);
-    alertStrip.hidden = alerts.length === 0;
-    var spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
-    var fresh = element("ul");
-    if (alerts.length) {
-      var head = fresh.appendChild(element("li", "alerts-head"));
-      var fold = head.appendChild(element("button", "fold", "Usage alerts · " + alerts.length));
-      fold.type = "button";
-      fold.setAttribute("aria-expanded", String(alertsOpen));
-    }
-    alerts.forEach(function (alert) {
-      var line = element("li", "alert " + alert.kind);
-      line.appendChild(element("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1‑$2"))).title = alert.title + "\n" + alert.text;
-      var actions = spareActions[alert.first];
-      if (actions.length) {
-        var spare = accountByEmail(actions[0].spare);
-        line.appendChild(element("p", "spare", "Move to best spare " + (spare ? uniqueName(spare, dashboard.accounts) : actions[0].spare) + ":"));
-        var roles = element("div", "roles");
-        actions.forEach(function (action) {
-          var button = blockable(actionButton(alertRole(action.label), "secondary sm", function () { assignToBestSpare(action); }), false);
-          button.setAttribute("aria-label", action.label);
-          button.title = action.label;
-          roles.appendChild(button);
-        });
-        line.appendChild(roles);
-      }
-      fresh.appendChild(line);
-    });
-    var figuresTaken = figuresAsOf(dashboard.accounts);
-    if (alerts.length && dashboard.alertsComputedAt && !(figuresTaken && Math.abs(Date.parse(dashboard.alertsComputedAt) - Date.parse(figuresTaken)) <= 300000)) {
-      fresh.appendChild(element("li", "asof", "as of the last refresh, " + new Date(dashboard.alertsComputedAt).toLocaleTimeString()));
-    }
-    if (fresh.innerHTML !== alertStrip.innerHTML) { alertStrip.replaceChildren.apply(alertStrip, Array.prototype.slice.call(fresh.childNodes)); }
-    renderNow();
-    drawViewCounts(dashboard);
-    if (!force && cards.querySelector("details.edit[open], details.login[open], input.rename, details.more[open]")) { return; }
-    var at = new Date(dashboard.capturedAt).getTime();
-    var items = arrange(dashboard.accounts, view, at);
-    var fiveHour = fiveHourShown(dashboard.accounts);
-    var sparse = fiveHour && fiveHourSparse(dashboard.accounts);
-    var arriving = layoutKey(items, view.density + (fiveHour ? "" : " no-5h") + (sparse ? " sparse-5h" : ""));
-    var first = renderedOrder.length === 0;
-    var moved = !first && reordered(arriving, renderedOrder);
-    if (!force && !viewChanged && moved && (cards.matches(":hover") || cards.classList.contains("settling") || cards.contains(document.activeElement))) { return; }
-    var before = moved && arriving[arriving.length - 1] === renderedOrder[renderedOrder.length - 1]
-      && !(viewChanged && lastInputWasKey) ? motionTops() : null;
-    var focused = focusedControl();
-
-    var next = recommended(dashboard.accounts, function (account) {
-      return account.canSwitchHere || (account.offeredTo || []).length > 0;
-    }, at);
-    cards.innerHTML = "";
-    cardNodes = {};
-    motionNodes = {};
-    renderedOrder = arriving;
-    renderedSides = sideNames();
-    cards.setAttribute("data-density", view.density);
-    ledger.setAttribute("data-density", view.density);
-    ledger.classList.toggle("no-5h", !fiveHour);
-    ledger.classList.toggle("sparse-5h", sparse);
-    var modelHead = ledger.querySelector(".h-mw");
-    modelHead.title = modelLabel(dashboard.accounts);
-    modelHead.textContent = modelShort(modelHead.title) + " 7-day";
-    ledger.querySelector(".h-rs").textContent = view.order === "reset5" ? "5-hour reset" : view.order === "reset7" ? "7-day reset" : "Next reset";
-    var keys = motionKeys(items);
-    items.forEach(function (item, index) {
-      if (item.group) {
-        var header = element("div", "group " + item.group.key);
-        header.appendChild(element("span", "g-label", item.group.label));
-        header.appendChild(element("span", "g-count", " · " + item.group.count));
-        if (item.group.meaning) { header.appendChild(element("span", "g-meaning", " · " + item.group.meaning)); }
-        header.hidden = item.hidden;
-        motionNodes[keys[index]] = header;
-        cards.appendChild(header);
-        return;
-      }
-      var card = row(item.account, dashboard, at, item.account === next, item.resetAt);
-      card.hidden = item.hidden;
-      cardNodes[item.account.email] = card;
-      motionNodes[keys[index]] = card;
-      cards.appendChild(card);
-    });
-    if (dashboard.accounts.length && arriving.indexOf("empty") !== -1) {
-      var none = element("p", "empty", "No account matches this filter. ");
-      none.appendChild(actionButton("Show all", "secondary sm", function () { changeView({ show: "all" }); }));
-      cards.appendChild(none);
-    }
-    if (before) { settle(before); }
-    if (focused) { restoreFocus(focused); }
-    if (viewChanged) {
-      var shown = items.filter(function (item) { return item.account && !item.hidden; }).length;
-      announce(viewAnnouncement(view, shown, dashboard.accounts.length));
-    }
-  }
-
-  function motionTops() {
-    var tops = {};
-    Object.keys(motionNodes).forEach(function (key) {
-      if (!motionNodes[key].hidden) { tops[key] = motionNodes[key].getBoundingClientRect().top; }
-    });
-    return tops;
-  }
-
-  function settle(before) {
-    var plan = motionPlan(before, motionTops());
-    if (!plan.length) { return; }
-    var still = lessMotion();
-    var animations = plan.map(function (step) {
-      var node = motionNodes[step.key];
-      if (step.enter) {
-        return node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs("--dur-medium"), easing: motionToken("--ease-out") });
-      }
-      return still
-        ? node.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: motionMs("--dur-short"), easing: "linear" })
-        : node.animate([{ translate: "0 " + step.dy + "px" }, { translate: "0 0" }], { duration: motionMs("--dur-long"), easing: motionToken("--ease-in-out") });
-    });
-    var run = ++settleRun;
-    function done() {
-      if (run === settleRun) { cards.classList.remove("settling"); }
-    }
-    cards.classList.add("settling");
-    setTimeout(done, motionMs("--dur-long") + 150);
-    Promise.all(animations.map(function (animation) { return animation.finished; })).then(done, done);
-  }
-
-  function motionToken(name) {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  }
-
-  function motionMs(name) {
-    return parseFloat(motionToken(name)) || 0;
-  }
-
-  function lessMotion() {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-
-  function focusedControl() {
-    var active = document.activeElement;
-    if (!active || active === cards || !cards.contains(active)) { return null; }
-    var email = Object.keys(cardNodes).filter(function (key) { return cardNodes[key].contains(active); })[0];
-    if (!email) { return null; }
-    var controls = rowControls(cardNodes[email]);
-    return { email: email, index: controls.indexOf(active), label: controlLabel(active) };
-  }
-
-  function restoreFocus(saved) {
-    var card = cardNodes[saved.email];
-    if (!card || card.hidden) { return; }
-    var controls = rowControls(card);
-    var at = pickControl(controls.map(controlLabel), saved);
-    if (at >= 0) { controls[at].focus({ preventScroll: true }); }
-  }
-
-  function rowControls(card) {
-    return Array.prototype.filter.call(card.querySelectorAll("button, summary, input, select, textarea, a[href]"), function (node) {
-      return node.getClientRects().length > 0;
-    });
-  }
-
-  function controlLabel(node) {
-    return node.getAttribute("aria-label") || node.textContent.trim();
-  }
-
-  function announce(text) {
-    viewStatus.textContent = "";
-    setTimeout(function () { viewStatus.textContent = text; }, 50);
-  }
-
-  function sideNames() {
-    return lastSides.map(function (side) { return side.side + "\u0001" + (side.liveAccount || ""); }).join("\u0000");
-  }
-
-  function refresh(force) {
-    if (!instanceToken) { return Promise.resolve(); }
-    return fetch("/api/dashboard", { headers: withBearer({ "Accept": "application/json" }) })
-      .then(function (response) {
-        if (response.status === 401) { loseToken(); return null; }
-        return response.json();
-      })
-      .then(function (dashboard) {
-        if (!dashboard || !instanceToken) { return null; }
-        render(dashboard, force);
-        return fetch("/api/sides", { headers: withBearer({ "Accept": "application/json" }) });
-      })
-      .then(function (response) {
-        if (!response || !instanceToken) { return null; }
-        if (response.status === 401) { loseToken(); return null; }
-        return response.ok ? response.json() : [];
-      })
-      .then(function (sides) {
-        if (!sides || !instanceToken) { return; }
-        lastSides = Array.isArray(sides) ? sides : [];
-        renderNow();
-        if (sideNames() !== renderedSides) { render(lastDashboard, force); }
-      })
-      .catch(function (error) { showToast("Dashboard unavailable: " + error, "error"); });
-  }
-
-  function setButtonsDisabled(disabled) {
-    Array.prototype.forEach.call(document.querySelectorAll("button"), function (button) {
-      button.disabled = disabled || button.hasAttribute("data-blocked");
-    });
-  }
-
-  document.addEventListener("click", function (event) {
-    Array.prototype.forEach.call(document.querySelectorAll("details.more[open], details.roster-add[open]"), function (open) {
-      if (!open.contains(event.target)) { open.open = false; }
-    });
-    var cancel = event.target.closest && event.target.closest("details.roster-add .popover-cancel");
-    if (cancel) {
-      var popover = cancel.closest("details.roster-add");
-      popover.open = false;
-      popover.querySelector("summary").focus();
-    }
-  });
-  document.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape") { return; }
-    Array.prototype.forEach.call(document.querySelectorAll("details.more[open], details.roster-add[open]"), function (open) {
-      open.open = false;
-      open.querySelector("summary").focus();
-    });
-  });
-  document.addEventListener("click", function (event) {
-    var summary = event.target.closest && event.target.closest("details.more > summary, details.roster-add > summary");
-    if (!summary || summary.parentNode.open) { return; }
-    var details = summary.parentNode;
-    var layer = details.querySelector(":scope > .menu, :scope > .popover");
-    if (!layer) { return; }
-    if (details.classList.contains("more")) {
-      var rect = summary.getBoundingClientRect();
-      var spaceBelow = window.innerHeight - rect.bottom;
-      var items = layer.querySelectorAll("button").length;
-      var rules = layer.querySelectorAll("hr").length;
-      var estimatedHeight = items * 32 + rules * 9 + 20;
-      details.classList.toggle("flip-up", spaceBelow < estimatedHeight && rect.top > spaceBelow);
-    }
-    if (event.detail === 0) { return; }
-    layer.animate(lessMotion() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1 }],
-      { duration: motionMs("--dur-short"), easing: motionToken("--ease-out") });
-  }, true);
-  document.addEventListener("pointerdown", function () { lastInputWasKey = false; }, true);
-  document.addEventListener("keydown", function () { lastInputWasKey = true; }, true);
-
-
-  addForm.addEventListener("submit", function (event) {
-    event.preventDefault();
-    if (!addFields) { return; }
-    var body = addFields.read();
-    body.email = addEmail.value.trim();
-    mutate("/api/accounts", "POST", body, function (result) {
-      if (result.ok) {
-        addForm.reset();
-        addFields.reset();
-        showToast(body.email + " added; it needs a login before it can be switched to", "ok");
-      } else {
-        showToast(refused(result.body), "error");
-      }
-    });
-  });
-
-  refreshAllButton.addEventListener("click", function () {
-    mutate("/api/refresh", "POST", null, started);
-  });
-
-  var RESTART = "Start it again with claude-code-account-rotation --open, or on Windows from the Start-menu shortcut.";
-
-  document.getElementById("stop").addEventListener("click", function () {
-    var names = lastSides.map(function (side) { return side.side; });
-    var also = names.length ? " and its " + names.join(", ") + " side" : "";
-    if (!window.confirm("Stop claude-code-account-rotation" + also + "?\n\nThe page cannot restart the tool. " + RESTART)) {
-      return;
-    }
-    busy = true;
-    setButtonsDisabled(true);
-    send("/api/stop", "POST", null)
-      .then(function (result) {
-        if (!result.ok) { showToast(refused(result.body), "error"); return; }
-        clearInterval(polling);
-        showStopped(result.body.sides || []);
-      })
-      .catch(function (error) { showToast("Request failed: " + error, "error"); })
-      .then(function () { busy = false; setButtonsDisabled(false); });
-  });
-
-  (function () {
-    var panel = element("details", "roster-add");
-    var summary = element("summary", "btn quiet sm", "Check roles");
-    panel.appendChild(summary);
-    var form = element("form", "roster-form popover");
-    var organization = element("input");
-    organization.type = "text";
-    organization.autocomplete = "off";
-    organization.placeholder = "octo-org";
-    labeled(form, "Organization (optional when a role names one)", organization);
-    var check = element("button", "btn primary", "Check");
-    check.type = "submit";
-    form.appendChild(check);
-    var status = element("p", "muted");
-    var found = element("ul");
-    form.appendChild(status);
-    form.appendChild(found);
-    panel.appendChild(form);
-    var anchor = document.querySelector(".tools > .view-theme") || document.getElementById("stop");
-    anchor.parentNode.insertBefore(panel, anchor);
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      busy = true;
-      setButtonsDisabled(true);
-      status.textContent = "Reading GitHub secrets...";
-      found.replaceChildren();
-      checkRoles(organization.value, send)
-        .then(function (result) {
-          if (!result.ok) { status.textContent = refused(result.body); return; }
-          var lines = roleCheckLines(result.body);
-          status.textContent = lines.length ? "Checked " + new Date(result.body.checkedAt).toLocaleString() : "No role secrets found.";
-          lines.forEach(function (line) {
-            var item = element("li", line.kind === "ok" ? "muted" : "say " + line.kind, line.text);
-            if (line.title) { item.title = line.title; }
-            found.appendChild(item);
-          });
-          killSwitchRows(result.body).forEach(function (row) { found.appendChild(killSwitchItem(row)); });
-        })
-        .catch(function (error) { status.textContent = "Request failed: " + error; })
-        .then(function () { busy = false; setButtonsDisabled(false); });
-    });
-
-    function killSwitchItem(row) {
-      var item = element("li", row.kind === "ok" ? "muted" : "say " + row.kind, row.text);
-      if (!row.toggle) { return item; }
-      item.appendChild(document.createTextNode(" "));
-      item.appendChild(actionButton(row.toggle.label, "secondary sm", function () {
-        busy = true;
-        setButtonsDisabled(true);
-        toggleKillSwitch(row.toggle, function (question) { return window.confirm(question); }, send)
-          .then(function (result) {
-            if (!result) { return; }
-            if (!result.ok) { showToast(refused(result.body), "error"); return; }
-            item.replaceWith(killSwitchItem(killSwitchRows({ killSwitches: [result.body] })[0]));
-          })
-          .catch(function (error) { showToast("Request failed: " + error, "error"); })
-          .then(function () { busy = false; setButtonsDisabled(false); });
-      }));
-      return item;
-    }
-  })();
-
-  (function () {
-    var opener = actionButton("Assign roles", "quiet sm", openDialog);
-    var anchor = document.querySelector(".tools > .view-theme") || document.getElementById("stop");
-    anchor.parentNode.insertBefore(opener, anchor);
-    var dialog = element("dialog", "assign-dialog");
-    dialog.setAttribute("aria-labelledby", "assign-title");
-    dialog.addEventListener("click", function (event) { if (event.target === dialog) { dialog.close(); } });
-    document.body.appendChild(dialog);
-    var choices = [];
-    var sends = [];
-    var results = {};
-    var said = "";
-    var seeded = null;
-    var seededSend = "both";
-    var running = false;
-    var resync = null;
-
-    function openDialog() {
-      if (!running) {
-        choices = [];
-        sends = [];
-        results = {};
-        said = "";
-      }
-      draw();
-      if (!dialog.open) { dialog.showModal(); }
-    }
-
-    function nameOf(email) {
-      var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
-      return account ? uniqueName(account, lastAccounts) : email;
-    }
-
-    function roleKey(item) {
-      return (item.tokenSecret + "@" + (item.repository || item.organization)).toLowerCase();
-    }
-
-    function accountSelect(first, label) {
-      var select = element("select");
-      select.setAttribute("aria-label", label);
-      if (first) {
-        var keep = element("option", null, first);
-        keep.value = "";
-        select.appendChild(keep);
-      }
-      lastAccounts.forEach(function (account) {
-        var option = element("option", null, uniqueName(account, lastAccounts));
-        option.value = account.email;
-        select.appendChild(option);
-      });
-      return select;
-    }
-
-    function sendSelect(label) {
-      var select = element("select");
-      select.setAttribute("aria-label", label);
-      SEND_CHOICES.forEach(function (choice) {
-        var option = element("option", null, choice.label);
-        option.value = choice.value;
-        select.appendChild(option);
-      });
-      return select;
-    }
-
-    function cell(row, column, content, className) {
-      var td = element("td", "assign-" + (className || column.toLowerCase().replace(/ /g, "-")));
-      td.setAttribute("data-label", column);
-      if (content) { td.appendChild(content); }
-      row.appendChild(td);
-      return td;
-    }
-
-    function clipped(text, className) {
-      var span = element("span", "assign-clip" + (className ? " " + className : ""), text);
-      span.title = text;
-      return span;
-    }
-
-    function draw() {
-      var form = element("form", "assign-form roster-form");
-      var top = element("div", "assign-head");
-      var titles = element("div", "assign-titles");
-      var heading = element("h2", null, "Assign roles");
-      heading.id = "assign-title";
-      titles.appendChild(heading);
-      var subtitle = element("p", "assign-subtitle");
-      titles.appendChild(subtitle);
-      top.appendChild(titles);
-      top.appendChild(actionButton("Close", "quiet sm", function () { dialog.close(); }));
-      form.appendChild(top);
-      var body = element("div", "assign-body");
-      form.appendChild(body);
-      dialog.replaceChildren(form);
-      var catalog = lastDashboard && lastDashboard.laneCatalog;
-      var notice = catalogNotice(catalog, Date.now());
-      if (notice) { body.appendChild(catalogLoader(null, notice, draw)); }
-      var roles = assignTargets(lastAccounts, lastRoleCheck, catalog);
-      if (!roles.length) {
-        body.appendChild(element("p", "muted", "No roles known yet: run Check roles, or load the lane catalog."));
-        return;
-      }
-      var places = roles.map(function (role) { return role.where; }).filter(function (where, index, all) { return all.indexOf(where) === index; });
-      subtitle.textContent = (places.length === 1 ? places[0] + " · " : "") + roles.length + " roles. Only changed rows are sent, and sending goes on if you close this.";
-
-      var fill = element("div", "assign-fill");
-      fill.appendChild(element("span", "assign-fill-label", "Fill every row with"));
-      var seed = accountSelect(null, "Account for every row");
-      seed.value = seedValue(lastAccounts, seeded);
-      seed.addEventListener("change", function () { seeded = seed.value; });
-      fill.appendChild(seed);
-      var seedSend = sendSelect("Send for every row");
-      seedSend.value = seededSend;
-      seedSend.addEventListener("change", function () { seededSend = seedSend.value; });
-      fill.appendChild(seedSend);
-      fill.appendChild(actionButton("Fill rows", "secondary", function () {
-        choices = seededChoices(roles, seed.value, seedSend.value, choices);
-        sends = roles.map(function () { return seedSend.value; });
-        views.forEach(function (view, index) {
-          view.select.value = choices[index] || "";
-          if (view.send) { view.send.value = sends[index]; }
-        });
-        sync();
-      }));
-      body.appendChild(fill);
-
-      var table = element("table", "assign-table");
-      var colgroup = element("colgroup");
-      ["role", "holder", "account", "send"].forEach(function (name) { colgroup.appendChild(element("col", "assign-col-" + name)); });
-      table.appendChild(colgroup);
-      var thead = element("thead");
-      var names = element("tr");
-      ["Role", "Current holder", "Move to", "Send"].forEach(function (column) {
-        var th = element("th", null, column);
-        th.scope = "col";
-        names.appendChild(th);
-      });
-      thead.appendChild(names);
-      table.appendChild(thead);
-      var views = [];
-      assignGroups(roles).forEach(function (group) {
-        var tbody = element("tbody");
-        var groupRow = element("tr", "assign-group");
-        var groupHead = element("th", null, group.title);
-        groupHead.colSpan = 4;
-        groupHead.scope = "rowgroup";
-        groupHead.appendChild(element("span", "assign-count", String(group.indexes.length)));
-        groupRow.appendChild(groupHead);
-        tbody.appendChild(groupRow);
-        group.indexes.forEach(function (index) {
-          var role = roles[index];
-          var line = element("tr", "assign-row");
-          var naming = element("th", "assign-role");
-          naming.scope = "row";
-          naming.setAttribute("data-label", "Role");
-          naming.appendChild(clipped(roleTitle(role.name), "assign-role-name")).title = role.item.tokenSecret + (role.keyed ? " and its key secret" : "") + " in " + role.where;
-          line.appendChild(naming);
-          cell(line, "Current holder", role.holder ? clipped(nameOf(role.holder)) : element("span", "muted", "None"), "holder");
-          var select = accountSelect("Keep current", "Move " + roleTitle(role.name) + " to");
-          select.value = choices[index] || "";
-          select.addEventListener("change", function () {
-            choices[index] = select.value || null;
-            sync();
-          });
-          var note = element("span", "assign-note");
-          var moving = element("div", "assign-move");
-          moving.appendChild(select);
-          moving.appendChild(note);
-          cell(line, "Move to", moving, "account");
-          var send = null;
-          if (role.keyed) {
-            send = sendSelect("Send for " + roleTitle(role.name));
-            send.value = sends[index] || "both";
-            send.addEventListener("change", function () {
-              sends[index] = send.value;
-              sync();
-            });
-            cell(line, "Send", send);
-          } else {
-            cell(line, "Send", element("span", "assign-fixed", "Token"));
+    checkRoles: (organization) =>
+      send("/api/roles/check", "POST", { organization: String(organization || "").trim() }).then(
+        (res) => {
+          if (res.ok) {
+            lastRoleCheck = res.body;
           }
-          tbody.appendChild(line);
-          views[index] = { line: line, select: select, send: send, note: note };
-        });
-        table.appendChild(tbody);
-      });
-      body.appendChild(table);
-      var costBox = element("div", "assign-costs");
-      body.appendChild(costBox);
-      var gates = {};
-      function gateFor(email) {
-        if (!gates[email]) {
-          var wrap = element("div", "assign-cost");
-          wrap.appendChild(element("p", "popover-title", "API key from " + nameOf(email)));
-          var account = lastAccounts.filter(function (candidate) { return candidate.email === email; })[0];
-          gates[email] = { wrap: wrap, questions: costQuestions(wrap, account) };
-          costBox.appendChild(wrap);
-        }
-        return gates[email];
+          return res;
+        },
+      ),
+    getLastRoleCheck: () => lastRoleCheck,
+    getProfiles: () => profileCatalog,
+    updateCatalog: (cat) => {
+      if (lastDashboard) {
+        lastDashboard.laneCatalog = cat;
       }
-      var foot = element("div", "assign-foot");
-      var status = element("p", "panel-status", said);
-      foot.appendChild(status);
-      foot.appendChild(actionButton("Cancel", "quiet", function () { dialog.close(); }));
-      var apply = element("button", "primary");
-      apply.type = "submit";
-      foot.appendChild(apply);
-      form.appendChild(foot);
-
-      function sync() {
-        var rows = assignRows(lastAccounts, roles, choices, sends);
-        rows.forEach(function (row, index) {
-          var view = views[index];
-          var short = row.changed && row.missing.length;
-          var result = results[roleKey(row.role.item)];
-          var sending = SEND_CHOICES.filter(function (choice) { return choice.value === row.halves; })[0];
-          view.line.classList.toggle("changed", row.changed);
-          view.note.textContent = short ? nameOf(row.chosen) + " has " + row.missing.join(" or ").replace(/ stored/g, "").replace(/ or no /g, " or ") + " stored here"
-            : result ? result.text
-              : row.changed ? "Sends " + sending.label.toLowerCase() : "";
-          view.note.title = !short && result ? result.title : "";
-          view.note.className = "assign-note say " + (short ? "crit" : result ? result.tone : row.changed ? "info" : "");
-        });
-        var needed = keyAccounts(rows);
-        needed.forEach(gateFor);
-        Object.keys(gates).forEach(function (email) { gates[email].wrap.hidden = needed.indexOf(email) < 0; });
-        var blocked = needed.some(function (email) { return gates[email].questions.blocked; });
-        var state = applyState(rows);
-        var off = state.disabled || blocked || running;
-        apply.textContent = state.text;
-        apply.toggleAttribute("data-blocked", off);
-        apply.disabled = off || busy;
-        status.textContent = said || changeSummary(rows);
-        return rows;
+    },
+    fetchOldCredentials: async () => {
+      const res = await fetchJson("/api/old-credentials");
+      if (res.unauthorized) {
+        return null;
       }
-      resync = sync;
+      return res.ok ? res.data : { failed: res.status || true };
+    },
+    fetchLaneHistory: async () => {
+      const since = new Date(Date.now() - 30 * 86400000).toISOString();
+      const res = await fetchJson(`/api/lane-history?since=${encodeURIComponent(since)}`);
+      if (res.unauthorized) {
+        return { ok: false };
+      }
+      return res.ok ? { ok: true, entries: res.data } : { ok: false, status: res.status };
+    },
+    setHooks: (nextHooks) => {
+      hooks = nextHooks;
+    },
+  };
 
-      form.addEventListener("submit", function (event) {
-        event.preventDefault();
-        var rows = sync();
-        if (apply.disabled) { return; }
-        var readings = {};
-        keyAccounts(rows).forEach(function (email) { readings[email] = gates[email].questions.read(); });
-        var payload = batchBody(rows, readings);
-        if (payload.error) { status.textContent = payload.error; return; }
-        var go = function () {
-          mutate("/api/assign", "POST", payload, function (result) {
-            if (!result.ok) { said = refused(result.body); return null; }
-            running = true;
-            said = "";
-            followAssignJob(result.body, function (job) {
-              results = {};
-              job.rows.forEach(function (row, index) { results[roleKey(payload.rows[index].role)] = jobRowView(row); });
-              if (dialog.open && resync) { resync(); }
-            }).then(function (done) {
-              running = false;
-              if (done) {
-                choices = [];
-                sends = [];
-                said = jobSummary(done).text;
-              }
-              if (dialog.open) { draw(); }
-            });
-            return null;
-          }).then(function () { if (dialog.open) { draw(); } });
-        };
-        var sources = [];
-        rows.filter(function (row) { return row.changed; }).forEach(function (row) {
-          limitStopSources([row.role.item], lastAccounts, row.chosen).forEach(function (from) {
-            if (sources.indexOf(from) < 0) { sources.push(from); }
-          });
-        });
-        if (!sources.length) { go(); return; }
-        checkLimitStops(sources, body, null, go);
-      });
-      sync();
-    }
-  })();
-
-  function showStopped(sides) {
-    var page = element("main", "stopped");
-    page.appendChild(element("h1", null, "claude-code-account-rotation is stopped"));
-    page.appendChild(element("p", null, RESTART));
-    sides.forEach(function (side) {
-      page.appendChild(element("p", "muted", "The " + side.side + " side: " + side.detail + ". Start it from the page once the tool is running again."));
-    });
-    document.body.replaceChildren(page);
-  }
-
-  addEmail.addEventListener("input", function () {
-    if (addFields) { addFields.autoMatch(addEmail.value); }
-  });
-
-  function loadProfiles() {
+  async function bootstrap() {
     if (!instanceToken) {
       showTokenForm();
       return;
     }
-    var loading = cards.querySelector(".loading");
-    if (loading) { loading.hidden = false; }
-    mountHistory();
-    mountOldCredentials();
-    fetch("/api/browser-profiles", { headers: withBearer({ "Accept": "application/json" }) })
-      .then(function (response) {
-        if (response.status === 401) { loseToken(); return null; }
-        return response.ok ? response.json() : [];
-      })
-      .catch(function () { return []; })
-      .then(function (found) {
-        if (found === null || !instanceToken) { return; }
-        profileCatalog = Array.isArray(found) ? found : [];
-        if (!addFields) {
-          addFields = accountFields(document.getElementById("add-fields"), null);
-        }
-        refresh();
-        if (!polling) {
-          polling = setInterval(refresh, POLL_MS);
-          send("/api/refresh", "POST", null).then(function () { return refresh(true); }, function () { return null; });
-        }
-      });
-  }
-
-  function mountHistory() {
-    if (document.querySelector("details.history:not(.old-credentials)")) { return; }
-    var panel = element("details", "history");
-    panel.appendChild(element("summary", null, "Role history · last 30 days"));
-    var list = element("ul", "history-list");
-    panel.appendChild(list);
-    panel.addEventListener("toggle", function () {
-      if (!panel.open) { return; }
-      var since = new Date(Date.now() - 30 * 86400000).toISOString();
-      fetch("/api/lane-history?since=" + encodeURIComponent(since), { headers: withBearer({ "Accept": "application/json" }) })
-        .then(function (response) {
-          if (response.status === 401) { loseToken(); return null; }
-          if (!response.ok) { return { ok: false, status: response.status }; }
-          return response.json().then(function (entries) { return { ok: true, entries: entries }; });
-        })
-        .catch(function () { return { ok: false }; })
-        .then(function (read) {
-          if (read === null) { return; }
-          list.innerHTML = "";
-          historyReadLines(read).forEach(function (line) { list.appendChild(element("li", null, line)); });
-        });
-    });
-    cards.parentNode.appendChild(panel);
-  }
-
-  function oldCredentialItem(entry) {
-    const item = element("li");
-    const label = element("label");
-    const box = element("input");
-    box.type = "checkbox";
-    box.value = entry.path;
-    box.dataset.area = entry.area;
-    label.appendChild(box);
-    label.appendChild(document.createTextNode(` ${oldCredentialLine(entry)}`));
-    item.appendChild(label);
-    return item;
-  }
-
-  function oldCredentialReadLine(entries) {
-    if (!Array.isArray(entries)) {
-      return `Could not read the old credentials${typeof entries.failed === "number" ? ` (HTTP ${entries.failed})` : ""}`;
+    const dashRes = await fetchJson("/api/dashboard");
+    if (dashRes.unauthorized || !dashRes.ok) {
+      return;
     }
-    return entries.length ? null : "No old credentials are kept.";
+    lastDashboard = dashRes.data;
+    const [sidesRes, profilesRes, rcRes] = await Promise.all([
+      fetchJson("/api/sides"),
+      fetchJson("/api/browser-profiles"),
+      fetchJson("/api/remote-control"),
+    ]);
+    lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
+    profileCatalog = profilesRes.ok && Array.isArray(profilesRes.data) ? profilesRes.data : [];
+    const remoteControl = rcRes.ok ? rcRes.data : null;
+
+    if (booted) {
+      hooks?.onDashboard(lastDashboard, lastSides, remoteControl);
+    } else {
+      booted = true;
+      const boot = await import("/modules/boot.js");
+      boot.startApp({
+        api,
+        initialDashboard: lastDashboard,
+        initialSides: lastSides,
+        initialRemoteControl: remoteControl,
+      });
+    }
+
+    if (!polling) {
+      polling = setInterval(() => {
+        void refresh();
+      }, POLL_MS);
+      send("/api/refresh", "POST", null).then(
+        () => refresh(),
+        () => null,
+      );
+    }
   }
 
-  function mountOldCredentials() {
-    if (document.querySelector("details.old-credentials")) { return; }
-    const panel = element("details", "history old-credentials");
-    panel.appendChild(element("summary", null, "Old credentials"));
-    const list = element("ul", "history-list");
-    const remove = element("button", "btn secondary sm", "Delete selected");
-    remove.type = "button";
-    panel.appendChild(list);
-    panel.appendChild(remove);
-    const show = (entries) => {
-      if (entries === null) { return; }
-      list.innerHTML = "";
-      const line = oldCredentialReadLine(entries);
-      if (line) { list.appendChild(element("li", null, line)); }
-      (Array.isArray(entries) ? entries : []).forEach((entry) => { list.appendChild(oldCredentialItem(entry)); });
-      remove.hidden = !Array.isArray(entries) || !entries.length;
-    };
-    const load = () => fetch("/api/old-credentials", { headers: withBearer({ "Accept": "application/json" }) })
-      .then((response) => {
-        if (response.status === 401) { loseToken(); return null; }
-        return response.ok ? response.json() : { failed: response.status };
-      })
-      .catch(() => ({ failed: true }))
-      .then(show)
-      .catch(() => null);
-    panel.addEventListener("toggle", () => { if (panel.open) { load().catch(() => null); } });
-    remove.addEventListener("click", () => {
-      const chosen = Array.prototype.map.call(list.querySelectorAll("input:checked"), (box) => ({ path: box.value, area: box.dataset.area }));
-      const paths = chosen.map((entry) => entry.path);
-      if (!paths.length) { showToast("Select the files to delete first.", "error"); return; }
-      if (!window.confirm(oldCredentialQuestion(chosen))) { return; }
-      remove.disabled = true;
-      mutate("/api/old-credentials/delete", "POST", { paths: paths, confirm: true }, (result) => {
-        if (!result.ok) { showToast(refused(result.body), "error"); return null; }
-        const kept = result.body.refused.length;
-        showToast(`Deleted ${result.body.deleted.length}${kept ? `; ${kept} could not be deleted` : ""}.`, kept ? "error" : "");
-        return null;
-      }).then(() => { remove.disabled = false; return load(); }).catch(() => null);
-    });
-    cards.parentNode.appendChild(panel);
+  const fromHash = takeTokenFromHash(window.location, window.history);
+  if (!instanceToken && fromHash) {
+    instanceToken = fromHash;
   }
-
-  var tokenFromHash = takeTokenFromHash(window.location, window.history);
-  if (!instanceToken) { instanceToken = tokenFromHash; }
-
   if (instanceToken) {
-    loadProfiles();
+    void bootstrap();
   } else {
     showTokenForm();
   }

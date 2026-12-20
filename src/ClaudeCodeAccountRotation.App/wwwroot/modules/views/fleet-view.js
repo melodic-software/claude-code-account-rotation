@@ -1,0 +1,168 @@
+import { actionButton, el } from "../dom.js";
+import { localStamps, passState, sideLabel, unbroken } from "../domain.js";
+import { renderFleetRail } from "../fleet-rail.js";
+import { icon } from "../icons.js";
+import { alertLines, alertRole, bestSpareActions } from "../roles.js";
+
+export function renderFleetView(ctx) {
+  const { dashboard, sides, state, api, onInspect, remoteControl } = ctx;
+  const root = el("div", "view-fleet");
+
+  const header = el("div", "view-header");
+  const titles = el("div", "view-titles");
+  titles.appendChild(el("h1", "view-title", "Fleet"));
+  titles.appendChild(
+    el(
+      "p",
+      "view-subtitle",
+      "Machine health, peer side controls, version drift, and service notices.",
+    ),
+  );
+  header.appendChild(titles);
+
+  const actions = el("div", "header-actions");
+  const refreshBtn = el("button", "btn secondary sm");
+  refreshBtn.type = "button";
+  refreshBtn.appendChild(icon("refresh", { size: 14 }));
+  refreshBtn.appendChild(el("span", null, "Refresh all"));
+  refreshBtn.disabled = api.isBusy();
+  refreshBtn.addEventListener("click", () => api.refreshAll());
+  actions.appendChild(refreshBtn);
+
+  const stopBtn = el("button", "btn danger sm");
+  stopBtn.type = "button";
+  stopBtn.appendChild(icon("power", { size: 14 }));
+  stopBtn.appendChild(el("span", null, "Stop service"));
+  stopBtn.disabled = api.isBusy();
+  stopBtn.addEventListener("click", () => api.stopService());
+  actions.appendChild(stopBtn);
+  header.appendChild(actions);
+  root.appendChild(header);
+
+  root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
+
+  const healthGrid = el("div", "fleet-health-grid");
+
+  const serviceCard = el("section", "surface-card");
+  serviceCard.appendChild(el("h2", "card-title", "Service and refresh state"));
+  const kv = el("dl", "kv-list");
+  kv.appendChild(el("dt", null, "Last updated"));
+  kv.appendChild(el("dd", null, new Date(dashboard.capturedAt).toLocaleTimeString()));
+  kv.appendChild(el("dt", null, "Refresh status"));
+  const pass = passState(dashboard);
+  kv.appendChild(el("dd", null, pass ? pass.charAt(0).toUpperCase() + pass.slice(1) : "Idle"));
+  if (dashboard.version) {
+    kv.appendChild(el("dt", null, "Leader version"));
+    kv.appendChild(el("dd", null, dashboard.version));
+  }
+  if (remoteControl) {
+    kv.appendChild(el("dt", null, "Remote Control"));
+    const rcText = remoteControl.error
+      ? `Unknown (${remoteControl.error})`
+      : remoteControl.running === true
+        ? `Running (${remoteControl.task || "task"})`
+        : remoteControl.running === false
+          ? "Stopped"
+          : "Not configured";
+    kv.appendChild(el("dd", null, rcText));
+  }
+  serviceCard.appendChild(kv);
+  healthGrid.appendChild(serviceCard);
+
+  const peersCard = el("section", "surface-card");
+  peersCard.appendChild(el("h2", "card-title", "Configured sides"));
+  if ((sides || []).length) {
+    const list = el("ul", "peer-list");
+    for (const side of sides) {
+      const li = el("li", "peer-row");
+      const meta = el("div", "peer-meta");
+      const titleLine = el("div", "peer-title-line");
+      titleLine.appendChild(el("span", `dot ${side.online ? "ok" : "warn"}`));
+      titleLine.appendChild(el("strong", null, sideLabel(side.side)));
+      titleLine.appendChild(el("span", "badge", side.online ? "Online" : "Offline"));
+      if (side.versionDrift) {
+        titleLine.appendChild(el("span", "badge drift", "Version drift"));
+      }
+      meta.appendChild(titleLine);
+      meta.appendChild(
+        el(
+          "p",
+          "muted",
+          side.liveAccount
+            ? `Holding ${side.liveAccount}${side.detail ? ` \u00b7 ${side.detail}` : ""}`
+            : side.detail || "Holding nothing",
+        ),
+      );
+      li.appendChild(meta);
+
+      const ctrl = el("div", "peer-actions");
+      if (side.online && side.liveAccount) {
+        ctrl.appendChild(
+          actionButton("Release", "btn secondary sm", () =>
+            api.releaseSide(side.side, side.liveAccount),
+          ),
+        );
+      } else if (!side.online && side.canStart) {
+        ctrl.appendChild(
+          actionButton(`Start ${sideLabel(side.side)}`, "btn primary sm", () =>
+            api.startSide(side.side),
+          ),
+        );
+      }
+      li.appendChild(ctrl);
+      list.appendChild(li);
+    }
+    peersCard.appendChild(list);
+  } else {
+    peersCard.appendChild(el("p", "muted", "No peer sides configured on this machine."));
+  }
+  healthGrid.appendChild(peersCard);
+  root.appendChild(healthGrid);
+
+  const alerts = alertLines(dashboard.alerts, dashboard.accounts);
+  if (alerts.length) {
+    const spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
+    const alertCard = el("section", "surface-card");
+    alertCard.appendChild(el("h2", "card-title", `Usage alerts \u00b7 ${alerts.length}`));
+    const list = el("ul", "notice-list");
+    for (const alert of alerts) {
+      const li = el("li", `notice-row ${alert.kind}`);
+      li.appendChild(el("p", `say ${alert.kind}`, alert.text));
+      const acts = spareActions[alert.first] || [];
+      if (acts.length) {
+        const row = el("div", "alert-roles");
+        for (const action of acts) {
+          row.appendChild(
+            actionButton(`Move ${alertRole(action.label)}`, "btn secondary sm", () =>
+              api.assignToBestSpare(action),
+            ),
+          );
+        }
+        li.appendChild(row);
+      }
+      list.appendChild(li);
+    }
+    alertCard.appendChild(list);
+    root.appendChild(alertCard);
+  }
+
+  if (dashboard.warnings?.length) {
+    const warnCard = el("section", "surface-card");
+    warnCard.appendChild(el("h2", "card-title", `Notices \u00b7 ${dashboard.warnings.length}`));
+    const ul = el("ul", "notice-list");
+    for (const warning of dashboard.warnings) {
+      ul.appendChild(el("li", "notice-row warn", unbroken(localStamps(warning))));
+    }
+    warnCard.appendChild(ul);
+    root.appendChild(warnCard);
+  }
+
+  if (dashboard.setup) {
+    const setupCard = el("section", "surface-card setup-card");
+    setupCard.appendChild(el("h2", "card-title", "Setup guidance"));
+    setupCard.appendChild(el("p", "muted", dashboard.setup));
+    root.appendChild(setupCard);
+  }
+
+  return root;
+}

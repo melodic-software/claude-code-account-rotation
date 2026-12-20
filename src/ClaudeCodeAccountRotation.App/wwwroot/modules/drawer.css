@@ -1,0 +1,319 @@
+@layer layout {
+  .inspector-host {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+  }
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    justify-content: flex-end;
+    background: rgb(20 20 19 / 0.44);
+    backdrop-filter: blur(2px);
+    opacity: 1;
+    transition: opacity var(--dur-medium) var(--ease-out);
+  }
+  .drawer-panel {
+    inline-size: min(460px, 92vw);
+    block-size: 100dvh;
+    background: var(--surface-overlay);
+    border-inline-start: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-overlay);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(0);
+    transition:
+      transform var(--dur-spring) var(--ease-spring),
+      opacity var(--dur-medium) var(--ease-out);
+  }
+  @starting-style {
+    .drawer-backdrop {
+      opacity: 0;
+    }
+    .drawer-panel {
+      transform: translateX(100%);
+      opacity: 0.6;
+    }
+  }
+  .sheet-handle {
+    display: none;
+  }
+  .drawer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+    border-block-end: 1px solid var(--line);
+  }
+  .drawer-titles {
+    min-inline-size: 0;
+    flex: 1;
+  }
+  .drawer-name-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .drawer-title {
+    font: 500 18px / 24px var(--sans);
+  }
+  .drawer-email {
+    margin-block-start: 2px;
+    font: var(--text-xs);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-4) var(--space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .drawer-section {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .kv-list {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px var(--space-4);
+    margin: 0;
+    font: var(--text-sm);
+  }
+  .kv-list dt {
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .kv-list dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .drawer-accordion {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: var(--space-3);
+    background: var(--surface-2);
+  }
+  .danger-zone {
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--line);
+  }
+
+  @media (max-width: 1024px) {
+    .app-shell[data-shell="sidebar"] {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+    .app-shell[data-shell="sidebar"] .primary-nav {
+      position: sticky;
+      inset-block-start: 0;
+      block-size: auto;
+      z-index: 25;
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--space-2) var(--space-3);
+      padding: 10px 16px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--line);
+    }
+    .app-shell[data-shell="sidebar"] .nav-links {
+      flex-direction: row;
+      align-items: center;
+    }
+    .app-shell[data-shell="sidebar"] .nav-tools {
+      margin-block-start: 0;
+      margin-inline-start: auto;
+      padding-block-start: 0;
+      border-block-start: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .app-shell[data-shell="sidebar"] .nav-tools > .btn,
+    .app-shell[data-shell="sidebar"] .nav-tools > details > summary {
+      inline-size: auto;
+    }
+    .app-shell[data-shell="sidebar"] .settings-popover {
+      inset-inline-start: auto;
+      inset-inline-end: 0;
+      inset-block-end: auto;
+      inset-block-start: calc(100% + 6px);
+    }
+    .ledger-grid,
+    .ledger-shell.no-5h .ledger-grid {
+      grid-template-columns: 34px minmax(150px, 1.5fr) 8.5rem 5rem auto;
+    }
+    .ledger-head .col-5h,
+    .ledger-row .cell-5h {
+      display: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .app-shell[data-shell="sidebar"],
+    .app-shell[data-shell="topbar"] {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+    .app-shell[data-shell="sidebar"] .primary-nav,
+    .app-shell[data-shell="topbar"] .primary-nav {
+      position: sticky;
+      inset-block-start: 0;
+      block-size: auto;
+      z-index: 25;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--line);
+    }
+    .app-shell[data-shell="sidebar"] .primary-nav .nav-links,
+    .app-shell[data-shell="topbar"] .primary-nav .nav-links,
+    .app-shell[data-shell="sidebar"] .primary-nav .stop-btn,
+    .app-shell[data-shell="topbar"] .primary-nav .stop-btn,
+    .primary-nav .brand-sub,
+    .nav-tools .btn span {
+      display: none;
+    }
+    .app-shell[data-shell="sidebar"] .nav-tools,
+    .app-shell[data-shell="topbar"] .nav-tools {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .app-shell[data-shell="sidebar"] .nav-tools > .btn,
+    .app-shell[data-shell="sidebar"] .nav-tools > details > summary {
+      inline-size: auto;
+    }
+    .app-shell[data-shell="sidebar"] .settings-popover {
+      inset-inline-start: auto;
+      inset-inline-end: 0;
+      inset-block-end: auto;
+      inset-block-start: calc(100% + 6px);
+    }
+    .main-stage {
+      padding: var(--space-3) 12px calc(76px + env(safe-area-inset-bottom));
+    }
+    .bottom-tabs {
+      position: fixed;
+      inset-inline: 0;
+      inset-block-end: 0;
+      z-index: 45;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+      background: var(--surface);
+      border-block-start: 1px solid var(--line-strong);
+    }
+    .bottom-tabs .nav-item {
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      block-size: 48px;
+      padding: 4px 2px;
+      font-size: 11px;
+      position: relative;
+    }
+    .bottom-tabs .nav-badge {
+      position: absolute;
+      inset-block-start: 4px;
+      inset-inline-end: 14%;
+      margin: 0;
+    }
+    .ledger-grid,
+    .ledger-shell.no-5h .ledger-grid {
+      column-gap: 8px;
+      grid-template-columns: 32px minmax(0, 1fr) 48px minmax(80px, max-content);
+    }
+    .ledger-head .col-slot,
+    .ledger-row .cell-slot {
+      padding-inline-start: 10px;
+      inline-size: 32px;
+    }
+    .ledger-head .col-reset,
+    .ledger-row .cell-reset {
+      padding-inline-end: 10px;
+    }
+    .ledger-head .col-5h,
+    .ledger-head .col-act,
+    .ledger-row .cell-5h,
+    .ledger-row .cell-actions,
+    .pace-wrap .bar {
+      display: none;
+    }
+    .pace-wrap {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: end;
+    }
+    .drawer-backdrop {
+      align-items: flex-end;
+    }
+    .drawer-panel {
+      inline-size: 100%;
+      block-size: auto;
+      max-block-size: 88dvh;
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--line-strong);
+      border-radius: 16px 16px 0 0;
+      transform: translateY(0);
+    }
+    @starting-style {
+      .drawer-panel {
+        transform: translateY(100%);
+        opacity: 0.8;
+      }
+    }
+    .sheet-handle {
+      display: block;
+      inline-size: 36px;
+      block-size: 4px;
+      border-radius: var(--radius-full);
+      background: var(--line-strong);
+      margin: 10px auto 0;
+    }
+    .toast {
+      inset-inline: 12px;
+      inset-block-end: calc(70px + env(safe-area-inset-bottom));
+      max-inline-size: none;
+    }
+    .assign-table thead {
+      display: none;
+    }
+    .assign-table,
+    .assign-table tbody,
+    .assign-table tr,
+    .assign-table th,
+    .assign-table td {
+      display: block;
+      inline-size: 100%;
+    }
+    .assign-row {
+      padding: 8px 12px;
+      border-block-end: 1px solid var(--line);
+    }
+    .assign-row th,
+    .assign-row td {
+      padding: 4px 0;
+      border: 0;
+    }
+    .assign-row td::before {
+      content: attr(data-label);
+      display: block;
+      font: var(--text-xs);
+      color: var(--muted);
+      margin-block-end: 2px;
+    }
+  }
+}

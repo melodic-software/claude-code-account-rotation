@@ -9,51 +9,25 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <div class="wrap">
-    <header class="top">
-      <h1>Account rotation</h1>
-      <span id="captured" class="asof"></span>
-      <span id="refresh-state" class="asof"></span>
-      <span class="spacer"></span>
-      <div class="tools">
-        <button id="refresh-all" type="button" class="btn secondary sm">Refresh all</button>
-        <details class="roster-add">
-          <summary class="btn quiet sm">Add an account</summary>
-          <form id="add" class="roster-form popover">
-            <p class="popover-title">Add an account</p>
-            <label class="field">
-              <span>Email</span>
-              <input id="add-email" name="email" type="email" required autocomplete="off" placeholder="you@example.com">
-            </label>
-            <div id="add-fields" class="fields"></div>
-            <div class="form-actions popover-actions">
-              <button type="button" class="btn quiet popover-cancel">Cancel</button>
-              <button type="submit" class="btn primary">Add</button>
-            </div>
-          </form>
-        </details>
-        <button id="stop" type="button" class="btn quiet sm">Stop</button>
+  <div id="app-shell" class="app-shell" data-shell="sidebar" hidden>
+    <aside id="primary-nav" class="primary-nav" aria-label="Workspace navigation">
+      <div class="nav-brand">
+        <span class="brand-title">Account rotation</span>
       </div>
-    </header>
-    <div id="banner" class="banner" role="status" hidden></div>
-    <div class="regions">
-      <aside class="rail" aria-label="Now">
-        <div id="now" class="now"></div>
-        <ul id="warnings" class="warnings" hidden></ul>
-        <p id="setup" class="setup" hidden></p>
-      </aside>
-      <div class="ledger">
-        <div class="ledger-top">
-          <h2 id="ledger-title" class="ledger-title">All accounts</h2>
-          <div class="ledger-head" aria-hidden="true">
-            <span>Account</span><span>Status</span><span class="h-7d" title="A thin mark on a CI account's bar is a role alert threshold">7-day</span><span class="h-rs">Resets</span><span class="h-mw">Model weekly</span><span class="h-5h">5-hour</span><span class="act-head"><span>Fix</span><span>Switch to</span></span>
-          </div>
-          <p id="view-status" class="visually-hidden" role="status"></p>
-        </div>
-        <main id="cards" class="cards"><p class="loading">Loading accounts…</p></main>
+      <div class="nav-tools">
+        <button type="button" class="btn quiet sm">Add an account</button>
       </div>
+    </aside>
+    <div class="main-stage">
+      <div id="banner" class="banner" role="status" hidden></div>
+      <p id="view-status" class="visually-hidden" role="status"></p>
+      <main id="view-root" class="view-root">
+        <p class="loading">Loading accounts...</p>
+      </main>
     </div>
+    <nav id="bottom-tabs" class="bottom-tabs" aria-label="Mobile navigation"></nav>
   </div>
+  <div id="inspector-host" class="inspector-host" hidden></div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/app.js"></script>
 </body>
