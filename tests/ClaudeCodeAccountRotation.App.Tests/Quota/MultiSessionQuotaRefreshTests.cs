@@ -1,7 +1,10 @@
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -205,5 +208,39 @@ public sealed class MultiSessionQuotaRefreshTests
         harness.Usage.Calls.ShouldBe(1);
         harness.State.IsLoginRejected(aliceEmail, CredentialFiles.Pair("refresh-alice-default-dead").Fingerprint).ShouldBeTrue();
         harness.State.IsLoginRejected(aliceEmail, CredentialFiles.Pair("refresh-alice-s2-dead").Fingerprint).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RefreshPassDelegatesToHeldRemoteFamilyWhenOnlyParkedFamilyIsRejected()
+    {
+        FakePeerRotationInstance side = new(mailbox: Path.GetTempPath()) { OutgoingEmail = null, OutgoingRefreshToken = null };
+        JsonObject usageBody = new()
+        {
+            ["limits"] = new JsonArray(new JsonObject { ["kind"] = "session", ["percent"] = 37, ["is_active"] = true }),
+        };
+        side.UsageAnswers.Enqueue(Result<PeerUsageRead, string>.Success(
+            new PeerUsageRead(PeerUsageOutcome.Read, usageBody, RetryAfter: null, Detail: "Read")));
+
+        using RefreshHarness harness = new(sharedStore: true, side);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default-rejected", harness.Valid, Token);
+
+        AccountEmail aliceEmail = RefreshHarness.Email(Alice);
+        harness.State.RecordLoginDead(aliceEmail, CredentialFiles.Pair("refresh-alice-default-rejected").Fingerprint);
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
+        Directory.CreateDirectory(s2Folder);
+        await HolderRecordFile.WriteAsync(
+            s2Folder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-s2-wsl").Fingerprint, harness.Clock.GetUtcNow(), SessionFamily: s2),
+            Token);
+
+        await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
+
+        harness.OutcomeFor(Alice).ShouldNotBeNull();
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+        harness.Usage.Calls.ShouldBe(0);
     }
 }

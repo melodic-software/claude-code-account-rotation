@@ -77,9 +77,12 @@ internal sealed partial class QuotaRefresh
             profile.Email, profile.FolderPath, hold, _slots, stopping);
         bool isPaused = roster.Find(profile.Email) is { Paused: true };
 
-        if (!isPaused && await SelectParkedRefreshSlotAsync(profile.Email, familySlots, stopping) is SessionFamilySlotDetail parkedSlot)
+        (SessionFamilySlotDetail? usableParked, SessionFamilySlotDetail? fallbackParked) = isPaused
+            ? (null, null)
+            : await SelectParkedRefreshSlotAsync(profile.Email, familySlots, stopping);
+        if (usableParked is not null)
         {
-            return new Candidate(profile.Email, parkedSlot.SlotPath, IsLive: false);
+            return new Candidate(profile.Email, usableParked.SlotPath, IsLive: false);
         }
 
         if (familySlots.FirstOrDefault(static slot => slot.EffectiveState == SlotState.HeldElsewhere) is SessionFamilySlotDetail heldElsewhere)
@@ -91,8 +94,18 @@ internal sealed partial class QuotaRefresh
                 return new Candidate(profile.Email, heldElsewhere.SlotPath, IsLive: false, peer, record.Fingerprint);
             }
 
+            if (fallbackParked is not null)
+            {
+                return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);
+            }
+
             Record(profile.Email, Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.HeldElsewhere), summary);
             return null;
+        }
+
+        if (fallbackParked is not null)
+        {
+            return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);
         }
 
         if (familySlots.Any(static slot => slot.EffectiveState == SlotState.InTransit))
@@ -111,12 +124,13 @@ internal sealed partial class QuotaRefresh
         return null;
     }
 
-    private async Task<SessionFamilySlotDetail?> SelectParkedRefreshSlotAsync(
+    private async Task<(SessionFamilySlotDetail? Usable, SessionFamilySlotDetail? Fallback)> SelectParkedRefreshSlotAsync(
         AccountEmail email,
         IReadOnlyList<SessionFamilySlotDetail> familySlots,
         CancellationToken stopping)
     {
         SessionFamilySlotDetail? fallback = null;
+        DateTimeOffset now = _timeProvider.GetUtcNow();
         foreach (SessionFamilySlotDetail slot in familySlots)
         {
             if (slot.EffectiveState != SlotState.Parked || !slot.HasCredentials)
@@ -125,19 +139,14 @@ internal sealed partial class QuotaRefresh
             }
 
             fallback ??= slot;
-            if (familySlots.Count == 1)
-            {
-                return slot;
-            }
-
             CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, stopping);
-            if (pair is not null && !_state.IsLoginDead(email, pair.Fingerprint, _timeProvider.GetUtcNow()))
+            if (pair is not null && !_state.IsLoginDead(email, pair.Fingerprint, now))
             {
-                return slot;
+                return (slot, fallback);
             }
         }
 
-        return fallback;
+        return (null, fallback);
     }
 
     private async Task RecordSecondFamilyAcrossSlotsAsync(
