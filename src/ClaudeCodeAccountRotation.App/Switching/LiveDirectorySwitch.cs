@@ -264,9 +264,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
 
         CredentialPair? liveCredentials = await _pairs.ReadLiveAsync(cancellationToken);
-        CredentialPair? targetCredentials = targetProfile.HasCredentials
-            ? await _pairs.ReadParkedAsync(targetProfile.FolderPath, cancellationToken)
-            : null;
+        CredentialPair? targetCredentials = null;
         ManagedLoginPolicy policy = await _policyReader.ReadAsync(cancellationToken);
         string? strandedTemporary = StrandedCredentialTemporary();
         if (strandedTemporary is not null)
@@ -458,7 +456,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         LiveOwner? liveOwner,
         CancellationToken cancellationToken)
     {
-        if (liveOwner is { SessionFamily: SessionFamilyId recorded })
+        if (liveOwner is { SessionFamily: SessionFamilyId recorded } && liveOwner.Email == liveAccount)
         {
             return recorded;
         }

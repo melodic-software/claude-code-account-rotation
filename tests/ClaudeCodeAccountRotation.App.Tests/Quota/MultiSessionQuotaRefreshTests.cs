@@ -111,4 +111,56 @@ public sealed class MultiSessionQuotaRefreshTests
         harness.OutcomeFor(Alice).ShouldNotBeNull();
         harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
     }
+
+    [Fact]
+    public async Task RefreshPassSkipsTemporarilyDeadDefaultFamilyAndUsesHealthySecondary()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default-temp-dead", harness.Valid, Token);
+        AccountEmail aliceEmail = RefreshHarness.Email(Alice);
+        RefreshTokenFingerprint defaultFp = CredentialFiles.Pair("refresh-alice-default-temp-dead").Fingerprint;
+        harness.State.RecordLoginDead(aliceEmail, defaultFp, harness.Clock.GetUtcNow().AddHours(6));
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-healthy", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+        await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
+
+        harness.Usage.Calls.ShouldBe(1);
+        harness.OutcomeFor(Alice).ShouldNotBeNull();
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+    }
+
+    [Fact]
+    public async Task RefreshPassSkipsMalformedDefaultFamilyAndUsesHealthySecondary()
+    {
+        using RefreshHarness harness = new(sharedStore: true);
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await harness.ParkAsync(Alice, "refresh-alice-default-placeholder", harness.Valid, Token);
+        await File.WriteAllTextAsync(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName), "{malformed", Token);
+
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-healthy", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+        await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email(Alice)), Token);
+
+        harness.Usage.Calls.ShouldBe(1);
+        harness.OutcomeFor(Alice).ShouldNotBeNull();
+        harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+    }
 }

@@ -24,7 +24,9 @@ internal static class WindowsHoldResolver
         LiveOwner? owner = liveOwner is null
             ? null
             : await liveOwner.ResolveAsync(liveFingerprint, liveAccount, cancellationToken);
-        SessionFamilyId? family = owner?.SessionFamily;
+        SessionFamilyId? family = owner is not null && owner.Email == liveAccount?.Email
+            ? owner.SessionFamily
+            : null;
         if (family is null && liveAccount?.Email is AccountEmail liveEmail)
         {
             string accountFolder = profiles.FolderPathFor(liveEmail);

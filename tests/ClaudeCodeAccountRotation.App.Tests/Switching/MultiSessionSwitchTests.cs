@@ -126,6 +126,29 @@ public sealed class MultiSessionSwitchTests
         File.Exists(Path.Combine(harness.LiveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task SwitchToWindowsFallsBackToHealthySecondaryFamilyWhenDefaultCredentialsAreMalformed()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Bob, "refresh-bob-live", Token);
+        await harness.IdentifiedSlotAsync(Bob, Token);
+        await harness.IdentifiedSlotAsync(Alice, Token);
+        await File.WriteAllTextAsync(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName), "{malformed", Token);
+
+        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(s2Folder);
+        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-healthy", Token);
+
+        LiveDirectorySwitch windowsSwitch = BuildWindowsSwitch(harness);
+        Result<SwitchOutcome, SwitchRefusal> switched = await windowsSwitch.SwitchToAsync(WslSwitchHarness.Email(Alice), Token);
+
+        switched.IsSuccess.ShouldBeTrue(switched.IsFailure ? switched.Error.ToString() : string.Empty);
+        switched.Value.Now.ShouldBe(WslSwitchHarness.Email(Alice));
+        (await CredentialFiles.FingerprintAsync(harness.LiveDirectory, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alice-s2-healthy").Fingerprint);
+        (await HolderRecordFile.ReadAsync(s2Folder, Token))!.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
+    }
+
     private static LiveDirectorySwitch BuildWindowsSwitch(WslSwitchHarness harness)
     {
         SwitchOptions options = harness.Options;

@@ -138,14 +138,11 @@ public sealed class SessionFamilyStoreTests : IDisposable
             .ShouldBe(CredentialFiles.Pair("refresh-s2").Fingerprint);
     }
 
-    [Fact]
+    public static bool OnUnix => !OperatingSystem.IsWindows();
+
+    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
     public void ProfileOrSessionSlotRejectsSymlinkedSessionsDirectoryAndAccountFolderPointingAtAnotherAccount()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string aliceFolder = Path.Combine(_profilesRoot, "alice@example.com");
         string bobFolder = Path.Combine(_profilesRoot, "bob@example.com");
         string bobSessions = Path.Combine(bobFolder, "sessions");

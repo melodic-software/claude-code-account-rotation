@@ -131,7 +131,7 @@ internal sealed partial class QuotaRefresh
             }
 
             CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, stopping);
-            if (pair is null || !_state.IsLoginRejected(email, pair.Fingerprint))
+            if (pair is not null && !_state.IsLoginDead(email, pair.Fingerprint, _timeProvider.GetUtcNow()))
             {
                 return slot;
             }
