@@ -248,11 +248,22 @@ function buildRowBadges(options) {
   return badgeRow;
 }
 
+function formatHolderChip(chip) {
+  const match = /^in use by ([^(\s]+)(\s*\([^)]+\))?$/i.exec(chip.trim());
+  if (!match) {
+    return chip;
+  }
+  const side = match[1].toLowerCase() === "wsl"
+    ? "WSL"
+    : match[1].charAt(0).toUpperCase() + match[1].slice(1);
+  return `Desktop \u00b7 ${side}${match[2] || ""}`;
+}
+
 function appendHolderBadge(badgeRow, account) {
   if (account.isLive && !account.cliLoggedOut) {
     badgeRow.appendChild(el("span", "badge live", "Desktop \u00b7 Win"));
   } else if (account.chip && account.chip !== "parked") {
-    badgeRow.appendChild(el("span", "badge live", account.chip));
+    badgeRow.appendChild(el("span", "badge live", formatHolderChip(account.chip)));
   }
 }
 

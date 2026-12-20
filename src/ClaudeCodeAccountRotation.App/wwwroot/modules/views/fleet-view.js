@@ -2,7 +2,7 @@ import { actionButton, el } from "../dom.js";
 import { localStamps, passState, sideLabel, unbroken } from "../domain.js";
 import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
-import { alertLines, alertRole, bestSpareActions } from "../roles.js";
+import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
 
 function remoteControlLabel(remoteControl) {
   if (remoteControl.error) {
@@ -135,7 +135,7 @@ function buildFleetAlertsCard(dashboard, api) {
       const row = el("div", "alert-roles");
       for (const action of acts) {
         row.appendChild(
-          actionButton(`Move ${alertRole(action.label)}`, "btn secondary sm", () =>
+          actionButton(`Move ${roleTitle(alertRole(action.label))}`, "btn secondary sm", () =>
             api.assignToBestSpare(action),
           ),
         );
