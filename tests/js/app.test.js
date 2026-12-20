@@ -4219,7 +4219,7 @@ test("oldCredentialLine names the file, its area, its age and its size, never it
       sizeBytes: 2048,
     }),
     "recovery/stale/acct.20260801T000000000Z.credentials.json \u00b7 stale recovery file \u00b7 37 d old \u00b7 2 KB" +
-      " \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since",
+      ": may be the only remaining copy of this login; delete only if you have signed in to it since",
   );
   assert.strictEqual(
     oldCredentialLine({
@@ -4247,7 +4247,7 @@ test("oldCredentialQuestion lists every file and warns on each stale recovery fi
       { path: "c", area: "recovery-stale" },
     ]),
     "Delete 3 old credential files? This cannot be undone.\n\na" +
-      "\nb \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since" +
-      "\nc \u2014 may be the only remaining copy of this login; delete only if you have signed in to it since",
+      "\nb: may be the only remaining copy of this login; delete only if you have signed in to it since" +
+      "\nc: may be the only remaining copy of this login; delete only if you have signed in to it since",
   );
 });

@@ -683,6 +683,8 @@ public sealed class RosterEndpointTests
 
         string html = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string secrets = await client.GetStringAsync(new Uri("/modules/drawer-secrets.js", UriKind.Relative), TestContext.Current.CancellationToken);
 
         html.ShouldContain("Add an account");
         script.ShouldContain("/api/accounts");
@@ -691,11 +693,11 @@ public sealed class RosterEndpointTests
         script.ShouldContain("\"DELETE\"");
         script.ShouldContain("\"/login\"");
         script.ShouldContain("startLogin");
-        script.ShouldContain("signInUrl");
-        script.ShouldContain("/api/login-sessions/");
-        script.ShouldContain("paste the code here");
-        script.ShouldContain("{ code: code }");
-        script.ShouldContain("details.edit[open], details.login[open], input.rename");
+        secrets.ShouldContain("signInUrl");
+        secrets.ShouldContain("/api/login-sessions/");
+        secrets.ShouldContain("paste the code here");
+        secrets.ShouldContain("{ code: trimmed }");
+        drawer.ShouldContain("buildLoginCodePanel");
     }
 
     [Fact]
@@ -704,26 +706,24 @@ public sealed class RosterEndpointTests
         await using AppFactory factory = new();
         using HttpClient client = factory.CreateClient();
 
-        string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string format = await client.GetStringAsync(new Uri("/modules/format.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string dom = await client.GetStringAsync(new Uri("/modules/dom.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        script.ShouldContain("function localPart");
-        script.ShouldContain("function displayName");
-        script.ShouldContain("alias || localPart(account.email)");
-        script.ShouldContain("element(\"p\", \"address\")).appendChild(wrappableEmail(account.email))");
-        script.ShouldNotContain("if (alias) { card.appendChild(element(\"p\", \"address\"");
-        script.ShouldContain("Rename this account");
-        script.ShouldContain("\"rename-label\", \"Rename\"");
-        script.ShouldContain("input.rename");
-        script.ShouldContain("{ alias: alias }");
-        script.ShouldContain("labeled(right, \"Notes\", notes)");
-        script.ShouldContain("body.notes = notes.value.trim() || null");
-        script.ShouldContain("labeled(container, \"Display name\", alias)");
-        script.ShouldContain("ciToken.type = \"date\"");
-        script.ShouldContain("changedCiTokenDate(account.roster, ciToken.value)");
-        script.ShouldContain("badge ci-token");
-        script.ShouldContain("pointerdown");
-        script.ShouldContain("details.edit");
-        script.ShouldContain("setTimeout(function () { finish(true); }, 0)");
+        format.ShouldContain("function localPart");
+        format.ShouldContain("function displayName");
+        format.ShouldContain("alias || localPart(account.email)");
+        drawer.ShouldContain("wrappableEmail(account.email)");
+        drawer.ShouldContain("Rename this account");
+        drawer.ShouldContain("rename-input");
+        drawer.ShouldContain("{ alias }");
+        drawer.ShouldContain("labeled(form, \"Notes\", notes)");
+        drawer.ShouldContain("body.notes = notes.value.trim() || null");
+        dom.ShouldContain("labeled(container, \"Display name\", alias)");
+        drawer.ShouldContain("ciToken.type = \"date\"");
+        drawer.ShouldContain("changedCiTokenDate(account.roster, ciToken.value)");
+        drawer.ShouldContain("badge ci ");
+        drawer.ShouldContain("drawer-accordion");
     }
 
     [Fact]
