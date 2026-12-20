@@ -58,7 +58,10 @@ internal sealed partial class PeerV2ImportHandler
             }
 
             CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
-            bool swapOccurred = pending.Swapped || live?.Fingerprint == pending.IncomingFingerprint;
+            bool swapOccurred = pending.Swapped
+                || (!File.Exists(LocalStagingPath)
+                    && live is not null
+                    && (live.Fingerprint == pending.IncomingFingerprint || live.Fingerprint != pending.OutgoingFingerprint));
             if (!swapOccurred)
             {
                 await _pendingPatchStore.ClearAsync(CancellationToken.None);
