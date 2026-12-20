@@ -69,6 +69,18 @@ public sealed class PeerRequestAuthTests
     }
 
     [Fact]
+    public async Task UnmappedPeerV2RouteRejectsUnsignedRequestWith401BeforeRouting()
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.FullOperator);
+        using HttpClient client = server.CreateAnonymousClient();
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/peer/v2/nonexistent-route", UriKind.Relative), Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
     public async Task ReplayedNonceIsRejectedWith401()
     {
         using var serverKeys = PeerKeyMaterial.Generate();
