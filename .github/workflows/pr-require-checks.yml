@@ -20,7 +20,8 @@ concurrency:
 jobs:
   build-and-test:
     name: "Build And Test (${{ matrix.os }})"
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
+    needs: run-checks
+    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"code":"false"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,8 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
       - name: Restore (locked mode)
         run: dotnet restore ClaudeCodeAccountRotation.slnx --locked-mode
       - name: Build
@@ -57,7 +60,8 @@ jobs:
 
   check-repository:
     name: Check Repository
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
+    needs: run-checks
+    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"repo-checks":"false"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -108,12 +112,146 @@ jobs:
     with:
       runner: ubuntu-24.04
       filters: |
-        all:
+        actionlint:
+          .github/**
+        ast-grep:
+          **/*.js
+          **/*.mjs
+          **/*.ts
+          tests/js/**
+          .github/**
+        biome:
+          **/*.js
+          **/*.mjs
+          **/*.ts
+          tests/js/**
+          .github/**
+        check-jsonschema:
+          .github/dependabot.yml
+          automation.json
+        code:
+          **/*.cs
+          **/*.csproj
+          **/*.slnx
+          Directory.Build.props
+          Directory.Build.targets
+          Directory.Packages.props
+          global.json
+          nuget.config
+          .editorconfig
+          .globalconfig
+          src/**
+          tests/**
+          eng/**
+          hooks/**
+          .github/**
+          automation.json
+        comment-hygiene:
           **/*
+        comment-lint:
+          src/**
+          tests/**
+          eng/**
+          hooks/**
+          .github/**
+          **/*.cs
+          **/*.js
+          **/*.sh
+        dotnet-format:
+          **/*.cs
+          **/*.csproj
+          **/*.slnx
+          .editorconfig
+          .globalconfig
+          global.json
+        editorconfig:
+          **/*
+        eol-renormalize:
+          **/*
+        exec-bit:
+          **/*.sh
+          eng/**
+          hooks/**
+        gitleaks:
+          **/*
+        golangci:
+          **/*.go
+        hadolint:
+          **/Dockerfile*
+        knip:
+          package.json
+          package-lock.json
+          knip.json
+        lychee-offline:
+          **/*.md
+          .github/**/*.md
+        machine-specific-paths:
+          **/*
+        markdown:
+          **/*.md
+          .github/**/*.md
+        max-file-lines:
+          **/*
+        osv-scanner:
+          **/packages.lock.json
+          **/package-lock.json
+          Directory.Packages.props
+          .github/**
+        policy-ratchets:
+          **/*
+        psscriptanalyzer:
+          **/*.ps1
+          **/*.psm1
+          **/*.psd1
+        pyright:
+          **/*.py
+        repo-checks:
+          eng/**
+          hooks/**
+          src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js
+          tests/js/**
+          .node-version
+          automation.json
+          .github/**
+          **/*.sh
+        ruff:
+          **/*.py
+        shellcheck:
+          **/*.sh
+          eng/**
+          hooks/**
+          .github/**
+        shfmt:
+          **/*.sh
+          eng/**
+          hooks/**
+          .github/**
+        tombi:
+          **/*.toml
+        tsc:
+          **/*.ts
+          **/*.tsx
+        ty:
+          **/*.py
+        typos:
+          **/*
+        vulture:
+          **/*.py
+        workflows:
+          .github/**
+        yamlfmt:
+          **/*.yml
+          **/*.yaml
+          .github/**
+        yamllint:
+          **/*.yml
+          **/*.yaml
+          .github/**
 
   pr-audit-workflows:
     name: PR Audit Workflows
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
+    needs: run-checks
+    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"workflows":"false"') }}
     permissions:
       contents: read
     uses: melodic-software/ci-workflows/.github/workflows/pr-audit-workflows.yml@main
@@ -145,7 +283,7 @@ jobs:
           step-name: Aggregate lane results
           results: ${{ join(needs.*.result, ' ') }}
           draft: allow
-          options-json: '{"exempt-authors":"dependabot[bot],melodic-standards-sync[bot]"}'
+          options-json: '{"exempt-authors":"dependabot[bot],melodic-standards-sync[bot]","treat-skipped-as":"pass"}'
       - name: Fail on the contract or draft policy
         if: ${{ !cancelled() && (steps.report.outputs.contract != 'success' || steps.report.outputs.draft != 'success') }}
         run: |
