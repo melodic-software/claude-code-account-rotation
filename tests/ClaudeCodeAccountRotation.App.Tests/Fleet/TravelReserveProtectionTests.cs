@@ -217,7 +217,7 @@ public sealed class TravelReserveProtectionTests
                 ["baseUrl"] = "https://localhost/",
                 ["pinnedPublicKey"] = keys.PublicBundle.ToPinnedString(),
                 ["scope"] = "singleSlotLeased",
-                ["sides"] = new JsonArray("windows", "wsl"),
+                ["sides"] = new JsonArray("windows", "wsl", "reserve"),
             });
         }
 
@@ -250,7 +250,7 @@ public sealed class TravelReserveProtectionTests
             ["baseUrl"] = "https://localhost/",
             ["pinnedPublicKey"] = primaryKeys.PublicBundle.ToPinnedString(),
             ["scope"] = "fullOperator",
-            ["sides"] = new JsonArray("windows", "wsl"),
+            ["sides"] = new JsonArray("windows", "wsl", "reserve"),
         });
         await File.WriteAllTextAsync(edge.ConfigPath, config.ToJsonString(), Token);
         edge.Overrides = services =>

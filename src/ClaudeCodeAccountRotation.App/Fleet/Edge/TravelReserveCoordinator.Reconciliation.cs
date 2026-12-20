@@ -496,7 +496,10 @@ internal sealed partial class TravelReserveCoordinator
 
             bool hasParked = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
             bool hasCheckin = File.Exists(Path.Combine(profilesRoot, CheckinDirectoryName, name, FileSystemCredentialPairStore.FileName));
-            bool isLive = liveEmail is AccountEmail live && string.Equals(name, live.Value, StringComparison.OrdinalIgnoreCase);
+            string? liveFolderName = liveEmail is AccountEmail live
+                ? Path.GetFileName(Path.TrimEndingDirectorySeparator(_storage.Profiles.FolderPathFor(live)))
+                : null;
+            bool isLive = liveFolderName is not null && string.Equals(name, liveFolderName, StringComparison.OrdinalIgnoreCase);
             if (!hasParked && !hasCheckin && !isLive)
             {
                 StagedImportCredentialPairStore.DeleteIfPresent(leasePath);

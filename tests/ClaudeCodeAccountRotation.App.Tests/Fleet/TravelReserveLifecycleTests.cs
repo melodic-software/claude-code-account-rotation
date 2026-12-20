@@ -801,7 +801,7 @@ public sealed class TravelReserveLifecycleTests
             ["baseUrl"] = "https://localhost/",
             ["pinnedPublicKey"] = spec.PrimaryKeys.PublicBundle.ToPinnedString(),
             ["scope"] = "fullOperator",
-            ["sides"] = new JsonArray("windows", "wsl"),
+            ["sides"] = new JsonArray("windows", "wsl", "reserve"),
         });
         File.WriteAllText(edge.ConfigPath, config.ToJsonString());
         edge.Overrides = services =>
@@ -881,7 +881,7 @@ public sealed class TravelReserveLifecycleTests
             ["baseUrl"] = "https://localhost/",
             ["pinnedPublicKey"] = primaryKeys.PublicBundle.ToPinnedString(),
             ["scope"] = "fullOperator",
-            ["sides"] = new JsonArray("windows", "wsl"),
+            ["sides"] = new JsonArray("windows", "wsl", "reserve"),
         });
         File.WriteAllText(configPath, config.ToJsonString());
     }
@@ -927,7 +927,7 @@ public sealed class TravelReserveLifecycleTests
                 ["baseUrl"] = "https://localhost/",
                 ["pinnedPublicKey"] = keys.PublicBundle.ToPinnedString(),
                 ["scope"] = scope,
-                ["sides"] = new JsonArray("windows", "wsl"),
+                ["sides"] = new JsonArray("windows", "wsl", "reserve"),
             });
         }
 
@@ -967,7 +967,7 @@ public sealed class TravelReserveLifecycleTests
             ["baseUrl"] = "https://localhost/",
             ["pinnedPublicKey"] = remoteKeys.PublicBundle.ToPinnedString(),
             ["scope"] = "fullOperator",
-            ["sides"] = new JsonArray("windows", "wsl"),
+            ["sides"] = new JsonArray("windows", "wsl", "reserve"),
         });
         File.WriteAllText(factory.ConfigPath, config.ToJsonString());
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(ownKeys));

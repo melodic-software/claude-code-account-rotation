@@ -62,14 +62,12 @@ internal static class PeerV2Endpoints
         peer.MapGet("/fleet-dashboard", static async (
             ClaudeCodeAccountRotationConfiguration configuration,
             DashboardAssembler assembler,
-            WslSwitch coordinator,
-            DashboardState state,
             CancellationToken cancellationToken) =>
                 configuration.Machine?.Role == MachineRole.Edge
                     ? Results.Json(
                         new { error = "fleet dashboard is served by the primary store, not an edge host" },
                         statusCode: StatusCodes.Status409Conflict)
-                    : Results.Ok(await DashboardEndpoints.AssembleAsync(assembler, coordinator, state, cancellationToken)))
+                    : Results.Ok(await assembler.AssembleAsync(cancellationToken)))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
     }
 
@@ -236,6 +234,11 @@ internal static class PeerV2Endpoints
             }
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (!IsSideAuthorized(caller, TravelReserveRules.ReserveSide))
+            {
+                return ForbiddenSide(TravelReserveRules.ReserveSide);
+            }
+
             IReadOnlyList<TravelReserveLease> leases = await reserve.ListPrimaryReserveLeasesAsync(cancellationToken);
             return Results.Ok(new
             {
@@ -250,7 +253,7 @@ internal static class PeerV2Endpoints
                     })
                     .ToArray(),
             });
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.TravelReserve));
 
         peer.MapPost("/travel-reserve/checkout", static async (
             HttpContext http,
@@ -271,6 +274,11 @@ internal static class PeerV2Endpoints
             }
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (!IsSideAuthorized(caller, TravelReserveRules.ReserveSide))
+            {
+                return ForbiddenSide(TravelReserveRules.ReserveSide);
+            }
+
             Result<TravelReserveCheckoutPayload, string> checkedOut =
                 await reserve.CheckoutAsync(email.Value, caller.Peer.Machine, cancellationToken, caller.Peer.Policy.Scope);
             return checkedOut.Match(
@@ -284,7 +292,7 @@ internal static class PeerV2Endpoints
                     sealedCredentials = PeerV2Protocol.ToWire(payload.SealedCredentials),
                 }),
                 static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.TravelReserve));
 
         peer.MapPost("/travel-reserve/checkout/ack", static async (
             HttpContext http,
@@ -305,11 +313,16 @@ internal static class PeerV2Endpoints
             }
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (!IsSideAuthorized(caller, TravelReserveRules.ReserveSide))
+            {
+                return ForbiddenSide(TravelReserveRules.ReserveSide);
+            }
+
             Result<Unit, string> acked = await reserve.AcknowledgeCheckoutAsync(email.Value, caller.Peer.Machine, cancellationToken);
             return acked.Match(
                 static _ => Results.Ok(new { acknowledged = true }),
                 static error => Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict));
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.TravelReserve));
 
         peer.MapPost("/travel-reserve/checkin", static async (
             HttpContext http,
@@ -349,6 +362,11 @@ internal static class PeerV2Endpoints
             }
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (!IsSideAuthorized(caller, TravelReserveRules.ReserveSide))
+            {
+                return ForbiddenSide(TravelReserveRules.ReserveSide);
+            }
+
             Result<RefreshTokenFingerprint, string> checkedIn = await reserve.CheckinAsync(
                 new TravelReserveCheckinRequest(email.Value, caller.Peer.Machine, sealedReturn.Value, new RefreshTokenFingerprint(fingerprint)),
                 cancellationToken);
@@ -361,7 +379,7 @@ internal static class PeerV2Endpoints
             return Results.Json(
                 new { error = checkedIn.Error, stillReservedByCaller },
                 statusCode: StatusCodes.Status409Conflict);
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.TravelReserve));
     }
 
     private static string? PeerText(JsonObject? raw, string key) =>

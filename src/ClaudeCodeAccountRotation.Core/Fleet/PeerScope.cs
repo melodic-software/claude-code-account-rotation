@@ -47,6 +47,13 @@ public static class PeerScopePolicy
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
     };
 
+    public static bool CanCheckoutTravelReserve(PeerScope scope) => scope switch
+    {
+        PeerScope.FullOperator or PeerScope.SingleSlotLeased => true,
+        PeerScope.LocalWsl or PeerScope.ReadOnlyTelemetry => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
+    };
+
     public static bool CanReportTelemetry(PeerScope scope) => scope switch
     {
         PeerScope.LocalWsl or PeerScope.FullOperator or PeerScope.SingleSlotLeased or PeerScope.ReadOnlyTelemetry => true,
