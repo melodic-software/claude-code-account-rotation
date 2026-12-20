@@ -167,7 +167,13 @@ internal sealed class PeerV2ImportReceiptStore
     public async Task RecordAsync(PeerV2ImportReceipt receipt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        Core.Result<List<PeerV2ImportReceipt>, string> loaded = await ReadAllAsync(cancellationToken);
+        if (loaded.IsFailure)
+        {
+            throw new IOException(loaded.Error);
+        }
+
+        List<PeerV2ImportReceipt> receipts = loaded.Value;
         receipts.RemoveAll(existing =>
             existing.Caller == receipt.Caller
             && existing.Email == receipt.Email
@@ -200,7 +206,7 @@ internal sealed class PeerV2ImportReceiptStore
         await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
     }
 
-    public async Task RemoveAsync(
+    public async Task<Core.Result<Core.Unit, string>> RemoveAsync(
         MachineId caller,
         AccountEmail email,
         SideName side,
@@ -209,10 +215,16 @@ internal sealed class PeerV2ImportReceiptStore
     {
         if (!File.Exists(_path))
         {
-            return;
+            return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
         }
 
-        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        Core.Result<List<PeerV2ImportReceipt>, string> loaded = await ReadAllAsync(cancellationToken);
+        if (loaded.IsFailure)
+        {
+            return Core.Result<Core.Unit, string>.Failure(loaded.Error);
+        }
+
+        List<PeerV2ImportReceipt> receipts = loaded.Value;
         int removed = receipts.RemoveAll(existing =>
             existing.Caller == caller
             && existing.Email == email
@@ -220,23 +232,30 @@ internal sealed class PeerV2ImportReceiptStore
             && existing.IncomingFingerprint == fingerprint);
         if (removed == 0)
         {
-            return;
+            return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
         }
 
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
             new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
             _serializerOptions);
         await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+        return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
     }
 
-    public async Task<PeerV2ImportReceipt?> FindAsync(
+    public async Task<Core.Result<PeerV2ImportReceipt?, string>> FindAsync(
         MachineId caller,
         AccountEmail email,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
         CancellationToken cancellationToken)
     {
-        List<PeerV2ImportReceipt> receipts = await ReadAllAsync(cancellationToken);
+        Core.Result<List<PeerV2ImportReceipt>, string> loaded = await ReadAllAsync(cancellationToken);
+        if (loaded.IsFailure)
+        {
+            return Core.Result<PeerV2ImportReceipt?, string>.Failure(loaded.Error);
+        }
+
+        List<PeerV2ImportReceipt> receipts = loaded.Value;
         if (fingerprint is RefreshTokenFingerprint wantedFp)
         {
             for (int index = receipts.Count - 1; index >= 0; index--)
@@ -247,11 +266,11 @@ internal sealed class PeerV2ImportReceiptStore
                     && item.Side == side
                     && item.IncomingFingerprint == wantedFp)
                 {
-                    return item;
+                    return Core.Result<PeerV2ImportReceipt?, string>.Success(item);
                 }
             }
 
-            return null;
+            return Core.Result<PeerV2ImportReceipt?, string>.Success(null);
         }
 
         for (int index = receipts.Count - 1; index >= 0; index--)
@@ -259,18 +278,18 @@ internal sealed class PeerV2ImportReceiptStore
             PeerV2ImportReceipt item = receipts[index];
             if (item.Caller == caller && item.Side == side)
             {
-                return item.Email == email ? item : null;
+                return Core.Result<PeerV2ImportReceipt?, string>.Success(item.Email == email ? item : null);
             }
         }
 
-        return null;
+        return Core.Result<PeerV2ImportReceipt?, string>.Success(null);
     }
 
-    private async Task<List<PeerV2ImportReceipt>> ReadAllAsync(CancellationToken cancellationToken)
+    private async Task<Core.Result<List<PeerV2ImportReceipt>, string>> ReadAllAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_path))
         {
-            return [];
+            return Core.Result<List<PeerV2ImportReceipt>, string>.Success([]);
         }
 
         try
@@ -279,23 +298,25 @@ internal sealed class PeerV2ImportReceiptStore
             ReceiptListDocument? doc = JsonSerializer.Deserialize<ReceiptListDocument>(bytes, _serializerOptions);
             if (doc?.Receipts is null)
             {
-                return [];
+                return Core.Result<List<PeerV2ImportReceipt>, string>.Failure("peer-v2 import receipt file is malformed");
             }
 
             List<PeerV2ImportReceipt> parsed = [];
             foreach (ReceiptDocument item in doc.Receipts)
             {
-                if (item.TryToReceipt() is PeerV2ImportReceipt receipt)
+                if (item.TryToReceipt() is not PeerV2ImportReceipt receipt)
                 {
-                    parsed.Add(receipt);
+                    return Core.Result<List<PeerV2ImportReceipt>, string>.Failure("peer-v2 import receipt file contains a malformed entry");
                 }
+
+                parsed.Add(receipt);
             }
 
-            return parsed;
+            return Core.Result<List<PeerV2ImportReceipt>, string>.Success(parsed);
         }
         catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            return [];
+            return Core.Result<List<PeerV2ImportReceipt>, string>.Failure("could not read peer-v2 import receipts: " + exception.Message);
         }
     }
 

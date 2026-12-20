@@ -794,9 +794,10 @@ public sealed class PeerV2SecurityRegressionTests
                     Token);
             }
 
-            PeerV2ImportReceipt? retained = await store.FindAsync(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, Token);
-            retained.ShouldNotBeNull();
-            retained.IncomingFingerprint.ShouldBe(peerAFp);
+            Result<PeerV2ImportReceipt?, string> retained = await store.FindAsync(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, Token);
+            retained.IsSuccess.ShouldBeTrue(retained.IsFailure ? retained.Error : null);
+            retained.Value.ShouldNotBeNull();
+            retained.Value.IncomingFingerprint.ShouldBe(peerAFp);
         }
         finally
         {
@@ -805,6 +806,38 @@ public sealed class PeerV2SecurityRegressionTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task ImportStatusFailsClosedWith503WhenReceiptFileIsCorrupt()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var peerAKeys = PeerKeyMaterial.Generate();
+        using var peerBKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory laptop = CreateTwoPeerNode(
+            laptopKeys,
+            peerAKeys,
+            [RemoteLocalSide],
+            peerBKeys,
+            [RemoteLocalSide]);
+        string stateDir = Path.Combine(laptop.AppData, "state");
+        Directory.CreateDirectory(stateDir);
+        await File.WriteAllTextAsync(Path.Combine(stateDir, "peer-v2-import-receipts.json"), "{corrupt", Token);
+
+        using HttpClient http = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transportA, _) = CreateClient(peerAKeys, laptopKeys, http, laptop.Clock);
+        TargetId target = new(_laptop, RemoteLocalSide);
+
+        Result<PeerTransportResponse, string> response = await transportA.SendAsync(
+            new PeerTransportRequest(
+                target,
+                "GET /api/peer/v2/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
+                ReadOnlyMemory<byte>.Empty,
+                laptop.Clock.GetUtcNow()),
+            Token);
+        response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
+        response.Value.StatusCode.ShouldBe(503);
     }
 
     private sealed class DropCommitReplyTransport(IPeerTransport inner) : IPeerTransport

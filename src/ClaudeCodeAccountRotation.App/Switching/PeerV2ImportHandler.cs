@@ -251,7 +251,11 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(parsedPair.Error);
                 }
 
-                await _receiptStore.RemoveAsync(caller, email.Value, targetSide, expected, cancellationToken);
+                Result<Unit, string> removed = await _receiptStore.RemoveAsync(caller, email.Value, targetSide, expected, cancellationToken);
+                if (removed.IsFailure)
+                {
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(removed.Error);
+                }
                 IncomingImportEnvelope envelope = new(caller, targetSide, email.Value, body, plaintext)
                 {
                     CommitBudget = effectiveBudget,
@@ -471,15 +475,24 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 }
             }
 
-            if (email is AccountEmail queriedEmail
-                && await _receiptStore.FindAsync(caller, queriedEmail, targetSide, fingerprint, cancellationToken) is not null)
+            if (email is AccountEmail queriedEmail)
             {
-                return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Success(new PeerV2Protocol.PeerV2ImportStatusView
+                Result<PeerV2ImportReceipt?, string> receipt =
+                    await _receiptStore.FindAsync(caller, queriedEmail, targetSide, fingerprint, cancellationToken);
+                if (receipt.IsFailure)
                 {
-                    Imported = true,
-                    JournalStep = null,
-                    Detail = "imported (confirmed by durable receipt)",
-                });
+                    return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Failure(receipt.Error);
+                }
+
+                if (receipt.Value is not null)
+                {
+                    return Result<PeerV2Protocol.PeerV2ImportStatusView, string>.Success(new PeerV2Protocol.PeerV2ImportStatusView
+                    {
+                        Imported = true,
+                        JournalStep = null,
+                        Detail = "imported (confirmed by durable receipt)",
+                    });
+                }
             }
 
             if (_storage.LocalPeers.For(targetSide) is Peer child)
