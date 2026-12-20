@@ -256,15 +256,19 @@ export function startApp(runtime) {
     renderDrawer();
   }
 
-  function renderDrawer() {
-    drawer.render({
+  function buildDrawerCtx() {
+    return {
       mode: drawerMode,
       email: store.getState().inspector,
       dashboard,
       sides,
       api,
       onClose: closeDrawer,
-    });
+    };
+  }
+
+  function renderDrawer() {
+    drawer.render(buildDrawerCtx());
   }
 
   function attentionBadges() {
@@ -448,6 +452,8 @@ export function startApp(runtime) {
     renderView(force);
     if (shouldRefreshDrawer(force)) {
       renderDrawer();
+    } else if (drawerMode) {
+      drawer.updateContext(buildDrawerCtx());
     }
   }
 

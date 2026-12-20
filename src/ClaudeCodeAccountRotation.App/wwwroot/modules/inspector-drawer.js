@@ -632,6 +632,16 @@ export function createInspectorDrawer(host) {
     return Boolean(currentSubpanel || activeLoginSession || activeCiGenSession);
   }
 
+  function updateContext(ctx) {
+    lastCtx = ctx;
+  }
+
+  function rerenderCurrent() {
+    if (lastCtx) {
+      render(lastCtx);
+    }
+  }
+
   function openLoginSession(email, session) {
     activeLoginSession = { email, session };
     currentSubpanel = "login";
@@ -740,12 +750,12 @@ export function createInspectorDrawer(host) {
           activeCiGenSession = null;
         }
         currentSubpanel = null;
-        render(ctx);
+        rerenderCurrent();
       },
-      onRerender: () => render(ctx),
+      onRerender: rerenderCurrent,
       onSwitchToAdmin: () => {
         currentSubpanel = "admin-key";
-        render(ctx);
+        rerenderCurrent();
       },
     });
     if (subpanelNode) {
@@ -759,12 +769,12 @@ export function createInspectorDrawer(host) {
       body.appendChild(
         buildCiSecretsSection(account, api, (name) => {
           currentSubpanel = name;
-          render(ctx);
+          rerenderCurrent();
         }),
       );
       const editDetails = el("details", "drawer-accordion");
       editDetails.appendChild(el("summary", null, "Edit roster settings and notes"));
-      editDetails.appendChild(buildEditForm(account, dashboard, api, () => render(ctx)));
+      editDetails.appendChild(buildEditForm(account, dashboard, api, rerenderCurrent));
       body.appendChild(editDetails);
     }
 
@@ -838,5 +848,5 @@ export function createInspectorDrawer(host) {
     }
   });
 
-  return { render, openLoginSession, close, hasActiveSubpanel };
+  return { render, updateContext, openLoginSession, close, hasActiveSubpanel };
 }

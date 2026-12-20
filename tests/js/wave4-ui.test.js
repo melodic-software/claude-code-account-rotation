@@ -1477,3 +1477,167 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
     globalThis.window = prevWin;
   }
 });
+
+test("assign-view keys pending edits by role identity so role reordering submits for the original role", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const { createAssignView } = await import(
+      pathToFileURL(path.join(WWWROOT, "modules/views/assign-view.js")).href
+    );
+    const alpha = makeAccount("alpha@example.com", {
+      roster: {
+        alias: "Alpha",
+        ciRoles: [],
+        ciTokenStoredOn: "2026-11-01",
+        consoleApiKeySetOn: "2026-11-01",
+      },
+    });
+    const roleA = {
+      prefix: "REVIEWS",
+      organization: "octo",
+      tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN",
+      keySecret: null,
+      keyed: false,
+    };
+    const roleB = {
+      prefix: "TRIAGE",
+      organization: "octo",
+      tokenSecret: "TRIAGE_CLAUDE_CODE_OAUTH_TOKEN",
+      keySecret: null,
+      keyed: false,
+    };
+    const submittedPayloads = [];
+    const api = makeStubApi({
+      mutate: (_path, _method, body) => {
+        submittedPayloads.push(body);
+        return Promise.resolve();
+      },
+    });
+    const assignView = createAssignView();
+
+    const dash1 = makeSampleDashboard([alpha]);
+    dash1.laneCatalog.roles = [roleA, roleB];
+    const dom1 = assignView.render({
+      dashboard: dash1,
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2, assignGuard: false },
+      api,
+      onStateChange: () => {},
+      onRerender: () => {},
+    });
+    const selects1 = dom1.findAll(
+      (n) =>
+        n.tagName === "SELECT" && String(n.getAttribute("aria-label") || "").startsWith("Move "),
+    );
+    assert.equal(selects1.length, 2);
+    selects1[1].value = "alpha@example.com";
+    selects1[1].dispatch("change");
+
+    const dash2 = makeSampleDashboard([alpha]);
+    dash2.laneCatalog.roles = [roleB, roleA];
+    const dom2 = assignView.render({
+      dashboard: dash2,
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2, assignGuard: false },
+      api,
+      onStateChange: () => {},
+      onRerender: () => {},
+    });
+    const form2 = dom2.findAll(
+      (n) => n.tagName === "FORM" && n.className === "assign-workspace",
+    )[0];
+    form2.dispatch("submit", { preventDefault: () => {} });
+
+    assert.equal(submittedPayloads.length, 1);
+    assert.equal(submittedPayloads[0].rows.length, 1);
+    assert.equal(submittedPayloads[0].rows[0].account, "alpha@example.com");
+    assert.equal(submittedPayloads[0].rows[0].role.tokenSecret, "TRIAGE_CLAUDE_CODE_OAUTH_TOKEN");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("skipped non-forced drawer refresh still updates cached context for subpanel rerender callbacks", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { viewRoot, inspectorHost } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
+    });
+    const initialDash = makeSampleDashboard([alpha]);
+    initialDash.laneCatalog = { configured: true, organization: "octo", roles: [] };
+    let freshDash = null;
+    const loadedCatalog = {
+      configured: true,
+      organization: "octo",
+      roles: [
+        {
+          prefix: "FRESH_ROLE",
+          organization: "octo",
+          tokenSecret: "FRESH_ROLE_CLAUDE_CODE_OAUTH_TOKEN",
+          keySecret: null,
+          keyed: false,
+        },
+      ],
+    };
+    const api = makeStubApi({
+      send: async (url) => {
+        if (url === "/api/lane-catalog/refresh") {
+          return { ok: true, body: loadedCatalog };
+        }
+        return { ok: true, body: {} };
+      },
+      updateCatalog: (cat) => {
+        if (freshDash) {
+          freshDash.laneCatalog = cat;
+        }
+      },
+    });
+    startApp({
+      api,
+      initialDashboard: initialDash,
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
+    openBtn.dispatch("click");
+    const genBtn = inspectorHost.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Generate CI token",
+    )[0];
+    genBtn.dispatch("click");
+    assert.match(inspectorHost.collectText(), /Load lane catalog/);
+
+    freshDash = makeSampleDashboard([
+      makeAccount("alpha@example.com", {
+        roster: { alias: "Alpha Fresh", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
+      }),
+    ]);
+    freshDash.laneCatalog = { configured: true, organization: "octo", roles: [] };
+    const hooks = api.getHooks();
+    hooks.onDashboard(freshDash, [], null);
+
+    const loadBtn = inspectorHost.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Load lane catalog",
+    )[0];
+    assert.ok(loadBtn);
+    loadBtn.dispatch("click");
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    const updatedText = inspectorHost.collectText();
+    assert.match(updatedText, /Alpha Fresh/);
+    assert.match(updatedText, /fresh_role/i);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

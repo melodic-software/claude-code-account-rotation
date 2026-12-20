@@ -211,7 +211,7 @@ function buildCatalogNoticeCard(notice, api, onRerender) {
 }
 
 function buildAssignRow(options) {
-  const { role, index, accounts, liveHolders, choices, sends, onChange } = options;
+  const { role, accounts, liveHolders, chosen, send, onSelectChoice, onSelectSend } = options;
   const tr = el("tr", "assign-row");
 
   const roleCell = el("th", "assign-role");
@@ -245,10 +245,9 @@ function buildAssignRow(options) {
     "Keep current",
     `Move ${roleTitle(role.name)} to`,
   );
-  select.value = choices[index] || "";
+  select.value = chosen || "";
   select.addEventListener("change", () => {
-    choices[index] = select.value || null;
-    onChange();
+    onSelectChoice(select.value || null);
   });
   const note = el("span", "assign-note");
   const moveWrap = el("div", "assign-move");
@@ -262,10 +261,9 @@ function buildAssignRow(options) {
   let sendControl = null;
   if (role.keyed) {
     sendControl = createSendSelect(`Send for ${roleTitle(role.name)}`);
-    sendControl.value = sends[index] || "both";
+    sendControl.value = send || "both";
     sendControl.addEventListener("change", () => {
-      sends[index] = sendControl.value;
-      onChange();
+      onSelectSend(sendControl.value);
     });
     sendCell.appendChild(sendControl);
   } else {
@@ -331,8 +329,8 @@ function renderCheckResults(resultsList, last, api) {
 }
 
 export function createAssignView() {
-  let choices = [];
-  let sends = [];
+  const choicesByKey = new Map();
+  const sendsByKey = new Map();
   let results = {};
   let said = "";
   let seeded = null;
@@ -342,6 +340,43 @@ export function createAssignView() {
   let searchQuery = "";
   let checkOrg = "";
   let checkStatus = "";
+
+  function choicesFor(roles) {
+    return roles.map((role) => choicesByKey.get(roleKey(role.item)) || null);
+  }
+
+  function sendsFor(roles) {
+    return roles.map(
+      (role) => sendsByKey.get(roleKey(role.item)) || (role.keyed ? "both" : "token"),
+    );
+  }
+
+  function storeEdits(roles, nextChoices, nextSends) {
+    roles.forEach((role, index) => {
+      const key = roleKey(role.item);
+      const picked = nextChoices[index] || null;
+      if (picked) {
+        choicesByKey.set(key, picked);
+      } else {
+        choicesByKey.delete(key);
+      }
+      sendsByKey.set(key, nextSends[index]);
+    });
+  }
+
+  function pruneEdits(roles) {
+    const active = new Set(roles.map((role) => roleKey(role.item)));
+    for (const key of choicesByKey.keys()) {
+      if (!active.has(key)) {
+        choicesByKey.delete(key);
+      }
+    }
+    for (const key of sendsByKey.keys()) {
+      if (!active.has(key)) {
+        sendsByKey.delete(key);
+      }
+    }
+  }
 
   function buildToolbar(options) {
     const { accounts, roles, liveHolders, onRerender } = options;
@@ -364,15 +399,19 @@ export function createAssignView() {
 
     fillGroup.appendChild(
       actionButton("Fill rows", "btn secondary sm", () => {
-        choices = seededChoices(roles, seed.value, seedSend.value, choices);
-        sends = roles.map(() => seedSend.value);
+        const nextChoices = seededChoices(roles, seed.value, seedSend.value, choicesFor(roles));
+        storeEdits(
+          roles,
+          nextChoices,
+          roles.map(() => seedSend.value),
+        );
         onRerender();
       }),
     );
     fillGroup.appendChild(
       actionButton("Clear edits", "btn quiet sm", () => {
-        choices = [];
-        sends = [];
+        choicesByKey.clear();
+        sendsByKey.clear();
         said = "";
         onRerender();
       }),
@@ -420,7 +459,7 @@ export function createAssignView() {
     thead.appendChild(headRow);
     table.appendChild(thead);
 
-    const initialRows = assignRows(accounts, roles, choices, sends);
+    const initialRows = assignRows(accounts, roles, choicesFor(roles), sendsFor(roles));
     const views = {};
     const needle = searchQuery.trim().toLowerCase();
 
@@ -441,14 +480,26 @@ export function createAssignView() {
       tbody.appendChild(groupRow);
 
       for (const index of visibleIndexes) {
+        const role = roles[index];
+        const key = roleKey(role.item);
         const view = buildAssignRow({
-          role: roles[index],
-          index,
+          role,
           accounts,
           liveHolders,
-          choices,
-          sends,
-          onChange,
+          chosen: choicesByKey.get(key) || null,
+          send: sendsByKey.get(key) || "both",
+          onSelectChoice: (value) => {
+            if (value) {
+              choicesByKey.set(key, value);
+            } else {
+              choicesByKey.delete(key);
+            }
+            onChange();
+          },
+          onSelectSend: (value) => {
+            sendsByKey.set(key, value);
+            onChange();
+          },
         });
         tbody.appendChild(view.line);
         views[index] = view;
@@ -500,7 +551,7 @@ export function createAssignView() {
     form.appendChild(foot);
 
     function sync() {
-      const rows = assignRows(accounts, roles, choices, sends);
+      const rows = assignRows(accounts, roles, choicesFor(roles), sendsFor(roles));
       rows.forEach((row, index) => {
         const view = views[index];
         if (!view) {
@@ -557,8 +608,8 @@ export function createAssignView() {
           .then((done) => {
             running = false;
             if (done) {
-              choices = [];
-              sends = [];
+              choicesByKey.clear();
+              sendsByKey.clear();
               said = jobSummary(done).text;
             }
             onRerender();
@@ -604,6 +655,7 @@ export function createAssignView() {
     const accounts = dashboard.accounts || [];
     const catalog = dashboard.laneCatalog;
     const roles = assignTargets(accounts, api.getLastRoleCheck(), catalog);
+    pruneEdits(roles);
     const liveHolders = liveHoldersMap(accounts, sides);
 
     const root = el("div", "view-assign");
@@ -613,8 +665,13 @@ export function createAssignView() {
         state,
         onStateChange,
         onSmartFill: () => {
-          choices = smartFillAssignments(accounts, roles, sides, state.assignGuard);
-          sends = roles.map((role) => (role.keyed ? "both" : "token"));
+          choicesByKey.clear();
+          sendsByKey.clear();
+          storeEdits(
+            roles,
+            smartFillAssignments(accounts, roles, sides, state.assignGuard),
+            roles.map((role) => (role.keyed ? "both" : "token")),
+          );
           onRerender();
         },
       }),
