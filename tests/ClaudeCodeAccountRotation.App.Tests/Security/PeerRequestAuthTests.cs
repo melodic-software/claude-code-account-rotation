@@ -69,6 +69,18 @@ public sealed class PeerRequestAuthTests
     }
 
     [Fact]
+    public async Task UnmappedPeerV2RouteRejectsUnsignedRequestWith401BeforeRouting()
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.FullOperator);
+        using HttpClient client = server.CreateAnonymousClient();
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/peer/v2/nonexistent-route", UriKind.Relative), Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
     public async Task ReplayedNonceIsRejectedWith401()
     {
         using var serverKeys = PeerKeyMaterial.Generate();
@@ -198,6 +210,31 @@ public sealed class PeerRequestAuthTests
 
         (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task TravelReserveCheckoutRejectsLocalWslAndNonReserveSingleSlotPeersWith403()
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        TargetId target = new(_serverMachine, SideName.Windows);
+        byte[] body = "{\"email\":\"alice@example.com\"}"u8.ToArray();
+
+        await using (AppFactory wslServer = CreatePeerServer(serverKeys, callerKeys, PeerScope.LocalWsl))
+        {
+            using HttpClient wslHttp = wslServer.CreateAnonymousClient();
+            DirectMeshHttpsTransport wslTransport = CreateTransport(callerKeys, serverKeys, wslHttp, wslServer.Clock);
+            (await wslTransport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/travel-reserve/checkout", body, wslServer.Clock.GetUtcNow()), Token))
+                .Value.StatusCode.ShouldBe(403);
+        }
+
+        await using (AppFactory leasedServer = CreatePeerServer(serverKeys, callerKeys, PeerScope.SingleSlotLeased))
+        {
+            using HttpClient leasedHttp = leasedServer.CreateAnonymousClient();
+            DirectMeshHttpsTransport leasedTransport = CreateTransport(callerKeys, serverKeys, leasedHttp, leasedServer.Clock);
+            (await leasedTransport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/travel-reserve/checkout", body, leasedServer.Clock.GetUtcNow()), Token))
+                .Value.StatusCode.ShouldBe(403);
+        }
     }
 
     [Fact]

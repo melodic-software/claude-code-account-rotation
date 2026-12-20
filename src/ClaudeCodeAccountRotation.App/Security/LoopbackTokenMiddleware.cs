@@ -3,8 +3,10 @@ using System.Text;
 using System.Text.Encodings.Web;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
@@ -26,7 +28,10 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
 
     private static readonly byte[] _unauthorizedBody = "{\"error\":\"unauthorized\"}"u8.ToArray();
 
-    public async Task InvokeAsync(HttpContext context, InstanceLock instance, ClaudeCodeAccountRotationConfiguration configuration)
+    public async Task InvokeAsync(
+        HttpContext context,
+        InstanceLock instance,
+        ClaudeCodeAccountRotationConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(instance);
@@ -36,6 +41,13 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         {
             if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
             {
+                PeerRequestAuthenticator? peerAuthenticator = context.RequestServices.GetService<PeerRequestAuthenticator>();
+                if (peerAuthenticator is null)
+                {
+                    await WriteUnauthorizedAsync(context);
+                    return;
+                }
+
                 if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
                 {
                     context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
@@ -47,6 +59,16 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
                 context.Request.EnableBuffering(
                     bufferThreshold: PeerRequestAuthenticator.MaxBodyBytes,
                     bufferLimit: PeerRequestAuthenticator.MaxBodyBytes + PeerRequestAuthenticator.BufferHeadroomBytes);
+
+                Result<AuthenticatedPeerContext, (int StatusCode, string Error)> peerIdentity =
+                    await peerAuthenticator.AuthenticateIdentityAsync(context, context.RequestAborted);
+                if (peerIdentity.IsFailure)
+                {
+                    context.Response.StatusCode = peerIdentity.Error.StatusCode;
+                    context.Response.Headers.CacheControl = "no-store";
+                    await context.Response.WriteAsJsonAsync(new { error = peerIdentity.Error.Error }, context.RequestAborted);
+                    return;
+                }
             }
 
             await next(context);

@@ -9,6 +9,7 @@ using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -51,9 +52,13 @@ internal static class RefreshEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/refresh", static (
+            HttpContext http,
             QuotaRefreshWorker worker,
             QuotaState state,
-            TimeProvider timeProvider) => Start(worker, state, timeProvider, RefreshRequest.All));
+            TimeProvider timeProvider) =>
+                EdgeProxyEndpoints.IsEdge(http)
+                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/refresh", null, http)
+                    : Task.FromResult(Start(worker, state, timeProvider, RefreshRequest.All)));
 
         mutations.MapPost("/refresh/ci-roles", static async (
             bool? wait,
@@ -87,12 +92,7 @@ internal static class RefreshEndpoints
 
         mutations.MapPost("/accounts/{email}/refresh", static async (
             string email,
-            QuotaRefreshWorker worker,
-            QuotaState state,
-            ClaudeStateFile stateFile,
-            ProfileFolderStore profiles,
-            RosterFile rosterFile,
-            TimeProvider timeProvider,
+            HttpContext http,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -101,9 +101,16 @@ internal static class RefreshEndpoints
                 return Results.BadRequest(new { error = target.Error });
             }
 
-            return await KnownAsync(target.Value, stateFile, profiles, rosterFile, cancellationToken)
-                ? Start(worker, state, timeProvider, RefreshRequest.One(target.Value))
-                : Results.NotFound(new { error = "This machine has no account called " + target.Value.Value + "." });
+            if (EdgeProxyEndpoints.IsEdge(http))
+            {
+                return await EdgeProxyEndpoints.ProxyJsonMutationAsync(
+                    "POST",
+                    "/api/peer/v2/accounts/" + Uri.EscapeDataString(target.Value.Value) + "/refresh",
+                    null,
+                    http);
+            }
+
+            return await RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
         });
 
         mutations.MapPost("/hooks/rate-limit", static async (
@@ -126,12 +133,33 @@ internal static class RefreshEndpoints
         });
     }
 
+    internal static async Task<IResult> RefreshAccountAsync(
+        AccountEmail target,
+        IServiceProvider provider,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ClaudeStateFile stateFile = provider.GetRequiredService<ClaudeStateFile>();
+        ProfileFolderStore profiles = provider.GetRequiredService<ProfileFolderStore>();
+        RosterFile rosterFile = provider.GetRequiredService<RosterFile>();
+        if (!await KnownAsync(target, stateFile, profiles, rosterFile, cancellationToken))
+        {
+            return Results.NotFound(new { error = "This machine has no account called " + target.Value + "." });
+        }
+
+        return Start(
+            provider.GetRequiredService<QuotaRefreshWorker>(),
+            provider.GetRequiredService<QuotaState>(),
+            provider.GetRequiredService<TimeProvider>(),
+            RefreshRequest.One(target));
+    }
+
     /// <summary>
     /// The lockout first, then the claim. A lockout means every read the pass
     /// would make is already refused, so starting one would burn the single run
     /// slot on a pass that sends nothing.
     /// </summary>
-    private static IResult Start(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request) =>
+    internal static IResult Start(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request) =>
         Claim(worker, state, timeProvider, request)
             ?? Results.Json(new { started = true }, statusCode: StatusCodes.Status202Accepted);
 

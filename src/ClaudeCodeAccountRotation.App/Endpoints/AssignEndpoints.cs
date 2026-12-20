@@ -12,6 +12,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
@@ -41,12 +42,75 @@ internal static partial class AssignEndpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
-        api.MapPost("/accounts/{email}/assign", AssignAsync);
-        api.MapPost("/assign", AssignBatchAsync);
-        routes.MapGet("/api/assign/{id}", static (string id, AssignJobs jobs) =>
-            jobs.Find(id) is AssignJob job
+        api.MapPost("/accounts/{email}/assign", static async (
+            string email,
+            JsonObject body,
+            HttpContext http,
+            [AsParameters] Services services,
+            CancellationToken cancellationToken) =>
+        {
+            if (EdgeProxyEndpoints.IsEdge(http))
+            {
+                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+                return parsed.IsFailure
+                    ? Results.BadRequest(new { error = parsed.Error })
+                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync(
+                        "POST",
+                        "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value) + "/assign",
+                        body,
+                        http);
+            }
+
+            return await AssignAsync(email, body, services, cancellationToken);
+        });
+        api.MapPost("/assign", static (
+            JsonObject body,
+            HttpContext http,
+            [AsParameters] Services services,
+            CancellationToken cancellationToken) =>
+                EdgeProxyEndpoints.IsEdge(http)
+                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/assign", body, http)
+                    : AssignBatchAsync(body, services, cancellationToken));
+        routes.MapGet("/api/assign/{id}", static async (string id, HttpContext http, AssignJobs jobs) =>
+        {
+            if (EdgeProxyEndpoints.IsEdge(http))
+            {
+                return await EdgeProxyEndpoints.ProxyJsonMutationAsync("GET", "/api/peer/v2/assign/" + Uri.EscapeDataString(id), null, http);
+            }
+
+            return jobs.Find(id) is AssignJob job
                 ? Results.Ok(job.View())
-                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" }));
+                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
+        });
+    }
+
+    internal static Task<IResult> AssignSingleFromPeerAsync(
+        string email,
+        JsonObject body,
+        IServiceProvider provider,
+        CancellationToken cancellationToken) =>
+            AssignAsync(email, body, ResolveServices(provider), cancellationToken);
+
+    internal static Task<IResult> AssignBatchFromPeerAsync(
+        JsonObject body,
+        IServiceProvider provider,
+        CancellationToken cancellationToken) =>
+            AssignBatchAsync(body, ResolveServices(provider), cancellationToken);
+
+    private static Services ResolveServices(IServiceProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return new Services(
+            provider.GetRequiredService<RosterFile>(),
+            provider.GetRequiredService<ISecretStore>(),
+            provider.GetRequiredService<ICiSecretWriter>(),
+            provider.GetRequiredService<IGhApiReader>(),
+            provider.GetRequiredService<KeyCreditMarks>(),
+            provider.GetRequiredService<AssignJobs>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILoggerFactory>(),
+            provider.GetRequiredService<LaneCatalogStore>(),
+            provider.GetRequiredService<QuotaState>());
     }
 
     private static async Task<IResult> AssignAsync(

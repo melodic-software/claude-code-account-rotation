@@ -11,6 +11,7 @@ using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Fleet.Edge;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -465,6 +466,7 @@ internal static class AppComposition
         ShutdownEndpoints.Map(app);
         ShutdownEndpoints.MapStop(app);
         PeerV2Endpoints.Map(app);
+        EdgeProxyEndpoints.Map(app);
     }
 
     /// <summary>
@@ -624,6 +626,21 @@ internal static class AppComposition
             Logins = provider.GetRequiredService<ILoginSessionRunner>(),
         });
         services.AddSingleton<RemotePeerSwitch>();
+        services.AddSingleton(new FleetSnapshotCache(configuration.AppDataDirectory));
+        services.AddSingleton(static provider => new TravelReserveStorage(
+            provider.GetRequiredService<FileSystemCredentialPairStore>(),
+            provider.GetRequiredService<ProfileFolderStore>(),
+            provider.GetRequiredService<ClaudeStateFile>(),
+            provider.GetRequiredService<CredentialMutationGate>(),
+            provider.GetRequiredService<SwitchOptions>())
+        {
+            Logins = provider.GetRequiredService<ILoginSessionRunner>(),
+            Recovery = provider.GetRequiredService<RecoveryFiles>(),
+            Quota = provider.GetService<QuotaState>(),
+        });
+        services.AddSingleton<TravelReserveCoordinator>();
+        services.AddHostedService<TravelReserveStartupReconciler>();
+        services.AddSingleton<FleetEdgeProxyService>();
         services.AddSingleton(static provider => new PeerDrainCoordinator(
             provider.GetRequiredService<CredentialMutationGate>(),
             async ct => await provider.GetRequiredService<SwitchJournal>().ReadOpenAsync(ct) is not null

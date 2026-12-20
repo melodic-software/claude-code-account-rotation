@@ -8,7 +8,8 @@ public sealed record MachineConfiguration(
     MachineId Id,
     string Label,
     MachineRole Role,
-    string? MeshListenAddress = null)
+    string? MeshListenAddress = null,
+    TravelReserveConfiguration? TravelReserve = null)
 {
     public static MachineConfiguration Default { get; } = new(MachineId.Local, MachineId.Local.Value, MachineRole.Standalone);
 }

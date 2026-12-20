@@ -23,6 +23,7 @@ internal enum PeerCapability
 {
     ReportTelemetry,
     ExchangeSingleSlot,
+    TravelReserve,
     ReadRoster,
     ControlPlane,
     CiSecrets,
@@ -118,9 +119,8 @@ internal sealed class PeerRequestAuthenticator
         _localMachine = (configuration.Machine ?? MachineConfiguration.Default).Id;
     }
 
-    public async Task<Result<AuthenticatedPeerContext, (int StatusCode, string Error)>> AuthenticateAsync(
+    public async Task<Result<AuthenticatedPeerContext, (int StatusCode, string Error)>> AuthenticateIdentityAsync(
         HttpContext httpContext,
-        PeerCapability requiredCapability,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
@@ -186,20 +186,45 @@ internal sealed class PeerRequestAuthenticator
             return Fail(StatusCodes.Status401Unauthorized, "replayed or rejected peer request nonce");
         }
 
-        if (!IsPermitted(peer.Policy.Scope, requiredCapability))
-        {
-            return Fail(StatusCodes.Status403Forbidden, "peer scope " + peer.Policy.Scope + " does not permit " + requiredCapability);
-        }
-
         AuthenticatedPeerContext authenticated = new(peer, headers.KeyId);
         httpContext.Items[typeof(AuthenticatedPeerContext)] = authenticated;
         return Result<AuthenticatedPeerContext, (int StatusCode, string Error)>.Success(authenticated);
+    }
+
+    public async Task<Result<AuthenticatedPeerContext, (int StatusCode, string Error)>> AuthenticateAsync(
+        HttpContext httpContext,
+        PeerCapability requiredCapability,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        AuthenticatedPeerContext authenticated;
+        if (httpContext.Items.TryGetValue(typeof(AuthenticatedPeerContext), out object? existing)
+            && existing is AuthenticatedPeerContext preAuthenticated)
+        {
+            authenticated = preAuthenticated;
+        }
+        else
+        {
+            Result<AuthenticatedPeerContext, (int StatusCode, string Error)> identity =
+                await AuthenticateIdentityAsync(httpContext, cancellationToken);
+            if (identity.IsFailure)
+            {
+                return identity;
+            }
+
+            authenticated = identity.Value;
+        }
+
+        return !IsPermitted(authenticated.Peer.Policy.Scope, requiredCapability)
+            ? Fail(StatusCodes.Status403Forbidden, "peer scope " + authenticated.Peer.Policy.Scope + " does not permit " + requiredCapability)
+            : Result<AuthenticatedPeerContext, (int StatusCode, string Error)>.Success(authenticated);
     }
 
     public static bool IsPermitted(PeerScope scope, PeerCapability capability) => capability switch
     {
         PeerCapability.ReportTelemetry => PeerScopePolicy.CanReportTelemetry(scope),
         PeerCapability.ExchangeSingleSlot => PeerScopePolicy.CanExchangeSingleSlot(scope),
+        PeerCapability.TravelReserve => PeerScopePolicy.CanCheckoutTravelReserve(scope),
         PeerCapability.ReadRoster => PeerScopePolicy.CanReadRoster(scope),
         PeerCapability.ControlPlane => PeerScopePolicy.CanMutateControlPlane(scope),
         PeerCapability.CiSecrets => PeerScopePolicy.CanAccessCiSecrets(scope),

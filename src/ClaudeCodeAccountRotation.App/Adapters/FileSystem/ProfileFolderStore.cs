@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Fleet.Edge;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,7 @@ internal sealed partial class ProfileFolderStore
         HolderRecordFile.FileName,
         SupersededFamilyFile.FileName,
         SessionFamilyStore.SessionsDirectoryName,
+        TravelReserveCoordinator.EdgeLeaseFileName,
     ];
 
     private readonly string _profilesRoot;

@@ -15,6 +15,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
@@ -150,239 +151,41 @@ internal static partial class RosterEndpoints
         mutations.MapPatch("/accounts/{email}", static async (
             string email,
             JsonObject body,
-            RosterFile rosterFile,
-            LaneCatalogStore laneCatalog,
-            TimeProvider clock,
+            HttpContext http,
+            [AsParameters] PatchServices services,
             CancellationToken cancellationToken) =>
         {
-            ArgumentNullException.ThrowIfNull(body);
-            ArgumentNullException.ThrowIfNull(laneCatalog);
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsFailure)
+            if (EdgeProxyEndpoints.IsEdge(http))
             {
-                return Results.BadRequest(new { error = parsed.Error });
+                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+                return parsed.IsFailure
+                    ? Results.BadRequest(new { error = parsed.Error })
+                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync("PATCH", "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value), body, http);
             }
 
-            Result<BrowserFamily?, string> browser = ParseBrowser(body, "browser");
-            if (browser.IsFailure)
-            {
-                return Results.BadRequest(new { error = browser.Error });
-            }
-
-            Result<string?, string> directory = ParseProfileDirectory(body);
-            if (directory.IsFailure)
-            {
-                return Results.BadRequest(new { error = directory.Error });
-            }
-
-            Result<DateOnly?, string> ciTokenGeneratedOn = ParseDate(body, "ciTokenGeneratedOn");
-            if (ciTokenGeneratedOn.IsFailure)
-            {
-                return Results.BadRequest(new { error = ciTokenGeneratedOn.Error });
-            }
-
-            Result<IReadOnlyList<CiTokenSecret>, string> ciTokenSecrets = ParseCiTokenSecrets(body);
-            if (ciTokenSecrets.IsFailure)
-            {
-                return Results.BadRequest(new { error = ciTokenSecrets.Error });
-            }
-
-            Result<IReadOnlyList<CiRoleAssignment>?, string> ciRoles = ParseCiRoles(body);
-            if (ciRoles.IsFailure)
-            {
-                return Results.BadRequest(new { error = ciRoles.Error });
-            }
-
-            Result<IReadOnlyList<CiRole>, string> removeCiRoles = ParseRemoveCiRoles(body);
-            if (removeCiRoles.IsFailure)
-            {
-                return Results.BadRequest(new { error = removeCiRoles.Error });
-            }
-
-            Result<int?, string> apiCreditResetDay = ParseApiCreditResetDay(body);
-            if (apiCreditResetDay.IsFailure)
-            {
-                return Results.BadRequest(new { error = apiCreditResetDay.Error });
-            }
-
-            Result<bool?, string> apiCreditExhausted = ParseOptionalBool(body, "apiCreditExhausted");
-            if (apiCreditExhausted.IsFailure)
-            {
-                return Results.BadRequest(new { error = apiCreditExhausted.Error });
-            }
-
-            IResult? refusal = null;
-            RosterEntry? updated = null;
-            DateTimeOffset now = clock.GetUtcNow();
-            await rosterFile.UpdateAsync(
-                roster =>
-                {
-                    if (roster.Find(parsed.Value) is not RosterEntry existing)
-                    {
-                        refusal = Results.NotFound(new { error = parsed.Value.Value + " is not on the roster." });
-                        return roster;
-                    }
-
-                    (updated, refusal) = Edited(roster, existing, body, browser.Value, directory.Value, ciTokenGeneratedOn.Value, ciTokenSecrets.Value, ciRoles.Value, removeCiRoles.Value, apiCreditResetDay.Value, apiCreditExhausted.Value, now);
-                    return updated is null ? roster : roster.With(updated);
-                },
-                cancellationToken,
-                via: LaneVia.Edit);
-            return refusal ?? Results.Ok(DashboardAssembler.View(updated, laneCatalog.IsKeyedNow, now));
+            return await PatchAccountAsync(email, body, services, cancellationToken);
         });
 
         mutations.MapDelete("/accounts/{email}", static async (
             string email,
             bool? logout,
             bool? keepStoredKey,
-            RosterFile rosterFile,
-            ProfileFolderStore profiles,
-            ClaudeStateFile stateFile,
-            IClaudeCliLogout cli,
-            ILoginSessionRunner logins,
-            ISessionFamilyLoginRunner sessionLogins,
-            CredentialMutationGate gate,
-            RecoveryFiles recovery,
-            SharedStoreSlots slots,
-            SwitchOptions options,
-            ISecretStore secrets,
-            ILoggerFactory loggers,
+            HttpContext http,
             CancellationToken cancellationToken) =>
         {
-            ArgumentNullException.ThrowIfNull(options);
-            ArgumentNullException.ThrowIfNull(loggers);
-            ILogger logger = loggers.CreateLogger(typeof(RosterEndpoints).FullName!);
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsFailure)
+            if (EdgeProxyEndpoints.IsEdge(http))
             {
-                return Results.BadRequest(new { error = parsed.Error });
+                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+                return parsed.IsFailure
+                    ? Results.BadRequest(new { error = parsed.Error })
+                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync(
+                        "DELETE",
+                        "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value),
+                        null,
+                        http);
             }
 
-            AccountEmail target = parsed.Value;
-            IDisposable? permit = null;
-            try
-            {
-                try
-                {
-                    permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-                }
-                catch (TimeoutException)
-                {
-                    return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
-                }
-
-                if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
-                {
-                    return Refused("AccountIsLive", "That account is live; switch to another account first.");
-                }
-
-                string folder = profiles.FolderPathFor(target);
-                IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(folder) ? SessionFamilyStore.ListFamilyIds(folder) : [SessionFamilyId.Default];
-                foreach (SessionFamilyId familyId in familyIds)
-                {
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
-                    if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken, familyId)
-                        is { State: SlotState.HeldElsewhere or SlotState.InTransit })
-                    {
-                        return Refused(
-                            "HeldByOtherSide",
-                            "The other side of this machine holds that account, or a hand-off for it is in flight; switch it away there first, so the removal can log out the login it really has.");
-                    }
-                }
-
-                foreach (SessionFamilyId familyId in familyIds)
-                {
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
-                    if (await slots.ReadSupersededAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken)
-                        is { Stale: false } superseded)
-                    {
-                        return Refused(
-                            "SupersededFamilyStanding",
-                            "The " + superseded.Record.Side.Value + " side still holds a second token family for that account, made when it was logged in again here. Switch that side away from it first, which quarantines that family; removing now would leave a live login there with nothing on this machine naming it.");
-                    }
-                }
-
-                if (sessionLogins.IsSessionFamilyLoginRunning(target)
-                    || familyIds.Any(familyId => logins.IsRunningAgainst(SessionFamilyStore.SlotPathFor(folder, familyId))))
-                {
-                    return Refused(
-                        "LoginInProgress",
-                        "A login is running against that account's folder; finish it or let it expire before removing the account.");
-                }
-
-                CancellationToken committed = CancellationToken.None;
-
-                foreach (SessionFamilyId familyId in familyIds)
-                {
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    if (recovery.HasRecoveryFor(slotPath) && !await recovery.RestoreAsync(slotPath, committed))
-                    {
-                        return Refused(
-                            "StrandedInRecovery",
-                            "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
-                    }
-                }
-
-                bool hasPair = false;
-                bool runLogout = logout ?? true;
-                bool loggedOut = false;
-                foreach (SessionFamilyId familyId in familyIds)
-                {
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    if (!File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName)))
-                    {
-                        continue;
-                    }
-
-                    hasPair = true;
-                    if (!runLogout)
-                    {
-                        continue;
-                    }
-
-                    Result<Unit, string> logoutResult = await cli.LogoutAsync(slotPath, committed);
-                    if (logoutResult.IsFailure)
-                    {
-                        LogLogoutFailed(logger, target.Value);
-                        return Refused(
-                            "LogoutFailed",
-                            "That account could not be logged out, so the folder was kept: " + logoutResult.Error
-                            + " Retry, or remove with logout=false to delete the folder without running claude auth logout.");
-                    }
-
-                    LogLogoutCompleted(logger, target.Value);
-                    loggedOut = true;
-                }
-
-                if (Directory.Exists(folder))
-                {
-                    await profiles.EnsureFolderAsync(target, committed);
-                    await profiles.DeleteFolderAsync(folder, committed);
-                }
-
-                RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
-                StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
-                    secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
-                if (keys.Refusal is string keyRefusal)
-                {
-                    return Refused("StoredKeyKept", "The account's login and folder were handled, but it stays on the roster. " + keyRefusal);
-                }
-
-                await rosterFile.UpdateAsync(roster => roster.Without(target), committed, via: LaneVia.Delete);
-                string? folderWarning = hasPair && !loggedOut
-                    ? "The folder was deleted without a logout; that refresh token stays valid until its login expires."
-                    : null;
-                return Results.Ok(new RemovalView(
-                    target.Value,
-                    loggedOut,
-                    folderWarning is null || keys.Warning is null ? folderWarning ?? keys.Warning : folderWarning + " " + keys.Warning));
-            }
-            finally
-            {
-                permit?.Dispose();
-            }
+            return await DeleteAccountAsync(email, logout, keepStoredKey, http.RequestServices, cancellationToken);
         });
 
         mutations.MapPost("/accounts/{email}/adopt-live", static async (
@@ -439,6 +242,247 @@ internal static partial class RosterEndpoints
                 DashboardAssembler.View(entry, laneCatalog.IsKeyedNow)));
         });
     }
+
+    internal static async Task<IResult> DeleteAccountAsync(
+        string email,
+        bool? logout,
+        bool? keepStoredKey,
+        IServiceProvider provider,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        RosterFile rosterFile = provider.GetRequiredService<RosterFile>();
+        ProfileFolderStore profiles = provider.GetRequiredService<ProfileFolderStore>();
+        ClaudeStateFile stateFile = provider.GetRequiredService<ClaudeStateFile>();
+        IClaudeCliLogout cli = provider.GetRequiredService<IClaudeCliLogout>();
+        ILoginSessionRunner logins = provider.GetRequiredService<ILoginSessionRunner>();
+        ISessionFamilyLoginRunner sessionLogins = provider.GetRequiredService<ISessionFamilyLoginRunner>();
+        CredentialMutationGate gate = provider.GetRequiredService<CredentialMutationGate>();
+        RecoveryFiles recovery = provider.GetRequiredService<RecoveryFiles>();
+        SharedStoreSlots slots = provider.GetRequiredService<SharedStoreSlots>();
+        SwitchOptions options = provider.GetRequiredService<SwitchOptions>();
+        ISecretStore secrets = provider.GetRequiredService<ISecretStore>();
+        ILogger logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(RosterEndpoints).FullName!);
+
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsed.Error });
+        }
+
+        AccountEmail target = parsed.Value;
+        IDisposable? permit = null;
+        try
+        {
+            try
+            {
+                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
+            }
+
+            if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
+            {
+                return Refused("AccountIsLive", "That account is live; switch to another account first.");
+            }
+
+            string folder = profiles.FolderPathFor(target);
+            IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(folder) ? SessionFamilyStore.ListFamilyIds(folder) : [SessionFamilyId.Default];
+            foreach (SessionFamilyId familyId in familyIds)
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken, familyId)
+                    is { State: SlotState.HeldElsewhere or SlotState.InTransit })
+                {
+                    return Refused(
+                        "HeldByOtherSide",
+                        "The other side of this machine holds that account, or a hand-off for it is in flight; switch it away there first, so the removal can log out the login it really has.");
+                }
+            }
+
+            foreach (SessionFamilyId familyId in familyIds)
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                if (await slots.ReadSupersededAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken)
+                    is { Stale: false } superseded)
+                {
+                    return Refused(
+                        "SupersededFamilyStanding",
+                        "The " + superseded.Record.Side.Value + " side still holds a second token family for that account, made when it was logged in again here. Switch that side away from it first, which quarantines that family; removing now would leave a live login there with nothing on this machine naming it.");
+                }
+            }
+
+            if (sessionLogins.IsSessionFamilyLoginRunning(target)
+                || familyIds.Any(familyId => logins.IsRunningAgainst(SessionFamilyStore.SlotPathFor(folder, familyId))))
+            {
+                return Refused(
+                    "LoginInProgress",
+                    "A login is running against that account's folder; finish it or let it expire before removing the account.");
+            }
+
+            CancellationToken committed = CancellationToken.None;
+            foreach (SessionFamilyId familyId in familyIds)
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                if (recovery.HasRecoveryFor(slotPath) && !await recovery.RestoreAsync(slotPath, committed))
+                {
+                    return Refused(
+                        "StrandedInRecovery",
+                        "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
+                }
+            }
+
+            bool hasPair = false;
+            bool runLogout = logout ?? true;
+            bool loggedOut = false;
+            foreach (SessionFamilyId familyId in familyIds)
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                if (!File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName)))
+                {
+                    continue;
+                }
+
+                hasPair = true;
+                if (!runLogout)
+                {
+                    continue;
+                }
+
+                Result<Unit, string> logoutResult = await cli.LogoutAsync(slotPath, committed);
+                if (logoutResult.IsFailure)
+                {
+                    LogLogoutFailed(logger, target.Value);
+                    return Refused(
+                        "LogoutFailed",
+                        "That account could not be logged out, so the folder was kept: " + logoutResult.Error
+                        + " Retry, or remove with logout=false to delete the folder without running claude auth logout.");
+                }
+
+                LogLogoutCompleted(logger, target.Value);
+                loggedOut = true;
+            }
+
+            if (Directory.Exists(folder))
+            {
+                await profiles.EnsureFolderAsync(target, committed);
+                await profiles.DeleteFolderAsync(folder, committed);
+            }
+
+            RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
+            StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
+                secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
+            if (keys.Refusal is string keyRefusal)
+            {
+                return Refused("StoredKeyKept", "The account's login and folder were handled, but it stays on the roster. " + keyRefusal);
+            }
+
+            await rosterFile.UpdateAsync(roster => roster.Without(target), committed, via: LaneVia.Delete);
+            string? folderWarning = hasPair && !loggedOut
+                ? "The folder was deleted without a logout; that refresh token stays valid until its login expires."
+                : null;
+            return Results.Ok(new RemovalView(
+                target.Value,
+                loggedOut,
+                folderWarning is null || keys.Warning is null ? folderWarning ?? keys.Warning : folderWarning + " " + keys.Warning));
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
+
+    internal static async Task<IResult> PatchAccountAsync(
+        string email,
+        JsonObject body,
+        PatchServices services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(services.LaneCatalog);
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsed.Error });
+        }
+
+        Result<BrowserFamily?, string> browser = ParseBrowser(body, "browser");
+        if (browser.IsFailure)
+        {
+            return Results.BadRequest(new { error = browser.Error });
+        }
+
+        Result<string?, string> directory = ParseProfileDirectory(body);
+        if (directory.IsFailure)
+        {
+            return Results.BadRequest(new { error = directory.Error });
+        }
+
+        Result<DateOnly?, string> ciTokenGeneratedOn = ParseDate(body, "ciTokenGeneratedOn");
+        if (ciTokenGeneratedOn.IsFailure)
+        {
+            return Results.BadRequest(new { error = ciTokenGeneratedOn.Error });
+        }
+
+        Result<IReadOnlyList<CiTokenSecret>, string> ciTokenSecrets = ParseCiTokenSecrets(body);
+        if (ciTokenSecrets.IsFailure)
+        {
+            return Results.BadRequest(new { error = ciTokenSecrets.Error });
+        }
+
+        Result<IReadOnlyList<CiRoleAssignment>?, string> ciRoles = ParseCiRoles(body);
+        if (ciRoles.IsFailure)
+        {
+            return Results.BadRequest(new { error = ciRoles.Error });
+        }
+
+        Result<IReadOnlyList<CiRole>, string> removeCiRoles = ParseRemoveCiRoles(body);
+        if (removeCiRoles.IsFailure)
+        {
+            return Results.BadRequest(new { error = removeCiRoles.Error });
+        }
+
+        Result<int?, string> apiCreditResetDay = ParseApiCreditResetDay(body);
+        if (apiCreditResetDay.IsFailure)
+        {
+            return Results.BadRequest(new { error = apiCreditResetDay.Error });
+        }
+
+        Result<bool?, string> apiCreditExhausted = ParseOptionalBool(body, "apiCreditExhausted");
+        if (apiCreditExhausted.IsFailure)
+        {
+            return Results.BadRequest(new { error = apiCreditExhausted.Error });
+        }
+
+        IResult? refusal = null;
+        RosterEntry? updated = null;
+        DateTimeOffset now = services.Clock.GetUtcNow();
+        await services.RosterFile.UpdateAsync(
+            roster =>
+            {
+                if (roster.Find(parsed.Value) is not RosterEntry existing)
+                {
+                    refusal = Results.NotFound(new { error = parsed.Value.Value + " is not on the roster." });
+                    return roster;
+                }
+
+                (updated, refusal) = Edited(roster, existing, body, browser.Value, directory.Value, ciTokenGeneratedOn.Value, ciTokenSecrets.Value, ciRoles.Value, removeCiRoles.Value, apiCreditResetDay.Value, apiCreditExhausted.Value, now);
+                return updated is null ? roster : roster.With(updated);
+            },
+            cancellationToken,
+            via: LaneVia.Edit);
+        return refusal ?? Results.Ok(DashboardAssembler.View(updated, services.LaneCatalog.IsKeyedNow, now));
+    }
+
+    internal sealed record PatchServices(
+        RosterFile RosterFile,
+        LaneCatalogStore LaneCatalog,
+        TimeProvider Clock);
 
     /// <summary>
     /// The tier evidence for an account that is not yet on the roster. The CLI
