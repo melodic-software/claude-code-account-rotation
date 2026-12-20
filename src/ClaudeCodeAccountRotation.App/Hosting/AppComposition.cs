@@ -636,6 +636,7 @@ internal static class AppComposition
         {
             Logins = provider.GetRequiredService<ILoginSessionRunner>(),
             Recovery = provider.GetRequiredService<RecoveryFiles>(),
+            Quota = provider.GetService<QuotaState>(),
         });
         services.AddSingleton<TravelReserveCoordinator>();
         services.AddHostedService<TravelReserveStartupReconciler>();

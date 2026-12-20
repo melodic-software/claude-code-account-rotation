@@ -26,6 +26,8 @@ internal sealed record TravelReserveStorage(
     public ILoginSessionRunner? Logins { get; init; }
 
     public RecoveryFiles? Recovery { get; init; }
+
+    public QuotaState? Quota { get; init; }
 }
 
 /// <summary>Result of checking out one parked slot into a remote edge machine's travel reserve.</summary>
@@ -551,6 +553,11 @@ internal sealed partial class TravelReserveCoordinator
                 return Result<AccountEmail, string>.Failure("a previous switch journal is open; reconcile before switching");
             }
 
+            if (new PeerV2PendingPatchStore(_storage.Options.AppDataDirectory).Exists)
+            {
+                return Result<AccountEmail, string>.Failure("a previous peer import state-file patch is pending; reconcile before switching");
+            }
+
             ManagedLoginPolicy policy = await _policyReader.ReadAsync(cancellationToken);
             if (policy.BlocksSwitching)
             {
@@ -579,6 +586,13 @@ internal sealed partial class TravelReserveCoordinator
             if (incoming is null)
             {
                 return Result<AccountEmail, string>.Failure("no local reserve pair for " + target.Value);
+            }
+
+            DateTimeOffset now = _clock.GetUtcNow();
+            if ((incoming.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= now)
+                || _storage.Quota?.IsLoginDead(target, incoming.Fingerprint, now) == true)
+            {
+                return Result<AccountEmail, string>.Failure("local reserve login for " + target.Value + " has expired or requires login");
             }
 
             OAuthAccountBlock? incomingBlock = await _storage.Profiles.ReadAccountAsync(targetFolder, cancellationToken);
