@@ -1,0 +1,178 @@
+using System.Globalization;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
+
+namespace ClaudeCodeAccountRotation.App.Dashboard;
+
+/// <summary>
+/// Per-card multi-session aggregation computed by <see cref="SessionFamilyAssembler"/>
+/// for <see cref="DashboardAssembler"/>.
+/// </summary>
+internal sealed record CardSessionSummary(
+    SlotSnapshot? PrimarySlot,
+    int SessionFamilyCount,
+    int ParkedSessionCount,
+    IReadOnlyList<string> ActiveHolders,
+    bool IsMultiActive,
+    IReadOnlyList<SessionFamilyView> SessionFamilies,
+    bool HasUsableParkedFamily,
+    bool AnyFamilyHeldElsewhere,
+    CredentialPair? UsableParkedPair = null);
+
+/// <summary>
+/// Reads and reconciles all session family slots for one account and builds the
+/// token-free dashboard projection (<see cref="CardSessionSummary"/>).
+/// </summary>
+internal sealed class SessionFamilyAssembler(
+    ICredentialPairStore pairs,
+    SharedStoreSlots slots,
+    RecoveryFiles recovery,
+    QuotaState quota)
+{
+    public async Task<CardSessionSummary> ReadAsync(
+        AccountEmail email,
+        string accountFolder,
+        WindowsHold hold,
+        IReadOnlyList<WslSideState> sides,
+        RosterEntry? rosterEntry,
+        DateTimeOffset capturedAt,
+        bool cliLoggedOut,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilyStore.ReadSlotsAsync(
+            email, accountFolder, hold, slots, cancellationToken);
+
+        foreach (SessionFamilySlotDetail detail in details)
+        {
+            if (detail.Snapshot is { StaleRecord: true } stale)
+            {
+                await slots.DropStaleRecordAsync(email, detail.SlotPath, stale, hold, cancellationToken);
+            }
+        }
+
+        SessionFamilySlotDetail primary = details[0];
+        if (await slots.ReadSupersededAsync(email, accountFolder, primary.HasCredentials, hold, cancellationToken) is SupersededFamily superseded)
+        {
+            if (superseded.Stale)
+            {
+                await slots.DropStaleSupersededAsync(email, accountFolder, superseded, hold, cancellationToken);
+            }
+            else
+            {
+                warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
+                    + " side, superseded here on " + superseded.Record.Since.ToString("u", CultureInfo.InvariantCulture)
+                    + ". Switching that side away from the account quarantines that family; nothing else touches it.");
+            }
+        }
+
+        CredentialPair? usableParkedPair = null;
+        foreach (SessionFamilySlotDetail detail in details)
+        {
+            if (detail.EffectiveState != SlotState.Parked || !detail.HasCredentials)
+            {
+                continue;
+            }
+
+            if (await ReadUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken) is CredentialPair usable)
+            {
+                usableParkedPair = usable;
+                break;
+            }
+        }
+
+        List<SessionFamilySlot> coreSlots = [];
+        foreach (SessionFamilySlotDetail detail in details)
+        {
+            SlotState state = detail.EffectiveState == SlotState.HeldHere && cliLoggedOut
+                ? SlotState.NeverLoggedIn
+                : detail.EffectiveState;
+            coreSlots.Add(new SessionFamilySlot(detail.Id, state, detail.HeldBy, detail.Returning));
+        }
+
+        SessionFamilySummary summary = MultiSessionPolicy.Summarize(coreSlots);
+        List<SideName> activeSides = [.. summary.ActiveHolders];
+        foreach (WslSideState side in sides)
+        {
+            if (side.Online && side.LiveAccount == email && !side.LiveLoginDead && !activeSides.Contains(side.Side))
+            {
+                activeSides.Add(side.Side);
+            }
+        }
+
+        IReadOnlyList<string> activeHolderLabels = [.. activeSides.Select(SessionFamilyStore.HolderDisplayLabel)];
+        IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(ToView)];
+        bool anyHeldElsewhere = details.Any(static detail => detail.EffectiveState is SlotState.HeldElsewhere or SlotState.InTransit);
+
+        return new CardSessionSummary(
+            primary.Snapshot,
+            summary.TotalCount,
+            summary.ParkedCount,
+            activeHolderLabels,
+            activeHolderLabels.Count >= 2,
+            views,
+            usableParkedPair is not null,
+            anyHeldElsewhere,
+            usableParkedPair);
+    }
+
+    private async Task<CredentialPair?> ReadUsableParkedSlotAsync(
+        AccountEmail email,
+        string slotPath,
+        RosterEntry? rosterEntry,
+        DateTimeOffset capturedAt,
+        CancellationToken cancellationToken)
+    {
+        if (recovery.HasRecoveryFor(slotPath))
+        {
+            return null;
+        }
+
+        CredentialPair? pair;
+        try
+        {
+            pair = await pairs.ReadParkedAsync(slotPath, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _ = exception;
+            return null;
+        }
+
+        if (pair is null || (pair.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= capturedAt))
+        {
+            return null;
+        }
+
+        bool rejected = quota.IsLoginRejected(email, pair.Fingerprint);
+        if (rejected)
+        {
+            return null;
+        }
+
+        bool paused = quota.IsLoginDead(email, pair.Fingerprint, capturedAt);
+        return paused && rosterEntry is { Paused: true } ? null : pair;
+    }
+
+    private static SessionFamilyView ToView(SessionFamilySlot slot)
+    {
+        string state = slot.State switch
+        {
+            SlotState.HeldHere or SlotState.HeldElsewhere => "active",
+            SlotState.InTransit => "transit",
+            _ => "parked",
+        };
+        string? heldBy = slot.State switch
+        {
+            SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(SideName.Windows),
+            SlotState.HeldElsewhere or SlotState.InTransit when slot.HeldBy is SideName side => SessionFamilyStore.HolderDisplayLabel(side),
+            _ => null,
+        };
+        return new SessionFamilyView(slot.Id.Value, state, heldBy);
+    }
+}

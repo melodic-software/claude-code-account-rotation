@@ -29,4 +29,17 @@ public sealed class HolderRecordTests
         record.Machine.ShouldBe(remote);
         record.Target(local).ShouldBe(new TargetId(remote, SideName.Windows));
     }
+
+    [Fact]
+    public void AbsentSessionFamilyDefaultsToDefaultAndExplicitSessionFamilyIsPreserved()
+    {
+        HolderRecord legacy = new(SideName.Wsl, _fingerprint, _since);
+        SessionFamilyId secondary = SessionFamilyId.Parse("s2").Value;
+        HolderRecord explicitFamily = new(SideName.Windows, _fingerprint, _since, SessionFamily: secondary);
+
+        legacy.SessionFamily.ShouldBeNull();
+        legacy.EffectiveSessionFamily.ShouldBe(SessionFamilyId.Default);
+        explicitFamily.SessionFamily.ShouldBe(secondary);
+        explicitFamily.EffectiveSessionFamily.ShouldBe(secondary);
+    }
 }

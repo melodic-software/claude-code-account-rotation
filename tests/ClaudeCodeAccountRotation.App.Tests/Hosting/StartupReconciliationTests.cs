@@ -149,6 +149,31 @@ public sealed class StartupReconciliationTests
         usage.GetProperty("limits")[0].GetProperty("percent").GetDouble().ShouldBe(43);
     }
 
+    [Fact]
+    public async Task StartupReconciliationQuarantinesOrphanedLoginStagingCredentialsAndCleansEmptyFolders()
+    {
+        await using AppFactory factory = new();
+        string stagingRoot = Path.Combine(factory.ProfilesRoot, SessionFamilyStore.LoginStagingDirectoryName);
+        string orphanWithCreds = Path.Combine(stagingRoot, "alice@example.com-s2-crashed1");
+        string orphanEmpty = Path.Combine(stagingRoot, "alice@example.com-s3-crashed2");
+        Directory.CreateDirectory(orphanWithCreds);
+        Directory.CreateDirectory(orphanEmpty);
+        await CredentialFiles.WriteAsync(orphanWithCreds, "refresh-orphan-staged", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(orphanEmpty, ".claude.json"), "{}", TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
+        Directory.Exists(orphanWithCreds).ShouldBeFalse();
+        Directory.Exists(orphanEmpty).ShouldBeFalse();
+        string supersededQuarantine = Path.Combine(factory.AppData, "quarantine", "superseded");
+        Directory.Exists(supersededQuarantine).ShouldBeTrue();
+        string[] quarantinedFiles = Directory.GetFiles(supersededQuarantine, CredentialFiles.FileName, SearchOption.AllDirectories);
+        quarantinedFiles.Length.ShouldBe(1);
+        (await File.ReadAllTextAsync(quarantinedFiles[0], TestContext.Current.CancellationToken)).ShouldContain("refresh-orphan-staged");
+    }
+
     private const string Parked = "a@example.com";
 
     private static JsonObject Cached(DateTimeOffset capturedAt, DateTimeOffset resetsAt) => new()

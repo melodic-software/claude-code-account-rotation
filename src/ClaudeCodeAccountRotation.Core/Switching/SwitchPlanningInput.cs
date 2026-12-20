@@ -59,4 +59,5 @@ public sealed record SwitchPlanningInput(
     SlotState TargetSlot = SlotState.Parked,
     bool OutgoingSlotInTransit = false,
     bool OutgoingSlotHoldsPair = false,
-    bool TargetLoginDead = false);
+    bool TargetLoginDead = false,
+    string? OutgoingFolderPathOverride = null);

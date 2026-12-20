@@ -99,7 +99,7 @@ public static class SwitchPlanner
 
         AccountEmail? outgoing = input.Live.HasCredentials ? liveEmail : null;
         string? outgoingFolderPath = outgoing is AccountEmail parkedAs
-            ? Path.Combine(input.ProfilesRoot, ProfileFolderName.FromEmail(parkedAs))
+            ? input.OutgoingFolderPathOverride ?? Path.Combine(input.ProfilesRoot, ProfileFolderName.FromEmail(parkedAs))
             : null;
 
         return Result<SwitchPlan, SwitchRefusal>.Success(new SwitchPlan(

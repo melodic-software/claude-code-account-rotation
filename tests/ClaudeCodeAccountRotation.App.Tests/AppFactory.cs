@@ -259,7 +259,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<IBrowserLauncher>(Browser));
             services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(RemoteControl));
             services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader>(BrowserProfiles));
-            services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(provider => new ClaudeCliLoginSessionRunner(
+            services.Replace(ServiceDescriptor.Singleton(provider => new ClaudeCliLoginSessionRunner(
                 LoginChild.Start,
                 provider.GetRequiredService<ProfileFolderStore>(),
                 provider.GetRequiredService<ClaudeStateFile>(),
@@ -268,7 +268,11 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 provider.GetRequiredService<IClaudeCliLogout>(),
                 Clock,
                 provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
-                provider.GetRequiredService<SubscriptionTierPolicy>())));
+                provider.GetRequiredService<SubscriptionTierPolicy>(),
+                provider.GetRequiredService<ICredentialPairStore>(),
+                provider.GetRequiredService<SessionFamilyStore>())));
+            services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>()));
+            services.Replace(ServiceDescriptor.Singleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>()));
             services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(Secrets));
             services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(Variables));
             services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(

@@ -63,17 +63,20 @@ internal sealed partial class SharedStoreSlots
         string folderPath,
         bool slotHoldsPair,
         WindowsHold live,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SessionFamilyId? familyId = null)
     {
         if (!Enabled)
         {
             return null;
         }
 
+        SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
         HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
         SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, HasTransitFile(folderPath));
-        bool windowsHoldsIt = live.Account == account
-            || (record is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && record.Fingerprint == fingerprint);
+        bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
+        bool fingerprintMatches = record is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && record.Fingerprint == fingerprint;
+        bool windowsHoldsIt = sameWindowsFamily || fingerprintMatches;
 
         return state switch
         {
@@ -157,10 +160,17 @@ internal sealed partial class SharedStoreSlots
         TakeAsync(folderPath, fingerprint, since, SideName.Windows, cancellationToken);
 
     /// <inheritdoc cref="TakeAsync(string, RefreshTokenFingerprint, DateTimeOffset, CancellationToken)"/>
-    public Task TakeAsync(string folderPath, RefreshTokenFingerprint fingerprint, DateTimeOffset since, SideName side, CancellationToken cancellationToken) =>
-        Enabled
-            ? HolderRecordFile.WriteAsync(folderPath, new HolderRecord(side, fingerprint, since), cancellationToken)
-            : Task.CompletedTask;
+    public Task TakeAsync(string folderPath, RefreshTokenFingerprint fingerprint, DateTimeOffset since, SideName side, CancellationToken cancellationToken)
+    {
+        if (!Enabled)
+        {
+            return Task.CompletedTask;
+        }
+
+        SessionFamilyId family = SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
+        SessionFamilyId? recordedFamily = family.IsDefault ? null : family;
+        return HolderRecordFile.WriteAsync(folderPath, new HolderRecord(side, fingerprint, since, SessionFamily: recordedFamily), cancellationToken);
+    }
 
     /// <summary>
     /// The second token family another side still holds for this account, and
@@ -281,7 +291,7 @@ internal sealed partial class SharedStoreSlots
             return false;
         }
 
-        string claimed = FileSystemCredentialPairStore.ClaimedFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath)));
+        string claimed = FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath));
         return Directory.EnumerateFiles(transitRoot, claimed + "*", SearchOption.AllDirectories).Any();
     }
 
@@ -299,7 +309,7 @@ internal sealed partial class SharedStoreSlots
             return false;
         }
 
-        string export = FileSystemCredentialPairStore.ClaimedFileName(Path.GetFileName(Path.TrimEndingDirectorySeparator(folderPath)))
+        string export = FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath))
             + FileSystemCredentialPairStore.IncomingSuffix;
         return Directory.EnumerateFiles(transitRoot, export, SearchOption.AllDirectories).Any();
     }
@@ -330,7 +340,13 @@ internal sealed record SupersededFamily(HolderRecord Record, bool Stale);
 /// fingerprint settles it outright, and the named account settles it after the
 /// CLI has rotated the token out from under the record.
 /// </summary>
-internal readonly record struct WindowsHold(AccountEmail? Account, RefreshTokenFingerprint? Fingerprint);
+internal readonly record struct WindowsHold(
+    AccountEmail? Account,
+    RefreshTokenFingerprint? Fingerprint,
+    SessionFamilyId? SessionFamily = null)
+{
+    public SessionFamilyId EffectiveSessionFamily => SessionFamily ?? SessionFamilyId.Default;
+}
 
 /// <summary>
 /// One slot as this side reads it. <paramref name="StaleRecord"/> is the

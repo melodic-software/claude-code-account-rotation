@@ -21,7 +21,13 @@ internal sealed partial class ProfileFolderStore
     private const string StateFileName = ".claude.json";
 
     private static readonly string[] _keptOnPrune =
-        [FileSystemCredentialPairStore.FileName, ProfileFileName, HolderRecordFile.FileName, SupersededFamilyFile.FileName];
+    [
+        FileSystemCredentialPairStore.FileName,
+        ProfileFileName,
+        HolderRecordFile.FileName,
+        SupersededFamilyFile.FileName,
+        SessionFamilyStore.SessionsDirectoryName,
+    ];
 
     private readonly string _profilesRoot;
     private readonly ILogger<ProfileFolderStore> _logger;
@@ -71,6 +77,9 @@ internal sealed partial class ProfileFolderStore
         profiles.Sort(static (left, right) => string.CompareOrdinal(left.Email.Value, right.Email.Value));
         return profiles;
     }
+
+    /// <summary>The full path to the profiles root directory.</summary>
+    public string ProfilesRoot => _profilesRoot;
 
     /// <summary>Where an account's folder sits, whether or not it exists yet.</summary>
     public string FolderPathFor(AccountEmail email) => Path.Combine(_profilesRoot, ProfileFolderName.FromEmail(email));
@@ -142,6 +151,34 @@ internal sealed partial class ProfileFolderStore
     /// </summary>
     public void DiscardLoginResidue(string folderPath) =>
         DeleteLoginResidue(UnderRoot(folderPath), CancellationToken.None);
+
+    /// <summary>
+    /// Discards a rejected primary-slot login without deleting secondary
+    /// session families under <c>sessions/</c>. Removes the whole folder only
+    /// when no secondary families exist.
+    /// </summary>
+    public async Task DiscardPrimaryLoginAsync(string folderPath, CancellationToken cancellationToken)
+    {
+        string folder = UnderRoot(folderPath);
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+
+        if (SessionFamilyStore.ListFamilyIds(folder).Count > 1)
+        {
+            string credentialsPath = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
+            if (File.Exists(credentialsPath))
+            {
+                File.Delete(credentialsPath);
+            }
+
+            DeleteLoginResidue(folder, cancellationToken);
+            return;
+        }
+
+        await DeleteFolderAsync(folder, cancellationToken);
+    }
 
     private static void DeleteLoginResidue(string folder, CancellationToken cancellationToken)
     {

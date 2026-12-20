@@ -134,6 +134,8 @@ internal sealed partial class WslSwitch : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WslSwitch> _logger;
     private readonly CliLogoutMonitor? _cliLogout;
+    private readonly SessionFamilyStore _sessionFamilies;
+    private readonly LiveOwnerRecord _windowsOwner;
 
     public WslSwitch(
         PeerRegistry peers,
@@ -179,6 +181,8 @@ internal sealed partial class WslSwitch : IDisposable
         _timeProvider = timeProvider;
         _logger = logger;
         _cliLogout = cliLogout;
+        _sessionFamilies = new SessionFamilyStore(options.ProfilesRoot);
+        _windowsOwner = new LiveOwnerRecord(options.AppDataDirectory, timeProvider, logger);
     }
 
     public void Dispose() => _handOff.Dispose();
@@ -423,27 +427,19 @@ internal sealed partial class WslSwitch : IDisposable
             foreach (string path in Directory.EnumerateFiles(mailbox))
             {
                 string name = Path.GetFileName(path);
-                bool isExport = name.EndsWith(FileSystemCredentialPairStore.IncomingSuffix, StringComparison.Ordinal);
-                string claimName = isExport ? name[..^FileSystemCredentialPairStore.IncomingSuffix.Length] : name;
-                if (!claimName.EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.Ordinal))
+                if (!SessionFamilyStore.TryResolveMailboxSlot(_options.ProfilesRoot, name, out string folder, out AccountEmail email, out bool isExport))
                 {
                     continue;
                 }
 
-                string folderName = claimName[..^FileSystemCredentialPairStore.FileName.Length];
-                if (folderName.Length == 0 || AccountEmail.Parse(folderName).IsFailure)
-                {
-                    continue;
-                }
-
-                string folder = Path.Combine(_options.ProfilesRoot, folderName);
+                string slotLabel = SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder);
                 (string said, bool resolved) = isExport
-                    ? await ParkOrphanExportAsync(peer, folder, folderName, cancellationToken)
-                    : await UnclaimOrphanAsync(peer, folder, folderName, cancellationToken);
+                    ? await ParkOrphanExportAsync(peer, folder, slotLabel, cancellationToken)
+                    : await UnclaimOrphanAsync(peer, folder, email, slotLabel, cancellationToken);
                 acted.Add(said);
                 if (!resolved)
                 {
-                    standing.Add(folderName);
+                    standing.Add(slotLabel);
                 }
             }
         }
@@ -483,23 +479,20 @@ internal sealed partial class WslSwitch : IDisposable
         return ("an export for " + folderName + " with no journal was parked back into its slot", true);
     }
 
-    private async Task<(string Said, bool Resolved)> UnclaimOrphanAsync(Peer peer, string folder, string folderName, CancellationToken cancellationToken)
+    private async Task<(string Said, bool Resolved)> UnclaimOrphanAsync(Peer peer, string folder, AccountEmail email, string slotLabel, CancellationToken cancellationToken)
     {
-        Result<AccountEmail, string> email = AccountEmail.Parse(folderName);
-        Result<ImportStatus, string> asked = email.IsSuccess
-            ? await peer.Instance.ImportStatusAsync(email.Value, cancellationToken)
-            : Result<ImportStatus, string>.Failure("the mailbox file does not name an account");
+        Result<ImportStatus, string> asked = await peer.Instance.ImportStatusAsync(email, cancellationToken);
         if (asked.IsFailure || asked.Value.Imported)
         {
-            return ("a claim of " + folderName + " with no journal was left alone: "
+            return ("a claim of " + slotLabel + " with no journal was left alone: "
                 + (asked.IsFailure ? asked.Error : "that side says it is imported, so its export is what settles this"), false);
         }
 
         using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
         await _pairs.UnclaimFromMailboxAsync(folder, peer.Side, cancellationToken);
         await _slots.ReleaseAsync(folder, cancellationToken);
-        LogOrphanUnclaimed(folderName);
-        return ("a claim of " + folderName + " with no journal was put back: " + asked.Value.Detail, true);
+        LogOrphanUnclaimed(slotLabel);
+        return ("a claim of " + slotLabel + " with no journal was put back: " + asked.Value.Detail, true);
     }
 
     /// <summary>
@@ -667,21 +660,24 @@ internal sealed partial class WslSwitch : IDisposable
 
         foreach (ParkedProfile profile in await _profiles.ListAsync(cancellationToken))
         {
-            if (profile.HasCredentials
-                || await HolderRecordFile.ReadAsync(profile.FolderPath, cancellationToken) is not HolderRecord record
-                || record.Side != side
-                || record.Fingerprint != fingerprint)
+            foreach (string slotPath in SessionFamilyStore.AllSlotPaths(profile.FolderPath))
             {
-                continue;
-            }
+                if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
+                    || await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not HolderRecord record
+                    || record.Side != side
+                    || record.Fingerprint != fingerprint)
+                {
+                    continue;
+                }
 
-            if (profile.Email == remote.LiveAccount)
-            {
-                return remote;
-            }
+                if (profile.Email == remote.LiveAccount)
+                {
+                    return remote;
+                }
 
-            LogSideNameStale(side.Value, remote.LiveAccount?.Value ?? "(none)", profile.Email.Value, fingerprint.Sha256Hex[..12]);
-            return remote with { LiveAccount = profile.Email, LiveAccountBlock = profile.Account?.Raw.DeepClone() as JsonObject };
+                LogSideNameStale(side.Value, remote.LiveAccount?.Value ?? "(none)", profile.Email.Value, fingerprint.Sha256Hex[..12]);
+                return remote with { LiveAccount = profile.Email, LiveAccountBlock = profile.Account?.Raw.DeepClone() as JsonObject };
+            }
         }
 
         return remote;
@@ -808,7 +804,7 @@ internal sealed partial class WslSwitch : IDisposable
 
         WindowsHold hold = await WindowsHoldAsync(cancellationToken);
 
-        ParkedProfile? incoming = null;
+        string? incomingSlotPath = null;
         CredentialPair? pair = null;
         if (target is AccountEmail arriving)
         {
@@ -818,47 +814,44 @@ internal sealed partial class WslSwitch : IDisposable
                 return Refuse(SwitchRefusal.TargetHasNoCredentials);
             }
 
-            incoming = found;
+            IReadOnlyList<SessionFamilySlotDetail> families = await SessionFamilyStore.ReadSlotsAsync(
+                arriving, found.FolderPath, hold, _slots, cancellationToken);
+            SessionFamilySelector.SelectionContext selectionContext = new(_pairs, _recovery, _logins, _quota, _timeProvider.GetUtcNow());
+            SessionFamilySlotDetail? selected = await SessionFamilySelector.PickParkedAsync(
+                arriving, families, selectionContext, cancellationToken);
 
-            SlotSnapshot? slot = await _slots.ReadAsync(
-                arriving,
-                found.FolderPath,
-                found.HasCredentials,
-                hold,
-                cancellationToken);
-            Result<Unit, SwitchRefusal> usable = slot?.State switch
+            if (selected is null)
             {
-                SlotState.HeldHere => Refuse<Unit>(SwitchRefusal.HeldByOtherSide),
-                SlotState.HeldElsewhere when remote.LiveAccount != arriving => Refuse<Unit>(SwitchRefusal.HeldByOtherSide),
-                SlotState.InTransit => Refuse<Unit>(SwitchRefusal.SlotInTransit),
-                _ => Result<Unit, SwitchRefusal>.Success(Unit.Value),
-            };
-            if (usable.IsFailure)
-            {
-                return Refuse(usable.Error);
+                MultiSessionAssignmentDecision decision = MultiSessionPolicy.EvaluateAssignment(
+                    [.. families.Select(static slot => slot.ToCoreSlot())],
+                    peer.Side);
+                return decision.Kind switch
+                {
+                    MultiSessionAssignmentKind.BlockedInTransit => Refuse(SwitchRefusal.SlotInTransit),
+                    MultiSessionAssignmentKind.NeedsAdditionalSession => Refuse(SwitchRefusal.NoFreeSessionFamily),
+                    MultiSessionAssignmentKind.AlreadyActiveOnTarget => Refuse(SwitchRefusal.AlreadyOnTarget),
+                    _ => Refuse(SwitchRefusal.TargetHasNoCredentials),
+                };
             }
 
-            if (!found.HasCredentials)
-            {
-                return Refuse(SwitchRefusal.TargetHasNoCredentials);
-            }
+            incomingSlotPath = selected.SlotPath;
 
             if (found.Account is not OAuthAccountBlock incomingAccount || incomingAccount.Email is null)
             {
                 return Refuse(SwitchRefusal.TargetHasNoAccountBlock);
             }
 
-            if (_recovery.HasRecoveryFor(found.FolderPath))
+            if (_recovery.HasRecoveryFor(incomingSlotPath))
             {
                 return Refuse(SwitchRefusal.TargetStrandedInRecovery);
             }
 
-            if (_logins.IsRunningAgainst(found.FolderPath))
+            if (_logins.IsRunningAgainst(incomingSlotPath))
             {
                 return Refuse(SwitchRefusal.LoginInProgress);
             }
 
-            pair = await _pairs.ReadParkedAsync(found.FolderPath, cancellationToken);
+            pair = await _pairs.ReadParkedAsync(incomingSlotPath, cancellationToken);
             if (pair is null)
             {
                 return Refuse(SwitchRefusal.TargetHasNoCredentials);
@@ -872,15 +865,23 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         AccountEmail? loggedOut = remote.LiveLoginDead && remote.LiveFingerprint is null ? remote.LiveAccount : null;
-        if (loggedOut is AccountEmail gone && _slots.HasTransitFile(_profiles.FolderPathFor(gone)))
+        if (loggedOut is AccountEmail gone)
         {
-            return Refuse(SwitchRefusal.SlotInTransit);
+            string goneAccountFolder = _profiles.FolderPathFor(gone);
+            string goneSlot = await SessionFamilyStore.FindHeldSlotForSideAsync(goneAccountFolder, peer.Side, fingerprint: null, cancellationToken)
+                ?? goneAccountFolder;
+            if (_slots.HasTransitFile(goneSlot))
+            {
+                return Refuse(SwitchRefusal.SlotInTransit);
+            }
         }
 
         string? outgoingFolder = null;
         if (loggedOut is null && remote.LiveAccount is AccountEmail outgoing)
         {
-            outgoingFolder = _profiles.FolderPathFor(outgoing);
+            string outgoingAccountFolder = _profiles.FolderPathFor(outgoing);
+            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken)
+                ?? outgoingAccountFolder;
             bool outgoingSlotHoldsPair = File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName));
 
             bool foreign = await ForeignFamilyAsync(outgoing, outgoingFolder, outgoingSlotHoldsPair, hold, peer.Side, cancellationToken);
@@ -920,7 +921,7 @@ internal sealed partial class WslSwitch : IDisposable
             peer.Side,
             target,
             pair?.Fingerprint,
-            incoming?.FolderPath,
+            incomingSlotPath,
             loggedOut is null ? remote.LiveAccount : null,
             remote.LiveFingerprint,
             outgoingFolder,
@@ -965,7 +966,7 @@ internal sealed partial class WslSwitch : IDisposable
                 incoming,
                 peer.InPeerNamespace(_pairs.ClaimedPathFor(incomingFolder, peer.Side)),
                 arriving,
-                (await _profiles.ReadAccountAsync(incomingFolder, cancellationToken))?.Raw ?? [],
+                (await _profiles.ReadAccountAsync(_sessionFamilies.AccountFolderFor(incomingFolder), cancellationToken))?.Raw ?? [],
                 peer.InPeerNamespace(ExportPathFor(entry, peer.Side)));
         }
         else if (entry.LoggedOut is not null)
@@ -1182,7 +1183,7 @@ internal sealed partial class WslSwitch : IDisposable
 
             if (entry.OutgoingAccount is not null)
             {
-                await _profiles.WriteProfileAsync(folder, OAuthAccountBlock.FromJson(entry.OutgoingAccount), cancellationToken);
+                await _profiles.WriteProfileAsync(_sessionFamilies.AccountFolderFor(folder), OAuthAccountBlock.FromJson(entry.OutgoingAccount), cancellationToken);
             }
 
             if (await _pairs.ReadParkedAsync(folder, cancellationToken) is CredentialPair parked && parked.Fingerprint == fingerprint)
@@ -1204,7 +1205,9 @@ internal sealed partial class WslSwitch : IDisposable
 
         if (entry.LoggedOut is AccountEmail loggedOut)
         {
-            string loggedOutFolder = _profiles.FolderPathFor(loggedOut);
+            string loggedOutAccountFolder = _profiles.FolderPathFor(loggedOut);
+            string loggedOutFolder = await SessionFamilyStore.FindHeldSlotForSideAsync(loggedOutAccountFolder, entry.Side, fingerprint: null, cancellationToken)
+                ?? loggedOutAccountFolder;
             if ((await HolderRecordFile.ReadAsync(loggedOutFolder, cancellationToken))?.Side == entry.Side)
             {
                 await _slots.ReleaseAsync(loggedOutFolder, cancellationToken);
@@ -1359,7 +1362,7 @@ internal sealed partial class WslSwitch : IDisposable
         string lineage = fingerprint.Sha256Hex[..12];
         string destination = Path.Combine(
             _options.SupersededQuarantineDirectory,
-            Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) + "-" + lineage + DeadLoginSuffix);
+            SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder) + "-" + lineage + DeadLoginSuffix);
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(folder, destination, CancellationToken.None);
@@ -1396,7 +1399,7 @@ internal sealed partial class WslSwitch : IDisposable
     /// </summary>
     private string QuarantinePathFor(string folder, RefreshTokenFingerprint fingerprint) => Path.Combine(
         _options.SupersededQuarantineDirectory,
-        Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) + "-" + fingerprint.Sha256Hex[..12],
+        SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder) + "-" + fingerprint.Sha256Hex[..12],
         FileSystemCredentialPairStore.FileName);
 
     /// <summary>
@@ -1455,7 +1458,7 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        return new WindowsHold(account?.Email, live?.Fingerprint);
+        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, cancellationToken);
     }
 
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>
@@ -1505,9 +1508,6 @@ internal sealed partial class WslSwitch : IDisposable
 
     private static Result<WslSwitchJournalEntry, SwitchRefusal> Refuse(SwitchRefusal refusal) =>
         Result<WslSwitchJournalEntry, SwitchRefusal>.Failure(refusal);
-
-    private static Result<T, SwitchRefusal> Refuse<T>(SwitchRefusal refusal) =>
-        Result<T, SwitchRefusal>.Failure(refusal);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side names {Named} as live, but its pair {Fingerprint} is the one this store handed it for {Holder}, which is taken as live there")]
     private partial void LogSideNameStale(string side, string named, string holder, string fingerprint);

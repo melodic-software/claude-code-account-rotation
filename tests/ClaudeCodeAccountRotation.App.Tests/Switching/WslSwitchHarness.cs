@@ -254,10 +254,15 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
         }));
     }
 
+    private string? _lastClaimedPath;
+    private string? _lastExportPath;
+
     public async Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         Calls.Add("Import");
+        _lastClaimedPath = request.ClaimedPath;
+        _lastExportPath = request.ExportPath;
         if (OnImport is not null)
         {
             return await OnImport(request);
@@ -284,7 +289,7 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             return await OnCommit();
         }
 
-        StagedImportCredentialPairStore.DeleteIfPresent(Path.Combine(mailbox, email.Value + FileSystemCredentialPairStore.FileName));
+        StagedImportCredentialPairStore.DeleteIfPresent(_lastClaimedPath ?? Path.Combine(mailbox, email.Value + FileSystemCredentialPairStore.FileName));
         return Result<ImportResult, string>.Success(Result());
     }
 
@@ -296,7 +301,11 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             return await OnAbort();
         }
 
-        if (OutgoingEmail is string outgoing)
+        if (_lastExportPath is string lastExport)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(lastExport);
+        }
+        else if (OutgoingEmail is string outgoing)
         {
             StagedImportCredentialPairStore.DeleteIfPresent(
                 Path.Combine(mailbox, outgoing + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix));

@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
@@ -5,11 +6,13 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -40,6 +43,13 @@ internal static class SideEndpoints
             QuotaRefreshWorker worker,
             QuotaRefresh refresh,
             DashboardState state,
+            ProfileFolderStore profiles,
+            ClaudeStateFile stateFile,
+            ICredentialPairStore pairs,
+            SharedStoreSlots slots,
+            SwitchOptions options,
+            TimeProvider timeProvider,
+            ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -64,6 +74,13 @@ internal static class SideEndpoints
             {
                 PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
                 state.Publish(current => current.WithSidePreSwitchWindows(named, windows));
+            }
+
+            if (outcome.IsFailure && outcome.Error == SwitchRefusal.NoFreeSessionFamily)
+            {
+                IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
+                    target.Value, profiles, stateFile, pairs, slots, options, timeProvider, loggers, cancellationToken);
+                return Results.Json(SwitchRefusalView.Of(outcome.Error, holders), statusCode: StatusCodes.Status409Conflict);
             }
 
             return View(outcome);

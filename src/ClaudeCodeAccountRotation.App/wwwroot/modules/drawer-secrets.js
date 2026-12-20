@@ -48,7 +48,10 @@ function keyKind(admin) {
 
 export function buildLoginCodePanel(email, session, api, onDone) {
   const panel = el("section", "drawer-subpanel");
-  panel.appendChild(el("h4", "subpanel-title", `Signing ${email} in`));
+  const title = session.sessionFamily
+    ? `Adding session ${session.sessionFamily} for ${email}`
+    : `Signing ${email} in`;
+  panel.appendChild(el("h4", "subpanel-title", title));
 
   const link = el("a", "drawer-link", "Open the sign-in page");
   link.href = session.signInUrl;

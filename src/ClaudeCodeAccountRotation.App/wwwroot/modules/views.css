@@ -699,6 +699,10 @@
     flex: none;
   }
   .seg-opt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
     inline-size: 56px;
     block-size: 28px;
     padding: 0;
@@ -717,6 +721,12 @@
   .seg-opt.active {
     background: color-mix(in srgb, var(--info) 16%, var(--surface));
     color: var(--info);
+  }
+  .seg-opt.needs-session {
+    color: var(--high);
+  }
+  .seg-opt.needs-session:not(:disabled):hover {
+    background: color-mix(in srgb, var(--high-fill) 12%, var(--surface));
   }
   .seg-opt:disabled:not(.active) {
     color: var(--faint);

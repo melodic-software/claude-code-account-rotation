@@ -60,7 +60,20 @@ internal static class HolderRecordJson
             machine = parsedMachine.Value;
         }
 
-        return new HolderRecord(new SideName(side), new RefreshTokenFingerprint(fingerprint), at, machine);
+        SessionFamilyId? sessionFamily = null;
+        if (raw.TryGetPropertyValue("sessionFamily", out JsonNode? familyNode) && familyNode is not null)
+        {
+            if (familyNode is not JsonValue familyValue
+                || !familyValue.TryGetValue(out string? familyText)
+                || SessionFamilyId.Parse(familyText) is not { IsSuccess: true } parsedFamily)
+            {
+                return null;
+            }
+
+            sessionFamily = parsedFamily.Value;
+        }
+
+        return new HolderRecord(new SideName(side), new RefreshTokenFingerprint(fingerprint), at, machine, sessionFamily);
     }
 
     public static Task WriteAsync(string folderPath, string fileName, HolderRecord record, CancellationToken cancellationToken)
@@ -76,6 +89,11 @@ internal static class HolderRecordJson
         if (record.Machine is MachineId machine)
         {
             json["machine"] = machine.Value;
+        }
+
+        if (record.SessionFamily is SessionFamilyId family && !family.IsDefault)
+        {
+            json["sessionFamily"] = family.Value;
         }
 
         return AtomicJsonFile.WriteAsync(

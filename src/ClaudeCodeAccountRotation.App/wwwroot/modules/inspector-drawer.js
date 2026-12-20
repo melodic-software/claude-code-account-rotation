@@ -34,6 +34,7 @@ import {
   buildQuickAssignPanel,
   buildStoreCiTokenPanel,
 } from "./drawer-secrets.js";
+import { buildSessionsSection } from "./drawer-sessions.js";
 import { icon } from "./icons.js";
 import {
   apiCreditNotice,
@@ -763,6 +764,10 @@ export function createInspectorDrawer(host) {
     }
 
     body.appendChild(buildQuickActionsSection(ctx, at, openLoginSession));
+    const sessionsSec = buildSessionsSection(account, dashboard, api, openLoginSession);
+    if (sessionsSec) {
+      body.appendChild(sessionsSec);
+    }
     body.appendChild(buildTelemetrySection(account, dashboard, at, api.getProfiles()));
 
     if (account.roster) {

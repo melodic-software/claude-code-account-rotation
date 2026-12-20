@@ -1,6 +1,7 @@
 import { actionButton, el } from "./dom.js";
 import {
   barWidth,
+  canOfferSessionLoginForSide,
   cellReading,
   compactNotice,
   countdown,
@@ -13,6 +14,7 @@ import {
   loginOffered,
   loginSoon,
   meterTone,
+  multiActiveBadge,
   paginateItems,
   percentText,
   recommended,
@@ -84,15 +86,40 @@ function buildBurnBar(limit, at, ticks, showPaceTick) {
   return track;
 }
 
+function populateSegmentContent(btn, label, active) {
+  if (active) {
+    btn.appendChild(icon("check", { size: 12, className: "seg-check" }));
+  }
+  btn.appendChild(el("span", null, label));
+}
+
 function buildLocalSwitchButton(account, dashboard, name, api) {
   const isLiveHere = account.isLive && !account.cliLoggedOut;
-  const btn = el("button", `seg-opt${isLiveHere ? " active" : ""}`, "Win");
+  const offerAddSession =
+    !isLiveHere && !account.canSwitchHere && canOfferSessionLoginForSide(account, true);
+  const cls = `seg-opt${isLiveHere ? " active" : ""}${offerAddSession ? " needs-session" : ""}`;
+  const btn = el("button", cls);
   btn.type = "button";
+  populateSegmentContent(btn, "Win", isLiveHere);
   btn.setAttribute("aria-pressed", String(isLiveHere));
-  btn.setAttribute("aria-label", `Switch this machine to ${name}`);
+  btn.setAttribute(
+    "aria-label",
+    offerAddSession ? `Add session login for ${name} on Win` : `Switch this machine to ${name}`,
+  );
   if (isLiveHere) {
     btn.disabled = true;
     btn.title = "Live on this machine";
+    return btn;
+  }
+  if (offerAddSession) {
+    btn.disabled = Boolean(dashboard.banner) || api.isBusy();
+    btn.title = dashboard.banner
+      ? "Switching is off"
+      : "Add session login to use on Win at the same time";
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      api.startSessionLogin(account.email);
+    });
     return btn;
   }
   btn.disabled = switchBlocked(account, dashboard, api.isBusy());
@@ -111,16 +138,36 @@ function buildLocalSwitchButton(account, dashboard, name, api) {
 function buildPeerSwitchButton(options) {
   const { account, side, label, dashboard, name, api } = options;
   const isLiveThere = side.liveAccount === account.email;
-  const btn = el("button", `seg-opt${isLiveThere ? " active" : ""}`, label);
+  const refused = !(account.offeredTo || []).includes(side.side);
+  const offerAddSession =
+    !isLiveThere && refused && canOfferSessionLoginForSide(account, side.online);
+  const cls = `seg-opt${isLiveThere ? " active" : ""}${offerAddSession ? " needs-session" : ""}`;
+  const btn = el("button", cls);
   btn.type = "button";
+  populateSegmentContent(btn, label, isLiveThere);
   btn.setAttribute("aria-pressed", String(isLiveThere));
-  btn.setAttribute("aria-label", `Switch ${sideLabel(side.side)} to ${name}`);
+  btn.setAttribute(
+    "aria-label",
+    offerAddSession
+      ? `Add session login for ${name} on ${sideLabel(side.side)}`
+      : `Switch ${sideLabel(side.side)} to ${name}`,
+  );
   if (isLiveThere) {
     btn.disabled = true;
     btn.title = `Live on ${sideLabel(side.side)}`;
     return btn;
   }
-  const refused = !(account.offeredTo || []).includes(side.side);
+  if (offerAddSession) {
+    btn.disabled = Boolean(dashboard.banner) || api.isBusy();
+    btn.title = dashboard.banner
+      ? "Switching is off"
+      : `Add session login to use on ${sideLabel(side.side)} at the same time`;
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      api.startSessionLogin(account.email);
+    });
+    return btn;
+  }
   btn.disabled = refused || Boolean(dashboard.banner) || api.isBusy();
   if (dashboard.banner) {
     btn.title = "Switching is off";
@@ -177,6 +224,11 @@ function buildRowBadges(options) {
   }
   if (state.showHolder) {
     appendHolderBadge(badgeRow, account);
+  }
+  const multi = multiActiveBadge(account);
+  if (multi) {
+    const pill = badgeRow.appendChild(el("span", "badge multi-active", multi.text));
+    pill.title = multi.title;
   }
   const chip = stateChip(account, at);
   if (chip && !["live", "ready", "paused"].includes(chip)) {

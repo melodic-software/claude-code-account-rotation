@@ -50,6 +50,8 @@ internal sealed partial class DashboardAssembler(
     SubscriptionTierPolicy? tierPolicy = null)
 {
     private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
+    private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
+    private readonly LiveOwnerRecord _liveOwner = new(options.AppDataDirectory, timeProvider, logger);
     /// <summary>
     /// The live e-mail whose adopt-live seat was already judged, and whether
     /// that judgment was a refusal. One reference, swapped whole, so a poll
@@ -166,7 +168,7 @@ internal sealed partial class DashboardAssembler(
         bool cliLoggedOut = cliLoggedOutSentence is not null;
         IReadOnlyList<WslSideState> sides = await coordinator.ReadSidesAsync(cancellationToken);
 
-        WindowsHold hold = new(liveEmail, livePair?.Fingerprint);
+        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, profiles, _liveOwner, cancellationToken);
 
         List<string> warnings = [];
         List<(AccountCardView Card, AccountStanding Standing)> built = [];
@@ -182,6 +184,8 @@ internal sealed partial class DashboardAssembler(
                 quota.RecordObservation(observed);
             }
 
+            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
+                live, liveFolder, hold, sides, roster.Find(live), capturedAt, cliLoggedOut, warnings, cancellationToken);
             built.Add(Card(
                 live,
                 isLive: true,
@@ -193,7 +197,7 @@ internal sealed partial class DashboardAssembler(
                 capturedAt,
                 livePair?.LoginExpiresAt,
                 liveAccount?.ProfileFetchedAt,
-                await SlotAsync(live, liveFolder, ownFolder?.HasCredentials ?? false, hold, warnings, cancellationToken),
+                sessionInfo,
                 sides,
                 cliLoggedOut,
                 cliLoggedOutSentence));
@@ -202,23 +206,26 @@ internal sealed partial class DashboardAssembler(
         foreach (ParkedProfile profile in parked.Where(candidate => candidate.Email != liveEmail))
         {
             CredentialPair? parkedPair = await ReadParkedPairAsync(profile, cancellationToken);
+            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
+                profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken);
+            CredentialPair? effectivePair = sessionInfo.UsableParkedPair ?? parkedPair;
             built.Add(Card(
                 profile.Email,
                 isLive: false,
-                profile.HasCredentials,
+                profile.HasCredentials || sessionInfo.ParkedSessionCount > 0,
                 profile.FolderPath,
                 observed: null,
                 note: null,
                 roster,
                 capturedAt,
-                parkedPair?.LoginExpiresAt,
+                effectivePair?.LoginExpiresAt,
                 profile.Account?.ProfileFetchedAt,
-                await SlotAsync(profile.Email, profile.FolderPath, profile.HasCredentials, hold, warnings, cancellationToken),
+                sessionInfo,
                 sides,
                 cliLoggedOut,
-                loginDead: quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint),
-                loginPaused: quota.IsLoginDead(profile.Email, parkedPair?.Fingerprint, capturedAt)
-                    && !quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint)));
+                loginDead: quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint),
+                loginPaused: quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)
+                    && !quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint)));
         }
 
         foreach (AccountEmail email in roster.Entries
@@ -226,11 +233,13 @@ internal sealed partial class DashboardAssembler(
             .Select(static entry => entry.Email))
         {
             string folder = profiles.FolderPathFor(email);
+            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
+                email, folder, hold, sides, roster.Find(email), capturedAt, cliLoggedOut, warnings, cancellationToken);
             built.Add(Card(
-                email, isLive: false, hasCredentials: false, folder, observed: null, note: null, roster, capturedAt,
-                loginExpiresAt: null,
+                email, isLive: false, hasCredentials: sessionInfo.ParkedSessionCount > 0, folder, observed: null, note: null, roster, capturedAt,
+                loginExpiresAt: sessionInfo.UsableParkedPair?.LoginExpiresAt,
                 loggedInAt: null,
-                slot: await SlotAsync(email, folder, slotHoldsPair: false, hold, warnings, cancellationToken),
+                sessionInfo: sessionInfo,
                 sides,
                 cliLoggedOut));
         }
@@ -431,18 +440,19 @@ internal sealed partial class DashboardAssembler(
         DateTimeOffset capturedAt,
         DateTimeOffset? loginExpiresAt,
         DateTimeOffset? loggedInAt,
-        SlotSnapshot? slot,
+        CardSessionSummary sessionInfo,
         IReadOnlyList<WslSideState> sides,
         bool cliLoggedOut = false,
         string? cliLoggedOutSentence = null,
         bool loginDead = false,
         bool loginPaused = false)
     {
+        SlotSnapshot? slot = sessionInfo.PrimarySlot;
         WslSideState? holder = Holder(slot, sides);
-        bool heldAway = slot?.State is SlotState.HeldElsewhere or SlotState.InTransit;
+        bool heldAway = sessionInfo.AnyFamilyHeldElsewhere;
         MergedUsage? merged = quota.MergedFor(email, observed);
 
-        if (slot?.State == SlotState.HeldElsewhere)
+        if (slot?.State == SlotState.HeldElsewhere && !isLive)
         {
             string side = Named(slot, holder);
             note = "in use by " + side + "; figures come from " + side + " sessions and from Refresh";
@@ -474,12 +484,7 @@ internal sealed partial class DashboardAssembler(
             }
         }
 
-        bool usable = hasCredentials
-            && !cliLoggedOut
-            && !stranded
-            && !(loginExpiresAt <= capturedAt)
-            && !loginDead
-            && !(loginPaused && entry is { Paused: true });
+        bool hasUsableParkedFamily = !cliLoggedOut && sessionInfo.HasUsableParkedFamily;
         string? loggedOutOn = slot?.State == SlotState.HeldElsewhere && holder is { Online: true, LiveLoginDead: true } && holder.LiveAccount == email
             ? holder.Side.Value
             : null;
@@ -516,15 +521,20 @@ internal sealed partial class DashboardAssembler(
                 LiveOn: liveOn,
                 Slot: Word(slot),
                 Chip: Chip(slot, holder),
-                CanSwitchHere: usable && !isLive && !heldAway,
+                CanSwitchHere: !isLive && hasUsableParkedFamily,
                 HeldAway: heldAway,
                 OfferedTo: [.. sides
-                    .Where(side => usable && side.Online && slot?.State == SlotState.Parked && side.LiveAccount != email)
+                    .Where(side => slots.Enabled && side.Online && hasUsableParkedFamily && side.LiveAccount != email)
                     .Select(static side => side.Side.Value)],
                 CliLoggedOut: cliLoggedOutText,
                 LoggedOutOn: loggedOutOn,
-                BrowserProfileWarning: browserProfileWarning),
-            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway));
+                BrowserProfileWarning: browserProfileWarning,
+                SessionFamilyCount: sessionInfo.SessionFamilyCount,
+                ParkedSessionCount: sessionInfo.ParkedSessionCount,
+                ActiveHolders: sessionInfo.ActiveHolders,
+                IsMultiActive: sessionInfo.IsMultiActive,
+                SessionFamilies: sessionInfo.SessionFamilies),
+            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily));
     }
 
     /// <summary>
@@ -580,50 +590,6 @@ internal sealed partial class DashboardAssembler(
         SlotState.InTransit => "in-transit",
         _ => "never-logged-in",
     };
-
-    /// <summary>
-    /// One account's slot, and the design's reconciliation on the way past: a
-    /// record the files contradict is dropped here, on the read that noticed
-    /// it, because the page is the only thing that looks at every slot on a
-    /// schedule. The drop takes the mutation gate with a zero wait, so a poll
-    /// that lands inside a switch leaves that switch's record alone and the
-    /// next poll deals with it. Null when the store is not shared, and the card
-    /// then carries neither a word nor a chip.
-    /// </summary>
-    private async Task<SlotSnapshot?> SlotAsync(
-        AccountEmail email,
-        string folder,
-        bool slotHoldsPair,
-        WindowsHold hold,
-        List<string> warnings,
-        CancellationToken cancellationToken)
-    {
-        if (await slots.ReadAsync(email, folder, slotHoldsPair, hold, cancellationToken) is not SlotSnapshot slot)
-        {
-            return null;
-        }
-
-        if (slot.StaleRecord)
-        {
-            await slots.DropStaleRecordAsync(email, folder, slot, hold, cancellationToken);
-        }
-
-        if (await slots.ReadSupersededAsync(email, folder, slotHoldsPair, hold, cancellationToken) is SupersededFamily superseded)
-        {
-            if (superseded.Stale)
-            {
-                await slots.DropStaleSupersededAsync(email, folder, superseded, hold, cancellationToken);
-            }
-            else
-            {
-                warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
-                    + " side, superseded here on " + superseded.Record.Since.ToString("u", CultureInfo.InvariantCulture)
-                    + ". Switching that side away from the account quarantines that family; nothing else touches it.");
-            }
-        }
-
-        return slot;
-    }
 
     /// <summary>
     /// The login expiry inside one parked folder's credential file, or null when
