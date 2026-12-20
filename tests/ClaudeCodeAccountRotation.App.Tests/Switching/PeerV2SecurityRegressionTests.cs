@@ -774,6 +774,39 @@ public sealed class PeerV2SecurityRegressionTests
         }
     }
 
+    [Fact]
+    public async Task ReceiptStorePrunesPerCallerWithoutEvictingOfflinePeersReceipt()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ccar-receipt-store-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            PeerV2ImportReceiptStore store = new(root);
+            RefreshTokenFingerprint peerAFp = CredentialFiles.Pair("refresh-offline-peer-a").Fingerprint;
+            await store.RecordAsync(
+                new PeerV2ImportReceipt(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, null, null, null, DateTimeOffset.UtcNow),
+                Token);
+
+            for (int index = 0; index < 80; index++)
+            {
+                RefreshTokenFingerprint fp = CredentialFiles.Pair("refresh-peer-b-" + index).Fingerprint;
+                await store.RecordAsync(
+                    new PeerV2ImportReceipt(_peerB, new AccountEmail(Outgoing), RemoteLocalSide, fp, null, null, null, DateTimeOffset.UtcNow),
+                    Token);
+            }
+
+            PeerV2ImportReceipt? retained = await store.FindAsync(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, Token);
+            retained.ShouldNotBeNull();
+            retained.IncomingFingerprint.ShouldBe(peerAFp);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
     private sealed class DropCommitReplyTransport(IPeerTransport inner) : IPeerTransport
     {
         private bool _dropped;

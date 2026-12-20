@@ -150,7 +150,7 @@ internal sealed record PeerV2ImportReceipt(
 /// </summary>
 internal sealed class PeerV2ImportReceiptStore
 {
-    private const int MaxReceipts = 64;
+    private const int MaxReceiptsPerCaller = 16;
     private static readonly JsonSerializerOptions _serializerOptions = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -174,9 +174,23 @@ internal sealed class PeerV2ImportReceiptStore
             && existing.Side == receipt.Side
             && existing.IncomingFingerprint == receipt.IncomingFingerprint);
         receipts.Add(receipt);
-        if (receipts.Count > MaxReceipts)
+
+        int callerCount = receipts.Count(existing => existing.Caller == receipt.Caller);
+        if (callerCount > MaxReceiptsPerCaller)
         {
-            receipts.RemoveRange(0, receipts.Count - MaxReceipts);
+            int toDrop = callerCount - MaxReceiptsPerCaller;
+            for (int index = 0; index < receipts.Count && toDrop > 0;)
+            {
+                if (receipts[index].Caller == receipt.Caller)
+                {
+                    receipts.RemoveAt(index);
+                    toDrop--;
+                }
+                else
+                {
+                    index++;
+                }
+            }
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
