@@ -846,9 +846,10 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         PeerV2PendingPatch? pending = null;
         try
         {
+            bool liveExists = File.Exists(LiveCredentialPath);
             CredentialPair? currentLive = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-            if (active.OutgoingFingerprint is RefreshTokenFingerprint expectedOutgoing
-                && currentLive?.Fingerprint != expectedOutgoing)
+            if ((active.OutgoingFingerprint is null && liveExists)
+                || currentLive?.Fingerprint != active.OutgoingFingerprint)
             {
                 await AbortClaimedAsync(active, CancellationToken.None);
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("live pair rotated during import; commit aborted");

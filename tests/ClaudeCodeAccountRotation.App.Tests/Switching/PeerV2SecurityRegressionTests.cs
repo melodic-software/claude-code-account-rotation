@@ -414,6 +414,160 @@ public sealed class PeerV2SecurityRegressionTests
         payload["parkedAs"]!.GetValue<string>().ShouldBe(Outgoing);
     }
 
+    [Fact]
+    public async Task CommitAbortsWhenLivePairAppearsBetweenStageAndCommit()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var peerAKeys = PeerKeyMaterial.Generate();
+        using var peerBKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory laptop = CreateTwoPeerNode(
+            laptopKeys,
+            peerAKeys,
+            [RemoteLocalSide],
+            peerBKeys,
+            [RemoteLocalSide]);
+
+        using HttpClient http = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transportA, EcdsaEcdhPeerCrypto cryptoA) = CreateClient(peerAKeys, laptopKeys, http, laptop.Clock);
+
+        TargetId target = new(_laptop, RemoteLocalSide);
+        byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
+        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
+        byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
+        PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
+        {
+            Email = Incoming,
+            TargetSide = RemoteLocalSide.Value,
+            Fingerprint = incomingFp.Sha256Hex,
+            Account = AppFactory.AccountJson(Incoming),
+            SealedCredentials = PeerV2Protocol.ToWire(cryptoA.Seal(incomingBytes, _laptop, aad).Value),
+        };
+
+        Result<PeerTransportResponse, string> staged = await transportA.SendAsync(
+            new PeerTransportRequest(target, "POST /api/peer/v2/import", Serialize(importBody), laptop.Clock.GetUtcNow()),
+            Token);
+        staged.IsSuccess.ShouldBeTrue(staged.IsFailure ? staged.Error : null);
+        staged.Value.StatusCode.ShouldBe(200);
+
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-fresh-cli-login", Token);
+
+        byte[] commitBytes = Serialize(new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value });
+        Result<PeerTransportResponse, string> commit = await transportA.SendAsync(
+            new PeerTransportRequest(target, "POST /api/peer/v2/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
+            Token);
+        commit.IsSuccess.ShouldBeTrue();
+        commit.Value.StatusCode.ShouldBe(409);
+
+        CredentialPair? liveAfter = await StagedImportCredentialPairStore.ReadFreshAsync(
+            Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName),
+            Token);
+        liveAfter.ShouldNotBeNull();
+        liveAfter.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-fresh-cli-login").Fingerprint);
+    }
+
+    [Fact]
+    public async Task ImportStatusRejectsMalformedEmailWithBadRequest()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var peerAKeys = PeerKeyMaterial.Generate();
+        using var peerBKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory laptop = CreateTwoPeerNode(
+            laptopKeys,
+            peerAKeys,
+            [RemoteLocalSide],
+            peerBKeys,
+            [RemoteLocalSide]);
+
+        using HttpClient http = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport transportA, _) = CreateClient(peerAKeys, laptopKeys, http, laptop.Clock);
+        TargetId target = new(_laptop, RemoteLocalSide);
+
+        Result<PeerTransportResponse, string> malformed = await transportA.SendAsync(
+            new PeerTransportRequest(
+                target,
+                "GET /api/peer/v2/import-status?email=not-an-email&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
+                ReadOnlyMemory<byte>.Empty,
+                laptop.Clock.GetUtcNow()),
+            Token);
+        malformed.IsSuccess.ShouldBeTrue();
+        malformed.Value.StatusCode.ShouldBe(400);
+    }
+
+    [Fact]
+    public async Task AlreadyImportedAnswerCompletesWithoutAbortingOrUnclaiming()
+    {
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var unusedKeys = PeerKeyMaterial.Generate();
+        await using AppFactory laptop = CreateTwoPeerNode(laptopKeys, desktopKeys, [RemoteLocalSide], unusedKeys, [SideName.Wsl]);
+        await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
+        await laptop.WriteStateFileAsync(Outgoing, Token);
+
+        using HttpClient laptopHttp = laptop.CreateAnonymousClient();
+        (DirectMeshHttpsTransport rawTransport, EcdsaEcdhPeerCrypto desktopCrypto) = CreateClient(desktopKeys, laptopKeys, laptopHttp, laptop.Clock);
+        bool sawAbort = false;
+        IPeerTransport alreadyImportedTransport = new AlreadyImportedTransport(rawTransport, () => sawAbort = true);
+        RemotePeerConfiguration laptopPeer = new(
+            _laptop,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, laptopHttp.BaseAddress!, laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [RemoteLocalSide], RemotePeerPolicy.DefaultCommitBudget));
+
+        await using AppFactory desktop = new(sharedStore: true);
+        desktop.ConfigureMachine(_peerA, "Desktop", MachineRole.Primary);
+        desktop.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(desktopKeys));
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
+            services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(desktopCrypto));
+            services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(alreadyImportedTransport));
+        };
+        await desktop.ParkedProfileAsync(Incoming, "refresh-b", Token);
+
+        RemotePeerSwitch switcher = desktop.Services.GetRequiredService<RemotePeerSwitch>();
+        Result<RemoteSwitchOutcome, SwitchRefusal> switched = await switcher.SwitchToAsync(
+            new TargetId(_laptop, RemoteLocalSide),
+            new AccountEmail(Incoming),
+            Token);
+        switched.IsSuccess.ShouldBeTrue(switched.IsFailure ? switched.Error.ToString() : null);
+        sawAbort.ShouldBeFalse();
+
+        string incomingSlot = Path.Combine(desktop.ProfilesRoot, ProfileFolderName.FromEmail(new AccountEmail(Incoming)));
+        File.Exists(Path.Combine(incomingSlot, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(incomingSlot, Token)).ShouldNotBeNull();
+    }
+
+    private sealed class AlreadyImportedTransport(IPeerTransport inner, Action onAbort) : IPeerTransport
+    {
+        public PeerTransportKind Kind => inner.Kind;
+
+        public async Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
+        {
+            if (request.Operation.Contains("/import/abort", StringComparison.Ordinal))
+            {
+                onAbort();
+            }
+
+            if (request.Operation == "POST /api/peer/v2/import")
+            {
+                byte[] body = Serialize(new PeerV2Protocol.PeerV2ImportAnswerView
+                {
+                    Outgoing = Outgoing,
+                    ExportedFingerprint = CredentialFiles.Pair("refresh-a").Fingerprint.Sha256Hex,
+                    AlreadyImported = true,
+                });
+                return Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(200, body));
+            }
+
+            return await inner.SendAsync(request, cancellationToken);
+        }
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            inner.ProbeAsync(target, cancellationToken);
+    }
+
     private static AppFactory CreateTwoPeerNode(
         PeerKeyMaterial serverKeys,
         PeerKeyMaterial peerAKeys,

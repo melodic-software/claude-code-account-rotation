@@ -36,6 +36,10 @@ internal static class PeerKeyStore
             generated = null;
             return Result<PeerKeyMaterial, string>.Success(owned);
         }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Result<PeerKeyMaterial, string>.Failure("could not write peer identity file: " + exception.Message);
+        }
         finally
         {
             generated?.Dispose();

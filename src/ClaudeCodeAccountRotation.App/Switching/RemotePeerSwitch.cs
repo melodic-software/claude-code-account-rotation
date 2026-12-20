@@ -391,6 +391,19 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         }
 
         PeerV2Protocol.PeerV2ImportAnswerView answer = answered.Value;
+        if (answer.AlreadyImported)
+        {
+            RemoteSwitchJournalEntry imported = entry with { StepReached = WslSwitchStep.Imported };
+            await _storage.Journal.WriteAsync(imported, CancellationToken.None);
+            await CompleteParkAsync(imported, CancellationToken.None);
+            return Result<RemoteSwitchOutcome, SwitchRefusal>.Success(new RemoteSwitchOutcome(
+                entry.Target,
+                entry.Incoming.Email,
+                entry.Outgoing?.Email,
+                _clock.GetUtcNow(),
+                versionDrift));
+        }
+
         RemoteSwitchJournalEntry verifiedEntry;
         if (!string.IsNullOrWhiteSpace(answer.ExportedFingerprint))
         {

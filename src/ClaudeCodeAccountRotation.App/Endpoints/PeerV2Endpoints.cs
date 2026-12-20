@@ -151,9 +151,17 @@ internal static class PeerV2Endpoints
                 return ForbiddenSide(targetSide);
             }
 
-            AccountEmail? parsedEmail = string.IsNullOrWhiteSpace(email)
-                ? null
-                : AccountEmail.Parse(email).Match(static parsed => (AccountEmail?)parsed, static _ => null);
+            AccountEmail? parsedEmail = null;
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                Result<AccountEmail, string> emailResult = AccountEmail.Parse(email);
+                if (emailResult.IsFailure)
+                {
+                    return Results.BadRequest(new { error = emailResult.Error });
+                }
+
+                parsedEmail = emailResult.Value;
+            }
             SideName? parsedSide = string.IsNullOrWhiteSpace(side) ? null : new SideName(side.Trim());
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> status =
                 await handler.StatusAsync(caller.Peer.Machine, parsedEmail, parsedSide, cancellationToken);
