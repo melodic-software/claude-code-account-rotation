@@ -291,6 +291,7 @@ async function handleKillSwitchToggle(row, item, toggleBtn, api) {
       api.showToast(refused(res.body), "error");
       return;
     }
+    api.updateKillSwitch?.(res.body);
     item.replaceWith(buildKillSwitchItem(killSwitchRows({ killSwitches: [res.body] })[0], api));
   } catch (error) {
     api.showToast(`Request failed: ${error}`, "error");

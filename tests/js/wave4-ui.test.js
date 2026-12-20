@@ -481,6 +481,19 @@ function createFakeDom() {
         this.parentNode = null;
       }
     }
+    replaceWith(next) {
+      if (!this.parentNode) {
+        return;
+      }
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) {
+        this.parentNode.children[idx] = next;
+        if (next && typeof next === "object") {
+          next.parentNode = this.parentNode;
+        }
+        this.parentNode = null;
+      }
+    }
     contains(target) {
       if (!target) {
         return false;
@@ -1265,5 +1278,202 @@ test("inspector resets subpanel across account switches and quick-assign toasts 
     assert.equal(api.toasts[0].kind, "ok");
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test("non-forced dashboard polls and forced theme rerenders preserve an active Generate CI token session", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null };
+  try {
+    const { viewRoot, inspectorHost, primaryNav } = mountShellDom(fakeDocument);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
+    });
+    const api = makeStubApi({
+      send: async (url) => {
+        if (url.endsWith("/ci-token")) {
+          return {
+            ok: true,
+            body: { id: "ci-sess-1", signInUrl: "https://example.com/ci-sign-in" },
+          };
+        }
+        return { ok: true, body: {} };
+      },
+    });
+    startApp({
+      api,
+      initialDashboard: makeSampleDashboard([alpha]),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
+    openBtn.dispatch("click");
+    const genBtn = inspectorHost.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Generate CI token",
+    )[0];
+    genBtn.dispatch("click");
+
+    const subpanel = inspectorHost.findAll((n) => n.className === "drawer-subpanel")[0];
+    const roleBox = subpanel.findAll((n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
+    roleBox.checked = true;
+    const genForm = subpanel.findAll((n) => n.tagName === "FORM")[0];
+    genForm.dispatch("submit", { preventDefault: () => {} });
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    const signInLink = inspectorHost.findAll((n) => n.tagName === "A")[0];
+    assert.ok(signInLink);
+    assert.equal(signInLink.href, "https://example.com/ci-sign-in");
+
+    signInLink.focus();
+    const hooks = api.getHooks();
+    hooks.onDashboard(makeSampleDashboard([alpha]), [], null);
+    assert.equal(inspectorHost.findAll((n) => n.tagName === "A")[0], signInLink);
+    assert.match(inspectorHost.collectText(), /paste the code that page shows/);
+
+    signInLink.blur();
+    hooks.onDashboard(makeSampleDashboard([alpha]), [], null);
+    assert.equal(inspectorHost.findAll((n) => n.tagName === "A")[0], signInLink);
+
+    const darkBtn = primaryNav.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Dark"),
+    )[0];
+    darkBtn.dispatch("click");
+    const linkAfterForcedRender = inspectorHost.findAll((n) => n.tagName === "A")[0];
+    assert.ok(linkAfterForcedRender);
+    assert.equal(linkAfterForcedRender.href, "https://example.com/ci-sign-in");
+    assert.match(inspectorHost.collectText(), /paste the code that page shows/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("toggling a kill switch updates cached lastRoleCheck state across subsequent assign-view rerenders", async () => {
+  const { fakeDocument } = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = { localStorage: null, confirm: () => true };
+  try {
+    const { viewRoot, primaryNav } = mountShellDom(fakeDocument);
+    const meta = fakeDocument.createElement("meta");
+    meta.setAttribute("name", "ccar-instance-token");
+    meta.setAttribute("content", "tok-ks");
+    fakeDocument.head.appendChild(meta);
+
+    const runningSwitch = {
+      scope: "organization",
+      owner: "octo",
+      name: "CLAUDE_LANES_ENABLED",
+      state: "running",
+      exists: true,
+      value: "true",
+      writable: true,
+      toggleValue: "false",
+    };
+    const stoppedSwitch = {
+      ...runningSwitch,
+      state: "stopped",
+      value: "false",
+      toggleValue: "true",
+    };
+    const pollCallbacks = [];
+    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
+    const appSource = fs
+      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
+      .replace('import("/modules/boot.js")', `import(${JSON.stringify(bootHref)})`);
+    const runApp = new Function(
+      "document",
+      "window",
+      "fetch",
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout",
+      appSource,
+    );
+    const fakeWin = {
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState: () => {} },
+      confirm: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const fakeFetch = async (url) => {
+      if (url === "/api/dashboard") {
+        return { ok: true, status: 200, json: async () => makeSampleDashboard([]) };
+      }
+      if (url === "/api/remote-control") {
+        return { ok: true, status: 200, json: async () => ({ running: false }) };
+      }
+      if (url === "/api/roles/check") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            checkedAt: new Date(NOW).toISOString(),
+            roles: [],
+            failures: [],
+            released: [],
+            killSwitches: [runningSwitch],
+          }),
+        };
+      }
+      if (url === "/api/kill-switches") {
+        return { ok: true, status: 200, json: async () => stoppedSwitch };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    };
+
+    runApp(
+      fakeDocument,
+      fakeWin,
+      fakeFetch,
+      (fn) => {
+        pollCallbacks.push(fn);
+        return 1;
+      },
+      () => {},
+      () => 1,
+      () => {},
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    const assignTab = primaryNav.findAll((n) => n.dataset?.tab === "assign")[0];
+    assignTab.dispatch("click");
+    const checkCard = viewRoot.findAll((n) => n.className.includes("role-check-card"))[0];
+    const checkForm = checkCard.findAll((n) => n.tagName === "FORM")[0];
+    checkForm.dispatch("submit", { preventDefault: () => {} });
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    const stopBtn = viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Stop")[0];
+    assert.ok(stopBtn);
+    stopBtn.dispatch("click");
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.match(viewRoot.collectText(), /stopped \(false\)/);
+
+    pollCallbacks[0]();
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const textAfterPoll = viewRoot.collectText();
+    assert.match(textAfterPoll, /stopped \(false\)/);
+    assert.ok(viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Start")[0]);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

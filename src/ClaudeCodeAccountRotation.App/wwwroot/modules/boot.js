@@ -421,17 +421,32 @@ export function startApp(runtime) {
     banner.replaceChildren(el("b", null, "Switching is off"), el("span", null, dashboard.banner));
   }
 
+  function shouldRefreshDrawer(force) {
+    if (!drawerMode) {
+      return false;
+    }
+    if (force) {
+      return true;
+    }
+    const inspectedEmail = store.getState().inspector;
+    const inspectedMissing =
+      drawerMode === "account" &&
+      Boolean(dashboard) &&
+      !(dashboard.accounts || []).some((account) => account.email === inspectedEmail);
+    if (inspectedMissing) {
+      return true;
+    }
+    const activeEl = document.activeElement;
+    const isTypingInDrawer =
+      Boolean(activeEl) && inspectorHost.contains(activeEl) && isEditableControl(activeEl);
+    return !isTypingInDrawer && !drawer.hasActiveSubpanel();
+  }
+
   function renderAll(force) {
     renderBanner();
     renderNav(force);
     renderView(force);
-    const activeEl = document.activeElement;
-    const isTypingInDrawer =
-      !force &&
-      Boolean(activeEl) &&
-      inspectorHost.contains(activeEl) &&
-      isEditableControl(activeEl);
-    if (drawerMode && (force || !isTypingInDrawer)) {
+    if (shouldRefreshDrawer(force)) {
       renderDrawer();
     }
   }

@@ -228,8 +228,69 @@ function runWithLimitStopCheck(options) {
   void checkLimitStops({ sources, accounts, host, anchor, onProceed });
 }
 
+function mountCiTokenCodeStage(options) {
+  const { panel, status, session, account, api, onSettle, onClose } = options;
+  const link = el("a", "drawer-link", "Open the sign-in page");
+  link.href = session.signInUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  panel.insertBefore(link, status);
+  if (session.browserError) {
+    panel.insertBefore(
+      el(
+        "p",
+        "muted",
+        `The mapped browser did not open: ${session.browserError} Use the link above.`,
+      ),
+      status,
+    );
+  }
+  status.textContent = `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`;
+  const codeForm = el("form", "roster-form");
+  const codeInput = el("input");
+  codeInput.type = "text";
+  codeInput.autocomplete = "off";
+  codeInput.placeholder = "paste the code here";
+  labeled(codeForm, "Sign-in code", codeInput);
+  const actions = el("div", "form-actions");
+  const submitBtn = el("button", "btn primary sm", "Submit code");
+  submitBtn.type = "submit";
+  actions.appendChild(submitBtn);
+  actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
+  codeForm.appendChild(actions);
+  codeForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const trimmed = codeInput.value.trim();
+    if (!trimmed) {
+      return;
+    }
+    submitBtn.disabled = true;
+    status.textContent = "Checking that code and setting the secret...";
+    try {
+      const codeRes = await api.send(
+        `/api/ci-token-sessions/${encodeURIComponent(session.id)}/code`,
+        "POST",
+        { code: trimmed },
+      );
+      codeInput.value = "";
+      if (!codeRes.ok) {
+        status.textContent = refused(codeRes.body);
+        return;
+      }
+      codeForm.remove();
+      await onSettle(session.id, codeRes.body);
+    } catch (err) {
+      status.textContent = `Request failed: ${err}`;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+  panel.appendChild(codeForm);
+  codeInput.focus();
+}
+
 export function buildGenerateCiTokenPanel(ctx) {
-  const { account, dashboard, api, onClose, onRerender } = ctx;
+  const { account, dashboard, api, activeSession, onSessionStarted, onClose, onRerender } = ctx;
   const panel = el("section", "drawer-subpanel");
   panel.appendChild(el("h4", "subpanel-title", `Generate CI token for ${account.email}`));
 
@@ -342,61 +403,17 @@ export function buildGenerateCiTokenPanel(ctx) {
         return;
       }
       const session = result.body;
+      onSessionStarted?.(session);
       form.remove();
-      const link = el("a", "drawer-link", "Open the sign-in page");
-      link.href = session.signInUrl;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      panel.insertBefore(link, status);
-      if (session.browserError) {
-        panel.insertBefore(
-          el(
-            "p",
-            "muted",
-            `The mapped browser did not open: ${session.browserError} Use the link above.`,
-          ),
-          status,
-        );
-      }
-      status.textContent = `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`;
-      const codeForm = el("form", "roster-form");
-      const codeInput = el("input");
-      codeInput.type = "text";
-      codeInput.autocomplete = "off";
-      codeInput.placeholder = "paste the code here";
-      labeled(codeForm, "Sign-in code", codeInput);
-      const submitBtn = el("button", "btn primary sm", "Submit code");
-      submitBtn.type = "submit";
-      codeForm.appendChild(submitBtn);
-      codeForm.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const trimmed = codeInput.value.trim();
-        if (!trimmed) {
-          return;
-        }
-        submitBtn.disabled = true;
-        status.textContent = "Checking that code and setting the secret...";
-        try {
-          const codeRes = await api.send(
-            `/api/ci-token-sessions/${encodeURIComponent(session.id)}/code`,
-            "POST",
-            { code: trimmed },
-          );
-          codeInput.value = "";
-          if (!codeRes.ok) {
-            status.textContent = refused(codeRes.body);
-            return;
-          }
-          codeForm.remove();
-          await settleCiToken(session.id, codeRes.body);
-        } catch (err) {
-          status.textContent = `Request failed: ${err}`;
-        } finally {
-          submitBtn.disabled = false;
-        }
+      mountCiTokenCodeStage({
+        panel,
+        status,
+        session,
+        account,
+        api,
+        onSettle: settleCiToken,
+        onClose,
       });
-      panel.appendChild(codeForm);
-      codeInput.focus();
     } catch (error) {
       status.textContent = `Request failed: ${error}`;
     } finally {
@@ -434,6 +451,20 @@ export function buildGenerateCiTokenPanel(ctx) {
       },
     });
   });
+
+  if (activeSession) {
+    panel.appendChild(status);
+    mountCiTokenCodeStage({
+      panel,
+      status,
+      session: activeSession,
+      account,
+      api,
+      onSettle: settleCiToken,
+      onClose,
+    });
+    return panel;
+  }
 
   panel.appendChild(form);
   panel.appendChild(status);

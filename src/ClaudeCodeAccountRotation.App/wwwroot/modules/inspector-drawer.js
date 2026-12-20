@@ -535,7 +535,16 @@ function buildDangerZoneSection(account, api) {
 }
 
 function buildActiveSubpanel(options) {
-  const { subpanel, loginSession, ctx, onCloseSubpanel, onRerender, onSwitchToAdmin } = options;
+  const {
+    subpanel,
+    loginSession,
+    ciGenSession,
+    ctx,
+    onSessionStarted,
+    onCloseSubpanel,
+    onRerender,
+    onSwitchToAdmin,
+  } = options;
   const { account, dashboard, api } = ctx;
   if (subpanel === "login" && loginSession?.email === account.email) {
     return buildLoginCodePanel(account.email, loginSession.session, api, onCloseSubpanel);
@@ -545,6 +554,8 @@ function buildActiveSubpanel(options) {
       account,
       dashboard,
       api,
+      activeSession: ciGenSession?.email === account.email ? ciGenSession.session : null,
+      onSessionStarted,
       onClose: onCloseSubpanel,
       onRerender,
     });
@@ -603,16 +614,22 @@ function buildAddDrawerHeader(onClose) {
 export function createInspectorDrawer(host) {
   let currentSubpanel = null;
   let activeLoginSession = null;
+  let activeCiGenSession = null;
   let lastCtx = null;
   let lastRenderedEmail = null;
 
   function close() {
     currentSubpanel = null;
     activeLoginSession = null;
+    activeCiGenSession = null;
     lastRenderedEmail = null;
     if (lastCtx?.onClose) {
       lastCtx.onClose();
     }
+  }
+
+  function hasActiveSubpanel() {
+    return Boolean(currentSubpanel || activeLoginSession || activeCiGenSession);
   }
 
   function openLoginSession(email, session) {
@@ -710,10 +727,17 @@ export function createInspectorDrawer(host) {
     const subpanelNode = buildActiveSubpanel({
       subpanel: currentSubpanel,
       loginSession: activeLoginSession,
+      ciGenSession: activeCiGenSession,
       ctx,
+      onSessionStarted: (session) => {
+        activeCiGenSession = { email: account.email, session };
+      },
       onCloseSubpanel: () => {
         if (currentSubpanel === "login") {
           activeLoginSession = null;
+        }
+        if (currentSubpanel === "generate-ci") {
+          activeCiGenSession = null;
         }
         currentSubpanel = null;
         render(ctx);
@@ -759,6 +783,9 @@ export function createInspectorDrawer(host) {
     if (activeLoginSession?.email !== email) {
       activeLoginSession = null;
     }
+    if (activeCiGenSession?.email !== email) {
+      activeCiGenSession = null;
+    }
     lastRenderedEmail = mode === "account" ? email || null : null;
   }
 
@@ -768,6 +795,7 @@ export function createInspectorDrawer(host) {
     if (!mode) {
       currentSubpanel = null;
       activeLoginSession = null;
+      activeCiGenSession = null;
       lastRenderedEmail = null;
       host.hidden = true;
       host.replaceChildren();
@@ -810,5 +838,5 @@ export function createInspectorDrawer(host) {
     }
   });
 
-  return { render, openLoginSession, close };
+  return { render, openLoginSession, close, hasActiveSubpanel };
 }

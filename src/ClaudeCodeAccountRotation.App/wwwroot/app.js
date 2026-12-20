@@ -611,6 +611,23 @@
         },
       ),
     getLastRoleCheck: () => lastRoleCheck,
+    updateKillSwitch: (updated) => {
+      if (!updated || !Array.isArray(lastRoleCheck?.killSwitches)) {
+        return;
+      }
+      const scope = String(updated.scope || "").toLowerCase();
+      const owner = String(updated.owner || "").toLowerCase();
+      const name = String(updated.name || "").toLowerCase();
+      const index = lastRoleCheck.killSwitches.findIndex(
+        (item) =>
+          String(item.scope || "").toLowerCase() === scope &&
+          String(item.owner || "").toLowerCase() === owner &&
+          String(item.name || "").toLowerCase() === name,
+      );
+      if (index >= 0) {
+        lastRoleCheck.killSwitches[index] = updated;
+      }
+    },
     getProfiles: () => profileCatalog,
     updateCatalog: (cat) => {
       if (lastDashboard) {
