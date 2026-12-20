@@ -21,7 +21,8 @@ internal sealed record CardSessionSummary(
     bool IsMultiActive,
     IReadOnlyList<SessionFamilyView> SessionFamilies,
     bool HasUsableParkedFamily,
-    bool AnyFamilyHeldElsewhere);
+    bool AnyFamilyHeldElsewhere,
+    CredentialPair? UsableParkedPair = null);
 
 /// <summary>
 /// Reads and reconciles all session family slots for one account and builds the
@@ -70,7 +71,7 @@ internal sealed class SessionFamilyAssembler(
             }
         }
 
-        bool hasUsableParked = false;
+        CredentialPair? usableParkedPair = null;
         foreach (SessionFamilySlotDetail detail in details)
         {
             if (detail.EffectiveState != SlotState.Parked || !detail.HasCredentials)
@@ -78,9 +79,9 @@ internal sealed class SessionFamilyAssembler(
                 continue;
             }
 
-            if (await IsUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken))
+            if (await ReadUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken) is CredentialPair usable)
             {
-                hasUsableParked = true;
+                usableParkedPair = usable;
                 break;
             }
         }
@@ -115,11 +116,12 @@ internal sealed class SessionFamilyAssembler(
             activeHolderLabels,
             activeHolderLabels.Count >= 2,
             views,
-            hasUsableParked,
-            anyHeldElsewhere);
+            usableParkedPair is not null,
+            anyHeldElsewhere,
+            usableParkedPair);
     }
 
-    private async Task<bool> IsUsableParkedSlotAsync(
+    private async Task<CredentialPair?> ReadUsableParkedSlotAsync(
         AccountEmail email,
         string slotPath,
         RosterEntry? rosterEntry,
@@ -128,7 +130,7 @@ internal sealed class SessionFamilyAssembler(
     {
         if (recovery.HasRecoveryFor(slotPath))
         {
-            return false;
+            return null;
         }
 
         CredentialPair? pair;
@@ -139,22 +141,22 @@ internal sealed class SessionFamilyAssembler(
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             _ = exception;
-            return false;
+            return null;
         }
 
         if (pair is null || (pair.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= capturedAt))
         {
-            return false;
+            return null;
         }
 
         bool rejected = quota.IsLoginRejected(email, pair.Fingerprint);
         if (rejected)
         {
-            return false;
+            return null;
         }
 
         bool paused = quota.IsLoginDead(email, pair.Fingerprint, capturedAt);
-        return !(paused && rosterEntry is { Paused: true });
+        return paused && rosterEntry is { Paused: true } ? null : pair;
     }
 
     private static SessionFamilyView ToView(SessionFamilySlot slot)

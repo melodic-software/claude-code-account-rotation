@@ -208,6 +208,7 @@ internal sealed partial class DashboardAssembler(
             CredentialPair? parkedPair = await ReadParkedPairAsync(profile, cancellationToken);
             CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
                 profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken);
+            CredentialPair? effectivePair = sessionInfo.UsableParkedPair ?? parkedPair;
             built.Add(Card(
                 profile.Email,
                 isLive: false,
@@ -217,14 +218,14 @@ internal sealed partial class DashboardAssembler(
                 note: null,
                 roster,
                 capturedAt,
-                parkedPair?.LoginExpiresAt,
+                effectivePair?.LoginExpiresAt,
                 profile.Account?.ProfileFetchedAt,
                 sessionInfo,
                 sides,
                 cliLoggedOut,
-                loginDead: quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint),
-                loginPaused: quota.IsLoginDead(profile.Email, parkedPair?.Fingerprint, capturedAt)
-                    && !quota.IsLoginRejected(profile.Email, parkedPair?.Fingerprint)));
+                loginDead: quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint),
+                loginPaused: quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)
+                    && !quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint)));
         }
 
         foreach (AccountEmail email in roster.Entries
@@ -236,7 +237,7 @@ internal sealed partial class DashboardAssembler(
                 email, folder, hold, sides, roster.Find(email), capturedAt, cliLoggedOut, warnings, cancellationToken);
             built.Add(Card(
                 email, isLive: false, hasCredentials: sessionInfo.ParkedSessionCount > 0, folder, observed: null, note: null, roster, capturedAt,
-                loginExpiresAt: null,
+                loginExpiresAt: sessionInfo.UsableParkedPair?.LoginExpiresAt,
                 loggedInAt: null,
                 sessionInfo: sessionInfo,
                 sides,

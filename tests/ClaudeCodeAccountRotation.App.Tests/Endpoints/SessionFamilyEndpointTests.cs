@@ -356,4 +356,89 @@ public sealed class SessionFamilyEndpointTests
         JsonObject alice2 = dash2["accounts"]!.AsArray().Select(static node => node!.AsObject()).Single(static a => a["email"]!.GetValue<string>() == Alice);
         alice2["offeredTo"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldNotContain("wsl");
     }
+
+    [Fact]
+    public async Task RejectedPrimaryLoginPreservesExistingSecondarySessionFamiliesAndProfile()
+    {
+        await using AppFactory factory = new(sharedStore: true);
+        string aliceFolder = Path.Combine(factory.ProfilesRoot, Alice);
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, ProfileFolderStore.ProfileFileName),
+            AppFactory.AccountJson(Alice).ToJsonString(),
+            Token);
+        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-keep", Token);
+
+        factory.LoginChild.OnCode = async (child, _) =>
+        {
+            await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-wrong-account", CancellationToken.None);
+            JsonObject state = new() { ["oauthAccount"] = AppFactory.AccountJson("wrong@example.com") };
+            await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, ".claude.json"), state.ToJsonString(), CancellationToken.None);
+            child.Exit();
+        };
+        factory.Cli.Email = "wrong@example.com";
+
+        using HttpClient client = factory.CreateMutatingClient();
+        using HttpResponseMessage added = await client.PostAsJsonAsync(
+            new Uri("/api/accounts", UriKind.Relative),
+            new { email = Alice, browser = "chrome", browserProfileDirectory = "Profile 1" },
+            Token);
+        added.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using HttpResponseMessage started = await client.PostAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(Alice) + "/login", UriKind.Relative),
+            content: null,
+            Token);
+        started.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string sessionId = (await started.Content.ReadFromJsonAsync<JsonObject>(Token))!["id"]!.GetValue<string>();
+
+        using HttpResponseMessage codeResponse = await client.PostAsJsonAsync(CodeUri(sessionId), new { code = Code }, Token);
+        codeResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await codeResponse.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!.GetValue<string>()
+            .ShouldBe(nameof(LoginSessionState.Failed));
+
+        File.Exists(Path.Combine(aliceFolder, CredentialFiles.FileName)).ShouldBeFalse();
+        File.Exists(Path.Combine(s2Folder, CredentialFiles.FileName)).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(s2Folder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alice-s2-keep").Fingerprint);
+        (await File.ReadAllTextAsync(Path.Combine(aliceFolder, ProfileFolderStore.ProfileFileName), Token))
+            .ShouldContain(Alice);
+    }
+
+    [Fact]
+    public async Task DashboardReportsHealthyCardHealthWhenDefaultIsExpiredOrDeadButSecondaryIsHealthy()
+    {
+        await using AppFactory factory = new(sharedStore: true);
+        string aliceFolder = Path.Combine(factory.ProfilesRoot, Alice);
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
+        Directory.CreateDirectory(s2Folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, ProfileFolderStore.ProfileFileName),
+            AppFactory.AccountJson(Alice).ToJsonString(),
+            Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(aliceFolder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-default-expired", factory.Clock.GetUtcNow().AddHours(-2), factory.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+        DateTimeOffset healthyExpiry = factory.Clock.GetUtcNow().AddDays(28);
+        await File.WriteAllTextAsync(
+            Path.Combine(s2Folder, CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-alice-s2-healthy", factory.Clock.GetUtcNow().AddHours(6), healthyExpiry).ToJsonString(),
+            Token);
+
+        ClaudeCodeAccountRotation.App.Quota.QuotaState quotaState = factory.Services.GetRequiredService<ClaudeCodeAccountRotation.App.Quota.QuotaState>();
+        quotaState.RecordLoginDead(AccountEmail.Parse(Alice).Value, CredentialFiles.Pair("refresh-alice-default-expired").Fingerprint);
+
+        using HttpClient client = factory.CreateMutatingClient();
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject dash = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        JsonObject alice = dash["accounts"]!.AsArray().Select(static node => node!.AsObject()).Single(static a => a["email"]!.GetValue<string>() == Alice);
+        alice["loginDead"]!.GetValue<bool>().ShouldBeFalse();
+        alice["loginPaused"]!.GetValue<bool>().ShouldBeFalse();
+        alice["loginExpiresAt"]!.GetValue<DateTimeOffset>().ShouldBe(healthyExpiry);
+        alice["canSwitchHere"]!.GetValue<bool>().ShouldBeTrue();
+    }
 }

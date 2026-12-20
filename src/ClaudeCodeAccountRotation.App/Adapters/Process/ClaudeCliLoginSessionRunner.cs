@@ -711,7 +711,11 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 return (LoginSessionState.Failed, refusal + await RestoreAsync(session, held, retry));
             }
 
-            await TryAdoptAsync(session);
+            if (SessionFamilyStore.ListFamilyIds(session.Folder).Count <= 1)
+            {
+                await TryAdoptAsync(session);
+            }
+
             return (LoginSessionState.Failed, refusal + await DiscardAsync(session, retry, runLogout: false));
         }
 
@@ -725,10 +729,15 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             return (LoginSessionState.Failed, UnjudgedKeptMessage);
         }
 
-        bool adopted = await TryAdoptAsync(session);
         if (verdict == SubscriptionTierVerdict.Admitted)
         {
+            bool adopted = await TryAdoptAsync(session);
             return (LoginSessionState.Completed, adopted ? "Logged in as " + session.Email.Value + "." : ResidueKeptMessage);
+        }
+
+        if (SessionFamilyStore.ListFamilyIds(session.Folder).Count <= 1)
+        {
+            await TryAdoptAsync(session);
         }
 
         return (LoginSessionState.Failed, RefusedPrefix + (reason ?? UnreadableTierReason) + await DiscardAsync(session, PickMaxRetry));
@@ -805,7 +814,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
         try
         {
-            await _profiles.DeleteFolderAsync(session.Folder, CancellationToken.None);
+            await _profiles.DiscardPrimaryLoginAsync(session.Folder, CancellationToken.None);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
