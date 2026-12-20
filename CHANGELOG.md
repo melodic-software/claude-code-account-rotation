@@ -6,8 +6,31 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-20
+
 ### Added
 
+- **Core fleet foundation and tier policy (#661).** Added `ProviderId`, `SubscriptionTierPolicy`
+  (covering `max_20x` / Ultra alongside existing tiers), `MachineId`, `TargetId`, `PeerScope`,
+  `ProtocolVersion`, and machine-qualified `HolderRecord` identity with clean dependency-inversion
+  ports in `Core`.
+- **Modular task-driven Fleet UI (#665).** Rebuilt the dashboard around four task-focused views
+  (`Burn`, `Assign`, `Fleet`, `Accounts`) with Auto/Light/Dark Anthropic warm `oklch()` themes,
+  equal-width `Win | WSL` toggles, CSS `subgrid` alignment, burn-pace ticks, paging, flyout filters,
+  uniform sentence-case copy, and a responsive mobile bottom tab bar with bottom-sheet inspector.
+- **Multi-session OAuth families for simultaneous Win + WSL use (#668).** Accounts now support
+  multiple independent single-holder refresh-token session families (`1..8`) so the same account can
+  run concurrently on Windows and WSL with clear shared-burn badges and per-session management in
+  the inspector drawer.
+- **Direct mesh E2E peer sync and peer-v2 control plane (#664).** Added P-256 signed, E2E-sealed
+  `/api/peer/v2/*` routes with pre-routing identity verification, group-level fail-closed
+  `RequiredPeerCapability` enforcement, two-phase credential hand-off with durable per-caller
+  receipts, and prepare/commit fleet drain coordination.
+- **Local Edge Proxy, token-free offline cache, and single-holder Travel Reserve (#666).** Edge
+  hosts now proxy live fleet views and control-plane actions to the primary over `/api/peer/v2/*`,
+  fall back cleanly to a token-free `FleetSnapshotCache` when offline, and support single-holder
+  Travel Reserve checkout, offline local switching, and verified checkin behind dedicated
+  `PeerCapability.TravelReserve` and `reserve`-side authorization.
 - **Old credentials can be deleted from the page.** An Old credentials disclosure lists the files
   in `quarantine/`, `quarantine/superseded/` and `recovery/stale/` by name, age and size, and
   deletes the ones you tick once you confirm. `GET /api/old-credentials` returns the same list, and
