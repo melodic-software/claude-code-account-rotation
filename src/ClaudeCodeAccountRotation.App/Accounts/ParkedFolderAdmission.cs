@@ -32,16 +32,18 @@ internal static class ParkedFolderAdmission
     /// an address.
     /// </para>
     /// </summary>
-    public static async Task<(MaxTierVerdict Verdict, string? Reason, AccountEmail? SignedInAs)> JudgeFreshLoginAsync(
+    public static async Task<(SubscriptionTierVerdict Verdict, string? Reason, AccountEmail? SignedInAs)> JudgeFreshLoginAsync(
         string folderPath,
         IClaudeCliAuthStatus cli,
+        SubscriptionTierPolicy tierPolicy,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
         ArgumentNullException.ThrowIfNull(cli);
+        ArgumentNullException.ThrowIfNull(tierPolicy);
         Result<ClaudeAuthStatus, string> read = await cli.ReadAsync(folderPath, cancellationToken);
         ClaudeAuthStatus? status = read.IsSuccess ? read.Value : null;
-        (MaxTierVerdict verdict, string? reason) = MaxTierAdmission.Evaluate(status, account: null);
+        (SubscriptionTierVerdict verdict, string? reason) = tierPolicy.Evaluate(status, account: null);
         AccountEmail? signedInAs =
             status is { LoggedIn: true, Email: string address } && AccountEmail.Parse(address) is { IsSuccess: true } parsed
                 ? parsed.Value
@@ -55,29 +57,31 @@ internal static class ParkedFolderAdmission
     /// the CLI on a folder with no login to read would cost a process and leave
     /// residue to say nothing.
     /// </summary>
-    public static async Task<(MaxTierVerdict Verdict, string? Reason)> JudgeAsync(
+    public static async Task<(SubscriptionTierVerdict Verdict, string? Reason)> JudgeAsync(
         string folderPath,
         ProfileFolderStore profiles,
         IClaudeCliAuthStatus cli,
+        SubscriptionTierPolicy tierPolicy,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profiles);
         ArgumentNullException.ThrowIfNull(cli);
+        ArgumentNullException.ThrowIfNull(tierPolicy);
         OAuthAccountBlock? account = await ReadAccountAsync(profiles, folderPath, cancellationToken);
         if (!File.Exists(Path.Combine(folderPath, FileSystemCredentialPairStore.FileName)))
         {
-            return MaxTierAdmission.Evaluate(null, account);
+            return tierPolicy.Evaluate(null, account);
         }
 
         Result<ClaudeAuthStatus, string> status = await cli.ReadAsync(folderPath, cancellationToken);
-        return MaxTierAdmission.Evaluate(status.IsSuccess ? status.Value : null, account);
+        return tierPolicy.Evaluate(status.IsSuccess ? status.Value : null, account);
     }
 
     /// <summary>
     /// Best effort. A file the CLI wrote seconds ago can still be held open by
     /// something else, and an identity that cannot be read is evidence of
     /// nothing either way; the CLI's own answer is the authority and
-    /// <see cref="MaxTierAdmission.Evaluate"/> takes a null block. Throwing here
+    /// <see cref="SubscriptionTierPolicy.Evaluate"/> takes a null block. Throwing here
     /// instead would turn a held file into a refusal.
     /// </summary>
     private static async Task<OAuthAccountBlock?> ReadAccountAsync(ProfileFolderStore profiles, string folderPath, CancellationToken cancellationToken)

@@ -270,7 +270,10 @@ public sealed class SharedStoreEndpointTests
                 null,
                 App.Hosting.AppComposition.Version,
                 null,
-                LiveLoginDead: liveLoginDead)));
+                LiveLoginDead: liveLoginDead)
+            {
+                ProtocolVersion = Core.Fleet.ProtocolVersion.Current.Value,
+            }));
 
         public Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

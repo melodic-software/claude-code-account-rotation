@@ -1,9 +1,10 @@
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Switching;
 
 /// <summary>
-/// What <c>holder.json</c> says: which side took this account's pair out of its
+/// What <c>holder.json</c> says: which target took this account's pair out of its
 /// slot, which pair it was, and since when.
 /// <para>
 /// The record is an index into the store, not the store's truth. Possession is
@@ -13,4 +14,15 @@ namespace ClaudeCodeAccountRotation.Core.Switching;
 /// side means the record is stale, and reconciliation drops it.
 /// </para>
 /// </summary>
-public sealed record HolderRecord(SideName Side, RefreshTokenFingerprint Fingerprint, DateTimeOffset Since);
+public sealed record HolderRecord(
+    SideName Side,
+    RefreshTokenFingerprint Fingerprint,
+    DateTimeOffset Since,
+    MachineId? Machine = null)
+{
+    /// <summary>
+    /// Resolves the holding target, defaulting an absent <see cref="Machine"/>
+    /// (from single-machine records) to <paramref name="localMachine"/>.
+    /// </summary>
+    public TargetId Target(MachineId localMachine) => new(Machine ?? localMachine, Side);
+}

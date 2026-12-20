@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -46,21 +47,40 @@ internal static class HolderRecordJson
             return null;
         }
 
-        return new HolderRecord(new SideName(side), new RefreshTokenFingerprint(fingerprint), at);
+        MachineId? machine = null;
+        if (raw!.TryGetPropertyValue("machine", out JsonNode? machineNode) && machineNode is not null)
+        {
+            if (machineNode is not JsonValue machineValue
+                || !machineValue.TryGetValue(out string? machineText)
+                || MachineId.Parse(machineText) is not { IsSuccess: true } parsedMachine)
+            {
+                return null;
+            }
+
+            machine = parsedMachine.Value;
+        }
+
+        return new HolderRecord(new SideName(side), new RefreshTokenFingerprint(fingerprint), at, machine);
     }
 
     public static Task WriteAsync(string folderPath, string fileName, HolderRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
         Directory.CreateDirectory(folderPath);
+        JsonObject json = new()
+        {
+            ["side"] = record.Side.Value,
+            ["fingerprint"] = record.Fingerprint.Sha256Hex,
+            ["since"] = record.Since.ToString("O", CultureInfo.InvariantCulture),
+        };
+        if (record.Machine is MachineId machine)
+        {
+            json["machine"] = machine.Value;
+        }
+
         return AtomicJsonFile.WriteAsync(
             Path.Combine(folderPath, fileName),
-            new JsonObject
-            {
-                ["side"] = record.Side.Value,
-                ["fingerprint"] = record.Fingerprint.Sha256Hex,
-                ["since"] = record.Since.ToString("O", CultureInfo.InvariantCulture),
-            },
+            json,
             cancellationToken);
     }
 

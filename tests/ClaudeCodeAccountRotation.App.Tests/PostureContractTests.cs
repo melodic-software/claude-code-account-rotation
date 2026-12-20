@@ -9,6 +9,8 @@ using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -264,6 +266,111 @@ public sealed partial class PostureContractTests
         followerServices.Any(static d => d.ServiceType == typeof(IAdminApiKeysClient)).ShouldBeFalse();
     }
 
+    [Fact]
+    public void NonLocalPeerTransportImplementationsRequirePeerCryptoInConstructor()
+    {
+        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
+
+        string[] violations = FindNonLocalPeerTransportsMissingCrypto(production);
+
+        violations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void PeerTransportCryptoGuardCatchesNonLocalTransportOmittingPeerCrypto()
+    {
+        Assembly[] fixtures = [typeof(PostureContractTests).Assembly];
+        HashSet<Type> localOnly = [typeof(LocalMailboxTransportFixture)];
+
+        string[] violations = FindNonLocalPeerTransportsMissingCrypto(fixtures, localOnly);
+
+        violations.ShouldBe(
+            ["UnauthenticatedRemoteTransportFixture implements IPeerTransport without requiring IPeerCrypto in its constructor"],
+            "non-local IPeerTransport implementations must require IPeerCrypto, while vetted local mailbox transports and authenticated transports pass");
+    }
+
+    [Fact]
+    public void PeerScopePolicyForbidsCiSecretsAndControlPlaneMutationForScopedPeers()
+    {
+        PeerScope[] scopes = Enum.GetValues<PeerScope>();
+        scopes.Length.ShouldBe(4, "update this posture contract test whenever a new PeerScope is added");
+
+        PeerScopePolicy.CanAccessCiSecrets(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanMutateControlPlane(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanReadRoster(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.SingleSlotLeased).ShouldBeTrue();
+        PeerScopePolicy.CanReportTelemetry(PeerScope.SingleSlotLeased).ShouldBeTrue();
+
+        PeerScopePolicy.CanAccessCiSecrets(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
+        PeerScopePolicy.CanMutateControlPlane(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
+        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
+        PeerScopePolicy.CanReadRoster(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
+        PeerScopePolicy.CanReportTelemetry(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
+
+        PeerScopePolicy.CanAccessCiSecrets(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanMutateControlPlane(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanReadRoster(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.LocalWsl).ShouldBeTrue();
+        PeerScopePolicy.CanReportTelemetry(PeerScope.LocalWsl).ShouldBeTrue();
+
+        PeerScopePolicy.CanAccessCiSecrets(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanMutateControlPlane(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanReadRoster(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanReportTelemetry(PeerScope.FullOperator).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void ProductionSourceContainsNoLegacyMaxTierAdmissionReferences()
+    {
+        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
+        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
+        files.ShouldNotBeEmpty();
+
+        List<string> violations = [];
+        foreach (string file in files)
+        {
+            string relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
+            string[] lines = File.ReadAllLines(file);
+            for (int index = 0; index < lines.Length; index++)
+            {
+                if (LegacyMaxTierPattern().IsMatch(lines[index]))
+                {
+                    violations.Add($"{relative}:{index + 1} references legacy MaxTierAdmission/MaxTierVerdict");
+                }
+            }
+        }
+
+        violations.ShouldBeEmpty();
+    }
+
+    private static string[] FindNonLocalPeerTransportsMissingCrypto(
+        Assembly[] assemblies,
+        HashSet<Type>? localMailboxTransports = null)
+    {
+        List<string> violations = [];
+        foreach (Type type in assemblies
+            .SelectMany(static assembly => assembly.GetTypes())
+            .Where(static type => type is { IsAbstract: false, IsInterface: false, ContainsGenericParameters: false }
+                && typeof(IPeerTransport).IsAssignableFrom(type)))
+        {
+            if (localMailboxTransports?.Contains(type) == true)
+            {
+                continue;
+            }
+
+            ConstructorInfo[] constructors = type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            bool allRequireCrypto = constructors.Length > 0 && constructors.All(static ctor =>
+                ctor.GetParameters().Any(static parameter => typeof(IPeerCrypto).IsAssignableFrom(parameter.ParameterType)));
+            if (!allRequireCrypto)
+            {
+                violations.Add($"{type.Name} implements IPeerTransport without requiring IPeerCrypto in its constructor");
+            }
+        }
+
+        return [.. violations.Order(StringComparer.Ordinal)];
+    }
+
     /// <summary>
     /// Walks constructor parameters breadth first from <paramref name="root"/>, expanding an
     /// interface or abstract type to every concrete implementation in <paramref name="assemblies"/>
@@ -372,6 +479,9 @@ public sealed partial class PostureContractTests
     [GeneratedRegex(@"\bFile\.Copy\s*\(")]
     private static partial Regex FileCopyCallPattern();
 
+    [GeneratedRegex(@"\bMaxTier(?:Admission|Verdict)\b")]
+    private static partial Regex LegacyMaxTierPattern();
+
     private interface IPortFixture;
 
     [SuppressMessage("Performance", "CA1812", Justification = "Dependency-graph fixture read by reflection, never constructed.")]
@@ -402,5 +512,43 @@ public sealed partial class PostureContractTests
         public IServiceProvider Services { get; } = services;
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.CompletedTask;
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Transport crypto posture fixture read by reflection, never constructed.")]
+    private sealed class UnauthenticatedRemoteTransportFixture : IPeerTransport
+    {
+        public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+        public Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Transport crypto posture fixture read by reflection, never constructed.")]
+    private sealed class AuthenticatedRemoteTransportFixture(IPeerCrypto crypto) : IPeerTransport
+    {
+        public IPeerCrypto Crypto { get; } = crypto;
+
+        public PeerTransportKind Kind => PeerTransportKind.OutboundRelay;
+
+        public Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    [SuppressMessage("Performance", "CA1812", Justification = "Transport crypto posture fixture read by reflection, never constructed.")]
+    private sealed class LocalMailboxTransportFixture : IPeerTransport
+    {
+        public PeerTransportKind Kind => PeerTransportKind.LocalMailbox;
+
+        public Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

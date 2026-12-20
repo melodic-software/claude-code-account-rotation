@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -69,7 +70,8 @@ internal sealed record WslSideState(
     bool CanStart = false,
     StatuslineSnapshot? Usage = null,
     DateTimeOffset? LoginExpiresAt = null,
-    bool LiveLoginDead = false);
+    bool LiveLoginDead = false,
+    string? VersionDrift = null);
 
 /// <summary>
 /// The leader's coordinator for a switch of the <b>other</b> side of this
@@ -624,15 +626,23 @@ internal sealed partial class WslSwitch : IDisposable
                     return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart);
                 }
 
+                string? drift = VersionDrift(live);
+                string detail = live.LiveAccount is null ? "online, holding nothing" : "online";
+                if (drift is not null)
+                {
+                    detail += " (version drift: " + drift + ")";
+                }
+
                 return new WslSideState(
                     peer.Side,
                     Online: true,
                     live.LiveAccount,
-                    live.LiveAccount is null ? "online, holding nothing" : "online",
+                    detail,
                     canStart,
                     live.Tee,
                     live.LoginExpiresAt,
-                    live.LiveLoginDead);
+                    live.LiveLoginDead,
+                    drift);
             },
             reason => new WslSideState(peer.Side, Online: false, null, "offline: " + reason, canStart));
     }
@@ -678,7 +688,22 @@ internal sealed partial class WslSwitch : IDisposable
     }
 
     /// <summary>Why this leader will not hand a pair to that follower, or null when it will.</summary>
-    private static string? Incompatible(PeerDashboard remote) =>
+    private static string? Incompatible(PeerDashboard remote)
+    {
+        ProtocolVersion peerProtocol = remote.EffectiveProtocolVersion;
+        return ProtocolVersion.Current.IsCompatibleWith(peerProtocol)
+            ? null
+            : "the side reports wire protocol " + peerProtocol
+                + " and this leader supports " + ProtocolVersion.MinimumCompatible
+                + " through " + ProtocolVersion.Current;
+    }
+
+    /// <summary>
+    /// Non-blocking application version mismatch when the wire protocol is
+    /// compatible: switching keeps working while the status view surfaces the
+    /// release drift.
+    /// </summary>
+    private static string? VersionDrift(PeerDashboard remote) =>
         string.Equals(remote.Version, Hosting.AppComposition.Version, StringComparison.Ordinal)
             ? null
             : "the side reports version " + (remote.Version ?? "(none)") + " and this one is " + Hosting.AppComposition.Version;

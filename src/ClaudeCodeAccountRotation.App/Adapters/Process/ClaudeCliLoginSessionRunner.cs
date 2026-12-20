@@ -116,6 +116,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     private readonly IClaudeCliLogout _logout;
     private readonly TimeProvider _clock;
     private readonly ILogger<ClaudeCliLoginSessionRunner> _logger;
+    private readonly SubscriptionTierPolicy _tierPolicy;
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
     private int _disposed;
 
@@ -127,7 +128,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         IClaudeCliAuthStatus authStatus,
         IClaudeCliLogout logout,
         TimeProvider clock,
-        ILogger<ClaudeCliLoginSessionRunner> logger)
+        ILogger<ClaudeCliLoginSessionRunner> logger,
+        SubscriptionTierPolicy? tierPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(profiles);
@@ -145,6 +147,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         _logout = logout;
         _clock = clock;
         _logger = logger;
+        _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     }
 
     /// <summary>
@@ -638,7 +641,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
     /// <summary>
     /// Judges the tier of the account that actually signed in, under that
-    /// account's own folder and against the same <see cref="MaxTierAdmission"/>
+    /// account's own folder and against the same <see cref="SubscriptionTierPolicy"/>
     /// the roster admits by, from the CLI's answer alone, and adopts the fresh
     /// login only once that judgment is in.
     /// <para>
@@ -678,8 +681,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     /// </summary>
     private async Task<(LoginSessionState State, string Message)> AdmitAsync(Session session)
     {
-        (MaxTierVerdict verdict, string? reason, AccountEmail? signedInAs) =
-            await ParkedFolderAdmission.JudgeFreshLoginAsync(session.Folder, _authStatus, CancellationToken.None);
+        (SubscriptionTierVerdict verdict, string? reason, AccountEmail? signedInAs) =
+            await ParkedFolderAdmission.JudgeFreshLoginAsync(session.Folder, _authStatus, _tierPolicy, CancellationToken.None);
         if (signedInAs is AccountEmail other && other != session.Email)
         {
             LogLoginWrongAccount(session.Email.Value, other.Value);
@@ -694,18 +697,18 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             return (LoginSessionState.Failed, refusal + await DiscardAsync(session, retry, runLogout: false));
         }
 
-        if (signedInAs is null && verdict == MaxTierVerdict.Admitted)
+        if (signedInAs is null && verdict == SubscriptionTierVerdict.Admitted)
         {
-            (verdict, reason) = (MaxTierVerdict.Unknown, UnnamedAddressReason);
+            (verdict, reason) = (SubscriptionTierVerdict.Unknown, UnnamedAddressReason);
         }
 
-        if (verdict == MaxTierVerdict.Unknown && session.CredentialFileAtStart is not null)
+        if (verdict == SubscriptionTierVerdict.Unknown && session.CredentialFileAtStart is not null)
         {
             return (LoginSessionState.Failed, UnjudgedKeptMessage);
         }
 
         bool adopted = await TryAdoptAsync(session);
-        if (verdict == MaxTierVerdict.Admitted)
+        if (verdict == SubscriptionTierVerdict.Admitted)
         {
             return (LoginSessionState.Completed, adopted ? "Logged in as " + session.Email.Value + "." : ResidueKeptMessage);
         }

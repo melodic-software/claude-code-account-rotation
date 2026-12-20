@@ -67,7 +67,9 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     IReadOnlyList<string>? LaneRepositories = null,
     LaneCatalogSource? LaneCatalog = null,
     IReadOnlyList<string>? ExtraTokenSecrets = null,
-    ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation = null);
+    ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation = null,
+    IReadOnlyList<string>? AdmittedSubscriptionTiers = null,
+    IReadOnlyList<string>? AdmittedRateLimitTiers = null);
 
 /// <summary>
 /// Opt-in configuration for unattended CI Console API key rotation and

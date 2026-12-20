@@ -7,11 +7,10 @@ namespace ClaudeCodeAccountRotation.Core.Tests;
 
 public sealed class ArchitectureTests
 {
+    private static readonly System.Reflection.Assembly _coreAssembly = typeof(Unit).Assembly;
+
     private static readonly Architecture _coreArchitecture = new ArchLoader()
-        .LoadAssemblies(typeof(ArchitectureTests).Assembly.GetReferencedAssemblies()
-            .Where(a => string.Equals(a.Name, "ClaudeCodeAccountRotation.Core", StringComparison.Ordinal))
-            .Select(System.Reflection.Assembly.Load)
-            .ToArray())
+        .LoadAssemblies(_coreAssembly)
         .Build();
 
     [Fact]
@@ -24,4 +23,31 @@ public sealed class ArchitectureTests
 
         rule.Check(_coreArchitecture);
     }
+
+    [Fact]
+    public void CoreReferencesOnlyBaseClassLibraryAssemblies()
+    {
+        string[] nonBclReferences = [.. _coreAssembly.GetReferencedAssemblies()
+            .Select(static name => name.Name ?? string.Empty)
+            .Where(static name => !IsBclAssembly(name))];
+
+        nonBclReferences.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void FleetAndProvidersDoNotDependOnAppOrIoOrHttpNamespaces()
+    {
+        IArchRule rule = ArchRuleDefinition.Types()
+            .That().ResideInNamespaceMatching("^ClaudeCodeAccountRotation\\.Core\\.(Fleet|Providers)")
+            .Should().NotDependOnAnyTypesThat()
+            .ResideInNamespaceMatching("^(ClaudeCodeAccountRotation\\.App|Microsoft\\.AspNetCore|System\\.IO|System\\.Net)");
+
+        rule.Check(_coreArchitecture);
+    }
+
+    private static bool IsBclAssembly(string name) =>
+        string.Equals(name, "System.Runtime", StringComparison.Ordinal)
+        || string.Equals(name, "netstandard", StringComparison.Ordinal)
+        || string.Equals(name, "mscorlib", StringComparison.Ordinal)
+        || name.StartsWith("System.", StringComparison.Ordinal);
 }

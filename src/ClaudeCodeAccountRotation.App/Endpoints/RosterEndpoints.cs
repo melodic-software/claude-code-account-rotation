@@ -58,6 +58,7 @@ internal static partial class RosterEndpoints
             ClaudeStateFile stateFile,
             IClaudeCliAuthStatus cli,
             ClaudeCodeAccountRotationConfiguration configuration,
+            SubscriptionTierPolicy tierPolicy,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
         {
@@ -87,8 +88,9 @@ internal static partial class RosterEndpoints
                 return Results.BadRequest(new { error = directory.Error });
             }
 
-            (MaxTierVerdict verdict, string? reason) = await JudgeAsync(email, profiles, stateFile, cli, configuration, cancellationToken);
-            if (verdict == MaxTierVerdict.Refused)
+            TierJudgeContext judgeContext = new(profiles, stateFile, cli, configuration, tierPolicy);
+            (SubscriptionTierVerdict verdict, string? reason) = await JudgeAsync(email, judgeContext, cancellationToken);
+            if (verdict == SubscriptionTierVerdict.Refused)
             {
                 return Refused("NotAMaxAccount", reason!);
             }
@@ -363,6 +365,7 @@ internal static partial class RosterEndpoints
             ClaudeStateFile stateFile,
             IClaudeCliAuthStatus cli,
             ClaudeCodeAccountRotationConfiguration configuration,
+            SubscriptionTierPolicy tierPolicy,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
         {
@@ -384,8 +387,8 @@ internal static partial class RosterEndpoints
             }
 
             Result<ClaudeAuthStatus, string> status = await cli.ReadAsync(configuration.LiveConfigDirectory, cancellationToken);
-            (MaxTierVerdict verdict, string? reason) = MaxTierAdmission.Evaluate(status.IsSuccess ? status.Value : null, liveAccount);
-            if (verdict == MaxTierVerdict.Refused)
+            (SubscriptionTierVerdict verdict, string? reason) = tierPolicy.Evaluate(status.IsSuccess ? status.Value : null, liveAccount);
+            if (verdict == SubscriptionTierVerdict.Refused)
             {
                 return Refused("NotAMaxAccount", reason!);
             }
@@ -418,28 +421,32 @@ internal static partial class RosterEndpoints
     /// folder that does not exist would cost a process and leave residue to say
     /// nothing.
     /// </summary>
-    private static async Task<(MaxTierVerdict Verdict, string? Reason)> JudgeAsync(
+    private sealed record TierJudgeContext(
+        ProfileFolderStore Profiles,
+        ClaudeStateFile StateFile,
+        IClaudeCliAuthStatus Cli,
+        ClaudeCodeAccountRotationConfiguration Configuration,
+        SubscriptionTierPolicy Policy);
+
+    private static async Task<(SubscriptionTierVerdict Verdict, string? Reason)> JudgeAsync(
         AccountEmail email,
-        ProfileFolderStore profiles,
-        ClaudeStateFile stateFile,
-        IClaudeCliAuthStatus cli,
-        ClaudeCodeAccountRotationConfiguration configuration,
+        TierJudgeContext context,
         CancellationToken cancellationToken)
     {
-        OAuthAccountBlock? liveAccount = await stateFile.ReadAccountBlockAsync(cancellationToken);
+        OAuthAccountBlock? liveAccount = await context.StateFile.ReadAccountBlockAsync(cancellationToken);
         if (liveAccount?.Email == email)
         {
-            Result<ClaudeAuthStatus, string> live = await cli.ReadAsync(configuration.LiveConfigDirectory, cancellationToken);
-            return MaxTierAdmission.Evaluate(live.IsSuccess ? live.Value : null, liveAccount);
+            Result<ClaudeAuthStatus, string> live = await context.Cli.ReadAsync(context.Configuration.LiveConfigDirectory, cancellationToken);
+            return context.Policy.Evaluate(live.IsSuccess ? live.Value : null, liveAccount);
         }
 
-        string folder = profiles.FolderPathFor(email);
+        string folder = context.Profiles.FolderPathFor(email);
         if (!Directory.Exists(folder))
         {
-            return (MaxTierVerdict.Unknown, null);
+            return (SubscriptionTierVerdict.Unknown, null);
         }
 
-        return await ParkedFolderAdmission.JudgeAsync(folder, profiles, cli, cancellationToken);
+        return await ParkedFolderAdmission.JudgeAsync(folder, context.Profiles, context.Cli, context.Policy, cancellationToken);
     }
 
     private static IResult Refused(string refusal, string message) =>

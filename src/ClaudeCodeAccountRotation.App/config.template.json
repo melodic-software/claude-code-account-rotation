@@ -18,5 +18,7 @@
   "laneRepositories": null,
   "laneCatalog": null,
   "extraTokenSecrets": null,
-  "apiKeyAutoRotation": null
+  "apiKeyAutoRotation": null,
+  "admittedSubscriptionTiers": null,
+  "admittedRateLimitTiers": null
 }

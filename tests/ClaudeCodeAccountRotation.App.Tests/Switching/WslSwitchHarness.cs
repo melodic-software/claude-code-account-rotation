@@ -191,8 +191,11 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
 
     public string? OutgoingRefreshToken { get; set; } = "refresh-a";
 
-    /// <summary>The version the dashboard reports; the leader refuses anything but its own.</summary>
+    /// <summary>The application version the dashboard reports; drift is non-blocking when wire protocol is compatible.</summary>
     public string Version { get; set; } = AppComposition.Version;
+
+    /// <summary>The wire protocol version the dashboard reports; null mimics a legacy v1 peer omitting the field.</summary>
+    public int? ProtocolVersion { get; set; } = Core.Fleet.ProtocolVersion.Current.Value;
 
     public string? DashboardError { get; set; }
 
@@ -245,7 +248,10 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             account,
             Tee,
             LoginExpiresAt,
-            LiveLoginDead)));
+            LiveLoginDead)
+        {
+            ProtocolVersion = ProtocolVersion,
+        }));
     }
 
     public async Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken)

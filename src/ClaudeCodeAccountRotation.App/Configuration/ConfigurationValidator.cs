@@ -83,6 +83,14 @@ internal static class ConfigurationValidator
             return Failure($"apiKeyAutoRotation.pollIntervalMinutes must be between {ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes} and {ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes}");
         }
 
+        Result<SubscriptionTierPolicy, string> tierPolicy = SubscriptionTierPolicy.Create(
+            configuration.AdmittedSubscriptionTiers,
+            configuration.AdmittedRateLimitTiers);
+        if (tierPolicy.IsFailure)
+        {
+            return Failure(tierPolicy.Error);
+        }
+
         if (configuration.Role == RotationRole.Follower)
         {
             return ValidateFollower(configuration, volumeOf);

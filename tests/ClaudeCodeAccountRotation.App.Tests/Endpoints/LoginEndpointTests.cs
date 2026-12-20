@@ -176,10 +176,25 @@ public sealed class LoginEndpointTests
     /// </summary>
     private static string RefusedMessage(string subscriptionType) =>
         "That login was refused: that account reports a \"" + subscriptionType
-        + "\" subscription; only Max accounts are rotated, and a Team or Enterprise seat never is."
+        + "\" subscription; Team and Enterprise seats are never rotated."
         + " The credentials it wrote were logged out with `claude auth logout` and deleted, so nothing joined the rotation;"
         + " that refresh token may still stay valid server-side until its login expires."
         + " Log in again and pick the Max account at the sign-in step.";
+
+    [Fact]
+    public async Task ALoginThatCompletesAsAnUltraConsumerSeatIsAdmittedByDefault()
+    {
+        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
+        factory.Cli.SubscriptionType = "ultra";
+        factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
+        using HttpClient client = factory.CreateMutatingClient();
+        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
+
+        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+
+        completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
+        factory.Cli.LogoutCalls.ShouldBeEmpty();
+    }
 
     [Theory]
     [InlineData("enterprise")]

@@ -419,7 +419,7 @@ public sealed class WslSwitchTests
         RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
         await JournalAtAsync(harness, WslSwitchStep.Claimed, incoming, withOutgoingAccount: true);
-        harness.Side.Version = "0.0.0-from-another-build";
+        harness.Side.ProtocolVersion = Core.Fleet.ProtocolVersion.Current.Value + 1;
         using WslSwitch coordinator = harness.Coordinator();
 
         WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
@@ -612,20 +612,64 @@ public sealed class WslSwitchTests
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task ASideReportingAnotherVersionIsRefusedAsOfflineAndSentNoImport()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(99)]
+    public async Task ASideReportingAnIncompatibleProtocolVersionIsRefusedAsOfflineAndSentNoImport(int protocolVersion)
     {
         using WslSwitchHarness harness = new();
         await SetUpAsync(harness);
-        harness.Side.Version = "0.0.0-a-follower-built-from-other-sources";
+        harness.Side.ProtocolVersion = protocolVersion;
         using WslSwitch coordinator = harness.Coordinator();
 
+        WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
+        state.Online.ShouldBeFalse();
+        state.Detail.ShouldStartWith("incompatible: ");
         result.Error.ShouldBe(SwitchRefusal.SideOffline);
-        harness.Side.Calls.ShouldBe(["Dashboard"]);
+        harness.Side.Calls.ShouldBe(["Dashboard", "Dashboard"]);
         (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        harness.MailboxFiles().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ACompatibleProtocolWithDifferentAppVersionSucceedsAndSurfacesNonBlockingDrift()
+    {
+        using WslSwitchHarness harness = new();
+        await SetUpAsync(harness);
+        harness.Side.Version = "0.0.0-older-patch";
+        harness.Side.ProtocolVersion = Core.Fleet.ProtocolVersion.Current.Value;
+        using WslSwitch coordinator = harness.Coordinator();
+
+        WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+
+        state.Online.ShouldBeTrue();
+        state.VersionDrift.ShouldNotBeNull();
+        state.VersionDrift.ShouldContain("0.0.0-older-patch");
+        state.Detail.ShouldContain("version drift");
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Now.ShouldBe(WslSwitchHarness.Email(Incoming));
+    }
+
+    [Fact]
+    public async Task ALegacyPeerOmittingProtocolVersionIsRefusedAsIncompatible()
+    {
+        using WslSwitchHarness harness = new();
+        await SetUpAsync(harness);
+        harness.Side.ProtocolVersion = null;
+        using WslSwitch coordinator = harness.Coordinator();
+
+        WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+
+        state.Online.ShouldBeFalse();
+        state.Detail.ShouldStartWith("incompatible: ");
+        result.Error.ShouldBe(SwitchRefusal.SideOffline);
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
