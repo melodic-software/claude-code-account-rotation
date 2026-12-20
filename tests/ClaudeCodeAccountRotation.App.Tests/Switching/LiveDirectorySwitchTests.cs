@@ -130,7 +130,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
 
-        _quota.RecordLoginDead(Email("b@example.com"), CredentialFiles.Pair("refresh-b-older").Fingerprint);
+        await ParkedProfileAsync("b@example.com", "refresh-b-fresh");
 
         Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
 
