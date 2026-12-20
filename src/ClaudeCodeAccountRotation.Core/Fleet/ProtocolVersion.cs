@@ -10,7 +10,7 @@ public readonly record struct ProtocolVersion(int Value)
 {
     public static ProtocolVersion Current { get; } = new(2);
 
-    public static ProtocolVersion MinimumCompatible { get; } = new(1);
+    public static ProtocolVersion MinimumCompatible { get; } = Current;
 
     public static ProtocolVersion LegacyDefault { get; } = new(1);
 
@@ -20,9 +20,9 @@ public readonly record struct ProtocolVersion(int Value)
             : Result<ProtocolVersion, string>.Success(new ProtocolVersion(value));
 
     /// <summary>
-    /// Interprets an optional wire value, treating an absent field as
-    /// <see cref="LegacyDefault"/> so peers predating protocol version headers
-    /// remain readable during upgrades.
+    /// Interprets an optional wire value, mapping an absent field to
+    /// <see cref="LegacyDefault"/> so unnegotiated pre-v2 peers are surfaced
+    /// explicitly as v1 and refused until upgraded to a protocol-v2 build.
     /// </summary>
     public static ProtocolVersion FromWire(int? protocolVersion) =>
         protocolVersion is int explicitVersion ? new ProtocolVersion(explicitVersion) : LegacyDefault;

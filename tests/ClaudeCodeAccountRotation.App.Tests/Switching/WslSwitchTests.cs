@@ -656,7 +656,7 @@ public sealed class WslSwitchTests
     }
 
     [Fact]
-    public async Task ALegacyPeerOmittingProtocolVersionRemainsCompatible()
+    public async Task ALegacyPeerOmittingProtocolVersionIsRefusedAsIncompatible()
     {
         using WslSwitchHarness harness = new();
         await SetUpAsync(harness);
@@ -667,10 +667,10 @@ public sealed class WslSwitchTests
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
-        state.Online.ShouldBeTrue();
-        state.VersionDrift.ShouldBeNull();
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.Now.ShouldBe(WslSwitchHarness.Email(Incoming));
+        state.Online.ShouldBeFalse();
+        state.Detail.ShouldStartWith("incompatible: ");
+        result.Error.ShouldBe(SwitchRefusal.SideOffline);
+        harness.MailboxFiles().ShouldBeEmpty();
     }
 
     [Fact]

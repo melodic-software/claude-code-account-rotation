@@ -10,12 +10,13 @@ public sealed class ProtocolVersionTests
     public void CurrentAndMinimumCompatibleMatchExpectedVersions()
     {
         ProtocolVersion.Current.Value.ShouldBe(2);
-        ProtocolVersion.MinimumCompatible.Value.ShouldBe(1);
+        ProtocolVersion.MinimumCompatible.Value.ShouldBe(2);
+        ProtocolVersion.LegacyDefault.Value.ShouldBe(1);
         ProtocolVersion.Current.ToString().ShouldBe("v2");
     }
 
     [Theory]
-    [InlineData(1, true)]
+    [InlineData(1, false)]
     [InlineData(2, true)]
     [InlineData(0, false)]
     [InlineData(-1, false)]
@@ -26,12 +27,12 @@ public sealed class ProtocolVersionTests
     }
 
     [Fact]
-    public void FromWireTreatsAbsentVersionAsVersionOneDuringTransition()
+    public void FromWireTreatsAbsentVersionAsLegacyVersionOneAndRefusesIt()
     {
         var legacy = ProtocolVersion.FromWire(null);
 
-        legacy.Value.ShouldBe(1);
-        ProtocolVersion.Current.IsCompatibleWith(legacy).ShouldBeTrue();
+        legacy.ShouldBe(ProtocolVersion.LegacyDefault);
+        ProtocolVersion.Current.IsCompatibleWith(legacy).ShouldBeFalse();
     }
 
     [Fact]
@@ -65,7 +66,7 @@ public sealed class ProtocolVersionTests
         PeerDashboard legacy = new(SideName.Wsl, null, null, null, "3.6.0");
 
         legacy.ProtocolVersion.ShouldBeNull();
-        legacy.EffectiveProtocolVersion.ShouldBe(ProtocolVersion.MinimumCompatible);
+        legacy.EffectiveProtocolVersion.ShouldBe(ProtocolVersion.LegacyDefault);
 
         PeerDashboard current = legacy with { ProtocolVersion = ProtocolVersion.Current.Value };
         current.ProtocolVersion.ShouldBe(2);

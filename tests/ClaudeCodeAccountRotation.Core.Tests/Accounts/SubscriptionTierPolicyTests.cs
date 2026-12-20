@@ -157,4 +157,20 @@ public sealed class SubscriptionTierPolicyTests
         SubscriptionTierPolicy.Create(null, ["claude_team_20x"]).IsFailure.ShouldBeTrue();
         SubscriptionTierPolicy.Create(null, ["default_enterprise"]).IsFailure.ShouldBeTrue();
     }
+
+    [Theory]
+    [InlineData("claude_team")]
+    [InlineData("default_claude_enterprise_tier")]
+    [InlineData("claude_max_team")]
+    public void BroadCustomRateLimitTokenStillRefusesCommercialRateLimitTiersWhenCliStatusIsAbsent(string rateLimitTier)
+    {
+        SubscriptionTierPolicy broad = new(["max", "ultra"], ["claude", "max"]);
+
+        (SubscriptionTierVerdict verdict, string? reason) = broad.Evaluate(null, Account(rateLimitTier));
+
+        verdict.ShouldBe(SubscriptionTierVerdict.Refused);
+        reason.ShouldNotBeNull();
+        reason.ShouldContain(rateLimitTier);
+        reason.ShouldContain("Team and Enterprise");
+    }
 }

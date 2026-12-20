@@ -133,9 +133,19 @@ public sealed class SubscriptionTierPolicy
                 "that account reports a \"" + trimmed + "\" subscription; only admitted consumer tiers (" + allowed + ") are rotated, and a Team or Enterprise seat never is");
         }
 
-        if (account?.OrganizationRateLimitTier is string tier && MatchesRateLimitToken(tier))
+        if (account?.OrganizationRateLimitTier is string tier)
         {
-            return (SubscriptionTierVerdict.Admitted, null);
+            if (ContainsCommercialSeatToken(tier))
+            {
+                return (
+                    SubscriptionTierVerdict.Refused,
+                    "that account reports a \"" + tier.Trim() + "\" rate-limit tier; Team and Enterprise seats are never rotated");
+            }
+
+            if (MatchesRateLimitToken(tier))
+            {
+                return (SubscriptionTierVerdict.Admitted, null);
+            }
         }
 
         return (SubscriptionTierVerdict.Unknown, null);
