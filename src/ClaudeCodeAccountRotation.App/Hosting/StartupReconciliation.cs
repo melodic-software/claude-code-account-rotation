@@ -1,10 +1,14 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -22,7 +26,8 @@ internal sealed record StartupReconciliationServices(
     CredentialMutationGate Gate,
     SwitchOptions Options,
     UsageSnapshotCache Cache,
-    QuotaState Quota);
+    QuotaState Quota,
+    PeerTelemetryCache PeerTelemetry);
 
 /// <summary>
 /// Runs the switch executor's reconciliation once at startup, before the
@@ -86,12 +91,281 @@ internal sealed partial class StartupReconciliation(
             LastReconciliation = report ?? current.LastReconciliation,
             HandOffBanner = handOff.Decided ? handOff.Banner : current.HandOffBanner,
         });
+        await ReconcileLegacyTravelReserveAsync(cancellationToken);
         await ReconcileOrphanedLoginStagingAsync(cancellationToken);
         await RestoreStrandedPairsAsync(cancellationToken);
         await LoadCachedUsageAsync(cancellationToken);
+        await LoadPeerTelemetryCacheAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Cleans up any legacy <c>reserve-lease.json</c> files, <c>side: "reserve"</c>
+    /// <c>holder.json</c> locks, and stranded reserve transit pairs left over from
+    /// pre-P2P travel-reserve builds so no account is ever stranded on upgrade.
+    /// </summary>
+    private async Task ReconcileLegacyTravelReserveAsync(CancellationToken cancellationToken)
+    {
+        const string legacyReserveLeaseFileName = "reserve-lease.json";
+        const string legacyReserveSideName = "reserve";
+
+        IDisposable? permit = null;
+        try
+        {
+            try
+            {
+                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                LogLegacyReserveCleanupDeferred();
+                return;
+            }
+
+            string profilesRoot = Path.GetFullPath(services.Options.ProfilesRoot);
+            if (!Directory.Exists(profilesRoot))
+            {
+                return;
+            }
+
+            (int restoredTransit, HashSet<string> unacknowledgedCheckoutSlots) =
+                await RestoreLegacyReserveTransitFilesAsync(profilesRoot, legacyReserveSideName, cancellationToken);
+            int cleanedMarkers = 0;
+
+            foreach (string folder in Directory.EnumerateDirectories(profilesRoot))
+            {
+                string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+                if (name.StartsWith('.') || DirectoryLinks.ItselfALink(folder))
+                {
+                    continue;
+                }
+
+                string leasePath = Path.Combine(folder, legacyReserveLeaseFileName);
+                if (File.Exists(leasePath))
+                {
+                    StagedImportCredentialPairStore.DeleteIfPresent(leasePath);
+                    cleanedMarkers++;
+                }
+
+                foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(folder))
+                {
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    string slotLeasePath = Path.Combine(slotPath, legacyReserveLeaseFileName);
+                    if (!string.Equals(slotLeasePath, leasePath, StringComparison.Ordinal) && File.Exists(slotLeasePath))
+                    {
+                        StagedImportCredentialPairStore.DeleteIfPresent(slotLeasePath);
+                        cleanedMarkers++;
+                    }
+
+                    if (unacknowledgedCheckoutSlots.Contains(Path.GetFullPath(slotPath)))
+                    {
+                        continue;
+                    }
+
+                    HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+                    if (holder is not null && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
+                        cleanedMarkers++;
+                    }
+                }
+            }
+
+            if (restoredTransit > 0 || cleanedMarkers > 0)
+            {
+                LogLegacyReserveCleaned(cleanedMarkers, restoredTransit);
+            }
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogLegacyReserveCleanupFailed(exception.GetType().Name);
+            LogLegacyReserveCleanupFailedDetail(exception);
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
+
+    private async Task<(int Restored, HashSet<string> UnacknowledgedCheckoutSlots)> RestoreLegacyReserveTransitFilesAsync(
+        string profilesRoot,
+        string legacyReserveSideName,
+        CancellationToken cancellationToken)
+    {
+        StringComparer pathComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        HashSet<string> unacknowledgedSlots = new(pathComparer);
+
+        string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
+        if (!Directory.Exists(transitRoot) || DirectoryLinks.ItselfALink(transitRoot))
+        {
+            return (0, unacknowledgedSlots);
+        }
+
+        List<string> reserveDirs = [];
+        string directReserveDir = Path.Combine(transitRoot, legacyReserveSideName);
+        if (Directory.Exists(directReserveDir) && !DirectoryLinks.ItselfALink(directReserveDir))
+        {
+            reserveDirs.Add(directReserveDir);
+        }
+
+        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
+        {
+            if (DirectoryLinks.ItselfALink(machineDir))
+            {
+                continue;
+            }
+
+            string reserveDir = Path.Combine(machineDir, legacyReserveSideName);
+            if (Directory.Exists(reserveDir) && !DirectoryLinks.ItselfALink(reserveDir))
+            {
+                reserveDirs.Add(reserveDir);
+            }
+        }
+
+        Dictionary<string, (AccountEmail Email, List<(string Path, bool IsExport)> Files)> bySlot = new(pathComparer);
+        foreach (string reserveDir in reserveDirs)
+        {
+            foreach (string transitFile in Directory.EnumerateFiles(reserveDir))
+            {
+                string fileName = Path.GetFileName(transitFile);
+                if (!SessionFamilyStore.TryResolveMailboxSlot(profilesRoot, fileName, out string slotFolder, out AccountEmail email, out bool isExport))
+                {
+                    continue;
+                }
+
+                string normalizedSlot = Path.GetFullPath(slotFolder);
+                if (!bySlot.TryGetValue(normalizedSlot, out (AccountEmail Email, List<(string Path, bool IsExport)> Files) bucket))
+                {
+                    bucket = (email, []);
+                    bySlot[normalizedSlot] = bucket;
+                }
+
+                bucket.Files.Add((transitFile, isExport));
+            }
+        }
+
+        int restored = 0;
+        foreach ((string slotFolder, (AccountEmail email, List<(string Path, bool IsExport)> files)) in bySlot)
+        {
+            if (DirectoryLinks.ItselfALink(slotFolder))
+            {
+                continue;
+            }
+
+            string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
+            if (File.Exists(slotPairPath))
+            {
+                continue;
+            }
+
+            HolderRecord? holder = await HolderRecordFile.ReadAsync(slotFolder, cancellationToken);
+            bool hasReserveHolder = holder is not null
+                && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase);
+
+            List<string> exports = [.. files.Where(static item => item.IsExport).Select(static item => item.Path)];
+            List<string> claims = [.. files.Where(static item => !item.IsExport).Select(static item => item.Path)];
+
+            string? chosenPath = await FindFirstValidTransitFileAsync(exports, cancellationToken);
+
+            if (chosenPath is null && claims.Count > 0)
+            {
+                if (hasReserveHolder)
+                {
+                    unacknowledgedSlots.Add(slotFolder);
+                    LogLegacyReserveUnacknowledgedCheckout(email.Value);
+                    continue;
+                }
+
+                chosenPath = await FindFirstValidTransitFileAsync(claims, cancellationToken);
+            }
+
+            if (chosenPath is null)
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(slotFolder);
+            if (DirectoryLinks.ItselfALink(slotFolder))
+            {
+                continue;
+            }
+
+            File.Move(chosenPath, slotPairPath);
+            restored++;
+
+            foreach ((string otherPath, _) in files.Where(item => !pathComparer.Equals(item.Path, chosenPath)))
+            {
+                await QuarantineLegacyReserveTransitFileAsync(profilesRoot, otherPath, slotFolder, cancellationToken);
+            }
+        }
+
+        return (restored, unacknowledgedSlots);
+    }
+
+    private static async Task<string?> FindFirstValidTransitFileAsync(
+        List<string> candidates,
+        CancellationToken cancellationToken)
+    {
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (await StagedImportCredentialPairStore.ReadFreshAsync(candidates[i], cancellationToken) is not null)
+            {
+                return candidates[i];
+            }
+        }
+
+        return null;
+    }
+
+    private async Task QuarantineLegacyReserveTransitFileAsync(
+        string profilesRoot,
+        string sourcePath,
+        string slotFolder,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(sourcePath))
+        {
+            return;
+        }
+
+        string slotKey = SessionFamilyStore.SlotKey(profilesRoot, slotFolder);
+        CredentialPair? parsed = await StagedImportCredentialPairStore.ReadFreshAsync(sourcePath, cancellationToken);
+        string quarantineDir = parsed is not null
+            ? Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, parsed.Fingerprint.Sha256Hex[..12])
+            : Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, "legacy-reserve");
+        string destination = Path.Combine(
+            quarantineDir,
+            parsed is not null ? FileSystemCredentialPairStore.FileName : Path.GetFileName(sourcePath));
+
+        if (File.Exists(destination))
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+            return;
+        }
+
+        Directory.CreateDirectory(quarantineDir);
+        if (SameVolume.MoveByRename(sourcePath, destination, rename: null) == 0)
+        {
+            return;
+        }
+
+        byte[] content = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
+        try
+        {
+            AtomicBytesFile.WriteOwnerOnly(destination, content);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(content);
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+    }
 
     /// <summary>
     /// Sweeps any orphaned directories left under <c>profiles/.login-staging/</c>
@@ -204,6 +478,25 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
+    private async Task LoadPeerTelemetryCacheAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            IReadOnlyList<PeerTelemetrySnapshot> loaded = await services.PeerTelemetry.LoadAsync(cancellationToken);
+            if (loaded.Count > 0)
+            {
+                LogPeerTelemetryLoaded(loaded.Count);
+            }
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogPeerTelemetryLoadFailed(exception.GetType().Name);
+            LogPeerTelemetryLoadFailedDetail(exception);
+        }
+    }
+
     [LoggerMessage(Level = LogLevel.Information, Message = "startup reconciliation: {JournalOutcome}; quarantined {QuarantinedCount}; switching blocked: {Blocked}")]
     private partial void LogReconciled(string journalOutcome, int quarantinedCount, bool blocked);
 
@@ -251,4 +544,28 @@ internal sealed partial class StartupReconciliation(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "the login staging sweep could not run")]
     private partial void LogStagingSweepFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "legacy travel-reserve cleanup did not run: another credential mutation holds the gate")]
+    private partial void LogLegacyReserveCleanupDeferred();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "skipped restoring claimed legacy travel-reserve transit file for {Account} because a reserve holder record still exists; reconcile manually")]
+    private partial void LogLegacyReserveUnacknowledgedCheckout(string account);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "cleaned {MarkerCount} legacy travel-reserve marker(s) and restored {RestoredCount} stranded reserve transit pair(s)")]
+    private partial void LogLegacyReserveCleaned(int markerCount, int restoredCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "legacy travel-reserve cleanup could not run ({Failure})")]
+    private partial void LogLegacyReserveCleanupFailed(string failure);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "legacy travel-reserve cleanup could not run")]
+    private partial void LogLegacyReserveCleanupFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "loaded cached telemetry for {PeerCount} remote peer(s)")]
+    private partial void LogPeerTelemetryLoaded(int peerCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "cached remote peer telemetry could not be loaded ({Failure})")]
+    private partial void LogPeerTelemetryLoadFailed(string failure);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "cached remote peer telemetry could not be loaded")]
+    private partial void LogPeerTelemetryLoadFailedDetail(Exception exception);
 }

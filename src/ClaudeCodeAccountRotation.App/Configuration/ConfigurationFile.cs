@@ -18,7 +18,8 @@ internal static class ConfigurationFile
     public static async Task<Result<ClaudeCodeAccountRotationConfiguration, string>> LoadOrCreateAsync(
         string path,
         ClaudeCodeAccountRotationConfiguration defaults,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string>? onNotice = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(defaults);
@@ -86,7 +87,12 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedRateLimitTiers that is not an array of strings");
         }
 
-        Result<Core.Fleet.MachineConfiguration?, string> machine = FleetConfigurationParser.ParseMachine(raw);
+        if (raw.TryGetPropertyValue("travelReserve", out JsonNode? topLevelReserve) && topLevelReserve is not null)
+        {
+            onNotice?.Invoke("Ignoring deprecated travelReserve configuration; peer-to-peer mode replaces travel reserve.");
+        }
+
+        Result<Core.Fleet.MachineConfiguration?, string> machine = FleetConfigurationParser.ParseMachine(raw, onNotice);
         if (machine.IsFailure)
         {
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has invalid machine: " + machine.Error);

@@ -16,7 +16,7 @@ namespace ClaudeCodeAccountRotation.App.Configuration;
 internal static class FleetConfigurationParser
 {
     internal const double MaxCommitBudgetSeconds = 300;
-    public static Result<MachineConfiguration?, string> ParseMachine(JsonObject raw)
+    public static Result<MachineConfiguration?, string> ParseMachine(JsonObject raw, Action<string>? onNotice = null)
     {
         if (!raw.TryGetPropertyValue("machine", out JsonNode? node) || node is null)
         {
@@ -48,14 +48,19 @@ internal static class FleetConfigurationParser
         }
 
         string? listen = Text(obj, "meshListenAddress");
-        Result<TravelReserveConfiguration?, string> travelReserve = ParseTravelReserve(obj);
-        if (travelReserve.IsFailure)
+        Result<bool, string> syncPaused = ParseOptionalBool(obj, "syncPaused", "machine.syncPaused");
+        if (syncPaused.IsFailure)
         {
-            return Result<MachineConfiguration?, string>.Failure(travelReserve.Error);
+            return Result<MachineConfiguration?, string>.Failure(syncPaused.Error);
+        }
+
+        if (obj.TryGetPropertyValue("travelReserve", out JsonNode? legacyReserve) && legacyReserve is not null)
+        {
+            onNotice?.Invoke("Ignoring deprecated machine.travelReserve configuration; peer-to-peer mode replaces travel reserve.");
         }
 
         return Result<MachineConfiguration?, string>.Success(
-            new MachineConfiguration(id.Value, label, role.Value, listen, travelReserve.Value));
+            new MachineConfiguration(id.Value, label, role.Value, listen, syncPaused.Value));
     }
 
     public static Result<List<RemotePeerConfiguration>?, string> ParseRemotePeers(JsonObject raw)
@@ -92,16 +97,13 @@ internal static class FleetConfigurationParser
             return null;
         }
 
-        JsonObject? reserveJson = machine.TravelReserve is TravelReserveConfiguration reserve
-            ? new JsonObject { ["maxSlots"] = reserve.MaxSlots }
-            : null;
         return new JsonObject
         {
             ["id"] = machine.Id.Value,
             ["label"] = machine.Label,
-            ["role"] = machine.Role.ToString().ToLowerInvariant(),
+            ["role"] = ToWireRole(machine.Role),
             ["meshListenAddress"] = machine.MeshListenAddress,
-            ["travelReserve"] = reserveJson,
+            ["syncPaused"] = machine.SyncPaused,
         };
     }
 
@@ -125,6 +127,7 @@ internal static class FleetConfigurationParser
                 ["scope"] = ToWireScope(peer.Policy.Scope),
                 ["sides"] = new JsonArray([.. peer.Policy.Sides.Select(static side => (JsonNode)side.Value)]),
                 ["commitBudgetSeconds"] = peer.Policy.CommitBudget.TotalSeconds,
+                ["paused"] = peer.Paused,
             });
         }
 
@@ -147,15 +150,6 @@ internal static class FleetConfigurationParser
                 if (parsedListen.IsFailure)
                 {
                     return Result<Unit, string>.Failure(parsedListen.Error);
-                }
-            }
-
-            if (machine.TravelReserve is TravelReserveConfiguration reserve)
-            {
-                Result<TravelReserveConfiguration, string> validReserve = TravelReserveConfiguration.Create(reserve.MaxSlots);
-                if (validReserve.IsFailure)
-                {
-                    return Result<Unit, string>.Failure(validReserve.Error);
                 }
             }
         }
@@ -289,11 +283,18 @@ internal static class FleetConfigurationParser
             budget = TimeSpan.FromSeconds(seconds);
         }
 
+        Result<bool, string> paused = ParseOptionalBool(peer, "paused", "remotePeers.paused");
+        if (paused.IsFailure)
+        {
+            return Result<RemotePeerConfiguration, string>.Failure(paused.Error);
+        }
+
         return Result<RemotePeerConfiguration, string>.Success(new RemotePeerConfiguration(
             machine.Value,
             label,
             new RemotePeerEndpoint(transport.Value, baseUri, pinnedKey),
-            new RemotePeerPolicy(scope.Value, sides.Value, budget)));
+            new RemotePeerPolicy(scope.Value, sides.Value, budget),
+            paused.Value));
     }
 
     private static Result<List<SideName>, string> ParseSides(JsonObject peer)
@@ -317,29 +318,16 @@ internal static class FleetConfigurationParser
         return Result<List<SideName>, string>.Success(sides);
     }
 
-    private static Result<TravelReserveConfiguration?, string> ParseTravelReserve(JsonObject machine)
+    private static Result<bool, string> ParseOptionalBool(JsonObject obj, string propertyName, string fieldPath)
     {
-        if (!machine.TryGetPropertyValue("travelReserve", out JsonNode? node) || node is null)
+        if (!obj.TryGetPropertyValue(propertyName, out JsonNode? node) || node is null)
         {
-            return Result<TravelReserveConfiguration?, string>.Success(null);
+            return Result<bool, string>.Success(false);
         }
 
-        if (node is not JsonObject obj)
-        {
-            return Result<TravelReserveConfiguration?, string>.Failure("machine.travelReserve must be a JSON object");
-        }
-
-        if (!obj.TryGetPropertyValue("maxSlots", out JsonNode? maxSlotsNode) || maxSlotsNode is null)
-        {
-            return Result<TravelReserveConfiguration?, string>.Success(new TravelReserveConfiguration());
-        }
-
-        if (maxSlotsNode is not JsonValue maxSlotsValue || !maxSlotsValue.TryGetValue(out int maxSlots))
-        {
-            return Result<TravelReserveConfiguration?, string>.Failure("machine.travelReserve.maxSlots must be an integer");
-        }
-
-        return Result<TravelReserveConfiguration?, string>.Success(new TravelReserveConfiguration(maxSlots));
+        return node is JsonValue value && value.TryGetValue(out bool parsed)
+            ? Result<bool, string>.Success(parsed)
+            : Result<bool, string>.Failure(fieldPath + " must be a boolean");
     }
 
     private static Result<MachineRole, string> ParseMachineRole(string? role) =>
@@ -348,10 +336,16 @@ internal static class FleetConfigurationParser
             : role.Trim().ToUpperInvariant() switch
             {
                 "STANDALONE" => Result<MachineRole, string>.Success(MachineRole.Standalone),
-                "PRIMARY" => Result<MachineRole, string>.Success(MachineRole.Primary),
-                "EDGE" => Result<MachineRole, string>.Success(MachineRole.Edge),
-                _ => Result<MachineRole, string>.Failure("machine.role must be standalone, primary, or edge"),
+                "PEER" or "PRIMARY" or "EDGE" => Result<MachineRole, string>.Success(MachineRole.Peer),
+                _ => Result<MachineRole, string>.Failure("machine.role must be standalone or peer"),
             };
+
+    private static string ToWireRole(MachineRole role) => role switch
+    {
+        MachineRole.Standalone => "standalone",
+        MachineRole.Peer or MachineRole.Primary or MachineRole.Edge => "peer",
+        _ => "standalone",
+    };
 
     private static Result<PeerTransportKind, string> ParseTransport(string? transport) =>
         string.IsNullOrWhiteSpace(transport)

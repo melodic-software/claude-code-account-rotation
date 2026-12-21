@@ -304,24 +304,36 @@ public sealed partial class PostureContractTests
         PeerScopePolicy.CanAccessCiSecrets(PeerScope.SingleSlotLeased).ShouldBeFalse();
         PeerScopePolicy.CanMutateControlPlane(PeerScope.SingleSlotLeased).ShouldBeFalse();
         PeerScopePolicy.CanReadRoster(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanSyncRead(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanSyncWrite(PeerScope.SingleSlotLeased).ShouldBeFalse();
+        PeerScopePolicy.CanPullParkedFamily(PeerScope.SingleSlotLeased).ShouldBeFalse();
         PeerScopePolicy.CanExchangeSingleSlot(PeerScope.SingleSlotLeased).ShouldBeTrue();
         PeerScopePolicy.CanReportTelemetry(PeerScope.SingleSlotLeased).ShouldBeTrue();
 
         PeerScopePolicy.CanAccessCiSecrets(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
         PeerScopePolicy.CanMutateControlPlane(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
         PeerScopePolicy.CanExchangeSingleSlot(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
+        PeerScopePolicy.CanPullParkedFamily(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
         PeerScopePolicy.CanReadRoster(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
+        PeerScopePolicy.CanSyncRead(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
+        PeerScopePolicy.CanSyncWrite(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
         PeerScopePolicy.CanReportTelemetry(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
 
         PeerScopePolicy.CanAccessCiSecrets(PeerScope.LocalWsl).ShouldBeFalse();
         PeerScopePolicy.CanMutateControlPlane(PeerScope.LocalWsl).ShouldBeFalse();
         PeerScopePolicy.CanReadRoster(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanSyncRead(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanSyncWrite(PeerScope.LocalWsl).ShouldBeFalse();
+        PeerScopePolicy.CanPullParkedFamily(PeerScope.LocalWsl).ShouldBeFalse();
         PeerScopePolicy.CanExchangeSingleSlot(PeerScope.LocalWsl).ShouldBeTrue();
         PeerScopePolicy.CanReportTelemetry(PeerScope.LocalWsl).ShouldBeTrue();
 
         PeerScopePolicy.CanAccessCiSecrets(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanMutateControlPlane(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanReadRoster(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanSyncRead(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanSyncWrite(PeerScope.FullOperator).ShouldBeTrue();
+        PeerScopePolicy.CanPullParkedFamily(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanExchangeSingleSlot(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanReportTelemetry(PeerScope.FullOperator).ShouldBeTrue();
     }

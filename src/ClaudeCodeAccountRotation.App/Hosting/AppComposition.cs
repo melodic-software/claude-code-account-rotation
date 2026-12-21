@@ -11,7 +11,7 @@ using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Fleet.Edge;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -99,7 +99,12 @@ internal static class AppComposition
         string fullConfigPath = Path.GetFullPath(configPath);
         bool created = !File.Exists(fullConfigPath);
 
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(configPath, defaults, cancellationToken);
+        List<string> configNotices = [];
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
+            configPath,
+            defaults,
+            cancellationToken,
+            configNotices.Add);
         if (loaded.IsFailure)
         {
             return Result<bool, string>.Failure(loaded.Error);
@@ -108,6 +113,11 @@ internal static class AppComposition
         if (created)
         {
             await Console.Out.WriteLineAsync("Created configuration at " + fullConfigPath, cancellationToken);
+        }
+
+        foreach (string notice in configNotices)
+        {
+            await Console.Out.WriteLineAsync(notice, cancellationToken);
         }
 
         ClaudeCodeAccountRotationConfiguration configuration = arguments.Port is int port && port != 0
@@ -214,7 +224,8 @@ internal static class AppComposition
         services.AddSingleton(provider => new RosterFile(
             configuration.AppDataDirectory,
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<RosterFile>>()));
+            provider.GetRequiredService<ILogger<RosterFile>>(),
+            configuration.Machine?.Id));
         services.AddSingleton<IBrowserLauncher>(new ChromiumFamilyBrowserLauncher(configuration.BrowserExecutables));
         services.AddSingleton<IBrowserProfileReader>(new ChromiumLocalStateProfileReader());
 
@@ -334,7 +345,8 @@ internal static class AppComposition
             provider.GetRequiredService<CredentialMutationGate>(),
             provider.GetRequiredService<SwitchOptions>(),
             provider.GetRequiredService<UsageSnapshotCache>(),
-            provider.GetRequiredService<QuotaState>()));
+            provider.GetRequiredService<QuotaState>(),
+            provider.GetRequiredService<PeerTelemetryCache>()));
         services.AddHostedService<StartupReconciliation>();
         services.AddSingleton(static provider => new SideSupervisor(
             provider.GetRequiredService<PeerRegistry>(),
@@ -466,7 +478,6 @@ internal static class AppComposition
         ShutdownEndpoints.Map(app);
         ShutdownEndpoints.MapStop(app);
         PeerV2Endpoints.Map(app);
-        EdgeProxyEndpoints.Map(app);
     }
 
     /// <summary>
@@ -626,21 +637,7 @@ internal static class AppComposition
             Logins = provider.GetRequiredService<ILoginSessionRunner>(),
         });
         services.AddSingleton<RemotePeerSwitch>();
-        services.AddSingleton(new FleetSnapshotCache(configuration.AppDataDirectory));
-        services.AddSingleton(static provider => new TravelReserveStorage(
-            provider.GetRequiredService<FileSystemCredentialPairStore>(),
-            provider.GetRequiredService<ProfileFolderStore>(),
-            provider.GetRequiredService<ClaudeStateFile>(),
-            provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<SwitchOptions>())
-        {
-            Logins = provider.GetRequiredService<ILoginSessionRunner>(),
-            Recovery = provider.GetRequiredService<RecoveryFiles>(),
-            Quota = provider.GetService<QuotaState>(),
-        });
-        services.AddSingleton<TravelReserveCoordinator>();
-        services.AddHostedService<TravelReserveStartupReconciler>();
-        services.AddSingleton<FleetEdgeProxyService>();
+        services.AddSingleton(new PeerTelemetryCache(configuration.AppDataDirectory));
         services.AddSingleton(static provider => new PeerDrainCoordinator(
             provider.GetRequiredService<CredentialMutationGate>(),
             async ct => await provider.GetRequiredService<SwitchJournal>().ReadOpenAsync(ct) is not null

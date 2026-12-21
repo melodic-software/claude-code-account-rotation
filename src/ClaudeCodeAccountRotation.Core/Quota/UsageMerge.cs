@@ -55,14 +55,19 @@ public static class UsageMerge
         {
             foreach (UsageLimit limit in source.Limits)
             {
+                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? source.CapturedAt;
                 int existing = rows.FindIndex(row => SameBucket(row.Limit, limit));
                 if (existing < 0)
                 {
                     rows.Add(new MergedLimit(limit, source));
                 }
-                else if (source.CapturedAt > rows[existing].Source.CapturedAt)
+                else
                 {
-                    rows[existing] = new MergedLimit(limit, source);
+                    DateTimeOffset existingCapturedAt = rows[existing].Limit.CapturedAt ?? rows[existing].Source.CapturedAt;
+                    if (limitCapturedAt > existingCapturedAt)
+                    {
+                        rows[existing] = new MergedLimit(limit, source);
+                    }
                 }
             }
         }
@@ -73,7 +78,9 @@ public static class UsageMerge
         UsageSnapshot? sessionless = null;
         if (read is not null && !read.Limits.Any(static limit => limit.Kind == LimitKind.Session))
         {
-            _ = rows.RemoveAll(row => row.Limit.Kind == LimitKind.Session && row.Source.CapturedAt < read.CapturedAt);
+            _ = rows.RemoveAll(row =>
+                row.Limit.Kind == LimitKind.Session
+                && (row.Limit.CapturedAt ?? row.Source.CapturedAt) < read.CapturedAt);
             sessionless = rows.Exists(static row => row.Limit.Kind == LimitKind.Session) ? null : read;
         }
 

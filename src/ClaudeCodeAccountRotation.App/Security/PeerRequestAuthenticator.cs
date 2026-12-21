@@ -23,7 +23,9 @@ internal enum PeerCapability
 {
     ReportTelemetry,
     ExchangeSingleSlot,
-    TravelReserve,
+    SyncRead,
+    SyncWrite,
+    PullParkedFamily,
     ReadRoster,
     ControlPlane,
     CiSecrets,
@@ -224,7 +226,9 @@ internal sealed class PeerRequestAuthenticator
     {
         PeerCapability.ReportTelemetry => PeerScopePolicy.CanReportTelemetry(scope),
         PeerCapability.ExchangeSingleSlot => PeerScopePolicy.CanExchangeSingleSlot(scope),
-        PeerCapability.TravelReserve => PeerScopePolicy.CanCheckoutTravelReserve(scope),
+        PeerCapability.SyncRead => PeerScopePolicy.CanSyncRead(scope),
+        PeerCapability.SyncWrite => PeerScopePolicy.CanSyncWrite(scope),
+        PeerCapability.PullParkedFamily => PeerScopePolicy.CanPullParkedFamily(scope),
         PeerCapability.ReadRoster => PeerScopePolicy.CanReadRoster(scope),
         PeerCapability.ControlPlane => PeerScopePolicy.CanMutateControlPlane(scope),
         PeerCapability.CiSecrets => PeerScopePolicy.CanAccessCiSecrets(scope),

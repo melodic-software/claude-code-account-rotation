@@ -1,6 +1,7 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -27,8 +28,11 @@ public sealed class SharedStoreSlotsTests : IDisposable
 
     private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
 
-    private SharedStoreSlots Slots(bool enabled = true, ILoginSessionRunner? logins = null) =>
-        new(_profilesRoot, enabled, _gate, logins ?? new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance);
+    private SharedStoreSlots Slots(bool enabled = true, ILoginSessionRunner? logins = null, MachineId? localMachine = null) =>
+        new(_profilesRoot, enabled, _gate, logins ?? new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance)
+        {
+            LocalMachine = localMachine,
+        };
 
     private string Folder(string email)
     {
@@ -125,6 +129,44 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
 
         (await Slots(enabled: false).ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken))
+            .ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task WithTheStoreNotSharedRemoteMachineHolderIsStillReadAndLegacyReserveLockIsIgnored()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+        MachineId laptop = MachineId.Parse("laptop-01").Value;
+        SharedStoreSlots slots = Slots(enabled: false, localMachine: desktop);
+
+        string remoteFolder = Folder("remote@example.com");
+        await HolderRecordFile.WriteAsync(
+            remoteFolder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-remote").Fingerprint, DateTimeOffset.UnixEpoch, laptop),
+            ct);
+
+        SlotSnapshot? held = await slots.ReadAsync(Email("remote@example.com"), remoteFolder, slotHoldsPair: false, default, ct);
+        held.ShouldNotBeNull();
+        held.State.ShouldBe(SlotState.HeldElsewhere);
+        held.StaleRecord.ShouldBeFalse();
+        held.Record!.Machine.ShouldBe(laptop);
+
+        await CredentialFiles.WriteAsync(remoteFolder, "refresh-remote-parked", ct);
+        SlotSnapshot? stale = await slots.ReadAsync(Email("remote@example.com"), remoteFolder, slotHoldsPair: true, default, ct);
+        stale.ShouldNotBeNull();
+        stale.State.ShouldBe(SlotState.Parked);
+        stale.StaleRecord.ShouldBeTrue();
+        await slots.DropStaleRecordAsync(Email("remote@example.com"), remoteFolder, stale, default, ct);
+        File.Exists(HolderRecordFile.PathIn(remoteFolder)).ShouldBeFalse();
+
+        string legacyReserveFolder = Folder("legacy-reserve@example.com");
+        await HolderRecordFile.WriteAsync(
+            legacyReserveFolder,
+            new HolderRecord(new SideName("reserve"), CredentialFiles.Pair("refresh-reserve").Fingerprint, DateTimeOffset.UnixEpoch, laptop),
+            ct);
+
+        (await slots.ReadAsync(Email("legacy-reserve@example.com"), legacyReserveFolder, slotHoldsPair: false, default, ct))
             .ShouldBeNull();
     }
 

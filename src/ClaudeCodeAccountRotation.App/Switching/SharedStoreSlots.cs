@@ -19,6 +19,8 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 /// </summary>
 internal sealed partial class SharedStoreSlots
 {
+    private const string LegacyReserveSideName = "reserve";
+
     private readonly string _profilesRoot;
     private readonly CredentialMutationGate _gate;
     private readonly ILoginSessionRunner _logins;
@@ -76,27 +78,26 @@ internal sealed partial class SharedStoreSlots
         SessionFamilyId? familyId = null)
     {
         HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
-        bool remoteOrReserve = IsRemoteOrReserve(record);
-        bool inTransit = Enabled ? HasTransitFile(folderPath) : HasReserveTransitFile(folderPath);
-        if (!Enabled && !remoteOrReserve && !inTransit)
+        bool remoteHolder = IsRemoteMachineHolder(record);
+        if (!Enabled && !remoteHolder)
         {
             return null;
         }
 
+        bool inTransit = Enabled && HasTransitFile(folderPath);
         SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
-        HolderRecord? effectiveRecord = Enabled || remoteOrReserve ? record : null;
-        SlotState state = SlotStateRule.Resolve(slotHoldsPair, effectiveRecord, SideName.Windows, inTransit, LocalMachine);
+        SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, inTransit, LocalMachine);
         bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
-        bool fingerprintMatches = effectiveRecord is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && effectiveRecord.Fingerprint == fingerprint;
+        bool fingerprintMatches = record is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && record.Fingerprint == fingerprint;
         bool windowsHoldsIt = sameWindowsFamily || fingerprintMatches;
 
         return state switch
         {
-            SlotState.Parked when effectiveRecord is not null => new SlotSnapshot(SlotState.Parked, StaleRecord: true, effectiveRecord),
-            SlotState.HeldHere when !windowsHoldsIt => new SlotSnapshot(SlotState.NeverLoggedIn, StaleRecord: true, effectiveRecord),
-            SlotState.NeverLoggedIn when windowsHoldsIt => new SlotSnapshot(SlotState.HeldHere, StaleRecord: false, effectiveRecord),
-            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, effectiveRecord, Enabled ? HasReturningExport(folderPath) : HasReserveReturningExport(folderPath)),
-            _ => new SlotSnapshot(state, StaleRecord: false, effectiveRecord),
+            SlotState.Parked when record is not null => new SlotSnapshot(SlotState.Parked, StaleRecord: true, record),
+            SlotState.HeldHere when !windowsHoldsIt => new SlotSnapshot(SlotState.NeverLoggedIn, StaleRecord: true, record),
+            SlotState.NeverLoggedIn when windowsHoldsIt => new SlotSnapshot(SlotState.HeldHere, StaleRecord: false, record),
+            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, record, Enabled && HasReturningExport(folderPath)),
+            _ => new SlotSnapshot(state, StaleRecord: false, record),
         };
     }
 
@@ -121,7 +122,7 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(observed);
-        if (!Enabled && !IsRemoteOrReserve(observed.Record))
+        if (!Enabled && !IsRemoteMachineHolder(observed.Record))
         {
             return;
         }
@@ -213,7 +214,7 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken)
     {
         if (await SupersededFamilyFile.ReadAsync(folderPath, cancellationToken) is not HolderRecord record
-            || (!Enabled && !IsRemoteOrReserve(record)))
+            || (!Enabled && !IsRemoteMachineHolder(record)))
         {
             return null;
         }
@@ -229,7 +230,7 @@ internal sealed partial class SharedStoreSlots
     /// a login that dies half way still leaves the fact behind.
     /// </summary>
     public Task SupersedeAsync(string folderPath, HolderRecord record, CancellationToken cancellationToken) =>
-        Enabled || IsRemoteOrReserve(record)
+        Enabled || IsRemoteMachineHolder(record)
             ? SupersededFamilyFile.WriteAsync(folderPath, record, cancellationToken)
             : Task.CompletedTask;
 
@@ -256,7 +257,7 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(observed);
-        if (!Enabled && !IsRemoteOrReserve(observed.Record))
+        if (!Enabled && !IsRemoteMachineHolder(observed.Record))
         {
             return;
         }
@@ -302,7 +303,7 @@ internal sealed partial class SharedStoreSlots
     {
         if (!Enabled)
         {
-            return HasReserveTransitFile(folderPath);
+            return false;
         }
 
         string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
@@ -325,7 +326,7 @@ internal sealed partial class SharedStoreSlots
     {
         if (!Enabled)
         {
-            return HasReserveReturningExport(folderPath);
+            return false;
         }
 
         string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
@@ -339,32 +340,10 @@ internal sealed partial class SharedStoreSlots
         return Directory.EnumerateFiles(transitRoot, export, SearchOption.AllDirectories).Any();
     }
 
-    private bool IsRemoteOrReserve(HolderRecord? record) =>
-        record is not null && (record.Side == TravelReserveRules.ReserveSide || !IsLocalMachineHolder(record));
-
-    private bool HasReserveTransitFile(string folderPath) =>
-        HasReserveMailboxFile(
-            FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath)) + "*");
-
-    private bool HasReserveReturningExport(string folderPath) =>
-        HasReserveMailboxFile(
-            FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath))
-                + FileSystemCredentialPairStore.IncomingSuffix);
-
-    private bool HasReserveMailboxFile(string searchPattern)
-    {
-        string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot))
-        {
-            return false;
-        }
-
-        return Directory.EnumerateDirectories(transitRoot)
-            .Select(static machineDir => Path.Combine(machineDir, TravelReserveRules.ReserveSide.Value))
-            .Where(Directory.Exists)
-            .SelectMany(reserveDir => Directory.EnumerateFiles(reserveDir, searchPattern))
-            .Any();
-    }
+    private bool IsRemoteMachineHolder(HolderRecord? record) =>
+        record is not null
+        && !string.Equals(record.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase)
+        && !IsLocalMachineHolder(record);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "holder record dropped: slot holds a pair ({Account})")]
     private partial void LogRecordDroppedForPair(string account);

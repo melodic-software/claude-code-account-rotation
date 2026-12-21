@@ -23,4 +23,5 @@ public sealed record RemotePeerConfiguration(
     MachineId Machine,
     string Label,
     RemotePeerEndpoint Endpoint,
-    RemotePeerPolicy Policy);
+    RemotePeerPolicy Policy,
+    bool Paused = false);

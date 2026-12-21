@@ -148,45 +148,20 @@ internal static partial class RosterEndpoints
             return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
         });
 
-        mutations.MapPatch("/accounts/{email}", static async (
+        mutations.MapPatch("/accounts/{email}", static (
             string email,
             JsonObject body,
-            HttpContext http,
             [AsParameters] PatchServices services,
             CancellationToken cancellationToken) =>
-        {
-            if (EdgeProxyEndpoints.IsEdge(http))
-            {
-                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-                return parsed.IsFailure
-                    ? Results.BadRequest(new { error = parsed.Error })
-                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync("PATCH", "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value), body, http);
-            }
+                PatchAccountAsync(email, body, services, cancellationToken));
 
-            return await PatchAccountAsync(email, body, services, cancellationToken);
-        });
-
-        mutations.MapDelete("/accounts/{email}", static async (
+        mutations.MapDelete("/accounts/{email}", static (
             string email,
             bool? logout,
             bool? keepStoredKey,
             HttpContext http,
             CancellationToken cancellationToken) =>
-        {
-            if (EdgeProxyEndpoints.IsEdge(http))
-            {
-                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-                return parsed.IsFailure
-                    ? Results.BadRequest(new { error = parsed.Error })
-                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync(
-                        "DELETE",
-                        "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value),
-                        null,
-                        http);
-            }
-
-            return await DeleteAccountAsync(email, logout, keepStoredKey, http.RequestServices, cancellationToken);
-        });
+                DeleteAccountAsync(email, logout, keepStoredKey, http.RequestServices, cancellationToken));
 
         mutations.MapPost("/accounts/{email}/adopt-live", static async (
             string email,
