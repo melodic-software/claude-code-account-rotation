@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-20
+
+### Fixed
+
+- **Fleet view version badge overflow:** Shortened 40-character build metadata SHAs to a 7-character
+  prefix (`3.8.1+<short>`) with the full version string in the `title` tooltip across `Service and
+  refresh state` and `Configured sides`, and added `min-inline-size: 0` / wrapping flex rules on
+  `.peer-row` and `.peer-meta` so the `Release` button never clips outside its card.
+
 ## [3.8.0] - 2026-12-20
 
 ### Added
