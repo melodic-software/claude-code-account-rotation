@@ -80,73 +80,45 @@ function makeDashboard(accounts, overrides = {}) {
   };
 }
 
+const FOCUSABLE_TAGS = ["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"];
+const isOpenDetails = (n, cls) =>
+  n.tagName === "DETAILS" && String(n.className || "").includes(cls) && Boolean(n.open);
+const hasClass = (n, cls) => String(n.className || "").includes(cls);
+
+const EXACT_SELECTOR_MATCHERS = {
+  "details.filter-flyout[open]": (n) => isOpenDetails(n, "filter-flyout"),
+  "details.settings-flyout[open]": (n) => isOpenDetails(n, "settings-flyout"),
+  "details.drawer-accordion[open]": (n) => isOpenDetails(n, "drawer-accordion"),
+  "dialog[open]": (n) => n.tagName === "DIALOG" && Boolean(n.open),
+  summary: (n) => n.tagName === "SUMMARY",
+  ".drawer-body": (n) => hasClass(n, "drawer-body"),
+  "button[aria-label]": (n) => n.tagName === "BUTTON" && Boolean(n.attributes?.["aria-label"]),
+  "button.nav-busy-target": (n) => n.tagName === "BUTTON" && hasClass(n, "nav-busy-target"),
+  "button.nav-refresh-btn": (n) => n.tagName === "BUTTON" && hasClass(n, "nav-refresh-btn"),
+  "#view-root .loading": (n) => hasClass(n, "loading"),
+};
+
 function matchesSelector(node, selector) {
   if (selector.includes(",")) {
     return selector.split(",").some((part) => matchesSelector(node, part.trim()));
   }
-  const focusMatch = /^\[data-focus-key="([^"]+)"\]$/.exec(selector);
-  if (focusMatch) {
-    return (
-      node.dataset?.focusKey === focusMatch[1] ||
-      node.attributes?.["data-focus-key"] === focusMatch[1]
-    );
+  const exact = EXACT_SELECTOR_MATCHERS[selector];
+  if (exact) {
+    return exact(node);
   }
-  const attrMatch = /^([a-z]+)\[([a-z-]+)="([^"]+)"\]$/i.exec(selector);
-  if (attrMatch) {
-    return (
-      node.tagName === attrMatch[1].toUpperCase() &&
-      node.attributes?.[attrMatch[2]] === attrMatch[3]
-    );
+  const fm = /^\[data-focus-key="([^"]+)"\]$/.exec(selector);
+  if (fm) {
+    return node.dataset?.focusKey === fm[1] || node.attributes?.["data-focus-key"] === fm[1];
   }
-  if (selector === "details.filter-flyout[open]") {
-    return (
-      node.tagName === "DETAILS" &&
-      String(node.className || "").includes("filter-flyout") &&
-      Boolean(node.open)
-    );
+  const am = /^([a-z]+)\[([a-z-]+)="([^"]+)"\]$/i.exec(selector);
+  if (am) {
+    return node.tagName === am[1].toUpperCase() && node.attributes?.[am[2]] === am[3];
   }
-  if (selector === "details.settings-flyout[open]") {
-    return (
-      node.tagName === "DETAILS" &&
-      String(node.className || "").includes("settings-flyout") &&
-      Boolean(node.open)
-    );
-  }
-  if (selector === "details.drawer-accordion[open]") {
-    return (
-      node.tagName === "DETAILS" &&
-      String(node.className || "").includes("drawer-accordion") &&
-      Boolean(node.open)
-    );
-  }
-  if (selector === "dialog[open]") {
-    return node.tagName === "DIALOG" && Boolean(node.open);
-  }
-  if (selector === "summary") {
-    return node.tagName === "SUMMARY";
-  }
-  if (selector === ".drawer-body") {
-    return String(node.className || "").includes("drawer-body");
-  }
-  if (selector === "button[aria-label]") {
-    return node.tagName === "BUTTON" && Boolean(node.attributes?.["aria-label"]);
-  }
-  if (selector === "button.nav-busy-target") {
-    return node.tagName === "BUTTON" && String(node.className || "").includes("nav-busy-target");
-  }
-  if (selector === "button.nav-refresh-btn") {
-    return node.tagName === "BUTTON" && String(node.className || "").includes("nav-refresh-btn");
-  }
-  if (selector === "#view-root .loading") {
-    return String(node.className || "").includes("loading");
-  }
-  if (selector.includes("button:not([disabled])")) {
-    return (
-      !node.disabled &&
-      ["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"].includes(node.tagName)
-    );
-  }
-  return false;
+  return (
+    selector.includes("button:not([disabled])") &&
+    !node.disabled &&
+    FOCUSABLE_TAGS.includes(node.tagName)
+  );
 }
 
 function createDom({ withDialog = true } = {}) {
@@ -885,6 +857,52 @@ test("fleet rail renders secondary meters via toggle button (not closed details)
     assert.equal(secondary.getAttribute("data-collapsed"), "false");
     assert.match(toggle.collectText(), /Hide extra window/);
   } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("fleet rail preserves expanded usage windows per side across dashboard poll rebuilds", async () => {
+  const { doc } = createDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href);
+  try {
+    mod.resetExpandedSideMeters();
+    const opts = {
+      dashboard: makeDashboard([
+        makeAccount("local@example.com", { isLive: true }),
+        makeAccount("wsl@example.com"),
+      ]),
+      sides: [{ side: "wsl", online: true, liveAccount: "wsl@example.com" }],
+      state: { showPaceTick: true },
+      api: { isBusy: () => false },
+      onInspect: () => {},
+    };
+    const render = () => {
+      const rail = mod.renderFleetRail(opts);
+      return {
+        toggles: rail.findAll((n) => n.className === "side-meters-toggle"),
+        wraps: rail.findAll((n) => n.className === "side-meters-secondary"),
+      };
+    };
+    const check = ({ toggles, wraps }, states) => {
+      states.forEach((exp, i) => {
+        assert.equal(toggles[i].getAttribute("aria-expanded"), String(exp));
+        assert.equal(wraps[i].getAttribute("data-collapsed"), exp ? "false" : "true");
+        assert.match(toggles[i].collectText(), exp ? /Hide extra window/ : /Show 1 more window/);
+      });
+    };
+
+    const first = render();
+    assert.equal(first.toggles.length, 2);
+    first.toggles[0].dispatch("click");
+    const polled = render();
+    check(polled, [true, false]);
+    polled.toggles[0].dispatch("click");
+    polled.toggles[1].dispatch("click");
+    check(render(), [false, true]);
+  } finally {
+    mod.resetExpandedSideMeters();
     globalThis.document = prevDoc;
   }
 });

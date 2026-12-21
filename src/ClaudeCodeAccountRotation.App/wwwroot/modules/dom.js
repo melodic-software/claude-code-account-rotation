@@ -66,29 +66,21 @@ export function appendTextWithCode(parent, text, phrases) {
 
 let confirmSeq = 0;
 
-export function confirmAction(options) {
-  const opts = typeof options === "string" ? { title: "Confirm action", body: options } : options;
-  const title = opts?.title || "Confirm action";
-  const body = opts?.body || "";
-  const confirmLabel = opts?.confirmLabel || "Confirm";
-  const cancelLabel = opts?.cancelLabel || "Cancel";
-  const tone = opts?.tone || "primary";
-
-  const dialog = document.createElement("dialog");
-  if (typeof dialog.showModal !== "function") {
-    const text = body ? `${title}\n\n${body}` : title;
-    const ok =
-      typeof window !== "undefined" && typeof window.confirm === "function"
-        ? Boolean(window.confirm(text))
-        : false;
-    return Promise.resolve(ok);
+function restoreFocus(opener) {
+  if (!opener || typeof opener.focus !== "function") {
+    return;
   }
+  try {
+    opener.focus({ preventScroll: true });
+  } catch {
+    opener.focus();
+  }
+}
 
+function buildConfirmDialog(dialog, { title, body, confirmLabel, cancelLabel, tone }) {
   confirmSeq += 1;
   const titleId = `confirm-title-${confirmSeq}`;
   const bodyId = `confirm-body-${confirmSeq}`;
-  const opener = document.activeElement;
-
   dialog.className = "confirm-dialog";
   dialog.setAttribute("aria-labelledby", titleId);
   if (body) {
@@ -125,6 +117,45 @@ export function confirmAction(options) {
   actions.appendChild(confirmBtn);
   form.appendChild(actions);
   dialog.appendChild(form);
+  return { dialog, form, cancelBtn, confirmBtn };
+}
+
+function trapDialogTab(event, focusable) {
+  if (event.key !== "Tab") {
+    return;
+  }
+  const idx = focusable.indexOf(document.activeElement);
+  if (event.shiftKey && idx <= 0) {
+    event.preventDefault();
+    focusable[focusable.length - 1].focus();
+  } else if (!event.shiftKey && idx === focusable.length - 1) {
+    event.preventDefault();
+    focusable[0].focus();
+  }
+}
+
+export function confirmAction(options) {
+  const opts = typeof options === "string" ? { title: "Confirm action", body: options } : options;
+  const cfg = {
+    title: opts?.title || "Confirm action",
+    body: opts?.body || "",
+    confirmLabel: opts?.confirmLabel || "Confirm",
+    cancelLabel: opts?.cancelLabel || "Cancel",
+    tone: opts?.tone || "primary",
+  };
+
+  const dialog = document.createElement("dialog");
+  if (typeof dialog.showModal !== "function") {
+    const text = cfg.body ? `${cfg.title}\n\n${cfg.body}` : cfg.title;
+    const ok =
+      typeof window !== "undefined" && typeof window.confirm === "function"
+        ? Boolean(window.confirm(text))
+        : false;
+    return Promise.resolve(ok);
+  }
+
+  const opener = document.activeElement;
+  const { form, cancelBtn, confirmBtn } = buildConfirmDialog(dialog, cfg);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -134,19 +165,11 @@ export function confirmAction(options) {
       }
       settled = true;
       dialog.remove();
-      if (opener && typeof opener.focus === "function") {
-        try {
-          opener.focus({ preventScroll: true });
-        } catch {
-          opener.focus();
-        }
-      }
+      restoreFocus(opener);
       resolve(confirmed);
     }
 
-    cancelBtn.addEventListener("click", () => {
-      dialog.close("cancel");
-    });
+    cancelBtn.addEventListener("click", () => dialog.close("cancel"));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       dialog.close("confirm");
@@ -160,27 +183,12 @@ export function confirmAction(options) {
       event.preventDefault();
       dialog.close("cancel");
     });
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key !== "Tab") {
-        return;
-      }
-      const focusable = [cancelBtn, confirmBtn];
-      const idx = focusable.indexOf(document.activeElement);
-      if (event.shiftKey && idx <= 0) {
-        event.preventDefault();
-        focusable[focusable.length - 1].focus();
-      } else if (!event.shiftKey && idx === focusable.length - 1) {
-        event.preventDefault();
-        focusable[0].focus();
-      }
-    });
-    dialog.addEventListener("close", () => {
-      finish(dialog.returnValue === "confirm");
-    });
+    dialog.addEventListener("keydown", (event) => trapDialogTab(event, [cancelBtn, confirmBtn]));
+    dialog.addEventListener("close", () => finish(dialog.returnValue === "confirm"));
 
     document.body.appendChild(dialog);
     dialog.showModal();
-    (tone === "danger" ? cancelBtn : confirmBtn).focus();
+    (cfg.tone === "danger" ? cancelBtn : confirmBtn).focus();
   });
 }
 

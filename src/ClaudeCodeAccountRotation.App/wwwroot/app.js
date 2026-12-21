@@ -81,6 +81,10 @@
     return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
   }
 
+  const toastResult = (res, okText, okKind = "ok") =>
+    showToast(res.ok ? okText : refused(res.body), res.ok ? okKind : "error");
+  const errorMessage = (error) => String(error?.message || error);
+
   function keptKeyToast(done, result) {
     if (hooks?.keptKeyToast) {
       return hooks.keptKeyToast(done, result);
@@ -311,6 +315,22 @@
       });
   }
 
+  async function maybeStartAdditionalSession(email, body) {
+    if (!body?.needsAdditionalSession) {
+      return false;
+    }
+    const addSession = await askConfirm({
+      title: "Add another session login?",
+      body: `${body.message}\n\nStart an additional session login for ${email} now?`,
+      confirmLabel: "Add session login",
+    });
+    if (!addSession) {
+      return false;
+    }
+    await startSessionLogin(email);
+    return true;
+  }
+
   function switchTo(email, displayLabel) {
     const accounts = lastDashboard?.accounts || [];
     const account = accounts.find((c) => c.email === email);
@@ -339,17 +359,9 @@
         }
         return mutate(accountPath(email, "/switch"), "POST", null, async (result) => {
           if (!result.ok) {
-            if (result.body?.needsAdditionalSession) {
-              const addSession = await askConfirm({
-                title: "Add another session login?",
-                body: `${result.body.message}\n\nStart an additional session login for ${email} now?`,
-                confirmLabel: "Add session login",
-              });
-              if (addSession) {
-                return startSessionLogin(email);
-              }
+            if (!(await maybeStartAdditionalSession(email, result.body))) {
+              showToast(refused(result.body), "error");
             }
-            showToast(refused(result.body), "error");
             return null;
           }
           const msg = switchedToast(result.body);
@@ -369,17 +381,9 @@
       null,
       async (res) => {
         if (!res.ok) {
-          if (res.body?.needsAdditionalSession) {
-            const addSession = await askConfirm({
-              title: "Add another session login?",
-              body: `${res.body.message}\n\nStart an additional session login for ${email} now?`,
-              confirmLabel: "Add session login",
-            });
-            if (addSession) {
-              return startSessionLogin(email);
-            }
+          if (!(await maybeStartAdditionalSession(email, res.body))) {
+            showToast(refused(res.body), "error");
           }
-          showToast(refused(res.body), "error");
           return null;
         }
         let text = `The ${res.body.side} side now holds ${res.body.now}`;
@@ -395,6 +399,30 @@
     );
   }
 
+  async function quarantineAndRelease(side, message) {
+    const quarantine = await askConfirm({
+      title: "Quarantine superseded session?",
+      body: `${message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
+      confirmLabel: "Quarantine and release",
+      tone: "danger",
+    });
+    if (!quarantine) {
+      return false;
+    }
+    await mutate(
+      `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
+      "POST",
+      null,
+      (retry) =>
+        toastResult(
+          retry,
+          `The ${retry.body?.side} side holds nothing; a superseded family was quarantined at ${retry.body?.quarantinedAt}`,
+          "warn",
+        ),
+    );
+    return true;
+  }
+
   async function releaseSide(side, holding) {
     const ok = await askConfirm({
       title: `Release ${holding} from ${side}?`,
@@ -406,28 +434,12 @@
     }
     return mutate(sidePath(side, "/release"), "POST", null, async (result) => {
       if (!result.ok) {
-        if (result.body.refusal === "ForeignFamily") {
-          const quarantine = await askConfirm({
-            title: "Quarantine superseded session?",
-            body: `${result.body.message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
-            confirmLabel: "Quarantine and release",
-            tone: "danger",
-          });
-          if (quarantine) {
-            return mutate(
-              `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
-              "POST",
-              null,
-              (retry) => {
-                const msg = retry.ok
-                  ? `The ${retry.body.side} side holds nothing; a superseded family was quarantined at ${retry.body.quarantinedAt}`
-                  : refused(retry.body);
-                showToast(msg, retry.ok ? "warn" : "error");
-              },
-            );
-          }
+        const handled =
+          result.body.refusal === "ForeignFamily" &&
+          (await quarantineAndRelease(side, result.body.message));
+        if (!handled) {
+          showToast(refused(result.body), "error");
         }
-        showToast(refused(result.body), "error");
         return null;
       }
       const msg = result.body.loggedOut
@@ -442,6 +454,25 @@
     return mutate(sidePath(side, "/start"), "POST", null, null);
   }
 
+  async function trySupersedeLogin(email, message, handle) {
+    const supersede = await askConfirm({
+      title: `Sign in to ${email} here anyway?`,
+      body: `${message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`,
+      confirmLabel: "Sign in anyway",
+      tone: "danger",
+    });
+    if (!supersede) {
+      return false;
+    }
+    const forced = await send(`${accountPath(email, "/login")}?supersede=true`, "POST", null);
+    if (forced.ok) {
+      handle(forced.body);
+    } else {
+      showToast(refused(forced.body), "error");
+    }
+    return true;
+  }
+
   function startLogin(email, onSession) {
     setBusy(true);
     const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
@@ -451,28 +482,12 @@
           handle(result.body);
           return null;
         }
-        if (result.body.refusal === "HeldByOtherSide") {
-          const supersede = await askConfirm({
-            title: `Sign in to ${email} here anyway?`,
-            body: `${result.body.message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`,
-            confirmLabel: "Sign in anyway",
-            tone: "danger",
-          });
-          if (supersede) {
-            const forced = await send(
-              `${accountPath(email, "/login")}?supersede=true`,
-              "POST",
-              null,
-            );
-            if (forced.ok) {
-              handle(forced.body);
-            } else {
-              showToast(refused(forced.body), "error");
-            }
-            return null;
-          }
+        const handled =
+          result.body.refusal === "HeldByOtherSide" &&
+          (await trySupersedeLogin(email, result.body.message, handle));
+        if (!handled) {
+          showToast(refused(result.body), "error");
         }
-        showToast(refused(result.body), "error");
         return null;
       })
       .catch((error) => showToast(`Request failed: ${error}`, "error"))
@@ -513,12 +528,7 @@
       accountPath(email, `/sessions/${encodeURIComponent(familyId)}`),
       "DELETE",
       null,
-      (result) => {
-        showToast(
-          result.ok ? `Removed session ${familyId} for ${email}` : refused(result.body),
-          result.ok ? "ok" : "error",
-        );
-      },
+      (result) => toastResult(result, `Removed session ${familyId} for ${email}`),
     );
   }
 
@@ -532,44 +542,47 @@
     }).then(() => (released ? startLogin(email, onSession) : null));
   }
 
+  async function retryRemoveOnRefusal(email, body) {
+    const refusals = {
+      LogoutFailed: {
+        title: "Delete profile folder anyway?",
+        body: `${body.message}\n\nDelete the folder anyway, without logging out?`,
+        confirmLabel: "Delete folder",
+        query: "logout=false",
+      },
+      StoredKeyKept: {
+        title: "Remove account and keep stored key?",
+        body: `${body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+        confirmLabel: "Remove account",
+        query: "keepStoredKey=true",
+      },
+    };
+    if (!Object.hasOwn(refusals, body.refusal)) {
+      return false;
+    }
+    const { query, ...confirmOpts } = refusals[body.refusal];
+    if (!(await askConfirm({ ...confirmOpts, tone: "danger" }))) {
+      return false;
+    }
+    const forced = await send(`${accountPath(email)}?${query}`, "DELETE", null);
+    if (body.refusal === "StoredKeyKept") {
+      const msg = keptKeyToast(`${email} removed`, forced);
+      showToast(msg.text, msg.kind);
+    } else {
+      toastResult(forced, `${email} removed. ${forced.body?.warning}`, "warn");
+    }
+    return true;
+  }
+
   async function handleRemoveAccountResult(email, result) {
     if (result.ok) {
       const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
       showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
       return null;
     }
-    const refusal = result.body.refusal;
-    if (refusal === "LogoutFailed") {
-      const forceDelete = await askConfirm({
-        title: "Delete profile folder anyway?",
-        body: `${result.body.message}\n\nDelete the folder anyway, without logging out?`,
-        confirmLabel: "Delete folder",
-        tone: "danger",
-      });
-      if (forceDelete) {
-        const forced = await send(`${accountPath(email)}?logout=false`, "DELETE", null);
-        showToast(
-          forced.ok ? `${email} removed. ${forced.body.warning}` : refused(forced.body),
-          forced.ok ? "warn" : "error",
-        );
-        return null;
-      }
+    if (!(await retryRemoveOnRefusal(email, result.body))) {
+      showToast(refused(result.body), "error");
     }
-    if (refusal === "StoredKeyKept") {
-      const keepKey = await askConfirm({
-        title: "Remove account and keep stored key?",
-        body: `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
-        confirmLabel: "Remove account",
-        tone: "danger",
-      });
-      if (keepKey) {
-        const forced = await send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null);
-        const msg = keptKeyToast(`${email} removed`, forced);
-        showToast(msg.text, msg.kind);
-        return null;
-      }
-    }
-    showToast(refused(result.body), "error");
     return null;
   }
 
@@ -620,10 +633,7 @@
           return null;
         }
       }
-      showToast(
-        result.ok ? `${label} deleted for ${email}` : refused(result.body),
-        result.ok ? "ok" : "error",
-      );
+      toastResult(result, `${label} deleted for ${email}`);
       return null;
     });
   }
@@ -638,12 +648,9 @@
     if (!ok) {
       return;
     }
-    return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, (result) => {
-      showToast(
-        result.ok ? `CI token deleted for ${email}` : refused(result.body),
-        result.ok ? "ok" : "error",
-      );
-    });
+    return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, (result) =>
+      toastResult(result, `CI token deleted for ${email}`),
+    );
   }
 
   async function stopService() {
@@ -659,7 +666,7 @@
       return;
     }
     setBusy(true);
-    send("/api/stop", "POST", null)
+    return send("/api/stop", "POST", null)
       .then((result) => {
         if (!result.ok) {
           showToast(refused(result.body), "error");
@@ -749,7 +756,7 @@
       lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
       hooks?.onDashboard(lastDashboard, lastSides, undefined, Boolean(force));
     } catch (error) {
-      hooks?.onConnectionState?.(false, String(error?.message || error));
+      hooks?.onConnectionState?.(false, errorMessage(error));
     }
   }
 
@@ -759,7 +766,7 @@
       showToast(toastMsg.text, toastMsg.kind);
       return;
     }
-    showToast(res.ok ? "API key checked" : refused(res.body), res.ok ? "ok" : "error");
+    toastResult(res, "API key checked");
   }
 
   const api = {
@@ -770,12 +777,10 @@
     showToast,
     refresh,
     refreshAll: () =>
-      mutate("/api/refresh", "POST", null, (res) =>
-        showToast(res.ok ? "Refresh started" : refused(res.body), res.ok ? "ok" : "error"),
-      ),
+      mutate("/api/refresh", "POST", null, (res) => toastResult(res, "Refresh started")),
     refreshAccount: (email) =>
       mutate(accountPath(email, "/refresh"), "POST", null, (res) =>
-        showToast(res.ok ? "Refresh started" : refused(res.body), res.ok ? "ok" : "error"),
+        toastResult(res, "Refresh started"),
       ),
     switchTo,
     switchSide,
@@ -792,22 +797,18 @@
     followAssignJob,
     adopt: (email) =>
       mutate(accountPath(email, "/adopt-live"), "POST", null, (res) =>
-        showToast(
-          res.ok ? `${email} is on the roster` : refused(res.body),
-          res.ok ? "ok" : "error",
-        ),
+        toastResult(res, `${email} is on the roster`),
       ),
     setPaused: (email, paused) =>
-      mutate(accountPath(email), "PATCH", { paused }, (res) => {
-        const msg = paused ? `${email} is out of the rotation` : `${email} is back in the rotation`;
-        showToast(res.ok ? msg : refused(res.body), res.ok ? "ok" : "error");
-      }),
+      mutate(accountPath(email), "PATCH", { paused }, (res) =>
+        toastResult(
+          res,
+          paused ? `${email} is out of the rotation` : `${email} is back in the rotation`,
+        ),
+      ),
     openAccountPage: (email, page, title) =>
       mutate(accountPath(email, "/console-page"), "POST", { page }, (res) =>
-        showToast(
-          res.ok ? `Opened ${title} in ${email}'s browser profile.` : refused(res.body),
-          res.ok ? "ok" : "error",
-        ),
+        toastResult(res, `Opened ${title} in ${email}'s browser profile.`),
       ),
     assignToBestSpare: (action) =>
       mutate(accountPath(action.spare, "/assign"), "POST", action.body, (res) =>

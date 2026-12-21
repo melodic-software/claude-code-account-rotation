@@ -79,6 +79,28 @@ function isVisibleFocusable(node) {
   return true;
 }
 
+function trapDrawerTab(event, panelNode) {
+  if (typeof panelNode.querySelectorAll !== "function") {
+    return;
+  }
+  const focusables = Array.from(panelNode.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    isVisibleFocusable,
+  );
+  if (!focusables.length) {
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const activeIdx = focusables.indexOf(document.activeElement);
+  if (event.shiftKey && activeIdx <= 0) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (activeIdx === -1 || activeIdx === focusables.length - 1)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   const form = el("form", "roster-form edit-form");
   const markDirty = () => onDirty?.(true);
@@ -744,84 +766,78 @@ export function createInspectorDrawer(host) {
     return true;
   }
 
+  function resetDrawerState() {
+    currentSubpanel = null;
+    activeLoginSession = null;
+    activeCiGenSession = null;
+    editDirty = false;
+    lastRenderedKey = null;
+    panelNode = null;
+    backdropNode = null;
+    host.hidden = true;
+    host.replaceChildren();
+  }
+
+  function resolveDrawerContent(ctx) {
+    const { mode, email, dashboard, api } = ctx;
+    if (mode === "add") {
+      return {
+        head: buildAddDrawerHeader(requestClose),
+        body: buildAddAccountBody(api, closeNow, (dirty) => {
+          editDirty = dirty;
+        }),
+      };
+    }
+    const account = (dashboard?.accounts || []).find((candidate) => candidate.email === email);
+    if (!account) {
+      return null;
+    }
+    return {
+      head: renderAccountHeader(account, api),
+      body: renderAccountBody({ ...ctx, account }),
+    };
+  }
+
   function render(ctx) {
     lastCtx = ctx;
-    const { mode, email, dashboard, api } = ctx;
+    const { mode, email } = ctx;
     if (!mode) {
-      currentSubpanel = null;
-      activeLoginSession = null;
-      activeCiGenSession = null;
-      editDirty = false;
-      lastRenderedKey = null;
-      panelNode = null;
-      backdropNode = null;
-      host.hidden = true;
-      host.replaceChildren();
+      resetDrawerState();
       return;
     }
     const sameTarget = syncSubpanelTarget(mode, email);
-
-    let head;
-    let body;
-    if (mode === "add") {
-      head = buildAddDrawerHeader(requestClose);
-      body = buildAddAccountBody(api, closeNow, (dirty) => {
-        editDirty = dirty;
-      });
-    } else {
-      const account = (dashboard?.accounts || []).find((candidate) => candidate.email === email);
-      if (!account) {
-        closeNow();
-        return;
-      }
-      head = renderAccountHeader(account, api);
-      body = renderAccountBody({ ...ctx, account });
+    const content = resolveDrawerContent(ctx);
+    if (!content) {
+      closeNow();
+      return;
     }
 
     const freshlyOpened = ensureShell();
     const prevBody = panelNode.querySelector?.(".drawer-body");
     const savedScrollTop = sameTarget && prevBody ? prevBody.scrollTop || 0 : 0;
 
-    panelNode.replaceChildren(el("div", "sheet-handle"), head, body);
+    panelNode.replaceChildren(el("div", "sheet-handle"), content.head, content.body);
     if (savedScrollTop > 0) {
-      body.scrollTop = savedScrollTop;
+      content.body.scrollTop = savedScrollTop;
     }
     host.hidden = false;
 
     if (freshlyOpened && mode !== "add") {
-      const closeButton = head.querySelector?.("button[aria-label]");
+      const closeButton = content.head.querySelector?.("button[aria-label]");
       (closeButton || panelNode).focus?.({ preventScroll: true });
     }
   }
 
   document.addEventListener("keydown", (event) => {
-    if (host.hidden || !panelNode) {
-      return;
-    }
-    if (document.querySelector?.("dialog[open]")) {
+    if (host.hidden || !panelNode || document.querySelector?.("dialog[open]")) {
       return;
     }
     if (event.key === "Escape") {
       requestClose();
       return;
     }
-    if (event.key === "Tab" && typeof panelNode.querySelectorAll === "function") {
-      const focusables = Array.from(panelNode.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-        isVisibleFocusable,
-      );
-      if (!focusables.length) {
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeIdx = focusables.indexOf(document.activeElement);
-      if (event.shiftKey && activeIdx <= 0) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (activeIdx === -1 || activeIdx === focusables.length - 1)) {
-        event.preventDefault();
-        first.focus();
-      }
+    if (event.key === "Tab") {
+      trapDrawerTab(event, panelNode);
     }
   });
 

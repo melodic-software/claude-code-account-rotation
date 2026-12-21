@@ -140,65 +140,85 @@ function disabledSwitchReason(account, dashboard, targetLabel) {
   return `Unavailable on ${targetLabel}`;
 }
 
+function buildWinSwitchButton(account, dashboard, api, onLoginSession) {
+  const offerSession = !account.canSwitchHere && canOfferSessionLoginForSide(account, true);
+  const sw = actionButton(
+    offerSession ? "Add session for Win" : "Switch to Win",
+    offerSession ? "btn secondary sm fix" : "btn primary sm",
+    () =>
+      offerSession
+        ? api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session))
+        : api.switchTo(account.email),
+  );
+  sw.disabled = offerSession
+    ? Boolean(dashboard.banner) || api.isBusy()
+    : switchBlocked(account, dashboard, api.isBusy());
+  if (offerSession) {
+    sw.title = "Every existing session is active elsewhere; create a second login to share on Win";
+  } else if (sw.disabled) {
+    sw.title = disabledSwitchReason(account, dashboard, "Win");
+  }
+  return sw;
+}
+
+function buildSideSwitchButton(side, account, dashboard, api, onLoginSession) {
+  const refusedSide = !(account.offeredTo || []).includes(side.side);
+  const offerSideSession = refusedSide && canOfferSessionLoginForSide(account, side.online);
+  const label = shortSideLabel(side.side);
+  const swSide = actionButton(
+    offerSideSession ? `Add session for ${label}` : `Switch ${label}`,
+    offerSideSession ? "btn secondary sm fix" : "btn secondary sm",
+    () =>
+      offerSideSession
+        ? api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session))
+        : api.switchSide(side.side, account.email),
+  );
+  swSide.disabled = offerSideSession
+    ? Boolean(dashboard.banner) || api.isBusy()
+    : refusedSide || Boolean(dashboard.banner) || api.isBusy();
+  if (offerSideSession) {
+    swSide.title = `Every existing session is active elsewhere; add a session login to use on ${label}`;
+  } else if (swSide.disabled) {
+    swSide.title = side.online
+      ? disabledSwitchReason(account, dashboard, label)
+      : `${sideLabel(side.side)} is offline`;
+  }
+  return swSide;
+}
+
+function appendRosterQuickButtons(quickBtns, account, api) {
+  const paused = Boolean(account.roster?.paused);
+  quickBtns.appendChild(
+    actionButton("Open claude.ai", "btn secondary sm", () =>
+      api.openAccountPage(account.email, "claude-ai", "claude.ai"),
+    ),
+  );
+  quickBtns.appendChild(
+    actionButton("Open Console", "btn secondary sm", () =>
+      api.openAccountPage(account.email, "keys", "the Console's API keys page"),
+    ),
+  );
+  quickBtns.appendChild(
+    actionButton(paused ? "Resume rotation" : "Pause rotation", "btn secondary sm", () =>
+      api.setPaused(account.email, !paused),
+    ),
+  );
+}
+
 export function buildQuickActionsSection(ctx, at, onLoginSession) {
   const { account, dashboard, sides, api } = ctx;
   const roster = account.roster;
-  const paused = Boolean(roster?.paused);
   const quick = el("section", "drawer-section");
   quick.appendChild(el("h3", "section-label", "Quick actions"));
   const quickBtns = el("div", "action-grid");
 
   if (!account.isLive) {
-    const offerSession = !account.canSwitchHere && canOfferSessionLoginForSide(account, true);
-    const sw = actionButton(
-      offerSession ? "Add session for Win" : "Switch to Win",
-      offerSession ? "btn secondary sm fix" : "btn primary sm",
-      () =>
-        offerSession
-          ? api.startSessionLogin(account.email, (session) =>
-              onLoginSession(account.email, session),
-            )
-          : api.switchTo(account.email),
-    );
-    sw.disabled = offerSession
-      ? Boolean(dashboard.banner) || api.isBusy()
-      : switchBlocked(account, dashboard, api.isBusy());
-    if (offerSession) {
-      sw.title =
-        "Every existing session is active elsewhere; create a second login to share on Win";
-    } else if (sw.disabled) {
-      sw.title = disabledSwitchReason(account, dashboard, "Win");
-    }
-    quickBtns.appendChild(sw);
+    quickBtns.appendChild(buildWinSwitchButton(account, dashboard, api, onLoginSession));
   }
   for (const side of sides || []) {
-    if (side.liveAccount === account.email) {
-      continue;
+    if (side.liveAccount !== account.email) {
+      quickBtns.appendChild(buildSideSwitchButton(side, account, dashboard, api, onLoginSession));
     }
-    const refusedSide = !(account.offeredTo || []).includes(side.side);
-    const offerSideSession = refusedSide && canOfferSessionLoginForSide(account, side.online);
-    const label = shortSideLabel(side.side);
-    const swSide = actionButton(
-      offerSideSession ? `Add session for ${label}` : `Switch ${label}`,
-      offerSideSession ? "btn secondary sm fix" : "btn secondary sm",
-      () =>
-        offerSideSession
-          ? api.startSessionLogin(account.email, (session) =>
-              onLoginSession(account.email, session),
-            )
-          : api.switchSide(side.side, account.email),
-    );
-    swSide.disabled = offerSideSession
-      ? Boolean(dashboard.banner) || api.isBusy()
-      : refusedSide || Boolean(dashboard.banner) || api.isBusy();
-    if (offerSideSession) {
-      swSide.title = `Every existing session is active elsewhere; add a session login to use on ${label}`;
-    } else if (swSide.disabled) {
-      swSide.title = side.online
-        ? disabledSwitchReason(account, dashboard, label)
-        : `${sideLabel(side.side)} is offline`;
-    }
-    quickBtns.appendChild(swSide);
   }
   quickBtns.appendChild(
     actionButton("Refresh usage", "btn secondary sm", () => api.refreshAccount(account.email)),
@@ -213,21 +233,7 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
     quickBtns.appendChild(loginBtn);
   }
   if (roster) {
-    quickBtns.appendChild(
-      actionButton("Open claude.ai", "btn secondary sm", () =>
-        api.openAccountPage(account.email, "claude-ai", "claude.ai"),
-      ),
-    );
-    quickBtns.appendChild(
-      actionButton("Open Console", "btn secondary sm", () =>
-        api.openAccountPage(account.email, "keys", "the Console's API keys page"),
-      ),
-    );
-    quickBtns.appendChild(
-      actionButton(paused ? "Resume rotation" : "Pause rotation", "btn secondary sm", () =>
-        api.setPaused(account.email, !paused),
-      ),
-    );
+    appendRosterQuickButtons(quickBtns, account, api);
   }
   quick.appendChild(quickBtns);
   return quick;

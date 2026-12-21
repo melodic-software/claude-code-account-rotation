@@ -33,7 +33,7 @@ function safeStorage() {
 }
 
 function readTabFromHash() {
-  const hash = String(window?.location?.hash || "").replace(/^#/, "");
+  const hash = String(window.location?.hash || "").replace(/^#/, "");
   if (!hash || hash.startsWith("t=")) {
     return null;
   }
@@ -41,7 +41,7 @@ function readTabFromHash() {
 }
 
 function syncTabHash(tab) {
-  if (!window?.location || typeof window?.history?.replaceState !== "function") {
+  if (!window.location || typeof window.history?.replaceState !== "function") {
     return;
   }
   const current = String(window.location.hash || "");
@@ -572,7 +572,7 @@ export function startApp(runtime) {
     if (drawerMode === "add") {
       return false;
     }
-    if (drawer.hasUnsavedState?.()) {
+    if (drawer.hasUnsavedState()) {
       return false;
     }
     if (force) {
@@ -612,21 +612,18 @@ export function startApp(runtime) {
     }
   });
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      if (hasOpenDialog()) {
-        return;
-      }
-      for (const open of document.querySelectorAll(
-        "details.filter-flyout[open], details.settings-flyout[open]",
-      )) {
-        open.open = false;
-        const summary = open.querySelector("summary");
-        summary?.focus?.({ preventScroll: true });
-      }
-      return;
+  function closeOpenFlyouts() {
+    for (const open of document.querySelectorAll(
+      "details.filter-flyout[open], details.settings-flyout[open]",
+    )) {
+      open.open = false;
+      const summary = open.querySelector("summary");
+      summary?.focus?.({ preventScroll: true });
     }
-    if (
+  }
+
+  function isShortcutBlocked(event) {
+    return (
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
@@ -634,18 +631,32 @@ export function startApp(runtime) {
       !inspectorHost.hidden ||
       hasOpenDialog() ||
       isEditableControl(document.activeElement)
-    ) {
+    );
+  }
+
+  function focusActiveSearch(event) {
+    const search =
+      viewRoot.querySelector('[data-focus-key="burn-search"]') ||
+      viewRoot.querySelector('[data-focus-key="assign-search"]') ||
+      viewRoot.querySelector('[data-focus-key="accounts-search"]');
+    if (search) {
+      event.preventDefault();
+      search.focus();
+    }
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (!hasOpenDialog()) {
+        closeOpenFlyouts();
+      }
+      return;
+    }
+    if (isShortcutBlocked(event)) {
       return;
     }
     if (event.key === "/") {
-      const search =
-        viewRoot.querySelector('[data-focus-key="burn-search"]') ||
-        viewRoot.querySelector('[data-focus-key="assign-search"]') ||
-        viewRoot.querySelector('[data-focus-key="accounts-search"]');
-      if (search) {
-        event.preventDefault();
-        search.focus();
-      }
+      focusActiveSearch(event);
       return;
     }
     const idx = Number(event.key) - 1;
@@ -660,7 +671,7 @@ export function startApp(runtime) {
     }
   });
 
-  if (typeof window?.addEventListener === "function") {
+  if (typeof window.addEventListener === "function") {
     window.addEventListener("hashchange", () => {
       const next = readTabFromHash();
       if (next && next !== store.getState().tab) {

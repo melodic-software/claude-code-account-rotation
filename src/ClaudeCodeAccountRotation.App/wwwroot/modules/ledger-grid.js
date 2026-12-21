@@ -631,22 +631,7 @@ function buildLedgerBody(ctx) {
     empty.setAttribute("role", "row");
     const msgCell = el("div");
     msgCell.setAttribute("role", "cell");
-    if (!accounts.length) {
-      msgCell.appendChild(
-        el(
-          "p",
-          null,
-          "No accounts on the roster yet. Add an account to start tracking quota and switching.",
-        ),
-      );
-      empty.appendChild(msgCell);
-      if (onAddAccount) {
-        const ctaCell = el("div");
-        ctaCell.setAttribute("role", "cell");
-        ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
-        empty.appendChild(ctaCell);
-      }
-    } else {
+    if (accounts.length) {
       msgCell.appendChild(el("p", null, "No accounts match the active filters."));
       empty.appendChild(msgCell);
       const resetCell = el("div");
@@ -662,6 +647,21 @@ function buildLedgerBody(ctx) {
         ),
       );
       empty.appendChild(resetCell);
+    } else {
+      msgCell.appendChild(
+        el(
+          "p",
+          null,
+          "No accounts on the roster yet. Add an account to start tracking quota and switching.",
+        ),
+      );
+      empty.appendChild(msgCell);
+      if (onAddAccount) {
+        const ctaCell = el("div");
+        ctaCell.setAttribute("role", "cell");
+        ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
+        empty.appendChild(ctaCell);
+      }
     }
     body.appendChild(empty);
     return body;

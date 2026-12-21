@@ -238,9 +238,7 @@ export function createAccountsView() {
     if (!historyState?.ok) {
       const suffix = historyState?.status ? ` (HTTP ${historyState.status})` : "";
       list.appendChild(el("li", null, `Could not read the history${suffix}`));
-    } else if (!historyState.entries?.length) {
-      list.appendChild(el("li", "muted", "No role changes in the last 30 days."));
-    } else {
+    } else if (historyState.entries?.length) {
       for (const entry of historyState.entries.slice().reverse()) {
         const parts = historyEntryParts(entry);
         const li = el("li");
@@ -254,6 +252,8 @@ export function createAccountsView() {
         );
         list.appendChild(li);
       }
+    } else {
+      list.appendChild(el("li", "muted", "No role changes in the last 30 days."));
     }
     card.appendChild(list);
     return card;

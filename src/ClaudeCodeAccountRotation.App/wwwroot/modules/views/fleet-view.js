@@ -72,11 +72,11 @@ function buildAutoRotationCard(autoRot) {
   card.appendChild(el("h2", "card-title", "API key auto-rotation"));
   const kv = el("dl", "kv-list");
   kv.appendChild(el("dt", null, "Status"));
-  const statusText = !autoRot.enabled
-    ? "Off"
-    : autoRot.inProgress
+  const statusText = autoRot.enabled
+    ? autoRot.inProgress
       ? "Checking now"
-      : `Enabled (every ${autoRot.pollIntervalMinutes} min)`;
+      : `Enabled (every ${autoRot.pollIntervalMinutes} min)`
+    : "Off";
   kv.appendChild(el("dd", autoRot.enabled ? "say ok" : "muted", statusText));
   if (autoRot.lastCheckedAt) {
     kv.appendChild(el("dt", null, "Last checked"));
