@@ -22,6 +22,30 @@ internal interface IGhVariableWriter
 {
     /// <summary>A 404 comes back as a failure with that status: the variable does not exist and is not created.</summary>
     Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken);
+
+    /// <summary>Updates an existing Actions variable at <paramref name="target"/> without creating it.</summary>
+    Task<Result<Unit, GhApiFailure>> SetVariableAsync(
+        GitHubScopeTarget target,
+        string name,
+        string value,
+        VariableVisibility? visibility,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(
+                new GhApiFailure(GhVariableWriter.EnterpriseVariableRefusal, RateLimited: false)));
+        }
+
+        if (target.Scope == GitHubScopeKind.Organization && visibility is not null)
+        {
+            return SetOrganizationVariableAsync(target.Owner, name, value, visibility, cancellationToken);
+        }
+
+        return Task.FromResult(Result<Unit, GhApiFailure>.Failure(
+            new GhApiFailure("this variable writer supports organization variables only", RateLimited: false)));
+    }
 }
 
 /// <summary>The kill switches' form: a value of exactly <c>true</c> or <c>false</c>.</summary>
@@ -39,6 +63,14 @@ internal sealed class UnavailableGhVariableWriter(string reason) : IGhVariableWr
 {
     public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(reason, RateLimited: false)));
+
+    public Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
+            target.Scope == GitHubScopeKind.Enterprise ? GhVariableWriter.EnterpriseVariableRefusal : reason,
+            RateLimited: false)));
+    }
 }
 
 /// <summary>
@@ -65,6 +97,9 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     /// <summary>The gate this writer's PATCHes pass.</summary>
     internal GhWriteGate Gate => gate;
 
+    /// <summary>Why enterprise-scoped Actions variables are refused before invoking <c>gh api</c>.</summary>
+    public const string EnterpriseVariableRefusal = ActionsScopePath.EnterpriseVariablesRefusal;
+
     /// <summary>
     /// <c>-f</c> for the value and the visibility, which GitHub takes as
     /// strings; <c>-F</c> for each repository id, an integer. A selected
@@ -72,28 +107,40 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     /// alone, which gh sends as an empty array (<c>gh api --help</c>).
     /// </summary>
     public static IReadOnlyList<string> Arguments(string organization, string name, bool value, VariableVisibility visibility) =>
-        Arguments(organization, name, Flag(value), visibility);
+        Arguments(GitHubScopeTarget.Organization(organization), name, Flag(value), visibility);
 
     /// <summary>
     /// The value as one <c>-f</c> field, so gh sends it as a string. It is
     /// one argument, never parsed by a shell, and the caller builds it from
     /// a fixed shape (a flag or a timestamp), never from page input.
     /// </summary>
-    public static IReadOnlyList<string> Arguments(string organization, string name, string value, VariableVisibility visibility)
-    {
-        ArgumentNullException.ThrowIfNull(visibility);
-        List<string> arguments = ["api", "--method", "PATCH", VariablePath(organization, name), "-f", "value=" + value, "-f", "visibility=" + visibility.Kind];
-        if (visibility.Kind == "selected")
-        {
-            if (visibility.SelectedRepositoryIds.Count == 0)
-            {
-                arguments.AddRange(["-F", "selected_repository_ids[]"]);
-            }
+    public static IReadOnlyList<string> Arguments(string organization, string name, string value, VariableVisibility visibility) =>
+        Arguments(GitHubScopeTarget.Organization(organization), name, value, visibility);
 
-            foreach (long id in visibility.SelectedRepositoryIds)
-            {
-                arguments.AddRange(["-F", "selected_repository_ids[]=" + id.ToString(CultureInfo.InvariantCulture)]);
-            }
+    /// <summary>Builds <c>gh api --method PATCH</c> arguments for a boolean variable at <paramref name="target"/>.</summary>
+    public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, bool value, VariableVisibility? visibility = null) =>
+        Arguments(target, name, Flag(value), visibility);
+
+    /// <summary>
+    /// Builds <c>gh api --method PATCH</c> arguments for <paramref name="target"/>.
+    /// Organization variables always carry visibility; repository variables omit
+    /// visibility fields; enterprise targets are refused.
+    /// </summary>
+    public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ActionsScopePath.ValidateName(name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            throw new NotSupportedException(EnterpriseVariableRefusal);
+        }
+
+        string path = ActionsScopePath.Variable(target, name);
+        List<string> arguments = ["api", "--method", "PATCH", path, "-f", "value=" + value];
+        if (target.Scope == GitHubScopeKind.Organization)
+        {
+            ArgumentNullException.ThrowIfNull(visibility);
+            AppendVisibility(arguments, visibility);
         }
 
         return arguments;
@@ -102,13 +149,27 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     /// <summary>A kill switch's value as GitHub stores it.</summary>
     public static string Flag(bool value) => value ? "true" : "false";
 
-    public async Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
+    public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> arguments = Arguments(organization, name, value, visibility);
+        ArgumentNullException.ThrowIfNull(visibility);
+        return SetVariableAsync(GitHubScopeTarget.Organization(organization), name, value, visibility, cancellationToken);
+    }
+
+    public async Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ActionsScopePath.ValidateName(name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(EnterpriseVariableRefusal, RateLimited: false));
+        }
+
+        string path = ActionsScopePath.Variable(target, name);
+        IReadOnlyList<string> arguments = Arguments(target, name, value, visibility);
         Result<GhExit, string> run = await gate.RunAsync(() => GhProcess.RunAsync(executable, arguments, input: null, timeout, cancellationToken), cancellationToken);
         return run.IsFailure
             ? Result<Unit, GhApiFailure>.Failure(new GhApiFailure(run.Error, RateLimited: false))
-            : Read(VariablePath(organization, name), run.Value);
+            : Read(path, run.Value);
     }
 
     /// <summary>Exit 0 is GitHub's 204. Otherwise the status gh names, or the body's own <c>status</c>, decides.</summary>
@@ -141,7 +202,25 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
             status == 0 ? null : status));
     }
 
-    private static string VariablePath(string organization, string name) => "orgs/" + organization + "/actions/variables/" + name;
+    private static void AppendVisibility(List<string> arguments, VariableVisibility visibility)
+    {
+        arguments.AddRange(["-f", "visibility=" + visibility.Kind]);
+        if (visibility.Kind != "selected")
+        {
+            return;
+        }
+
+        if (visibility.SelectedRepositoryIds.Count == 0)
+        {
+            arguments.AddRange(["-F", "selected_repository_ids[]"]);
+            return;
+        }
+
+        foreach (long id in visibility.SelectedRepositoryIds)
+        {
+            arguments.AddRange(["-F", "selected_repository_ids[]=" + id.ToString(CultureInfo.InvariantCulture)]);
+        }
+    }
 
     private static int Status(GhExit exit)
     {

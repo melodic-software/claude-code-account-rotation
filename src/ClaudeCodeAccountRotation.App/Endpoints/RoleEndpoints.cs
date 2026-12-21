@@ -125,7 +125,7 @@ internal static partial class RoleEndpoints
             .Concat((services.Configuration.LaneRepositories ?? []).SelectMany(static repository => KillSwitches.ForScope(KillSwitchScope.Repository).Select(kill => (kill, repository))));
         foreach ((KillSwitch kill, string owner) in targets)
         {
-            Result<string?, GhApiFailure> answer = await services.Reader.GetVariableAsync(kill.PathIn(owner), cancellationToken);
+            Result<string?, GhApiFailure> answer = await services.Reader.GetVariableAsync(kill.TargetIn(owner), kill.Name, cancellationToken);
             if (answer.IsFailure && answer.Error.RateLimited)
             {
                 return RateLimited(answer.Error);
@@ -212,7 +212,7 @@ internal static partial class RoleEndpoints
                 CancellationToken.None);
         }
 
-        return Results.Ok(KillSwitchView.Of(kill, organization, await services.Reader.GetVariableAsync(kill.PathIn(organization), cancellationToken)));
+        return Results.Ok(KillSwitchView.Of(kill, organization, await services.Reader.GetVariableAsync(kill.TargetIn(organization), kill.Name, cancellationToken)));
     }
 
     internal sealed record RoleCheckServices(
