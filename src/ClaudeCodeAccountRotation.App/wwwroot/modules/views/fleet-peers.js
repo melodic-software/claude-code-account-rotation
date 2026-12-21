@@ -11,14 +11,15 @@ import {
   testRemotePeer,
 } from "../fleet-api.js";
 import {
+  bestRemoteCandidate,
   compactAgo,
   findRemoteTargetForSide,
-  formatSideShort,
   isActiveOnAnyLane,
+  localMachineLabel,
   sameEmail,
+  shortSideLabel,
   shortVersion,
 } from "../fleet-domain.js";
-import { bestRemoteCandidate } from "../fleet-strip.js";
 import { icon } from "../icons.js";
 import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
 import { refused } from "../roles.js";
@@ -339,7 +340,7 @@ export function buildThisMachineCard(options) {
   const labelForm = el("form", "fleet-label-form");
   const labelInput = el("input");
   labelInput.type = "text";
-  labelInput.value = config?.machineLabel || dashboard?.machineLabel || "Desktop";
+  labelInput.value = config?.machineLabel || localMachineLabel(dashboard);
   labelInput.placeholder = "Machine display label";
   labelInput.autocomplete = "off";
   labelInput.dataset.focusKey = "fleet-machine-label";
@@ -517,10 +518,7 @@ function appendRemoteSwitchControls(ctrl, options) {
     sides,
   );
   const select = el("select", "remote-side-select");
-  select.setAttribute(
-    "aria-label",
-    `Switch target for ${peer.label} ${formatSideShort(side.side)}`,
-  );
+  select.setAttribute("aria-label", `Switch target for ${peer.label} ${shortSideLabel(side.side)}`);
   for (const candidate of ranked) {
     const opt = el("option", null, uniqueName(candidate, accounts));
     opt.value = candidate.email;
@@ -532,7 +530,7 @@ function appendRemoteSwitchControls(ctrl, options) {
     void switchRemotePeerSide(api, peer.machine, side.side, targetEmail, (res) => {
       api.showToast?.(
         res.ok
-          ? `Switched ${peer.label} \u00b7 ${formatSideShort(side.side)} to ${targetEmail}.`
+          ? `Switched ${peer.label} \u00b7 ${shortSideLabel(side.side)} to ${targetEmail}.`
           : refused(res.body),
         res.ok ? "ok" : "error",
       );
@@ -564,7 +562,7 @@ function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
     });
   });
   relBtn.disabled = api.isBusy();
-  relBtn.setAttribute("aria-label", `Release ${peer.label} ${formatSideShort(side.side)}`);
+  relBtn.setAttribute("aria-label", `Release ${peer.label} ${shortSideLabel(side.side)}`);
   return relBtn;
 }
 
@@ -586,7 +584,7 @@ function buildRemoteSideControls(options) {
   const sideOnline = Boolean(peer.online && !peer.paused && side.online);
   const dotCls = sideOnline ? (side.liveAccount ? "ok" : "idle") : "offline";
   info.appendChild(el("span", `dot ${dotCls}`));
-  info.appendChild(el("strong", null, formatSideShort(side.side)));
+  info.appendChild(el("strong", null, shortSideLabel(side.side)));
   const liveText = side.liveAccount || (sideOnline ? "Holding nothing" : "Offline");
   info.appendChild(el("span", "muted", liveText));
   row.appendChild(info);

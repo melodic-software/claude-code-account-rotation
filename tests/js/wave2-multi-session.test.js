@@ -221,6 +221,8 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
     const sides = [{ side: "wsl", online: true, liveAccount: "dual@example.com" }];
     const dashboard = {
       capturedAt: "2026-12-20T12:00:00Z",
+      machineLabel: "Desktop",
+      localSide: "windows",
       accounts: [dualActive, needsSession, hasFreeSession],
       alerts: [],
       alertThresholds: [],

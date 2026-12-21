@@ -427,7 +427,7 @@ test("stopService returns a settled promise and refresh formats non-Error throws
   assert.deepEqual(errStop.state.connStates, [{ ok: false, reason: "offline string" }]);
 });
 
-test("fleet rail updates plural window labels while expanded and keeps peer local IDs unique", async () => {
+test("fleet strip renders local and secondary lanes with distinct keys and weekly pace meters", async () => {
   const prevDoc = globalThis.document;
   globalThis.document = {
     createElement: makeFakeElement,
@@ -439,7 +439,7 @@ test("fleet rail updates plural window labels while expanded and keeps peer loca
       findAll: () => [],
     }),
   };
-  const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href);
+  const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/fleet-strip.js")).href);
   const makeAcc = (email, limits, isLive = false) => ({
     email,
     isLive,
@@ -464,59 +464,32 @@ test("fleet rail updates plural window labels while expanded and keeps peer loca
       capturedAt: "2026-06-01T12:00:00Z",
     },
   ];
-  const extraLimits = [
-    ...baseLimits,
-    {
-      kind: "weekly_sonnet",
-      label: "7-day Sonnet",
-      percent: 10,
-      known: true,
-      capturedAt: "2026-06-01T12:00:00Z",
-    },
-  ];
   try {
-    mod.resetExpandedSideMeters();
-    const render = (limits) =>
-      mod.renderFleetRail({
-        dashboard: {
-          capturedAt: "2026-06-01T12:05:00Z",
-          accounts: [
-            makeAcc("local@example.com", limits, true),
-            makeAcc("peer@example.com", baseLimits, false),
-          ],
-          alertThresholds: [],
-        },
-        sides: [{ side: "local", online: true, liveAccount: "peer@example.com" }],
-        state: { showPaceTick: true },
-        api: { isBusy: () => false },
-        onInspect: () => {},
-      });
+    const strip = mod.renderFleetStrip({
+      dashboard: {
+        capturedAt: "2026-06-01T12:05:00Z",
+        machineId: "workstation-01",
+        machineLabel: "Workstation",
+        localSide: "windows",
+        accounts: [
+          makeAcc("local@example.com", baseLimits, true),
+          makeAcc("peer@example.com", baseLimits, false),
+        ],
+        alertThresholds: [],
+      },
+      sides: [{ side: "wsl", online: true, liveAccount: "peer@example.com" }],
+      state: { showPaceTick: true },
+      api: { isBusy: () => false },
+      onInspect: () => {},
+    });
 
-    const first = render(baseLimits);
-    const firstToggles = first.findAll((n) => n.className === "side-meters-toggle");
-    assert.equal(firstToggles.length, 2);
-    assert.notEqual(
-      firstToggles[0].getAttribute("aria-controls"),
-      firstToggles[1].getAttribute("aria-controls"),
-    );
-    firstToggles[0].dispatch("click");
-
-    const pluralPoll = render(extraLimits);
-    const pluralToggles = pluralPoll.findAll((n) => n.className === "side-meters-toggle");
-    const pluralWraps = pluralPoll.findAll((n) => n.className === "side-meters-secondary");
-    assert.equal(pluralToggles[0].getAttribute("aria-expanded"), "true");
-    assert.equal(pluralWraps[0].getAttribute("data-collapsed"), "false");
-    assert.match(pluralToggles[0].collectText(), /Hide extra windows/);
-    assert.equal(pluralToggles[1].getAttribute("aria-expanded"), "false");
-
-    pluralToggles[0].dispatch("click");
-    const collapsedPoll = render(extraLimits);
-    assert.match(
-      collapsedPoll.findAll((n) => n.className === "side-meters-toggle")[0].collectText(),
-      /Show 2 more windows/,
-    );
+    const chips = strip.findAll((n) => n.className.includes("lane-chip "));
+    assert.equal(chips.length, 2);
+    assert.notEqual(chips[0].dataset.side, chips[1].dataset.side);
+    assert.match(chips[0].collectText(), /Workstation · Win/);
+    assert.match(chips[1].collectText(), /Workstation · WSL/);
+    assert.equal(strip.findAll((n) => n.getAttribute("role") === "meter").length, 2);
   } finally {
-    mod.resetExpandedSideMeters();
     globalThis.document = prevDoc;
   }
 });
@@ -535,10 +508,10 @@ test("fleet view shortens 40-char build SHAs while preserving the full version i
   const fullVersion = "3.8.1+0123456789abcdef0123456789abcdef01234567";
   try {
     const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href);
-    const root = mod.renderFleetView({
+    const root = mod.createFleetView().render({
       dashboard: {
         capturedAt: "2026-06-01T12:05:00Z",
-        machineLabel: "Desktop",
+        machineLabel: "Workstation",
         version: fullVersion,
         refresh: { inProgress: false, summary: "all up to date" },
         accounts: [],
@@ -549,6 +522,7 @@ test("fleet view shortens 40-char build SHAs while preserving the full version i
       state: { showPaceTick: true },
       api: { isBusy: () => false, stopService: () => {}, releaseSide: () => {} },
       onInspect: () => {},
+      onRerender: () => {},
       remoteControl: null,
     });
     const monoNodes = root.findAll((n) => n.className.includes("mono") && n.title === fullVersion);

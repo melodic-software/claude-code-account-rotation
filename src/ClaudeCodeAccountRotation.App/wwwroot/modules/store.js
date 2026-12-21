@@ -6,11 +6,12 @@ const VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
 const VIEW_DENSITIES = ["compact", "detailed"];
 const VIEW_THEMES = ["system", "light", "dark"];
 const VIEW_SHELLS = ["sidebar", "topbar"];
-const VIEW_PAGE_SIZES = [5, 8, 13, 15, 25, "all"];
+export const VIEW_PAGE_SIZES = ["all", 8, 15, 25];
+const RETIRED_PAGE_SIZES = { 5: 8, 13: "all" };
 const VIEW_LOCATIONS = ["all", "live", "parked", "ci"];
 const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
 const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
-const MACHINE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+export const MACHINE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
 
 function pick(list, value) {
   return list.includes(value) ? value : list[0];
@@ -45,6 +46,9 @@ function parsePageSize(value) {
     return "all";
   }
   const numeric = Number(value);
+  if (Object.hasOwn(RETIRED_PAGE_SIZES, numeric)) {
+    return RETIRED_PAGE_SIZES[numeric];
+  }
   return VIEW_PAGE_SIZES.includes(numeric) ? numeric : "all";
 }
 
@@ -136,7 +140,7 @@ export function migrateV1ToV2(v1Raw) {
       group: v1.group,
       showRoles: true,
       showHolder: detailed ? true : DEFAULT_VIEW_V2.showHolder,
-      pageSize: detailed ? 5 : DEFAULT_VIEW_V2.pageSize,
+      pageSize: detailed ? 8 : DEFAULT_VIEW_V2.pageSize,
     }),
   );
 }

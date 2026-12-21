@@ -4,26 +4,22 @@ import {
   figuresAsOf,
   fleetSummary,
   localStamps,
-  matchesLocation,
-  matchesSearch,
   multiActiveBadge,
   resetIn,
   resetTitle,
   unbroken,
   uniqueName,
 } from "../domain.js";
-import { accountHolders, machineFilterLabel, matchesMachineFilter } from "../fleet-domain.js";
+import { accountHolders, isOnlineHolder } from "../fleet-domain.js";
 import { renderFleetStrip } from "../fleet-strip.js";
 import { icon } from "../icons.js";
-import { renderLedgerGrid } from "../ledger-grid.js";
 import {
-  alertLines,
-  alertRole,
-  arrange,
-  bestSpareActions,
-  filterCounts,
-  roleTitle,
-} from "../roles.js";
+  buildActiveFilterPills,
+  buildArrangedItems,
+  buildFiltersFlyout,
+} from "../ledger-filters.js";
+import { renderLedgerGrid } from "../ledger-grid.js";
+import { alertLines, alertRole, bestSpareActions, filterCounts, roleTitle } from "../roles.js";
 
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
@@ -63,10 +59,12 @@ function buildFleetSummaryBar(dashboard) {
       resetTitle(summary.nextBack.resetAt),
     );
   }
-  const sharedAccounts = accounts.filter(
-    (account) =>
-      accountHolders(account, dashboard).length >= 2 || Boolean(multiActiveBadge(account)),
-  );
+  const sharedAccounts = accounts.filter((account) => {
+    const onlineHolders = accountHolders(account, dashboard).filter((holder) =>
+      isOnlineHolder(holder, dashboard),
+    );
+    return onlineHolders.length >= 2 || Boolean(multiActiveBadge(account));
+  });
   if (sharedAccounts.length > 0) {
     const sharedNames = sharedAccounts.map((account) => uniqueName(account, accounts)).join(", ");
     addFigure(
@@ -136,147 +134,6 @@ function buildAlertsRibbon(dashboard, api) {
   return box;
 }
 
-export function activeFilterCount(state) {
-  let count = 0;
-  if (state.statusFilter !== "all") {
-    count += 1;
-  }
-  if (state.locationFilter !== "all") {
-    count += 1;
-  }
-  if (state.machineFilter && state.machineFilter !== "all") {
-    count += 1;
-  }
-  if (!state.group) {
-    count += 1;
-  }
-  return count;
-}
-
-export function buildMachineChips(dashboard, state, onStateChange) {
-  const group = el("div", "chip-group");
-  const current = state.machineFilter || "all";
-  const choices = [
-    ["all", "All"],
-    ["local", "This machine"],
-    ["ready-here", "Ready here"],
-    ["needs-login-here", "Needs login here"],
-  ];
-  for (const peer of dashboard?.remotePeers || []) {
-    choices.push([peer.machineId, peer.label || peer.machineId]);
-  }
-  for (const [val, label] of choices) {
-    const active = current === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ machineFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    group.appendChild(btn);
-  }
-  return group;
-}
-
-function appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailToggle) {
-  pop.appendChild(el("p", "flyout-heading", "Display options"));
-  const toggles = [
-    ["group", "Group by standing"],
-    ["showHolder", "Show holder badges"],
-    ["showRoles", "Show CI role pills"],
-    ["showPaceTick", "Show elapsed-week pace tick"],
-  ];
-  if ((dashboard?.remotePeers || []).length > 0) {
-    toggles.splice(2, 0, ["showRemoteHolders", "Show remote machine holders"]);
-    if (includeRailToggle) {
-      toggles.push(["showRemotePeersInRail", "Show remote peers in rail"]);
-    }
-  }
-  for (const [key, label] of toggles) {
-    const row = el("label", "check-row");
-    const box = el("input");
-    box.type = "checkbox";
-    box.checked = Boolean(state[key]);
-    box.addEventListener("change", () => onStateChange({ [key]: box.checked }));
-    row.appendChild(box);
-    row.appendChild(el("span", null, label));
-    pop.appendChild(row);
-  }
-}
-
-export function buildFiltersFlyout(options) {
-  const { dashboard, state, onStateChange, filterFlyoutOpen, counts, includeRailToggle } = options;
-  const flyout = el("details", "filter-flyout");
-  flyout.open = Boolean(filterFlyoutOpen);
-  const summary = el("summary", "btn secondary sm");
-  summary.appendChild(icon("filter", { size: 14 }));
-  summary.appendChild(el("span", null, "Filters"));
-  const badgeCount = activeFilterCount(state);
-  if (badgeCount > 0) {
-    summary.appendChild(el("span", "pill-count", String(badgeCount)));
-  }
-  flyout.appendChild(summary);
-
-  const pop = el("div", "flyout-popover");
-  pop.appendChild(el("p", "flyout-heading", "Status"));
-  const statusGroup = el("div", "chip-group");
-  const statuses = [
-    ["all", "All"],
-    ["usable", "Usable"],
-    ["attention", "Needs attention"],
-    ["spent", "Spent"],
-    ["paused", "Paused"],
-  ];
-  for (const [val, label] of statuses) {
-    const active = state.statusFilter === val;
-    const btn = actionButton(
-      `${label} (${counts[val] ?? 0})`,
-      `filter-chip${active ? " active" : ""}`,
-      () => onStateChange({ statusFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    statusGroup.appendChild(btn);
-  }
-  pop.appendChild(statusGroup);
-
-  pop.appendChild(el("p", "flyout-heading", "Location and role"));
-  const locGroup = el("div", "chip-group");
-  for (const [val, label] of [
-    ["all", "All"],
-    ["live", "Active now"],
-    ["parked", "Parked"],
-    ["ci", "CI enabled"],
-  ]) {
-    const active = state.locationFilter === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ locationFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    locGroup.appendChild(btn);
-  }
-  pop.appendChild(locGroup);
-
-  pop.appendChild(el("p", "flyout-heading", "Machine and readiness"));
-  pop.appendChild(buildMachineChips(dashboard, state, onStateChange));
-
-  appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailToggle);
-
-  const resetRow = el("div", "flyout-foot");
-  resetRow.appendChild(
-    actionButton("Reset filters", "btn quiet sm", () =>
-      onStateChange({
-        statusFilter: "all",
-        locationFilter: "all",
-        machineFilter: "all",
-        search: "",
-        group: true,
-        page: 1,
-      }),
-    ),
-  );
-  pop.appendChild(resetRow);
-  flyout.appendChild(pop);
-  return flyout;
-}
-
 function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
@@ -331,109 +188,6 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   );
 
   bar.appendChild(controls);
-  return bar;
-}
-
-export function buildArrangedItems(accounts, state, at, dashboard) {
-  const arranged = arrange(
-    accounts,
-    { order: state.sort, group: state.group, show: state.statusFilter },
-    at,
-  );
-  const items = [];
-  let currentGroup = null;
-  for (const entry of arranged) {
-    if (entry.group) {
-      currentGroup = { ...entry.group, count: 0 };
-      continue;
-    }
-    const visible =
-      !entry.hidden &&
-      matchesLocation(entry.account, state.locationFilter) &&
-      matchesMachineFilter(entry.account, state.machineFilter, dashboard) &&
-      matchesSearch(entry.account, state.search);
-    if (visible && currentGroup) {
-      currentGroup.count += 1;
-    }
-    items.push({
-      account: entry.account,
-      hidden: !visible,
-      resetAt: entry.resetAt,
-      groupHeading: currentGroup,
-    });
-  }
-  return items;
-}
-
-export function buildActiveFilterPills(state, onStateChange, dashboard) {
-  const statusNames = {
-    usable: "Status: Usable",
-    attention: "Status: Needs attention",
-    spent: "Status: Spent",
-    paused: "Status: Paused",
-  };
-  const locationNames = {
-    live: "Location: Active now",
-    parked: "Location: Parked",
-    ci: "Location: CI enabled",
-  };
-  const pills = [];
-  if (state.statusFilter !== "all") {
-    pills.push({
-      label: statusNames[state.statusFilter] || state.statusFilter,
-      onClear: () => onStateChange({ statusFilter: "all", page: 1 }),
-    });
-  }
-  if (state.locationFilter !== "all") {
-    pills.push({
-      label: locationNames[state.locationFilter] || state.locationFilter,
-      onClear: () => onStateChange({ locationFilter: "all", page: 1 }),
-    });
-  }
-  if (state.machineFilter && state.machineFilter !== "all") {
-    pills.push({
-      label: machineFilterLabel(state.machineFilter, dashboard),
-      onClear: () => onStateChange({ machineFilter: "all", page: 1 }),
-    });
-  }
-  if (state.search?.trim()) {
-    pills.push({
-      label: `Search: "${state.search.trim()}"`,
-      onClear: () => onStateChange({ search: "", page: 1 }),
-    });
-  }
-  if (!state.group) {
-    pills.push({
-      label: "Ungrouped",
-      onClear: () => onStateChange({ group: true }),
-    });
-  }
-  if (!pills.length) {
-    return null;
-  }
-  const bar = el("div", "active-filters");
-  bar.setAttribute("aria-label", "Active filters");
-  for (const item of pills) {
-    const btn = el("button", "active-filter-pill");
-    btn.type = "button";
-    btn.appendChild(el("span", null, item.label));
-    btn.appendChild(icon("x", { size: 12 }));
-    btn.setAttribute("aria-label", `Remove filter ${item.label}`);
-    btn.addEventListener("click", item.onClear);
-    bar.appendChild(btn);
-  }
-  bar.appendChild(
-    actionButton("Reset all", "btn quiet sm", () =>
-      onStateChange({
-        statusFilter: "all",
-        locationFilter: "all",
-        machineFilter: "all",
-        search: "",
-        group: true,
-        page: 1,
-      }),
-    ),
-  );
   return bar;
 }
 

@@ -10,6 +10,7 @@ import {
 import { fleetSyncSummary } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
+import { resolveEffectiveMachineFilter } from "./ledger-filters.js";
 import { apiKeyCheckToast, filterCounts, keptKeyToast, refused } from "./roles.js";
 import { createStore } from "./store.js";
 import { createAccountsView } from "./views/accounts-view.js";
@@ -266,6 +267,16 @@ export function startApp(runtime) {
   let drawerFocusLanes = false;
   let connectionError = "";
 
+  function pruneStaleMachineFilter(nextDashboard) {
+    const current = store.getState().machineFilter;
+    const effective = resolveEffectiveMachineFilter(current, nextDashboard);
+    if (effective !== current) {
+      store.setState({ machineFilter: effective, page: 1 });
+    }
+  }
+
+  pruneStaleMachineFilter(dashboard);
+
   api.setHooks({
     confirmAction,
     pushToast,
@@ -292,6 +303,7 @@ export function startApp(runtime) {
     },
     onDashboard(nextDashboard, nextSides, nextRemote, force = false) {
       dashboard = nextDashboard;
+      pruneStaleMachineFilter(nextDashboard);
       if (nextSides !== undefined) {
         sides = nextSides;
       }

@@ -25,22 +25,16 @@ import {
 import { switchRemotePeerSide } from "./fleet-api.js";
 import {
   accountHolders,
+  bestRemoteCandidate,
+  buildFleetMachineGroups,
   compactAgo,
-  findRemoteTargetForSide,
   isActiveOnAnyLane,
-  isNativeSideName,
-  localNativeSideName,
+  isOnlineHolder,
   sameEmail,
-  shortSideLabel,
-  shortVersion,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { confirmAndReleaseRemoteSide } from "./matrix-cells.js";
 import { meterTicks, refused } from "./roles.js";
-
-function findRemoteTarget(account, peer, side) {
-  return findRemoteTargetForSide(account, peer.machineId || peer.machine, side.side);
-}
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
   const nonLive = (accounts || []).filter(
@@ -48,149 +42,6 @@ export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
   );
   const takes = sideName ? takesOn(sideName) : takesHere;
   return recommended(nonLive, takes, at);
-}
-
-export function bestRemoteCandidate(options) {
-  const { peer, side, accounts, dashboard, sides, at } = options;
-  const peerLabelLower = String(peer.label || "").toLowerCase();
-  const eligible = (accounts || []).filter(
-    (account) =>
-      !sameEmail(account.email, side.liveAccount) &&
-      !account.roster?.paused &&
-      account.standing === "usable" &&
-      !isActiveOnAnyLane(account, dashboard, sides),
-  );
-  const peerReady = recommended(
-    eligible,
-    (account) => {
-      const target = findRemoteTarget(account, peer, side);
-      if (target) {
-        return target.state === "local" && target.canSwitch;
-      }
-      return (account.peerLoggedInMachines || []).some(
-        (machine) => String(machine || "").toLowerCase() === peerLabelLower,
-      );
-    },
-    at,
-  );
-  if (peerReady) {
-    return peerReady;
-  }
-  return recommended(
-    eligible,
-    (account) => {
-      const target = findRemoteTarget(account, peer, side);
-      if (target) {
-        return target.state === "handoff" && target.canSwitch;
-      }
-      return Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
-    },
-    at,
-  );
-}
-
-function buildLocalLanes(dashboard, sides) {
-  const accounts = dashboard.accounts || [];
-  const liveHere = accounts.find((account) => account.isLive) || null;
-  const localLabel = dashboard.machineLabel || "Desktop";
-  const nativeSide = localNativeSideName(dashboard);
-  const lanes = [
-    {
-      isLocal: true,
-      isNative: true,
-      machineId: dashboard.machineId || "local",
-      machineLabel: localLabel,
-      side: nativeSide,
-      label: shortSideLabel(nativeSide),
-      online: true,
-      paused: false,
-      liveAccount: liveHere?.email || null,
-      canRelease: false,
-      canSwitch: true,
-      canStart: false,
-      versionDrift: null,
-      peer: null,
-      sideObj: null,
-    },
-  ];
-  for (const side of sides || []) {
-    const driftText =
-      typeof side.versionDrift === "string"
-        ? side.versionDrift
-        : `Version ${shortVersion(side.version) || "drift"}`;
-    lanes.push({
-      isLocal: true,
-      isNative: false,
-      machineId: dashboard.machineId || "local",
-      machineLabel: localLabel,
-      side: side.side,
-      label: shortSideLabel(side.side),
-      online: Boolean(side.online),
-      paused: false,
-      liveAccount: side.liveAccount || null,
-      canRelease: Boolean(side.online && side.liveAccount),
-      canSwitch: Boolean(side.online),
-      canStart: Boolean(side.canStart),
-      versionDrift: side.versionDrift ? driftText : null,
-      peer: null,
-      sideObj: side,
-    });
-  }
-  return lanes;
-}
-
-function canReleaseRemoteLane(peer, side, accounts, canControl) {
-  if (!side.liveAccount) {
-    return false;
-  }
-  const liveAcct = accounts.find((candidate) => sameEmail(candidate.email, side.liveAccount));
-  const target = liveAcct ? findRemoteTarget(liveAcct, peer, side) : null;
-  return target ? Boolean(target.canRelease) : Boolean(canControl && side.canRelease);
-}
-
-function buildRemoteLaneEntry(peer, side, dashboard, accounts) {
-  const peerLabel = peer.label || peer.machineId;
-  const drift = peer.versionDrift ? shortVersion(peer.version) || "drift" : null;
-  const online = Boolean(peer.online && !peer.paused && side.online);
-  const canControl = Boolean(
-    (peer.canRemoteSwitch ?? true) && !dashboard.syncPaused && !peer.paused && online,
-  );
-  return {
-    isLocal: false,
-    isNative: isNativeSideName(side.side),
-    machineId: peer.machineId,
-    machineLabel: peerLabel,
-    side: side.side,
-    label: shortSideLabel(side.side),
-    online,
-    paused: Boolean(peer.paused),
-    liveAccount: side.liveAccount || null,
-    canRelease: canReleaseRemoteLane(peer, side, accounts, canControl),
-    canSwitch: canControl,
-    canStart: false,
-    versionDrift: drift,
-    peer,
-    sideObj: side,
-  };
-}
-
-function buildRemoteLanes(dashboard) {
-  const accounts = dashboard.accounts || [];
-  const lanes = [];
-  for (const peer of dashboard.remotePeers || []) {
-    const rawSides = peer.sides?.length
-      ? peer.sides
-      : [{ side: "windows", online: false, liveAccount: null, canRelease: false }];
-    for (const side of rawSides) {
-      lanes.push(buildRemoteLaneEntry(peer, side, dashboard, accounts));
-    }
-  }
-  return lanes;
-}
-
-function collectStripLanes(dashboard, sides, showRemote) {
-  const local = buildLocalLanes(dashboard, sides);
-  return showRemote ? local.concat(buildRemoteLanes(dashboard)) : local;
 }
 
 function resolveLaneBeaconClass(lane, account, say, hasPrompt) {
@@ -330,10 +181,12 @@ function buildActiveChipMain(main, options) {
   openBtn.addEventListener("click", () => onInspect(account.email));
   main.appendChild(openBtn);
 
-  const holders = accountHolders(account, dashboard);
+  const onlineHolders = accountHolders(account, dashboard).filter((holder) =>
+    isOnlineHolder(holder, dashboard),
+  );
   const multi = multiActiveBadge(account);
-  if (holders.length >= 2 || multi) {
-    const count = Math.max(2, holders.length);
+  if (onlineHolders.length >= 2 || multi) {
+    const count = Math.max(2, onlineHolders.length);
     const pill = el("span", "badge multi-active lane-2x", `${count}x`);
     pill.title = multi?.title || `Active on ${count} lanes`;
     main.appendChild(pill);
@@ -483,7 +336,7 @@ function buildLaneChip(lane, ctx) {
   const account = lane.liveAccount
     ? accounts.find((candidate) => sameEmail(candidate.email, lane.liveAccount)) || null
     : null;
-  const say = account ? sentence(account, at) : null;
+  const say = account ? sentence(account, at, dashboard) : null;
   const promptKey = lane.isLocal ? (lane.isNative ? null : lane.side) : undefined;
   const hasPrompt =
     promptKey !== undefined && prompts.some((candidate) => candidate.side === promptKey);
@@ -510,6 +363,94 @@ function buildLaneChip(lane, ctx) {
   return chip;
 }
 
+function buildEmptyPeerChip(group, at) {
+  const peer = group.peer || {};
+  const chip = el("article", `lane-chip remote empty-peer${group.online ? "" : " offline"}`);
+  chip.dataset.machine = group.machineId;
+  chip.dataset.emptyPeer = "true";
+  chip.setAttribute("aria-label", group.machineLabel);
+
+  const head = el("div", "lane-chip-head");
+  const left = el("div", "lane-chip-where");
+  const beaconCls =
+    group.paused || peer.lastSyncError ? "dot warn" : group.online ? "dot idle" : "dot offline";
+  const beacon = el("span", beaconCls);
+  beacon.setAttribute("aria-hidden", "true");
+  left.appendChild(beacon);
+  const titleEl = el("span", "lane-chip-title", group.machineLabel);
+  titleEl.title = group.machineLabel;
+  left.appendChild(titleEl);
+  if (group.versionDrift) {
+    const drift = el("span", "badge drift lane-drift", group.versionDrift);
+    drift.title = `Version drift (${group.versionDrift})`;
+    left.appendChild(drift);
+  }
+  head.appendChild(left);
+  const statText = group.paused ? "Paused" : group.online ? "Unsynced" : "Offline";
+  head.appendChild(el("span", "lane-chip-stat muted", statText));
+  chip.appendChild(head);
+
+  const main = el("div", "lane-chip-main");
+  main.appendChild(el("span", "lane-account-empty muted", "No lanes reported yet"));
+  chip.appendChild(main);
+
+  const foot = el("div", "lane-chip-foot");
+  foot.appendChild(
+    el(
+      "span",
+      "lane-foot-caption",
+      resolveIdleCaption({ peer, paused: group.paused, online: group.online }, at),
+    ),
+  );
+  chip.appendChild(foot);
+  return chip;
+}
+
+function scrollTrackBy(track, delta) {
+  if (typeof track.scrollBy === "function") {
+    track.scrollBy({ left: delta, behavior: "smooth" });
+    return;
+  }
+  track.scrollLeft = Math.max(0, Number(track.scrollLeft || 0) + delta);
+}
+
+function buildStripHeaderBar(machineCount, totalLanes, track) {
+  const bar = el("div", "fleet-strip-bar");
+  const machineText = `${machineCount} ${machineCount === 1 ? "machine" : "machines"}`;
+  const laneText = `${totalLanes} ${totalLanes === 1 ? "lane" : "lanes"}`;
+  bar.appendChild(el("span", "fleet-strip-summary", `${machineText} \u00b7 ${laneText}`));
+
+  const nav = el("div", "fleet-strip-nav");
+  const prev = el("button", "btn quiet icon-btn fleet-strip-scroll");
+  prev.type = "button";
+  prev.dataset.dir = "prev";
+  prev.setAttribute("aria-label", "Scroll fleet strip left");
+  prev.appendChild(icon("chevronLeft", { size: 14 }));
+  prev.addEventListener("click", () => scrollTrackBy(track, -280));
+
+  const next = el("button", "btn quiet icon-btn fleet-strip-scroll");
+  next.type = "button";
+  next.dataset.dir = "next";
+  next.setAttribute("aria-label", "Scroll fleet strip right");
+  next.appendChild(icon("chevronRight", { size: 14 }));
+  next.addEventListener("click", () => scrollTrackBy(track, 280));
+
+  nav.appendChild(prev);
+  nav.appendChild(next);
+  bar.appendChild(nav);
+  return bar;
+}
+
+function appendGroupChips(container, group, chipCtx) {
+  if (!group.lanes.length) {
+    container.appendChild(buildEmptyPeerChip(group, chipCtx.at));
+    return;
+  }
+  for (const lane of group.lanes) {
+    container.appendChild(buildLaneChip(lane, chipCtx));
+  }
+}
+
 export function renderFleetStrip(options) {
   const { dashboard, sides, state, api, onInspect } = options;
   const host = el("section", "fleet-strip");
@@ -522,14 +463,25 @@ export function renderFleetStrip(options) {
   const sideList = sides || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const prompts = switchPrompts(accounts, sideList, at);
-  const lanes = collectStripLanes(dashboard, sideList, state?.showRemotePeersInRail ?? true);
-  const cols = Math.min(4, Math.max(1, lanes.length));
+  const showRemote = state?.showRemotePeersInRail ?? true;
+  const allGroups = buildFleetMachineGroups(dashboard, sideList);
+  const groups = showRemote ? allGroups : allGroups.filter((group) => group.isLocal);
+  const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
+  const totalChips = groups.reduce((sum, group) => sum + Math.max(1, group.lanes.length), 0);
+  const isCarousel = totalChips >= 5;
+
+  const cols = Math.min(4, Math.max(1, totalChips));
   if (typeof host.style?.setProperty === "function") {
     host.style.setProperty("--lane-count", String(cols));
   } else if (host.style) {
     host.style["--lane-count"] = String(cols);
   }
-  host.dataset.laneCount = String(lanes.length);
+  host.dataset.laneCount = String(totalLanes);
+  host.dataset.chipCount = String(totalChips);
+  host.dataset.machineCount = String(groups.length);
+  host.dataset.layout = isCarousel ? "carousel" : "grid";
+  host.setAttribute("data-lane-count", String(totalLanes));
+  host.setAttribute("data-layout", isCarousel ? "carousel" : "grid");
 
   const chipCtx = {
     accounts,
@@ -541,8 +493,25 @@ export function renderFleetStrip(options) {
     onInspect,
     showPaceTick: Boolean(state?.showPaceTick),
   };
-  for (const lane of lanes) {
-    host.appendChild(buildLaneChip(lane, chipCtx));
+
+  if (isCarousel) {
+    host.className = "fleet-strip fleet-strip-grouped";
+    const track = el("div", "fleet-strip-track");
+    for (const group of groups) {
+      const box = el("div", "lane-machine-group");
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", `${group.machineLabel} lanes`);
+      box.dataset.machine = group.machineId;
+      appendGroupChips(box, group, chipCtx);
+      track.appendChild(box);
+    }
+    host.appendChild(buildStripHeaderBar(groups.length, totalLanes, track));
+    host.appendChild(track);
+    return host;
+  }
+
+  for (const group of groups) {
+    appendGroupChips(host, group, chipCtx);
   }
   return host;
 }

@@ -6,14 +6,14 @@ import {
   pluralize,
 } from "../domain.js";
 import { icon } from "../icons.js";
-import { renderLedgerGrid } from "../ledger-grid.js";
-import { filterCounts, refused } from "../roles.js";
 import {
   buildActiveFilterPills,
   buildArrangedItems,
   buildFiltersFlyout,
-  buildMachineChips,
-} from "./burn-view.js";
+  buildMachineFilterControl,
+} from "../ledger-filters.js";
+import { renderLedgerGrid } from "../ledger-grid.js";
+import { filterCounts, refused } from "../roles.js";
 
 function oldCredentialReadLine(entries) {
   if (!Array.isArray(entries)) {
@@ -118,7 +118,7 @@ export function createAccountsView() {
     const machineRow = el("div", "accounts-filter-row");
     machineRow.setAttribute("role", "group");
     machineRow.setAttribute("aria-label", "Machine and readiness filter");
-    machineRow.appendChild(buildMachineChips(dashboard, state, onStateChange));
+    machineRow.appendChild(buildMachineFilterControl(dashboard, state, onStateChange));
     root.appendChild(machineRow);
 
     const activePills = buildActiveFilterPills(state, onStateChange, dashboard);

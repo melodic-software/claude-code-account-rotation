@@ -246,9 +246,8 @@ function makeFleetDashboard(accounts, overrides = {}) {
   };
 }
 
-test("fleet-api releaseRemoteSide posts to encoded remote release route", async () => {
-  const { releaseRemoteSide, releaseRemotePeerSide } = await loadMod("fleet-api.js");
-  assert.equal(releaseRemoteSide, releaseRemotePeerSide);
+test("fleet-api releaseRemotePeerSide posts to encoded remote release route", async () => {
+  const { releaseRemotePeerSide } = await loadMod("fleet-api.js");
   const calls = [];
   const api = {
     mutate: (pathUrl, method, body, onDone) => {
@@ -258,7 +257,7 @@ test("fleet-api releaseRemoteSide posts to encoded remote release route", async 
     },
   };
   let callbackRes = null;
-  await releaseRemoteSide(api, "laptop 01", "wsl/dev", (res) => {
+  await releaseRemotePeerSide(api, "laptop 01", "wsl/dev", (res) => {
     callbackRes = res;
   });
   assert.equal(calls.length, 1);
@@ -271,10 +270,11 @@ test("fleet-api releaseRemoteSide posts to encoded remote release route", async 
 test("dynamic side labels map windows/wsl/macos/linux/local and eliminate hardcoded Win strings", async () => {
   const { localNativeSideName, localNativeSideLabel, shortSideLabel } =
     await loadMod("fleet-domain.js");
-  assert.equal(localNativeSideName({}), "windows");
+  assert.equal(localNativeSideName({}), "local");
   assert.equal(localNativeSideName({ localSide: "macos" }), "macos");
   assert.equal(localNativeSideLabel({ localSide: "macos" }), "Mac");
   assert.equal(localNativeSideLabel({ localSide: "linux" }), "Linux");
+  assert.equal(shortSideLabel(""), "Local");
   assert.equal(shortSideLabel("windows"), "Win");
   assert.equal(shortSideLabel("wsl"), "WSL");
   assert.equal(shortSideLabel("macos"), "Mac");
@@ -283,7 +283,7 @@ test("dynamic side labels map windows/wsl/macos/linux/local and eliminate hardco
 
   for (const rel of [
     "modules/ledger-grid.js",
-    "modules/fleet-rail.js",
+    "modules/fleet-strip.js",
     "modules/drawer-forms.js",
     "modules/assign-logic.js",
   ]) {
@@ -719,7 +719,7 @@ test("assign-logic respects all fleet live holders and defaults Fill every row t
 
 test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and fleet-peers selects best non-live candidate with Release", async () => {
   await withFakeDom(async () => {
-    const { renderFleetView } = await loadMod("views/fleet-view.js");
+    const { createFleetView } = await loadMod("views/fleet-view.js");
     const busyDesktop = makeAccount("busy@example.com", {
       isLive: true,
       isMultiActive: true,
@@ -768,13 +768,14 @@ test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and 
       ],
     });
 
-    const view = renderFleetView({
+    const view = createFleetView().render({
       dashboard,
       sides: [{ side: "wsl", online: true, liveAccount: "busy@example.com" }],
       remoteControl: null,
       state: { showPaceTick: false, showRemotePeersInRail: true },
       api: { isBusy: () => false, stopService: () => {}, releaseSide: () => {} },
       onInspect: () => {},
+      onRerender: () => {},
     });
 
     const text = view.collectText();
@@ -831,7 +832,7 @@ test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=10
     "modules/fleet-api.js",
     "modules/fleet-domain.js",
     "modules/fleet-strip.js",
-    "modules/fleet-rail.js",
+    "modules/ledger-filters.js",
     "modules/matrix-cells.js",
     "modules/ledger-grid.js",
     "modules/drawer-forms.js",

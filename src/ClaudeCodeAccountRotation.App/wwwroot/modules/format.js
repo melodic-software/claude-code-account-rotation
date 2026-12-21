@@ -52,14 +52,25 @@ const SHORT_SIDE_LABELS = {
   local: "Local",
 };
 
+const SIDE_PREFIX_PATTERN = /^(?:wsl|linux)-(.+)$/i;
+
 export function shortSideLabel(name) {
   const clean = String(name || "").trim();
   if (!clean) {
-    return "Win";
+    return "Local";
   }
   const known = SHORT_SIDE_LABELS[clean.toLowerCase()];
   if (known) {
     return known;
+  }
+  const prefixed = SIDE_PREFIX_PATTERN.exec(clean);
+  if (prefixed) {
+    const stem = prefixed[1].trim();
+    const stemKnown = SHORT_SIDE_LABELS[stem.toLowerCase()];
+    if (stemKnown) {
+      return stemKnown;
+    }
+    return stem.charAt(0).toUpperCase() + stem.slice(1, 3).toLowerCase();
   }
   if (clean.length <= 4) {
     return clean.toUpperCase();

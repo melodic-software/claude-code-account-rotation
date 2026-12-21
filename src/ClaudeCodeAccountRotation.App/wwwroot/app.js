@@ -69,52 +69,32 @@
     }
   }
 
-  function withBearer(headers) {
+  const withBearer = (headers) => {
     headers.Authorization = `Bearer ${instanceToken}`;
     return headers;
-  }
-
-  function refused(body) {
-    if (hooks?.refused) {
-      return hooks.refused(body);
-    }
-    return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
-  }
-
+  };
+  const refused = (body) =>
+    hooks?.refused?.(body) ||
+    `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
   const toastResult = (res, okText, okKind = "ok") =>
     showToast(res.ok ? okText : refused(res.body), res.ok ? okKind : "error");
   const errorMessage = (error) => String(error?.message || error);
-
-  function keptKeyToast(done, result) {
-    if (hooks?.keptKeyToast) {
-      return hooks.keptKeyToast(done, result);
-    }
-    if (!result.ok) {
-      return { text: refused(result.body), kind: "error" };
-    }
-    const warning = result.body?.warning;
-    return warning ? { text: `${done}. ${warning}`, kind: "warn" } : { text: done, kind: "ok" };
-  }
-
-  function switchedToast(body) {
-    if (hooks?.switchedToast) {
-      return hooks.switchedToast(body);
-    }
-    return { text: `Switched to ${body.now}`, kind: "ok" };
-  }
-
-  function remoteControlQuestion(remoteControl, name) {
-    if (hooks?.remoteControlQuestion) {
-      return hooks.remoteControlQuestion(remoteControl, name);
-    }
-    if (!remoteControl || remoteControl.running === null || remoteControl.running === undefined) {
-      return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
-    }
-    if (!remoteControl.running) {
-      return null;
-    }
-    return `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
-  }
+  const keptKeyToast = (done, result) =>
+    hooks?.keptKeyToast?.(done, result) ||
+    (result.ok
+      ? {
+          text: result.body?.warning ? `${done}. ${result.body.warning}` : done,
+          kind: result.body?.warning ? "warn" : "ok",
+        }
+      : { text: refused(result.body), kind: "error" });
+  const switchedToast = (body) =>
+    hooks?.switchedToast?.(body) || { text: `Switched to ${body.now}`, kind: "ok" };
+  const remoteControlQuestion = (remoteControl, name) =>
+    hooks?.remoteControlQuestion
+      ? hooks.remoteControlQuestion(remoteControl, name)
+      : remoteControl?.running
+        ? `Switch to ${name}? Remote Control restarts under ${name}.`
+        : null;
 
   function askConfirm(options) {
     if (hooks?.confirmAction) {
@@ -167,106 +147,99 @@
     );
   }
 
+  function setTokenFormError(errNode, inputNode, text) {
+    if (!errNode) {
+      return;
+    }
+    errNode.textContent = text || "";
+    errNode.hidden = !text;
+    if (text) {
+      inputNode?.setAttribute("aria-invalid", "true");
+      inputNode?.setAttribute("aria-describedby", errNode.id);
+    } else {
+      inputNode?.removeAttribute("aria-invalid");
+    }
+  }
+
+  function buildTokenForm() {
+    const node = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+    const form = node("form", { id: "instance-token", className: "roster-form instance-token" });
+    form.appendChild(node("h1", { textContent: "Account rotation" }));
+    form.appendChild(
+      node("p", {
+        className: "muted",
+        textContent: "Paste the instance token from instance.url (line 2) to open the dashboard.",
+      }),
+    );
+    const label = node("label", { className: "field" });
+    const input = node("input", {
+      id: "instance-token-input",
+      type: "text",
+      autocomplete: "off",
+      spellcheck: false,
+      placeholder: "Paste the instance token",
+    });
+    label.appendChild(node("span", { textContent: "Instance token" }));
+    label.appendChild(input);
+    form.appendChild(label);
+    const errorEl = node("p", {
+      id: "instance-token-error",
+      className: "field-error",
+      hidden: true,
+    });
+    errorEl.setAttribute("role", "alert");
+    form.appendChild(errorEl);
+    form.appendChild(
+      node("button", { type: "submit", className: "btn primary", textContent: "Continue" }),
+    );
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const value = input.value.trim();
+      input.value = "";
+      if (!value) {
+        setTokenFormError(
+          errorEl,
+          input,
+          "Paste the instance token from instance.url before continuing.",
+        );
+        return;
+      }
+      setTokenFormError(errorEl, input, "");
+      tokenAttempted = true;
+      instanceToken = value;
+      form.hidden = true;
+      void bootstrap();
+    });
+    document.body.insertBefore(form, document.body.firstChild);
+    return form;
+  }
+
   function showTokenForm(errorText) {
     const shell = document.getElementById("app-shell");
     if (shell) {
       shell.hidden = true;
     }
-    let form = document.getElementById("instance-token");
-    if (!form) {
-      form = document.createElement("form");
-      form.id = "instance-token";
-      form.className = "roster-form instance-token";
-      const title = document.createElement("h1");
-      title.textContent = "Account rotation";
-      form.appendChild(title);
-      const copy = document.createElement("p");
-      copy.className = "muted";
-      copy.textContent =
-        "Paste the instance token from instance.url (line 2) to open the dashboard.";
-      form.appendChild(copy);
-
-      const label = document.createElement("label");
-      label.className = "field";
-      const span = document.createElement("span");
-      span.textContent = "Instance token";
-      const input = document.createElement("input");
-      input.id = "instance-token-input";
-      input.type = "text";
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.placeholder = "Paste the instance token";
-      label.appendChild(span);
-      label.appendChild(input);
-      form.appendChild(label);
-
-      const errorEl = document.createElement("p");
-      errorEl.id = "instance-token-error";
-      errorEl.className = "field-error";
-      errorEl.setAttribute("role", "alert");
-      errorEl.hidden = true;
-      form.appendChild(errorEl);
-
-      const button = document.createElement("button");
-      button.type = "submit";
-      button.className = "btn primary";
-      button.textContent = "Continue";
-      form.appendChild(button);
-
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const value = input.value.trim();
-        input.value = "";
-        if (!value) {
-          errorEl.textContent = "Paste the instance token from instance.url before continuing.";
-          errorEl.hidden = false;
-          input.setAttribute("aria-invalid", "true");
-          input.setAttribute("aria-describedby", errorEl.id);
-          return;
-        }
-        errorEl.hidden = true;
-        errorEl.textContent = "";
-        input.removeAttribute("aria-invalid");
-        tokenAttempted = true;
-        instanceToken = value;
-        form.hidden = true;
-        void bootstrap();
-      });
-      document.body.insertBefore(form, document.body.firstChild);
-    }
-    const errNode = document.getElementById("instance-token-error");
-    const inputNode = document.getElementById("instance-token-input");
-    if (errNode) {
-      if (errorText) {
-        errNode.textContent = errorText;
-        errNode.hidden = false;
-        inputNode?.setAttribute("aria-invalid", "true");
-        inputNode?.setAttribute("aria-describedby", errNode.id);
-      } else {
-        errNode.textContent = "";
-        errNode.hidden = true;
-        inputNode?.removeAttribute("aria-invalid");
-      }
-    }
+    const form = document.getElementById("instance-token") || buildTokenForm();
+    setTokenFormError(
+      document.getElementById("instance-token-error"),
+      document.getElementById("instance-token-input"),
+      errorText,
+    );
     form.hidden = false;
   }
 
   async function readResponsePayload(response) {
-    if (typeof response.text === "function") {
-      const raw = await response.text();
-      if (!raw) {
-        return {};
-      }
-      try {
-        return JSON.parse(raw);
-      } catch {
-        return { error: raw.slice(0, 200) || `HTTP ${response.status}` };
-      }
+    if (typeof response.text !== "function") {
+      return response.json().catch(() => ({ error: `HTTP ${response.status}` }));
+    }
+    const raw = await response.text();
+    if (!raw) {
+      return {};
     }
     try {
-      return await response.json();
+      return JSON.parse(raw);
     } catch {
-      return { error: `HTTP ${response.status}` };
+      return { error: raw.slice(0, 200) || `HTTP ${response.status}` };
     }
   }
 
@@ -426,7 +399,7 @@
   async function releaseSide(side, holding) {
     const ok = await askConfirm({
       title: `Release ${holding} from ${side}?`,
-      body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and either side can take it.`,
+      body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and any side can take it.`,
       confirmLabel: "Release",
     });
     if (!ok) {
@@ -656,7 +629,8 @@
 
   async function stopService() {
     const names = lastSides.map((side) => side.side);
-    const also = names.length ? ` and its ${names.join(", ")} side` : "";
+    const sideWord = names.length === 1 ? "side" : "sides";
+    const also = names.length ? ` and its ${names.join(", ")} ${sideWord}` : "";
     const ok = await askConfirm({
       title: `Stop Account rotation${also}?`,
       body: `The page cannot restart the tool. ${RESTART}`,
@@ -770,6 +744,10 @@
     toastResult(res, "API key checked");
   }
 
+  const postToast = (path, okText) => mutate(path, "POST", null, (res) => toastResult(res, okText));
+  const killSwitchKey = (item) =>
+    `${String(item.scope || "").toLowerCase()}|${String(item.owner || "").toLowerCase()}|${String(item.name || "").toLowerCase()}`;
+
   const api = {
     isBusy: () => busy,
     confirm: askConfirm,
@@ -777,12 +755,8 @@
     mutate,
     showToast,
     refresh,
-    refreshAll: () =>
-      mutate("/api/refresh", "POST", null, (res) => toastResult(res, "Refresh started")),
-    refreshAccount: (email) =>
-      mutate(accountPath(email, "/refresh"), "POST", null, (res) =>
-        toastResult(res, "Refresh started"),
-      ),
+    refreshAll: () => postToast("/api/refresh", "Refresh started"),
+    refreshAccount: (email) => postToast(accountPath(email, "/refresh"), "Refresh started"),
     switchTo,
     switchSide,
     releaseSide,
@@ -796,10 +770,7 @@
     clearCiTokenValue,
     stopService,
     followAssignJob,
-    adopt: (email) =>
-      mutate(accountPath(email, "/adopt-live"), "POST", null, (res) =>
-        toastResult(res, `${email} is on the roster`),
-      ),
+    adopt: (email) => postToast(accountPath(email, "/adopt-live"), `${email} is on the roster`),
     setPaused: (email, paused) =>
       mutate(accountPath(email), "PATCH", { paused }, (res) =>
         toastResult(
@@ -834,15 +805,8 @@
       if (!updated || !Array.isArray(lastRoleCheck?.killSwitches)) {
         return;
       }
-      const scope = String(updated.scope || "").toLowerCase();
-      const owner = String(updated.owner || "").toLowerCase();
-      const name = String(updated.name || "").toLowerCase();
-      const index = lastRoleCheck.killSwitches.findIndex(
-        (item) =>
-          String(item.scope || "").toLowerCase() === scope &&
-          String(item.owner || "").toLowerCase() === owner &&
-          String(item.name || "").toLowerCase() === name,
-      );
+      const key = killSwitchKey(updated);
+      const index = lastRoleCheck.killSwitches.findIndex((item) => killSwitchKey(item) === key);
       if (index >= 0) {
         lastRoleCheck.killSwitches[index] = updated;
       }
@@ -855,10 +819,7 @@
     },
     fetchOldCredentials: async () => {
       const res = await fetchJson("/api/old-credentials");
-      if (res.unauthorized) {
-        return null;
-      }
-      return res.ok ? res.data : { failed: res.status || true };
+      return res.unauthorized ? null : res.ok ? res.data : { failed: res.status || true };
     },
     fetchLaneHistory: async () => {
       const since = new Date(Date.now() - 30 * 86400000).toISOString();
@@ -891,10 +852,9 @@
       return;
     }
     polling = setInterval(() => {
-      if (document.hidden) {
-        return;
+      if (!document.hidden) {
+        void refresh(false);
       }
-      void refresh(false);
     }, POLL_MS);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && booted) {

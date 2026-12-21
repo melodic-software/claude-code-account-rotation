@@ -566,7 +566,7 @@ test("zero-accounts empty state offers Add an account CTA while zero-filter stat
     const { renderBurnView } = await import(
       pathToFileURL(path.join(WWWROOT, "modules/views/burn-view.js")).href
     );
-    const { renderFleetView } = await import(
+    const { createFleetView } = await import(
       pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href
     );
     const stubApi = { isBusy: () => false };
@@ -633,7 +633,7 @@ test("zero-accounts empty state offers Add an account CTA while zero-filter stat
     const colHeaders = filledDom.findAll((n) => n.getAttribute("role") === "columnheader");
     assert.ok(colHeaders.length >= 5);
 
-    const fleetDom = renderFleetView({
+    const fleetDom = createFleetView().render({
       dashboard: makeDashboard([dupA], {
         apiKeyAutoRotation: {
           enabled: true,
@@ -650,6 +650,7 @@ test("zero-accounts empty state offers Add an account CTA while zero-filter stat
       api: stubApi,
       remoteControl: { task: "Remote", running: false },
       onInspect: () => {},
+      onRerender: () => {},
     });
     assert.match(fleetDom.collectText(), /API key auto-rotation/);
     assert.match(fleetDom.collectText(), /All promo keys healthy/);
@@ -829,47 +830,28 @@ test("static asset links, drawer-forms module import, and zero window.confirm in
   }
 });
 
-test("fleet rail renders secondary meters via toggle button (not closed details) so desktop CSS grid shows them", async () => {
+test("fleet strip renders compact single-lane and multi-lane chips cleanly without details wrappers", async () => {
   const { doc } = createDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
-  const { renderFleetRail, resetExpandedSideMeters } = await import(
-    pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href
+  const { renderFleetStrip } = await import(
+    pathToFileURL(path.join(WWWROOT, "modules/fleet-strip.js")).href
   );
   try {
-    resetExpandedSideMeters();
     const live = makeAccount("live@example.com", { isLive: true });
-    const rail = renderFleetRail({
+    const single = renderFleetStrip({
       dashboard: makeDashboard([live]),
       sides: [],
       state: { showPaceTick: true },
       api: { isBusy: () => false },
       onInspect: () => {},
     });
-    assert.equal(rail.findAll((n) => n.tagName === "DETAILS").length, 0);
-    const toggle = rail.findAll((n) => n.className === "side-meters-toggle")[0];
-    const secondary = rail.findAll((n) => n.className === "side-meters-secondary")[0];
-    assert.ok(toggle && secondary);
-    assert.equal(toggle.getAttribute("aria-expanded"), "false");
-    assert.equal(secondary.getAttribute("data-collapsed"), "true");
-    toggle.dispatch("click");
-    assert.equal(toggle.getAttribute("aria-expanded"), "true");
-    assert.equal(secondary.getAttribute("data-collapsed"), "false");
-    assert.match(toggle.collectText(), /Hide extra window/);
-  } finally {
-    resetExpandedSideMeters();
-    globalThis.document = prevDoc;
-  }
-});
+    assert.equal(single.findAll((n) => n.tagName === "DETAILS").length, 0);
+    assert.equal(single.dataset.layout, "grid");
+    assert.equal(single.dataset.laneCount, "1");
+    assert.equal(single.findAll((n) => n.className.includes("lane-chip ")).length, 1);
 
-test("fleet rail preserves expanded usage windows per side across dashboard poll rebuilds", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href);
-  try {
-    mod.resetExpandedSideMeters();
-    const opts = {
+    const dual = renderFleetStrip({
       dashboard: makeDashboard([
         makeAccount("local@example.com", { isLive: true }),
         makeAccount("wsl@example.com"),
@@ -878,32 +860,11 @@ test("fleet rail preserves expanded usage windows per side across dashboard poll
       state: { showPaceTick: true },
       api: { isBusy: () => false },
       onInspect: () => {},
-    };
-    const render = () => {
-      const rail = mod.renderFleetRail(opts);
-      return {
-        toggles: rail.findAll((n) => n.className === "side-meters-toggle"),
-        wraps: rail.findAll((n) => n.className === "side-meters-secondary"),
-      };
-    };
-    const check = ({ toggles, wraps }, states) => {
-      states.forEach((exp, i) => {
-        assert.equal(toggles[i].getAttribute("aria-expanded"), String(exp));
-        assert.equal(wraps[i].getAttribute("data-collapsed"), exp ? "false" : "true");
-        assert.match(toggles[i].collectText(), exp ? /Hide extra window/ : /Show 1 more window/);
-      });
-    };
-
-    const first = render();
-    assert.equal(first.toggles.length, 2);
-    first.toggles[0].dispatch("click");
-    const polled = render();
-    check(polled, [true, false]);
-    polled.toggles[0].dispatch("click");
-    polled.toggles[1].dispatch("click");
-    check(render(), [false, true]);
+    });
+    assert.equal(dual.dataset.layout, "grid");
+    assert.equal(dual.dataset.laneCount, "2");
+    assert.equal(dual.findAll((n) => n.className.includes("lane-chip ")).length, 2);
   } finally {
-    mod.resetExpandedSideMeters();
     globalThis.document = prevDoc;
   }
 });

@@ -1,84 +1,22 @@
 import {
   ago,
-  asOf,
-  barWidth,
-  browserLine,
-  capitalizeBrowser,
-  cellReading,
-  compactNotice,
-  countdown,
   displayName,
-  HERE,
-  historyEntryParts,
-  historyLines,
-  historyReadLines,
   LOGIN_WARN_SECONDS,
-  localPart,
-  localStamps,
   meterTone,
-  oldCredentialLine,
-  oldCredentialQuestion,
-  percentText,
-  pluralize,
-  reading,
   relative,
-  renameLabel,
   resetIn,
   resetLine,
-  resetTitle,
-  roleWhere,
   STALE_SECONDS,
   secondsUntil,
-  shortSideLabel,
   sideLabel,
   span,
-  stale,
-  tier,
-  unbroken,
   uniqueName,
   WEEK_MS,
 } from "./format.js";
 
-export {
-  ago,
-  asOf,
-  barWidth,
-  browserLine,
-  capitalizeBrowser,
-  cellReading,
-  compactNotice,
-  countdown,
-  displayName,
-  HERE,
-  historyEntryParts,
-  historyLines,
-  historyReadLines,
-  LOGIN_WARN_SECONDS,
-  localPart,
-  localStamps,
-  meterTone,
-  oldCredentialLine,
-  oldCredentialQuestion,
-  percentText,
-  pluralize,
-  reading,
-  relative,
-  renameLabel,
-  resetIn,
-  resetLine,
-  resetTitle,
-  roleWhere,
-  STALE_SECONDS,
-  secondsUntil,
-  shortSideLabel,
-  sideLabel,
-  span,
-  stale,
-  tier,
-  unbroken,
-  uniqueName,
-  WEEK_MS,
-};
+export * from "./format.js";
+
+export const MAX_SESSION_FAMILIES = 8;
 
 const VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
 const REFRESH_ERRORS = [
@@ -303,12 +241,52 @@ export function loginLine(account, at) {
   return parts.length ? parts.join(" \u00b7 ") : null;
 }
 
-function hasRemoteHolder(account) {
-  return (account.holders || []).some((holder) => !holder.isLocal);
+export function isOnlineHolder(holder, dashboard) {
+  if (!holder || !(holder.online ?? true)) {
+    return false;
+  }
+  if (holder.isLocal) {
+    return true;
+  }
+  const needle = String(holder.machineId || "")
+    .trim()
+    .toLowerCase();
+  const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : null;
+  if (!needle || !peers) {
+    return true;
+  }
+  const peer = peers.find(
+    (item) =>
+      String(item.machineId || item.machine || "")
+        .trim()
+        .toLowerCase() === needle,
+  );
+  if (!peer) {
+    return true;
+  }
+  if (!peer.online || peer.paused) {
+    return false;
+  }
+  const sideNeedle = String(holder.side || "")
+    .trim()
+    .toLowerCase();
+  const matchingSide = (peer.sides || []).find(
+    (side) =>
+      String(side.side || "")
+        .trim()
+        .toLowerCase() === sideNeedle,
+  );
+  return matchingSide ? Boolean(matchingSide.online) : true;
 }
 
-export function loginOffered(account, at) {
-  if (account.heldAway || account.liveOn || hasRemoteHolder(account)) {
+function hasRemoteHolder(account, dashboard) {
+  return (account.holders || []).some(
+    (holder) => !holder.isLocal && isOnlineHolder(holder, dashboard),
+  );
+}
+
+export function loginOffered(account, at, dashboard) {
+  if (account.heldAway || account.liveOn || hasRemoteHolder(account, dashboard)) {
     return false;
   }
   if (!account.hasCredentials && account.peerPullAvailableFrom && !account.loginPaused) {
@@ -317,7 +295,7 @@ export function loginOffered(account, at) {
   return !account.hasCredentials || Boolean(account.loginPaused) || loginSoon(account, at);
 }
 
-export function stateChip(account, at) {
+export function stateChip(account, at, dashboard) {
   if (account.cliLoggedOut) {
     return "logged out";
   }
@@ -331,7 +309,7 @@ export function stateChip(account, at) {
     return null;
   }
   if (!account.hasCredentials) {
-    if (hasRemoteHolder(account)) {
+    if (hasRemoteHolder(account, dashboard)) {
       return null;
     }
     return account.peerPullAvailableFrom ? "ready" : "needs login";
@@ -415,12 +393,12 @@ function usageSentence(account, at) {
   return { kind: "ok", text: "Usable now" };
 }
 
-export function sentence(account, at) {
+export function sentence(account, at, dashboard) {
   if (account.cliLoggedOut) {
     const suffix = account.loggedOutOn ? ` on ${sideLabel(account.loggedOutOn)}` : "";
     return { kind: "crit", text: `Logged out${suffix}` };
   }
-  const chip = stateChip(account, at);
+  const chip = stateChip(account, at, dashboard);
   if (chip === "login expired") {
     return { kind: "crit", text: "Login expired" };
   }
@@ -433,9 +411,9 @@ export function sentence(account, at) {
   return standingSentence(account, chip, at) || usageSentence(account, at);
 }
 
-export function rowStatus(account, at) {
-  const say = sentence(account, at);
-  const chip = stateChip(account, at);
+export function rowStatus(account, at, dashboard) {
+  const say = sentence(account, at, dashboard);
+  const chip = stateChip(account, at, dashboard);
   if (account.cliLoggedOut || ["login expired", "error", "needs login"].includes(chip)) {
     return say;
   }
@@ -468,14 +446,17 @@ export function rowStatus(account, at) {
   return { kind: "ok", text: "" };
 }
 
-export function credentialBlocked(account, at) {
+export function credentialBlocked(account, at, dashboard) {
   if (account.cliLoggedOut) {
     return true;
   }
   if (account.isLive || account.heldAway) {
     return false;
   }
-  if (!account.hasCredentials && (account.peerPullAvailableFrom || hasRemoteHolder(account))) {
+  if (
+    !account.hasCredentials &&
+    (account.peerPullAvailableFrom || hasRemoteHolder(account, dashboard))
+  ) {
     return account.refresh?.state === "stranded";
   }
   return (
@@ -485,8 +466,8 @@ export function credentialBlocked(account, at) {
   );
 }
 
-export function usableNow(account, at) {
-  return account.standing === "usable" && !credentialBlocked(account, at);
+export function usableNow(account, at, dashboard) {
+  return account.standing === "usable" && !credentialBlocked(account, at, dashboard);
 }
 
 export function spent(account) {
@@ -670,10 +651,6 @@ export function modelLabel(accounts) {
   return labels.length === 1 ? labels[0] : "Model weekly";
 }
 
-export function modelShort(label) {
-  return label === "Model weekly" ? "Model" : label;
-}
-
 export function fleetSummary(accounts, at) {
   const usable = accounts.filter((account) => usableNow(account, at));
   let left = null;
@@ -798,21 +775,31 @@ export function elapsedWeekPercent(resetsAt, at) {
   return Math.max(2, Math.min(98, Math.round(elapsed)));
 }
 
-export function isActiveOnEveryTarget(account, sides) {
-  const liveHere = Boolean(account?.isLive && !account?.cliLoggedOut);
-  if (!liveHere) {
-    return false;
+function isHeldByOnlineRemotePeer(emailLower, dashboard) {
+  for (const peer of dashboard?.remotePeers || []) {
+    if (!peer.online || peer.paused) {
+      continue;
+    }
+    const matched = (peer.sides || []).some(
+      (side) =>
+        side.online && Boolean(side.liveAccount) && side.liveAccount.toLowerCase() === emailLower,
+    );
+    if (matched) {
+      return true;
+    }
   }
-  const onlineSides = (sides || []).filter((side) => side.online);
-  return onlineSides.every((side) => side.liveAccount === account.email);
+  return false;
 }
 
-export function isBurnNow(account, at, sides) {
-  if (!usableNow(account, at)) {
+export function isBurnNow(account, at, sides, dashboard) {
+  if (!usableNow(account, at, dashboard)) {
     return false;
   }
-  const hasHolders = (account.holders?.length ?? 0) > 0;
-  const hasActiveHolders = (account.activeHolders?.length ?? 0) > 0;
+  const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
+  const hasHolders =
+    structuredHolders.length > 0
+      ? structuredHolders.some((holder) => isOnlineHolder(holder, dashboard))
+      : (account.activeHolders?.length ?? 0) > 0;
   const emailLower = String(account.email || "").toLowerCase();
   const liveOnSide =
     Boolean(account.liveOn) ||
@@ -820,8 +807,9 @@ export function isBurnNow(account, at, sides) {
       sides.some(
         (side) =>
           side.online && Boolean(side.liveAccount) && side.liveAccount.toLowerCase() === emailLower,
-      ));
-  if (account.isLive || hasHolders || hasActiveHolders || liveOnSide) {
+      )) ||
+    isHeldByOnlineRemotePeer(emailLower, dashboard);
+  if (account.isLive || hasHolders || liveOnSide) {
     return false;
   }
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
@@ -867,15 +855,18 @@ export function paginateItems(items, page, pageSize) {
   };
 }
 
-export function matchesLocation(account, locationFilter) {
+export function matchesLocation(account, locationFilter, dashboard) {
   if (!locationFilter || locationFilter === "all") {
     return true;
   }
+  const isActive = Boolean(
+    account.isLive || account.liveOn || account.heldAway || hasRemoteHolder(account, dashboard),
+  );
   if (locationFilter === "live") {
-    return Boolean(account.isLive || account.liveOn || account.heldAway);
+    return isActive;
   }
   if (locationFilter === "parked") {
-    return !account.isLive && !account.liveOn && !account.heldAway;
+    return !isActive;
   }
   if (locationFilter === "ci") {
     return Boolean(
@@ -954,6 +945,6 @@ export function canOfferSessionLoginForSide(account, targetOnline) {
     holders.length > 0 &&
     parkedCount === 0 &&
     !hasTransit &&
-    Number(account.sessionFamilyCount || 0) < 8
+    Number(account.sessionFamilyCount || 0) < MAX_SESSION_FAMILIES
   );
 }

@@ -1,11 +1,10 @@
 import { confirmAction, el } from "./dom.js";
 import { canOfferSessionLoginForSide, switchBlocked, uniqueName } from "./domain.js";
-import { releaseRemoteSide, switchRemotePeerSide } from "./fleet-api.js";
+import { releaseRemotePeerSide, switchRemotePeerSide } from "./fleet-api.js";
 import {
+  buildFleetMachineGroups,
   findRemoteTargetForSide,
   hasPeerPullForLocalSwitch,
-  isNativeSideName,
-  localNativeSideName,
   sameEmail,
   shortSideLabel,
 } from "./fleet-domain.js";
@@ -13,70 +12,7 @@ import { icon } from "./icons.js";
 import { refused } from "./roles.js";
 
 export function buildMachineLaneGroups(dashboard, sides) {
-  const localMachineId = dashboard?.machineId || "local";
-  const localMachineLabel = dashboard?.machineLabel || "Desktop";
-  const nativeSide = localNativeSideName(dashboard);
-  const localLanes = [
-    {
-      isLocal: true,
-      isNative: true,
-      machineId: localMachineId,
-      machineLabel: localMachineLabel,
-      side: nativeSide,
-      label: shortSideLabel(nativeSide),
-      online: true,
-      sideObj: null,
-      peer: null,
-      canRelease: false,
-    },
-  ];
-  for (const side of sides || []) {
-    localLanes.push({
-      isLocal: true,
-      isNative: false,
-      machineId: localMachineId,
-      machineLabel: localMachineLabel,
-      side: side.side,
-      label: shortSideLabel(side.side),
-      online: Boolean(side.online),
-      sideObj: side,
-      peer: null,
-      canRelease: Boolean(side.online && side.liveAccount),
-    });
-  }
-  const localGroup = {
-    machineId: localMachineId,
-    machineLabel: localMachineLabel,
-    isLocal: true,
-    online: true,
-    lanes: localLanes,
-  };
-  const remoteGroups = (dashboard?.remotePeers || []).map((peer) => {
-    const peerLabel = peer.label || peer.machineId;
-    const rawSides = peer.sides?.length
-      ? peer.sides
-      : [{ side: "windows", online: false, liveAccount: null, canRelease: false }];
-    const lanes = rawSides.map((side) => ({
-      isLocal: false,
-      isNative: isNativeSideName(side.side),
-      machineId: peer.machineId,
-      machineLabel: peerLabel,
-      side: side.side,
-      label: shortSideLabel(side.side),
-      online: Boolean(peer.online && !peer.paused && side.online),
-      sideObj: side,
-      peer,
-      canRelease: Boolean(side.canRelease),
-    }));
-    return {
-      machineId: peer.machineId,
-      machineLabel: peerLabel,
-      isLocal: false,
-      online: Boolean(peer.online && !peer.paused),
-      lanes,
-    };
-  });
-  return [localGroup, ...remoteGroups];
+  return buildFleetMachineGroups(dashboard, sides);
 }
 
 export async function confirmAndReleaseRemoteSide(options) {
@@ -92,7 +28,7 @@ export async function confirmAndReleaseRemoteSide(options) {
   if (!ok) {
     return false;
   }
-  await releaseRemoteSide(api, machineId, side, (res) => {
+  await releaseRemotePeerSide(api, machineId, side, (res) => {
     const parked = res.body?.parkedAs ? ` (parked ${res.body.parkedAs})` : "";
     api.showToast?.(
       res.ok ? `Released ${laneTitle}${parked}` : refused(res.body),
@@ -276,7 +212,7 @@ function fallbackRemoteTarget(account, lane, dashboard) {
       reason: `${lane.machineLabel} is read-only`,
     };
   }
-  const peerLower = lane.machineLabel.toLowerCase();
+  const peerLower = String(lane.machineLabel || "").toLowerCase();
   const onPeer = (account.peerLoggedInMachines || []).some(
     (label) => String(label || "").toLowerCase() === peerLower,
   );
@@ -494,6 +430,9 @@ export function buildMatrixCellButton(options) {
 export function buildMatrixHeaderGroups(groups) {
   const wrap = el("div", "matrix-head-groups");
   for (const group of groups) {
+    if (!group.lanes.length) {
+      continue;
+    }
     const box = el("div", `matrix-head-group${group.online ? "" : " offline"}`);
     box.setAttribute("role", "group");
     box.setAttribute(
@@ -502,10 +441,13 @@ export function buildMatrixHeaderGroups(groups) {
     );
     box.dataset.machine = group.machineId;
     const inner = el("div", "matrix-head-group-inner");
+    const laneCount = String(group.lanes.length);
+    inner.dataset.lanes = laneCount;
+    inner.setAttribute("data-lanes", laneCount);
     if (typeof inner.style?.setProperty === "function") {
-      inner.style.setProperty("--group-lanes", String(group.lanes.length));
+      inner.style.setProperty("--group-lanes", laneCount);
     } else if (inner.style) {
-      inner.style["--group-lanes"] = String(group.lanes.length);
+      inner.style["--group-lanes"] = laneCount;
     }
     const machineEl = el("span", "matrix-machine-label", group.machineLabel);
     machineEl.title = group.online ? group.machineLabel : `${group.machineLabel} (offline)`;
@@ -526,10 +468,16 @@ export function buildMatrixRowGroups(options) {
   const { account, groups, dashboard, accounts, api, onInspect, onLoginSession } = options;
   const wrap = el("div", "matrix-groups");
   for (const group of groups) {
+    if (!group.lanes.length) {
+      continue;
+    }
     const slot = el("div", "matrix-row-group");
     slot.dataset.machine = group.machineId;
     const seg = el("div", `seg-switch${group.isLocal ? " local" : " remote"}`);
-    seg.dataset.cols = String(group.lanes.length);
+    const laneCount = String(group.lanes.length);
+    seg.dataset.cols = laneCount;
+    seg.dataset.lanes = laneCount;
+    seg.setAttribute("data-lanes", laneCount);
     seg.dataset.machine = group.machineId;
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", `${group.machineLabel} lanes`);
@@ -554,7 +502,7 @@ export function buildMatrixRowGroups(options) {
 
 export function buildDrawerFleetLanes(options) {
   const { account, dashboard, sides, api, onLoginSession } = options;
-  const groups = buildMachineLaneGroups(dashboard, sides);
+  const groups = buildFleetMachineGroups(dashboard, sides);
   const accounts = dashboard?.accounts || [account];
   const sec = el("section", "drawer-section drawer-lanes-section");
   sec.dataset.drawerLanes = "true";
@@ -567,13 +515,25 @@ export function buildDrawerFleetLanes(options) {
     const labelWrap = el("div", "drawer-lane-host");
     labelWrap.appendChild(el("span", `dot ${group.online ? "ok" : "offline"}`));
     labelWrap.appendChild(el("span", "drawer-lane-name", group.machineLabel));
-    if (!group.online) {
+    if (group.paused) {
+      labelWrap.appendChild(el("span", "muted", "Paused"));
+    } else if (!group.online) {
       labelWrap.appendChild(el("span", "muted", "Offline"));
     }
     row.appendChild(labelWrap);
 
+    if (!group.lanes.length) {
+      row.appendChild(el("span", "muted drawer-lane-empty", "No lanes synced yet"));
+      list.appendChild(row);
+      continue;
+    }
+
+    const segWrap = el("div", "drawer-lane-seg-wrap");
     const seg = el("div", `seg-switch${group.isLocal ? " local" : " remote"}`);
-    seg.dataset.cols = String(group.lanes.length);
+    const laneCount = String(group.lanes.length);
+    seg.dataset.cols = laneCount;
+    seg.dataset.lanes = laneCount;
+    seg.setAttribute("data-lanes", laneCount);
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", `${group.machineLabel} lanes`);
     for (const lane of group.lanes) {
@@ -590,7 +550,8 @@ export function buildDrawerFleetLanes(options) {
         }),
       );
     }
-    row.appendChild(seg);
+    segWrap.appendChild(seg);
+    row.appendChild(segWrap);
     list.appendChild(row);
   }
   sec.appendChild(list);
