@@ -141,6 +141,9 @@ internal sealed partial class DashboardAssembler
             && card.Roster is not null
             && !card.HeldAway
             && card.CliLoggedOut is null
+            && !card.LoginDead
+            && !card.LoginPaused
+            && (!card.HasCredentials || card.ParkedSessionCount == 0)
             && !string.Equals(card.Slot, "in-transit", StringComparison.Ordinal);
 
         bool canSwitchHere = card.CanSwitchHere || (canPullForSwitch && !card.IsLive);
@@ -159,7 +162,7 @@ internal sealed partial class DashboardAssembler
             Holders = holders,
             PeerLoggedInMachines = peerLoggedIn,
             PeerStoredSecrets = peerStoredSecrets,
-            PeerPullAvailableFrom = pullAvailableFrom,
+            PeerPullAvailableFrom = canPullForSwitch ? pullAvailableFrom : null,
         };
     }
 

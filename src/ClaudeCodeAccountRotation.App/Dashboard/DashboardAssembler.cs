@@ -374,7 +374,7 @@ internal sealed partial class DashboardAssembler(
         OAuthAccountBlock? liveAccount,
         CancellationToken cancellationToken)
     {
-        if (cards.Exists(static card => card.Roster is { Paused: false } && (card.IsLive || card.HasCredentials || card.PeerPullAvailableFrom is not null)))
+        if (cards.Exists(static card => card.Roster is { Paused: false } && (card.IsLive || card.HasCredentials || card.CanSwitchHere)))
         {
             return null;
         }
