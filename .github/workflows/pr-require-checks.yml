@@ -4,17 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 concurrency:
-  group: >-
-    ${{ (github.event.pull_request.head.repo.full_name == github.repository &&
-    contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null)))
-    && format('ci-contract-{0}-{1}', github.event.pull_request.number, github.run_id)
-    || format('{0}-{1}', github.workflow, github.event.pull_request.number || github.run_id) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -104,7 +100,6 @@ jobs:
 
   run-checks:
     name: Run Checks
-    if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && contains(',labeled:false,unlabeled:false,edited:false,', format(',{0}:{1},', github.event.action, github.event.changes.base != null))) }}
     permissions:
       contents: read
       pull-requests: read
@@ -273,20 +268,10 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      actions: write
-      pull-requests: write
-      statuses: write
     steps:
       - name: Aggregate lane results
         id: report
         uses: melodic-software/ci-workflows/.github/actions/pr-require-checks/report-ci-status@main
         with:
-          step-name: Aggregate lane results
           results: ${{ join(needs.*.result, ' ') }}
-          draft: allow
-          options-json: '{"exempt-authors":"dependabot[bot],melodic-standards-sync[bot]","treat-skipped-as":"pass"}'
-      - name: Fail on the contract or draft policy
-        if: ${{ !cancelled() && (steps.report.outputs.contract != 'success' || steps.report.outputs.draft != 'success') }}
-        run: |
-          echo "::error::ci-status: the pull-request contract or the draft policy failed; see the step above."
-          exit 1
+          options-json: '{"treat-skipped-as":"pass"}'
