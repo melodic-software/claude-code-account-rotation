@@ -98,22 +98,53 @@ internal sealed class SessionFamilyAssembler(
         }
 
         SessionFamilySummary summary = MultiSessionPolicy.Summarize(coreSlots);
-        List<SideName> activeSides = [.. summary.ActiveHolders];
-        foreach (WslSideState side in sides)
+        List<string> activeHolderLabels = [];
+        foreach (SessionFamilySlotDetail detail in details)
         {
-            if (side.Online && side.LiveAccount == email && !side.LiveLoginDead && !activeSides.Contains(side.Side))
+            SlotState state = detail.EffectiveState == SlotState.HeldHere && cliLoggedOut
+                ? SlotState.NeverLoggedIn
+                : detail.EffectiveState;
+            string? label = state switch
             {
-                activeSides.Add(side.Side);
+                SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(SideName.Windows),
+                SlotState.HeldElsewhere when detail.Snapshot?.Record is HolderRecord record && formatHolder is not null => formatHolder(record),
+                SlotState.HeldElsewhere when detail.HeldBy is SideName heldSide => SessionFamilyStore.HolderDisplayLabel(heldSide),
+                _ => null,
+            };
+            if (label is not null && !activeHolderLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
+            {
+                activeHolderLabels.Add(label);
             }
         }
 
-        IReadOnlyList<string> activeHolderLabels = [.. activeSides.Select(SessionFamilyStore.HolderDisplayLabel)];
+        foreach (WslSideState side in sides)
+        {
+            if (side.Online && side.LiveAccount == email && !side.LiveLoginDead)
+            {
+                string label = SessionFamilyStore.HolderDisplayLabel(side.Side);
+                if (!activeHolderLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
+                {
+                    activeHolderLabels.Add(label);
+                }
+            }
+        }
+
         var detailById = details.ToDictionary(static detail => detail.Id);
         IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(slot => ToView(slot, detailById.GetValueOrDefault(slot.Id), formatHolder))];
         bool anyHeldElsewhere = details.Any(static detail => detail.EffectiveState is SlotState.HeldElsewhere or SlotState.InTransit);
-        HolderRecord? heldElsewhereRecord = primary.EffectiveState is SlotState.HeldElsewhere or SlotState.InTransit
-            ? primary.Snapshot?.Record
-            : details.FirstOrDefault(static detail => detail.EffectiveState == SlotState.HeldElsewhere)?.Snapshot?.Record;
+        HolderRecord? heldElsewhereRecord = null;
+        if (primary.EffectiveState == SlotState.HeldElsewhere)
+        {
+            heldElsewhereRecord = primary.Snapshot?.Record;
+        }
+        else if (details.FirstOrDefault(static detail => detail.EffectiveState == SlotState.HeldElsewhere)?.Snapshot?.Record is HolderRecord secondaryHeld)
+        {
+            heldElsewhereRecord = secondaryHeld;
+        }
+        else if (primary.EffectiveState == SlotState.InTransit)
+        {
+            heldElsewhereRecord = primary.Snapshot?.Record;
+        }
 
         return new CardSessionSummary(
             primary.Snapshot,

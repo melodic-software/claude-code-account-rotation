@@ -412,10 +412,12 @@ public sealed class UnifiedFleetMatrixContractTests
         remoteHeldCard["refresh"]!["state"]!.GetValue<string>().ShouldBe("held-elsewhere");
         remoteHeldCard["refresh"]!["message"]!.GetValue<string>().ShouldBe("in use by Laptop \u00B7 Win");
         remoteHeldCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>().ShouldBe("Laptop \u00B7 Win");
+        remoteHeldCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Laptop \u00B7 Win"]);
 
         JsonObject sharedCard = FindCard(onlineDash, sharedActiveEmail);
         sharedCard["isMultiActive"]!.GetValue<bool>().ShouldBeTrue();
         sharedCard["holders"]!.AsArray().Count.ShouldBe(2);
+        sharedCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Win", "Laptop \u00B7 Win"]);
         sharedCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>()
             .ShouldBe(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
 
@@ -497,6 +499,193 @@ public sealed class UnifiedFleetMatrixContractTests
         remote.Sides.Single(static s => s.Side == "windows").CanRelease.ShouldBeFalse();
         remote.Sides.Single(static s => s.Side == "wsl").CanRelease.ShouldBeTrue();
         view.Accounts.Single(static a => a.Email == "solo@example.com").RemoteTargets.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RemoteTargetsEnforcesSideAuthorizationSingleSlotLeasedLoginPausedInTransitAndCliLoggedOut()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        using var leasedKeys = PeerKeyMaterial.Generate();
+
+        await using AppFactory factory = new(sharedStore: true);
+        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
+
+        RemotePeerConfiguration windowsOnlyPeer = new(
+            _laptopId,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
+        RemotePeerConfiguration leasedPeer = new(
+            _workstationId,
+            "Workstation",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://workstation.local/"), leasedKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
+
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([windowsOnlyPeer, leasedPeer])));
+        };
+
+        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
+        _ = await roster.UpdateAsync(_ => new Roster(
+        [
+            new RosterEntry(AccountEmail.Parse("active-wsl@example.com").Value),
+            new RosterEntry(AccountEmail.Parse("parked-remote@example.com").Value),
+            new RosterEntry(AccountEmail.Parse("handoff-ok@example.com").Value),
+            new RosterEntry(AccountEmail.Parse("paused-login@example.com").Value),
+            new RosterEntry(AccountEmail.Parse("in-transit@example.com").Value),
+        ]), Token);
+
+        await factory.ParkedProfileAsync("handoff-ok@example.com", "refresh-handoff-ok", Token);
+        await factory.ParkedProfileAsync("paused-login@example.com", "refresh-paused-login", Token);
+        await factory.ParkedProfileAsync("in-transit@example.com", "refresh-in-transit", Token);
+
+        string transitFolder = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
+        Directory.CreateDirectory(transitFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(transitFolder, FileSystemCredentialPairStore.ClaimedFileName("in-transit@example.com")),
+            "{}",
+            Token);
+
+        QuotaState quotaState = factory.Services.GetRequiredService<QuotaState>();
+        RefreshTokenFingerprint pausedFp = CredentialFiles.Pair("refresh-paused-login").Fingerprint;
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        quotaState.RecordLoginDead(AccountEmail.Parse("paused-login@example.com").Value, pausedFp, until: now.AddMinutes(30));
+
+        PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
+        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+            _laptopId,
+            "Laptop",
+            Online: true,
+            LastSeenAt: now,
+            LastSyncedAt: now,
+            LastSyncError: null,
+            AppVersion: "3.9.0",
+            Sides:
+            [
+                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
+                new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true),
+            ],
+            LoggedInAccounts: ["active-wsl@example.com", "parked-remote@example.com"],
+            StoredSecretAccounts: [],
+            ApiKeyAutoRotation: null,
+            ParkedPullableAccounts: ["parked-remote@example.com"]), Token);
+
+        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+            _workstationId,
+            "Workstation",
+            Online: true,
+            LastSeenAt: now,
+            LastSyncedAt: now,
+            LastSyncError: null,
+            AppVersion: "3.9.0",
+            Sides:
+            [
+                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
+                new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true),
+            ],
+            LoggedInAccounts: ["active-wsl@example.com", "parked-remote@example.com"],
+            StoredSecretAccounts: [],
+            ApiKeyAutoRotation: null,
+            ParkedPullableAccounts: ["parked-remote@example.com"]), Token);
+
+        using HttpClient client = factory.CreateClient();
+        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+
+        JsonObject unauthorizedActiveWsl = FindTarget(FindCard(dashboard, "active-wsl@example.com"), "laptop-01", "wsl");
+        unauthorizedActiveWsl["state"]!.GetValue<string>().ShouldBe("active");
+        unauthorizedActiveWsl["canRelease"]!.GetValue<bool>().ShouldBeFalse();
+
+        JsonObject unauthorizedSwitchWsl = FindTarget(FindCard(dashboard, "handoff-ok@example.com"), "laptop-01", "wsl");
+        unauthorizedSwitchWsl["state"]!.GetValue<string>().ShouldBe("disabled");
+        unauthorizedSwitchWsl["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+        unauthorizedSwitchWsl["reason"]!.GetValue<string>().ShouldBe("wsl on Laptop is not authorized");
+
+        JsonObject leasedActiveWsl = FindTarget(FindCard(dashboard, "active-wsl@example.com"), "workstation-02", "wsl");
+        leasedActiveWsl["state"]!.GetValue<string>().ShouldBe("active");
+        leasedActiveWsl["canRelease"]!.GetValue<bool>().ShouldBeFalse();
+
+        JsonObject leasedParkedRemote = FindTarget(FindCard(dashboard, "parked-remote@example.com"), "workstation-02", "windows");
+        leasedParkedRemote["state"]!.GetValue<string>().ShouldBe("needs-session");
+        leasedParkedRemote["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+
+        JsonObject leasedHandoff = FindTarget(FindCard(dashboard, "handoff-ok@example.com"), "workstation-02", "windows");
+        leasedHandoff["state"]!.GetValue<string>().ShouldBe("handoff");
+        leasedHandoff["canSwitch"]!.GetValue<bool>().ShouldBeTrue();
+
+        JsonObject pausedLoginTarget = FindTarget(FindCard(dashboard, "paused-login@example.com"), "laptop-01", "windows");
+        pausedLoginTarget["state"]!.GetValue<string>().ShouldBe("needs-session");
+        pausedLoginTarget["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+
+        JsonObject inTransitTarget = FindTarget(FindCard(dashboard, "in-transit@example.com"), "laptop-01", "windows");
+        inTransitTarget["state"]!.GetValue<string>().ShouldBe("disabled");
+        inTransitTarget["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+
+        CliLogoutMonitor logoutMonitor = factory.Services.GetRequiredService<CliLogoutMonitor>();
+        logoutMonitor.ObservePair();
+        await logoutMonitor.ObserveTokenAbsenceAsync(Token);
+
+        JsonObject loggedOutDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject loggedOutTarget = FindTarget(FindCard(loggedOutDash, "handoff-ok@example.com"), "laptop-01", "windows");
+        loggedOutTarget["state"]!.GetValue<string>().ShouldBe("disabled");
+        loggedOutTarget["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SecondaryRemoteHeldSlotOverridesPrimaryInTransitForHeldElsewhereRefreshNote()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        await using AppFactory factory = new(sharedStore: true);
+        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
+
+        RemotePeerConfiguration laptopPeer = new(
+            _laptopId,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
+
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
+        };
+
+        const string email = "multi-slot@example.com";
+        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
+        _ = await roster.UpdateAsync(_ => new Roster([new RosterEntry(AccountEmail.Parse(email).Value)]), Token);
+
+        string accountFolder = Path.Combine(factory.ProfilesRoot, email);
+        string secondarySlot = SessionFamilyStore.SlotPathFor(accountFolder, SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(secondarySlot);
+        await File.WriteAllTextAsync(
+            Path.Combine(accountFolder, ProfileFolderStore.ProfileFileName),
+            AppFactory.AccountJson(email).ToJsonString(),
+            Token);
+
+        string transitFolder = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
+        Directory.CreateDirectory(transitFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(transitFolder, FileSystemCredentialPairStore.ClaimedFileName(email)),
+            "{}",
+            Token);
+        await HolderRecordFile.WriteAsync(
+            accountFolder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-local-transit").Fingerprint, factory.Clock.GetUtcNow()),
+            Token);
+        await HolderRecordFile.WriteAsync(
+            secondarySlot,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-remote-s2").Fingerprint, factory.Clock.GetUtcNow(), _laptopId, SessionFamilyId.Parse("s2").Value),
+            Token);
+
+        QuotaRefresh refresh = factory.Services.GetRequiredService<QuotaRefresh>();
+        await refresh.RunAsync(RefreshRequest.All, Token);
+
+        using HttpClient client = factory.CreateClient();
+        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject card = FindCard(dashboard, email);
+
+        card["refresh"]!["state"]!.GetValue<string>().ShouldBe("held-elsewhere");
+        card["refresh"]!["message"]!.GetValue<string>().ShouldBe("in use by Laptop \u00B7 Win");
+        card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Laptop \u00B7 Win"]);
     }
 
     private static JsonObject FindCard(JsonObject dashboard, string email) =>

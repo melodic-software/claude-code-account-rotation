@@ -97,6 +97,7 @@ internal sealed partial class DashboardAssembler
             }
         }
 
+        List<string> activeHolders = [.. card.ActiveHolders ?? []];
         List<string> peerLoggedIn = [];
         List<string> peerStoredSecrets = [];
         string? pullAvailableFrom = null;
@@ -118,6 +119,12 @@ internal sealed partial class DashboardAssembler
                     side.Side,
                     IsLocal: false,
                     Online: telemetry.Online && side.Online));
+
+                string remoteHolderLabel = FormatRemoteHolderDisplayLabel(peer.Label, new SideName(side.Side));
+                if (!activeHolders.Contains(remoteHolderLabel, StringComparer.OrdinalIgnoreCase))
+                {
+                    activeHolders.Add(remoteHolderLabel);
+                }
             }
 
             if (telemetry.LoggedInAccounts.Any(account => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)))
@@ -169,7 +176,8 @@ internal sealed partial class DashboardAssembler
         {
             CanSwitchHere = canSwitchHere,
             OfferedTo = offeredTo,
-            IsMultiActive = card.IsMultiActive || holders.Count >= 2,
+            ActiveHolders = activeHolders,
+            IsMultiActive = card.IsMultiActive || holders.Count >= 2 || activeHolders.Count >= 2,
             Holders = holders,
             PeerLoggedInMachines = peerLoggedIn,
             PeerStoredSecrets = peerStoredSecrets,
@@ -197,6 +205,7 @@ internal sealed partial class DashboardAssembler
                 bool isActiveOnSide = !string.IsNullOrWhiteSpace(side.LiveAccount)
                     && string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase);
                 bool sideOnline = peerOnline && side.Online;
+                bool sideAuthorized = peer.Policy.Sides.Contains(new SideName(side.Side));
                 bool peerWritable = peerOnline
                     && sideOnline
                     && !fleet.SyncPaused
@@ -211,7 +220,7 @@ internal sealed partial class DashboardAssembler
                         side.Side,
                         State: "active",
                         CanSwitch: false,
-                        CanRelease: peerWritable && peer.Policy.Scope == PeerScope.FullOperator && side.CanRelease,
+                        CanRelease: peerWritable && sideAuthorized && peer.Policy.Scope == PeerScope.FullOperator && side.CanRelease,
                         Reason: null));
                 }
                 else if (!peerOnline)
@@ -229,6 +238,10 @@ internal sealed partial class DashboardAssembler
                 else if (peer.Policy.Scope == PeerScope.ReadOnlyTelemetry)
                 {
                     targets.Add(DisabledRemoteTarget(peer, side, peer.Label + " is read-only"));
+                }
+                else if (!sideAuthorized)
+                {
+                    targets.Add(DisabledRemoteTarget(peer, side, side.Side + " on " + peer.Label + " is not authorized"));
                 }
                 else if (LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is string blockReason)
                 {
@@ -320,13 +333,15 @@ internal sealed partial class DashboardAssembler
         RemotePeerDashboardView? peerView = fleet.RemotePeers.FirstOrDefault(
             peer => string.Equals(peer.MachineId, machineId, StringComparison.OrdinalIgnoreCase));
         string machineLabel = peerView?.Label ?? machineId;
-        string sideLabel = SessionFamilyStore.HolderDisplayLabel(record.Side);
-        string display = machineLabel + " \u00B7 " + sideLabel;
+        string display = FormatRemoteHolderDisplayLabel(machineLabel, record.Side);
         bool online = peerView is { Online: true }
             && peerView.Sides.Any(side =>
                 string.Equals(side.Side, record.Side.Value, StringComparison.OrdinalIgnoreCase) && side.Online);
         return (display, online);
     }
+
+    private static string FormatRemoteHolderDisplayLabel(string machineLabel, SideName side) =>
+        machineLabel + " \u00B7 " + SessionFamilyStore.HolderDisplayLabel(side);
 
     private static string FormatHolderDisplayLabel(HolderRecord record, FleetDashboardSnapshot fleet) =>
         IsRemoteHolder(record, fleet)

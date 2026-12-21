@@ -91,6 +91,13 @@ public sealed class RemoteSideReleaseTests
         IPeerTransport desktopTransport = mesh.Desktop.Services.GetRequiredService<IPeerTransport>();
         TargetId laptopTarget = new(InProcessPeerMesh.LaptopId, InProcessPeerMesh.LocalSide);
 
+        byte[] missingSidePayload = Encoding.UTF8.GetBytes("{}");
+        Result<PeerTransportResponse, string> missingSideResponse = await desktopTransport.SendAsync(
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", missingSidePayload, mesh.Desktop.Clock.GetUtcNow()),
+            Token);
+        missingSideResponse.IsSuccess.ShouldBeTrue();
+        missingSideResponse.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+
         byte[] nativePayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = PeerV2ImportHandler.LocalSideName.Value }.ToJsonString());
         Result<PeerTransportResponse, string> nativeResponse = await desktopTransport.SendAsync(
             new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", nativePayload, mesh.Desktop.Clock.GetUtcNow()),
@@ -245,6 +252,41 @@ public sealed class RemoteSideReleaseTests
         refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         body["refusal"]!.GetValue<string>().ShouldBe("ReleaseUnsupported");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
+    }
+
+    [Fact]
+    public async Task MachineSideReleaseRefusesWhenLocalSyncOrPeerIsPausedWithoutCallingRemote()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
+
+        (await desktopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = true }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        mesh.SentRequests.Clear();
+
+        using HttpResponseMessage machinePaused = await desktopClient.PostAsync(
+            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
+            content: null,
+            Token);
+        machinePaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject machinePausedBody = (await machinePaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        machinePausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
+
+        (await desktopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = false }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await desktopClient.PatchAsJsonAsync("/api/fleet/peers/laptop-01", new { paused = true }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        mesh.SentRequests.Clear();
+
+        using HttpResponseMessage peerPaused = await desktopClient.PostAsync(
+            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
+            content: null,
+            Token);
+        peerPaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject peerPausedBody = (await peerPaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        peerPausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
         mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
     }
 

@@ -568,7 +568,13 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid remote-release request body" });
             }
 
-            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(PeerSyncJson.Text(body, "side"));
+            string? sideText = PeerSyncJson.Text(body, "side");
+            if (string.IsNullOrWhiteSpace(sideText))
+            {
+                return Results.BadRequest(new { error = "side is required" });
+            }
+
+            SideName targetSide = new(sideText);
             if (!IsSideAuthorized(caller, targetSide))
             {
                 return ForbiddenSide(targetSide);

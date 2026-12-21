@@ -363,6 +363,21 @@ internal static class SideEndpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        FleetRuntimeConfig runtimeConfig = http.RequestServices.GetRequiredService<FleetRuntimeConfig>();
+        if (runtimeConfig.SyncPaused)
+        {
+            return Results.Json(
+                new SwitchRefusalView("SyncPaused", "Sync is paused on this machine."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (peer.Paused)
+        {
+            return Results.Json(
+                new SwitchRefusalView("SyncPaused", "Sync is paused for peer '" + peer.Label + "'."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         TargetId target = new(parsedMachine.Value, namedSide);
         IPeerTransport transport = http.RequestServices.GetRequiredService<IPeerTransport>();
         TimeProvider clock = http.RequestServices.GetRequiredService<TimeProvider>();
