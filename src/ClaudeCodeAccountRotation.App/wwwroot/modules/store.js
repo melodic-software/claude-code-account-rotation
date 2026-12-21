@@ -9,9 +9,22 @@ const VIEW_SHELLS = ["sidebar", "topbar"];
 const VIEW_PAGE_SIZES = [5, 8, 13, "all"];
 const VIEW_LOCATIONS = ["all", "live", "parked", "ci"];
 const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
+const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
+const MACHINE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 function pick(list, value) {
   return list.includes(value) ? value : list[0];
+}
+
+function parseMachineFilter(value) {
+  if (typeof value !== "string") {
+    return "all";
+  }
+  const trimmed = value.trim();
+  if (MACHINE_FILTER_BUILTINS.includes(trimmed)) {
+    return trimmed;
+  }
+  return MACHINE_ID_PATTERN.test(trimmed) ? trimmed : "all";
 }
 
 function parseJsonObject(raw) {
@@ -76,7 +89,10 @@ export const DEFAULT_VIEW_V2 = Object.freeze({
   sort: "burn",
   statusFilter: "all",
   locationFilter: "all",
+  machineFilter: "all",
   showHolder: true,
+  showRemoteHolders: true,
+  showRemotePeersInRail: true,
   showRoles: true,
   showPaceTick: true,
   assignGuard: true,
@@ -94,7 +110,12 @@ export function parseViewV2(raw) {
     sort: pick(VIEW_ORDERS, stored.sort),
     statusFilter: pick(VIEW_SHOWS, stored.statusFilter),
     locationFilter: pick(VIEW_LOCATIONS, stored.locationFilter),
+    machineFilter: parseMachineFilter(stored.machineFilter),
     showHolder: typeof stored.showHolder === "boolean" ? stored.showHolder : true,
+    showRemoteHolders:
+      typeof stored.showRemoteHolders === "boolean" ? stored.showRemoteHolders : true,
+    showRemotePeersInRail:
+      typeof stored.showRemotePeersInRail === "boolean" ? stored.showRemotePeersInRail : true,
     showRoles: typeof stored.showRoles === "boolean" ? stored.showRoles : true,
     showPaceTick: typeof stored.showPaceTick === "boolean" ? stored.showPaceTick : true,
     assignGuard: typeof stored.assignGuard === "boolean" ? stored.assignGuard : true,

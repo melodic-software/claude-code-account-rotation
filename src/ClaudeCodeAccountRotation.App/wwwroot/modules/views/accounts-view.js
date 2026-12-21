@@ -8,7 +8,12 @@ import {
 import { icon } from "../icons.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { filterCounts, refused } from "../roles.js";
-import { buildArrangedItems } from "./burn-view.js";
+import {
+  buildActiveFilterPills,
+  buildArrangedItems,
+  buildFiltersFlyout,
+  buildMachineChips,
+} from "./burn-view.js";
 
 function oldCredentialReadLine(entries) {
   if (!Array.isArray(entries)) {
@@ -25,8 +30,17 @@ export function createAccountsView() {
   let historyLoaded = false;
 
   function render(ctx) {
-    const { dashboard, sides, state, api, onStateChange, onInspect, onAddAccount, onRerender } =
-      ctx;
+    const {
+      dashboard,
+      sides,
+      state,
+      api,
+      onStateChange,
+      onInspect,
+      onAddAccount,
+      onRerender,
+      filterFlyoutOpen,
+    } = ctx;
     const accounts = dashboard.accounts || [];
     const at = new Date(dashboard.capturedAt).getTime();
     const counts = filterCounts(accounts, at);
@@ -69,6 +83,7 @@ export function createAccountsView() {
     searchWrap.appendChild(search);
     toolbar.appendChild(searchWrap);
 
+    const controls = el("div", "toolbar-controls");
     const chips = el("div", "chip-group");
     for (const [val, label] of [
       ["all", "All"],
@@ -86,16 +101,38 @@ export function createAccountsView() {
       btn.setAttribute("aria-pressed", String(active));
       chips.appendChild(btn);
     }
-    toolbar.appendChild(chips);
+    controls.appendChild(chips);
+    controls.appendChild(
+      buildFiltersFlyout({
+        dashboard,
+        state,
+        onStateChange,
+        filterFlyoutOpen,
+        counts,
+        includeRailToggle: false,
+      }),
+    );
+    toolbar.appendChild(controls);
     root.appendChild(toolbar);
 
-    const items = buildArrangedItems(accounts, { ...state, locationFilter: "all" }, at);
+    const machineRow = el("div", "accounts-filter-row");
+    machineRow.setAttribute("role", "group");
+    machineRow.setAttribute("aria-label", "Machine and readiness filter");
+    machineRow.appendChild(buildMachineChips(dashboard, state, onStateChange));
+    root.appendChild(machineRow);
+
+    const activePills = buildActiveFilterPills(state, onStateChange, dashboard);
+    if (activePills) {
+      root.appendChild(activePills);
+    }
+
+    const items = buildArrangedItems(accounts, state, at, dashboard);
     root.appendChild(
       renderLedgerGrid({
         items,
         dashboard,
         sides,
-        state: { ...state, showHolder: true, showRoles: true },
+        state,
         api,
         onStateChange,
         onInspect,

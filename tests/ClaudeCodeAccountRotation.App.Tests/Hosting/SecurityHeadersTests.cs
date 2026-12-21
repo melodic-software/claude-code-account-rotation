@@ -15,6 +15,10 @@ public sealed class SecurityHeadersTests
     [InlineData("/modules/views.css")]
     [InlineData("/modules/drawer.css")]
     [InlineData("/modules/overlays.css")]
+    [InlineData("/modules/fleet-peers.css")]
+    [InlineData("/modules/fleet-api.js")]
+    [InlineData("/modules/fleet-domain.js")]
+    [InlineData("/modules/views/fleet-peers.js")]
     [InlineData("/modules/views/burn-view.js")]
     [InlineData("/fonts/poppins-400.woff2")]
     public async Task ThePageAndItsAssetsCarryTheContentSecurityPolicyAndNosniff(string path)

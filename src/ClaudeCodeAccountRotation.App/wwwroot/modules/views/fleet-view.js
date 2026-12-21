@@ -1,16 +1,11 @@
 import { actionButton, el } from "../dom.js";
 import { localStamps, passState, sideLabel, unbroken } from "../domain.js";
+import { fetchFleetConfig } from "../fleet-api.js";
+import { shortVersion } from "../fleet-domain.js";
 import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
 import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
-
-const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
-
-function shortVersion(version) {
-  const text = String(version || "").trim();
-  const match = BUILD_SHA_PATTERN.exec(text);
-  return match ? `${match[1]}+${match[2].slice(0, 7)}` : text;
-}
+import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
 
 function remoteControlLabel(remoteControl) {
   if (remoteControl.error) {
@@ -193,12 +188,37 @@ function buildFleetAlertsCard(dashboard, api) {
   return alertCard;
 }
 
-export function renderFleetView(ctx) {
+function renderFleetRoot(ctx, peerState) {
   const { dashboard, sides, state, api, onInspect, remoteControl } = ctx;
+  const at = new Date(dashboard.capturedAt).getTime();
   const root = el("div", "view-fleet");
 
   root.appendChild(buildFleetHeader());
   root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
+
+  const manageGrid = el("div", "fleet-manage-grid");
+  manageGrid.appendChild(
+    buildThisMachineCard({
+      config: peerState.config,
+      dashboard,
+      api,
+      onConfigChanged: peerState.reloadConfig,
+      bundlePreviewOpen: peerState.bundlePreviewOpen,
+      onToggleBundlePreview: peerState.setBundlePreviewOpen,
+    }),
+  );
+  manageGrid.appendChild(
+    buildPairedMachinesCard({
+      config: peerState.config,
+      dashboard,
+      api,
+      at,
+      testResults: peerState.testResults,
+      onTestResult: peerState.setTestResult,
+      onConfigChanged: peerState.reloadConfig,
+    }),
+  );
+  root.appendChild(manageGrid);
 
   const healthGrid = el("div", "fleet-health-grid");
   healthGrid.appendChild(buildServiceCard(dashboard, remoteControl, api));
@@ -233,4 +253,68 @@ export function renderFleetView(ctx) {
   }
 
   return root;
+}
+
+export function createFleetView() {
+  let config = null;
+  let loaded = false;
+  let loading = false;
+  let bundlePreviewOpen = false;
+  let lastRerender = null;
+  let lastApi = null;
+  const testResults = {};
+
+  function reloadConfig() {
+    if (!lastApi || typeof lastApi.send !== "function" || loading) {
+      return;
+    }
+    loading = true;
+    void fetchFleetConfig(lastApi)
+      .then((res) => {
+        if (res?.ok && res.body) {
+          config = res.body;
+          loaded = true;
+        }
+      })
+      .catch(() => null)
+      .finally(() => {
+        loading = false;
+        lastRerender?.();
+      });
+  }
+
+  function render(ctx) {
+    lastApi = ctx.api;
+    lastRerender = ctx.onRerender;
+    if (!loaded && !loading && typeof ctx.api?.send === "function") {
+      reloadConfig();
+    }
+    return renderFleetRoot(ctx, {
+      config,
+      bundlePreviewOpen,
+      testResults,
+      reloadConfig,
+      setBundlePreviewOpen(next) {
+        bundlePreviewOpen = Boolean(next);
+        lastRerender?.();
+      },
+      setTestResult(machine, outcome) {
+        testResults[machine] = outcome;
+        lastRerender?.();
+      },
+    });
+  }
+
+  return { render, reloadConfig };
+}
+
+export function renderFleetView(ctx) {
+  return renderFleetRoot(ctx, {
+    config: null,
+    bundlePreviewOpen: false,
+    testResults: {},
+    reloadConfig: () => {},
+    setBundlePreviewOpen: () => {},
+    setTestResult: () => {},
+  });
 }

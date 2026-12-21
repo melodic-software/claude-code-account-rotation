@@ -111,6 +111,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         || (HttpMethods.IsGet(request.Method)
             && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
                     or "/modules/views.css" or "/modules/drawer.css" or "/modules/overlays.css"
+                    or "/modules/fleet-peers.css"
                 || request.Path.StartsWithSegments("/fonts", StringComparison.Ordinal)));
 
     private static bool IsDocument(HttpRequest request) =>

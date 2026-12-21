@@ -6,6 +6,52 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-21
+
+### Added
+
+- **Peer-to-peer autonomous fleet architecture (Waves 1 to 3):** Replaced the `primary` plus
+  read-only `edge` and 2-slot `Travel Reserve` model with a local-first, peer-to-peer mesh where
+  every paired machine runs at full local capability online or offline and reconciles state
+  automatically over P-256 + SPKI HTTPS.
+  - **Local-first CRDT roster, usage, and history sync (Wave 1):** Added `MachineRole.Peer`
+    (accepting legacy `"primary"` / `"edge"` configs and ignoring legacy `travelReserve` without
+    startup errors), per-field LWW `RosterCrDT` with 90-day deletion tombstones, silent peer roster
+    merges, per-bucket `QuotaState` / `UsageSnapshotCache` merges preserving Ultra sessionless
+    `n/a`, `CiUsageSchedule` freshness checks, and bounded cursor sync for `lane-history.jsonl`.
+  - **Peer sync engine, parked-family handoff, hybrid CI, and management API (Wave 2):** Added
+    background `PeerSyncWorker` / `PeerSyncService` (`POST /api/peer/v2/sync`, 4s per-peer timeout,
+    15s cadence plus mutation triggers), on-demand `ParkedFamilyHandoffService`
+    (`POST /api/peer/v2/families/pull`) wired into local switching, smart hybrid CI routing across
+    peers holding stored secrets, token-free remote switches on
+    `POST /api/machines/{machine}/sides/{side}/switch`, and loopback fleet management routes
+    (`/api/fleet/config`, `/api/fleet/machine`, `/api/fleet/peers*`) with atomic `config.json`
+    persistence and live registry / TLS hot-reload.
+  - **Multi-machine UI surfaces and in-app peer pairing (Wave 3):**
+    - Replaced opaque `"2x active"` badge suppression in the ledger with explicit machine-qualified
+      holder pills (`Desktop · Win`, `Desktop · WSL`, `Laptop · Win`, `Laptop · WSL`) with shared
+      quota burn tooltips and `Available via <Peer>` cues when a peer holds a pullable spare login.
+    - Extended `ccar.view.v2` preferences with `machineFilter`, `showRemoteHolders`, and
+      `showRemotePeersInRail`, adding dynamic **Machine and readiness** filters and full filter /
+      toggle parity across both **Burn queue** and **Accounts** views.
+    - Added collapsible remote peer cards with live status and one-click remote switching in the
+      Fleet Rail, plus a non-blocking nav sync status pill (`Synced with <Peer>`, `<Peer> offline ·
+      local mode`, `Isolated mode`, `Peer sync paused`).
+    - Added **This machine** (editable label, mesh listen address, **Work isolated** toggle,
+      **API key auto-rotation** toggle, **Copy pairing bundle**) and **Paired machines**
+      (`Sync now`, themed **`+ Pair a machine`** modal with live JSON validation and explicit trust
+      scope selection, inline scope selector, `Test`, `Pause/Resume`, `Remove`, and remote side
+      switching) in the **Fleet** view.
+    - Added an **Across fleet** section to the Inspector drawer showing active holders, local
+      logins, stored CI secret hosts, peer-pull hints, and one-click **Add back to roster** /
+      **Remove local credentials** actions for `"Not on roster"` local leftovers.
+
+### Removed
+
+- **Legacy Edge lockout and Travel Reserve modules:** Removed `TravelReservePolicy`,
+  `TravelReserveSlot`, `TravelReserveCoordinator`, `FleetEdgeProxyService`, `EdgeConnectionState`,
+  `EdgeProxyEndpoints`, and all `503 primary leader is offline` intercepts.
+
 ## [3.8.1] - 2026-12-20
 
 ### Fixed

@@ -232,6 +232,7 @@ public sealed class LoopbackTokenTests
         using HttpResponseMessage viewsStyle = await client.GetAsync(new Uri("/modules/views.css", UriKind.Relative), Token);
         using HttpResponseMessage drawerStyle = await client.GetAsync(new Uri("/modules/drawer.css", UriKind.Relative), Token);
         using HttpResponseMessage overlaysStyle = await client.GetAsync(new Uri("/modules/overlays.css", UriKind.Relative), Token);
+        using HttpResponseMessage fleetPeersStyle = await client.GetAsync(new Uri("/modules/fleet-peers.css", UriKind.Relative), Token);
         using HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), Token);
         using HttpResponseMessage font = await client.GetAsync(new Uri("/fonts/lora-400-700.woff2", UriKind.Relative), Token);
         using HttpResponseMessage api = await client.GetAsync(new Uri("/fontsx", UriKind.Relative), Token);
@@ -243,6 +244,7 @@ public sealed class LoopbackTokenTests
         viewsStyle.StatusCode.ShouldBe(HttpStatusCode.OK);
         drawerStyle.StatusCode.ShouldBe(HttpStatusCode.OK);
         overlaysStyle.StatusCode.ShouldBe(HttpStatusCode.OK);
+        fleetPeersStyle.StatusCode.ShouldBe(HttpStatusCode.OK);
         font.StatusCode.ShouldBe(HttpStatusCode.OK);
         font.Content.Headers.ContentType!.MediaType.ShouldBe("font/woff2");
         icon.StatusCode.ShouldBe(HttpStatusCode.OK);
