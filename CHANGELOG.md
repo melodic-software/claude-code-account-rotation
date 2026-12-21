@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-21
+
+### Fixed
+
+- **Mobile navigation sync pill overlap & sidebar fit:** Sized `.nav-sync-pill` cleanly with
+  `min-inline-size: 0`, tightened sidebar pill padding/font so `Synced with <Peer> · <age>` fits
+  without clipping, and collapsed `.brand-text` beside `.nav-sync-pill` at `<= 760px` so the
+  brand icon and sync pill never overlap on narrow `360px` viewports.
+- **ViewTransition rapid-tab-switch rejection:** Attached `.catch(() => null)` handlers to
+  `document.startViewTransition()` `.ready` and `.finished` promises so rapid tab switches do not
+  emit unhandled `AbortError` promise rejections.
+
 ## [3.9.0] - 2026-12-21
 
 ### Added

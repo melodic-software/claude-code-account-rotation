@@ -69,7 +69,9 @@ function prefersReducedMotion() {
 
 function runWithViewTransition(fn) {
   if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
-    document.startViewTransition(fn);
+    const transition = document.startViewTransition(fn);
+    void transition?.ready?.catch(() => null);
+    void transition?.finished?.catch(() => null);
     return;
   }
   fn();
