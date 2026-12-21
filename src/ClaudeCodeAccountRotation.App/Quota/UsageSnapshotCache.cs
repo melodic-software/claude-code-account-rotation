@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -33,11 +34,13 @@ internal sealed class UsageSnapshotCache : IDisposable
 
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private readonly string _path;
+    private readonly PeerSyncTrigger? _syncTrigger;
 
-    public UsageSnapshotCache(SwitchOptions options)
+    public UsageSnapshotCache(SwitchOptions options, PeerSyncTrigger? syncTrigger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _path = Path.Combine(Path.GetFullPath(options.AppDataDirectory), "state", FileName);
+        _syncTrigger = syncTrigger;
     }
 
     /// <summary>
@@ -66,6 +69,7 @@ internal sealed class UsageSnapshotCache : IDisposable
             entries[account.Value] = Entry(snapshot);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             await AtomicJsonFile.WriteAsync(_path, entries, CancellationToken.None);
+            _syncTrigger?.NotifyLocalMutation();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

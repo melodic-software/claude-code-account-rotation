@@ -1,6 +1,10 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
@@ -52,6 +56,9 @@ internal static class SideEndpoints
             ICredentialPairStore pairs,
             SharedStoreSlots slots,
             SwitchOptions options,
+            RosterFile rosterFile,
+            ParkedFamilyHandoffService handoffService,
+            PeerSyncTrigger syncTrigger,
             TimeProvider timeProvider,
             ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
@@ -74,10 +81,25 @@ internal static class SideEndpoints
             StatuslineSnapshot? before = (await coordinator.ReadSideAsync(named, cancellationToken)).Usage;
             Result<WslSwitchOutcome, SwitchRefusal> outcome =
                 await coordinator.SwitchToAsync(named, target.Value, quarantineForeignFamily == true, cancellationToken);
+            if (outcome.IsFailure
+                && outcome.Error is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide
+                && (await rosterFile.ReadAsync(cancellationToken)).Find(target.Value) is not null)
+            {
+                Result<ParkedFamilyPullResult, string> pulled = await handoffService.TryPullFromFleetAsync(target.Value, cancellationToken);
+                if (pulled.IsSuccess)
+                {
+                    outcome = await coordinator.SwitchToAsync(named, target.Value, quarantineForeignFamily == true, cancellationToken);
+                }
+            }
+
             if (outcome.IsSuccess || await coordinator.HandOffInFlightAsync(cancellationToken))
             {
                 PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
                 state.Publish(current => current.WithSidePreSwitchWindows(named, windows));
+                if (outcome.IsSuccess)
+                {
+                    syncTrigger.NotifyLocalMutation();
+                }
             }
 
             if (outcome.IsFailure && outcome.Error == SwitchRefusal.NoFreeSessionFamily)
@@ -117,13 +139,11 @@ internal static class SideEndpoints
 
         routes.MapGet("/api/sides", static async (
             WslSwitch coordinator,
-            ClaudeCodeAccountRotationConfiguration configuration,
+            FleetRuntimeConfig runtimeConfig,
             CancellationToken cancellationToken) =>
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);
-            string machineLabel = string.IsNullOrWhiteSpace(configuration.Machine?.Label)
-                ? "Desktop"
-                : configuration.Machine.Label;
+            string machineLabel = runtimeConfig.DashboardMachineLabel;
             return Results.Ok((await coordinator.ReadSidesAsync(cancellationToken))
                 .Select(state => new SideLineView(
                     state.Side.Value,
@@ -185,6 +205,20 @@ internal static class SideEndpoints
         QuotaRefresh refresh = http.RequestServices.GetRequiredService<QuotaRefresh>();
         RemotePeerSwitch remoteSwitch = http.RequestServices.GetRequiredService<RemotePeerSwitch>();
 
+        TargetId target = new(parsedMachine.Value, namedSide);
+        if (peer.Policy.Scope == PeerScope.FullOperator)
+        {
+            IResult? tokenFreeResult = await TryTokenFreeRemoteSwitchAsync(
+                target,
+                parsedEmail.Value,
+                http.RequestServices,
+                cancellationToken);
+            if (tokenFreeResult is not null)
+            {
+                return tokenFreeResult;
+            }
+        }
+
         await worker.YieldAsync(cancellationToken);
         Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
         if (retried.IsFailure)
@@ -192,7 +226,6 @@ internal static class SideEndpoints
             return Results.Json(SwitchRefusalView.Of(retried.Error), statusCode: StatusCodes.Status409Conflict);
         }
 
-        TargetId target = new(parsedMachine.Value, namedSide);
         Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
             await remoteSwitch.SwitchToAsync(target, parsedEmail.Value, cancellationToken);
         return outcome.Match(
@@ -204,6 +237,89 @@ internal static class SideEndpoints
                 done.At,
                 done.VersionDrift)),
             static refusal => Results.Json(SwitchRefusalView.Of(refusal), statusCode: StatusCodes.Status409Conflict));
+    }
+
+    private static async Task<IResult?> TryTokenFreeRemoteSwitchAsync(
+        TargetId target,
+        AccountEmail email,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        IPeerTransport transport = services.GetRequiredService<IPeerTransport>();
+        TimeProvider clock = services.GetRequiredService<TimeProvider>();
+        PeerSyncService syncService = services.GetRequiredService<PeerSyncService>();
+
+        byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["side"] = target.Side.Value,
+            ["email"] = email.Value,
+        }.ToJsonString());
+
+        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+            new PeerTransportRequest(target, "POST /api/peer/v2/remote-switch", payload, clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Results.Json(SwitchRefusalView.Of(SwitchRefusal.SideOffline), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (response.Value.StatusCode == StatusCodes.Status404NotFound)
+        {
+            return null;
+        }
+
+        JsonObject? body = null;
+        try
+        {
+            body = JsonNode.Parse(response.Value.Payload.Span) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            body = null;
+        }
+
+        if (response.Value.StatusCode is >= 200 and < 300 && body is not null)
+        {
+            string nowEmail = PeerSyncJson.Text(body, "now") ?? email.Value;
+            string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
+            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
+            try
+            {
+                _ = await syncService.SyncPeerAsync(target.Machine, cancellationToken);
+            }
+            catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+            {
+                _ = exception;
+            }
+#pragma warning disable CA1031 // Best-effort immediate telemetry sync after remote switch.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                _ = exception;
+            }
+
+            return Results.Ok(new RemoteSideSwitchView(
+                target.Machine.Value,
+                target.Side.Value,
+                nowEmail,
+                parkedAs,
+                at,
+                VersionDrift: null));
+        }
+
+        if (response.Value.StatusCode == StatusCodes.Status409Conflict && body is not null)
+        {
+            if (PeerSyncJson.Bool(body, "needsCredentials"))
+            {
+                return null;
+            }
+
+            string refusal = PeerSyncJson.Text(body, "refusal") ?? SwitchRefusal.SideOffline.ToString();
+            string message = PeerSyncJson.Text(body, "message") ?? "remote peer refused switch";
+            return Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        return null;
     }
 
     private static async Task<Result<AccountEmail, string>> ReadSwitchEmailAsync(

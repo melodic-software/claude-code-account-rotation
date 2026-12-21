@@ -19,7 +19,8 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
     private const int MaxSpkiLength = 256;
 
     private readonly PeerKeyMaterial _localKeys;
-    private readonly Dictionary<MachineId, PeerPublicKeyBundle> _pinnedPeers;
+    private readonly RemotePeerRegistry? _registry;
+    private readonly Dictionary<MachineId, PeerPublicKeyBundle>? _staticPinnedPeers;
 
     public EcdsaEcdhPeerCrypto(
         PeerKeyMaterial localKeys,
@@ -28,10 +29,33 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         ArgumentNullException.ThrowIfNull(localKeys);
         ArgumentNullException.ThrowIfNull(pinnedPeers);
         _localKeys = localKeys;
-        _pinnedPeers = new Dictionary<MachineId, PeerPublicKeyBundle>(pinnedPeers);
+        _staticPinnedPeers = new Dictionary<MachineId, PeerPublicKeyBundle>(pinnedPeers);
+    }
+
+    public EcdsaEcdhPeerCrypto(
+        PeerKeyMaterial localKeys,
+        RemotePeerRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(localKeys);
+        ArgumentNullException.ThrowIfNull(registry);
+        _localKeys = localKeys;
+        _registry = registry;
     }
 
     public PeerPublicKeyBundle LocalPublicKey => _localKeys.PublicBundle;
+
+    private bool TryGetPinnedBundle(MachineId machine, out PeerPublicKeyBundle? bundle)
+    {
+        if (_registry is not null)
+        {
+            return _registry.TryGetBundle(machine, out bundle);
+        }
+
+        return _staticPinnedPeers!.TryGetValue(machine, out bundle);
+    }
+
+    private IReadOnlyDictionary<MachineId, PeerPublicKeyBundle> CurrentPinnedPeers() =>
+        _registry is not null ? _registry.PinnedBundles() : _staticPinnedPeers!;
 
     public bool TryFindMachineByKeyId(string keyId, out MachineId machine)
     {
@@ -42,7 +66,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         }
 
         byte[] candidate = Encoding.UTF8.GetBytes(keyId);
-        foreach ((MachineId id, PeerPublicKeyBundle bundle) in _pinnedPeers)
+        foreach ((MachineId id, PeerPublicKeyBundle bundle) in CurrentPinnedPeers())
         {
             byte[] expected = Encoding.UTF8.GetBytes(bundle.KeyId);
             if (candidate.Length == expected.Length && CryptographicOperations.FixedTimeEquals(candidate, expected))
@@ -67,7 +91,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         MachineId expectedSigner)
     {
         ArgumentNullException.ThrowIfNull(signature);
-        if (!_pinnedPeers.TryGetValue(expectedSigner, out PeerPublicKeyBundle? bundle))
+        if (!TryGetPinnedBundle(expectedSigner, out PeerPublicKeyBundle? bundle) || bundle is null)
         {
             return Result<bool, string>.Failure("no pinned public key for peer " + expectedSigner.Value);
         }
@@ -93,7 +117,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         MachineId recipient,
         ReadOnlyMemory<byte> associatedData)
     {
-        if (!_pinnedPeers.TryGetValue(recipient, out PeerPublicKeyBundle? recipientBundle))
+        if (!TryGetPinnedBundle(recipient, out PeerPublicKeyBundle? recipientBundle) || recipientBundle is null)
         {
             return Result<SealedPeerPayload, string>.Failure("no pinned public key for recipient " + recipient.Value);
         }
@@ -134,7 +158,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         ReadOnlyMemory<byte> associatedData)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        if (!_pinnedPeers.TryGetValue(expectedSender, out PeerPublicKeyBundle? senderBundle))
+        if (!TryGetPinnedBundle(expectedSender, out PeerPublicKeyBundle? senderBundle) || senderBundle is null)
         {
             return Result<ReadOnlyMemory<byte>, string>.Failure("no pinned public key for sender " + expectedSender.Value);
         }

@@ -33,7 +33,38 @@ internal sealed record DashboardView(
     LaneCatalogView LaneCatalog,
     ApiKeyAutoRotationView? ApiKeyAutoRotation = null,
     string? MachineLabel = null,
-    string? Version = null);
+    string? Version = null,
+    string? MachineId = null,
+    bool SyncPaused = false,
+    IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null);
+
+/// <summary>One reported side on a paired remote peer, sourced non-blockingly from <see cref="Fleet.PeerTelemetryCache"/>.</summary>
+internal sealed record RemotePeerSideView(
+    string Side,
+    bool Online,
+    string? LiveAccount,
+    string? Detail);
+
+/// <summary>Cached live status and sides of one paired remote peer for the dashboard rail and Fleet view.</summary>
+internal sealed record RemotePeerDashboardView(
+    string MachineId,
+    string Label,
+    bool Online,
+    bool Paused,
+    DateTimeOffset? LastSeenAt,
+    DateTimeOffset? LastSyncedAt,
+    string? LastSyncError,
+    string? Version,
+    bool VersionDrift,
+    IReadOnlyList<RemotePeerSideView> Sides);
+
+/// <summary>One machine/side currently holding an account active across the fleet.</summary>
+internal sealed record AccountHolderView(
+    string MachineId,
+    string MachineLabel,
+    string Side,
+    bool IsLocal,
+    bool Online);
 
 /// <summary>Opt-in CI Console API key auto-rotation status as the page reads it.</summary>
 internal sealed record ApiKeyAutoRotationView(
@@ -233,7 +264,11 @@ internal sealed record AccountCardView(
     int ParkedSessionCount = 0,
     IReadOnlyList<string>? ActiveHolders = null,
     bool IsMultiActive = false,
-    IReadOnlyList<SessionFamilyView>? SessionFamilies = null);
+    IReadOnlyList<SessionFamilyView>? SessionFamilies = null,
+    IReadOnlyList<AccountHolderView>? Holders = null,
+    IReadOnlyList<string>? PeerLoggedInMachines = null,
+    IReadOnlyList<string>? PeerStoredSecrets = null,
+    string? PeerPullAvailableFrom = null);
 
 /// <summary>
 /// The roster entry behind a card, or null when the account is on the machine

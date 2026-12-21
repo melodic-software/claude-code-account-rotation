@@ -12,6 +12,7 @@ using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -40,7 +41,7 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 /// The composition root: configuration, validation, the single-instance lock,
 /// every service with its explicit type, Kestrel on loopback, and the routes.
 /// </summary>
-internal static class AppComposition
+internal static partial class AppComposition
 {
     private const string ConfigPathSettingKey = "ClaudeCodeAccountRotation:ConfigPath";
     private const string ConfigFileName = "config.json";
@@ -221,11 +222,13 @@ internal static class AppComposition
             provider.GetRequiredService<ILogger<ProfileFolderStore>>()));
         services.AddSingleton(new SessionFamilyStore(configuration.ProfilesRoot));
         services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
+        services.AddSingleton<PeerSyncTrigger>();
         services.AddSingleton(provider => new RosterFile(
             configuration.AppDataDirectory,
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<RosterFile>>(),
-            configuration.Machine?.Id));
+            configuration.Machine?.Id,
+            provider.GetRequiredService<PeerSyncTrigger>()));
         services.AddSingleton<IBrowserLauncher>(new ChromiumFamilyBrowserLauncher(configuration.BrowserExecutables));
         services.AddSingleton<IBrowserProfileReader>(new ChromiumLocalStateProfileReader());
 
@@ -325,7 +328,7 @@ internal static class AppComposition
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton<WslSwitch>();
-        Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration);
+        Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
             return Result<bool, string>.Failure(peerKeyCheck.Error);
@@ -346,7 +349,8 @@ internal static class AppComposition
             provider.GetRequiredService<SwitchOptions>(),
             provider.GetRequiredService<UsageSnapshotCache>(),
             provider.GetRequiredService<QuotaState>(),
-            provider.GetRequiredService<PeerTelemetryCache>()));
+            provider.GetRequiredService<PeerTelemetryCache>(),
+            provider.GetRequiredService<ParkedFamilyHandoffService>()));
         services.AddHostedService<StartupReconciliation>();
         services.AddSingleton(static provider => new SideSupervisor(
             provider.GetRequiredService<PeerRegistry>(),
@@ -477,6 +481,7 @@ internal static class AppComposition
         OldCredentialEndpoints.Map(app);
         ShutdownEndpoints.Map(app);
         ShutdownEndpoints.MapStop(app);
+        FleetManagementEndpoints.Map(app);
         PeerV2Endpoints.Map(app);
     }
 
@@ -559,96 +564,6 @@ internal static class AppComposition
     }
 
     private static string PeerClientName(SideName side) => "peer-" + side.Value;
-
-    private static string RemotePeerClientName(Core.Fleet.MachineId machine) => "remote-peer-" + machine.Value;
-
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership of PeerKeyMaterial is transferred to the DI container via AddSingleton factory registration.")]
-    private static Result<PeerKeyMaterial, string> ComposeRemotePeerServices(IServiceCollection services, ClaudeCodeAccountRotationConfiguration configuration)
-    {
-        bool fleetMode = configuration.RemotePeers is { Count: > 0 }
-            || configuration.Machine is { Role: not Core.Fleet.MachineRole.Standalone };
-        Result<PeerKeyMaterial, string> loadedKeys = PeerKeyStore.LoadOrCreate(configuration.AppDataDirectory);
-        PeerKeyMaterial ownedKeys;
-        if (loadedKeys.IsFailure)
-        {
-            if (fleetMode)
-            {
-                return Result<PeerKeyMaterial, string>.Failure(
-                    "peer identity key could not be loaded (" + PeerKeyStore.KeyPath(configuration.AppDataDirectory) + "): " + loadedKeys.Error);
-            }
-
-            ownedKeys = PeerKeyMaterial.Generate();
-        }
-        else
-        {
-            ownedKeys = loadedKeys.Value;
-        }
-
-        services.AddSingleton(_ => ownedKeys);
-
-        RemotePeerRegistry remoteRegistry = new(configuration.RemotePeers);
-        services.AddSingleton(remoteRegistry);
-        services.AddSingleton<IPeerCrypto>(static provider => new EcdsaEcdhPeerCrypto(
-            provider.GetRequiredService<PeerKeyMaterial>(),
-            provider.GetRequiredService<RemotePeerRegistry>().PinnedBundles()));
-        services.AddSingleton<PeerNonceReplayCache>();
-        services.AddSingleton<PeerRequestAuthenticator>();
-        foreach (Core.Fleet.RemotePeerConfiguration peer in configuration.RemotePeers ?? [])
-        {
-            Result<PeerPublicKeyBundle, string> parsedBundle = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
-            if (parsedBundle.IsSuccess)
-            {
-                byte[] expectedSigningSpki = Convert.FromBase64String(parsedBundle.Value.SigningSpkiBase64);
-                services.AddHttpClient(RemotePeerClientName(peer.Machine))
-                    .ConfigurePrimaryHttpMessageHandler(() => DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki));
-            }
-        }
-
-        services.AddHttpClient(nameof(DirectMeshHttpsTransport))
-            .ConfigurePrimaryHttpMessageHandler(static () => OutboundPrimaryHandler.Create());
-        services.AddSingleton<IPeerTransport>(static provider => new DirectMeshHttpsTransport(
-            provider.GetRequiredService<IPeerCrypto>(),
-            machine =>
-            {
-                IHttpClientFactory factory = provider.GetRequiredService<IHttpClientFactory>();
-                RemotePeerRegistry registry = provider.GetRequiredService<RemotePeerRegistry>();
-                return registry.ForMachine(machine) is not null
-                    ? factory.CreateClient(RemotePeerClientName(machine))
-                    : factory.CreateClient(nameof(DirectMeshHttpsTransport));
-            },
-            provider.GetRequiredService<RemotePeerRegistry>(),
-            provider.GetRequiredService<TimeProvider>()));
-        services.AddSingleton(static provider => new PeerV2ImportStorage(
-            provider.GetRequiredService<SwitchOptions>(),
-            provider.GetRequiredService<ClaudeStateFile>(),
-            provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<PeerRegistry>())
-        {
-            PolicyReader = provider.GetRequiredService<ManagedLoginPolicyReader>(),
-        });
-        services.AddSingleton<PeerV2ImportHandler>();
-        services.AddSingleton(static provider => new RemotePeerSwitchStorage(
-            provider.GetRequiredService<FileSystemCredentialPairStore>(),
-            provider.GetRequiredService<ProfileFolderStore>(),
-            provider.GetRequiredService<RemoteSwitchJournal>(),
-            provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<SwitchOptions>())
-        {
-            Logins = provider.GetRequiredService<ILoginSessionRunner>(),
-        });
-        services.AddSingleton<RemotePeerSwitch>();
-        services.AddSingleton(new PeerTelemetryCache(configuration.AppDataDirectory));
-        services.AddSingleton(static provider => new PeerDrainCoordinator(
-            provider.GetRequiredService<CredentialMutationGate>(),
-            async ct => await provider.GetRequiredService<SwitchJournal>().ReadOpenAsync(ct) is not null
-                || await provider.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(ct) is not null
-                || await provider.GetRequiredService<RemoteSwitchJournal>().ReadOpenAsync(ct) is not null
-                || provider.GetRequiredService<PeerV2ImportHandler>().HasPendingWork,
-            provider.GetRequiredService<AssignJobs>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<IHostApplicationLifetime>()));
-        return Result<PeerKeyMaterial, string>.Success(ownedKeys);
-    }
 
     /// <summary>
     /// The follower's container: a live directory, a journal, and the staged

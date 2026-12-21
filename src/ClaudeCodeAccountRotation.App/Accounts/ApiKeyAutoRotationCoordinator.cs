@@ -2,6 +2,7 @@ using System.Globalization;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -47,7 +48,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     ApiKeyAutoRotationStateFile stateFile,
     IDesktopNotifier notifier,
     TimeProvider clock,
-    ILogger<ApiKeyAutoRotationCoordinator> logger) : IDisposable
+    ILogger<ApiKeyAutoRotationCoordinator> logger,
+    FleetRuntimeConfig? runtimeConfig = null) : IDisposable
 {
     private const int FailedStopPassesBeforeNotifying = 2;
     private const string ManualStart = " The tool will not turn API keys back on. Once credit is available, do it by hand.";
@@ -56,10 +58,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
 
-    public bool IsEnabled => configuration.ApiKeyAutoRotation?.Enabled == true;
+    public bool IsEnabled => runtimeConfig?.ApiKeyAutoRotationEnabled
+        ?? (configuration.ApiKeyAutoRotation?.Enabled == true);
 
     public TimeSpan PollInterval => TimeSpan.FromMinutes(
-        configuration.ApiKeyAutoRotation?.PollIntervalMinutes ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes);
+        runtimeConfig?.ApiKeyAutoRotationPollIntervalMinutes
+        ?? configuration.ApiKeyAutoRotation?.PollIntervalMinutes
+        ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes);
 
     public bool InProgress => _passGate.CurrentCount == 0;
 

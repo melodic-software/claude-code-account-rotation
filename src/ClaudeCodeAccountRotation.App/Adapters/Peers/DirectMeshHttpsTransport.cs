@@ -19,8 +19,10 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 /// </summary>
 internal sealed class DirectMeshHttpsTransport : IPeerTransport
 {
+    public static readonly TimeSpan SyncProbeTimeout = RemotePeerHttpClientPool.SyncProbeTimeout;
+
     private readonly IPeerCrypto _crypto;
-    private readonly Func<MachineId, HttpClient> _clientForMachine;
+    private readonly Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> _clientForPeer;
     private readonly RemotePeerRegistry _peers;
     private readonly TimeProvider _clock;
 
@@ -38,18 +40,29 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         Func<MachineId, HttpClient> clientForMachine,
         RemotePeerRegistry peers,
         TimeProvider clock)
+        : this(crypto, WrapClientAccessor(clientForMachine), peers, clock)
+    {
+    }
+
+    public DirectMeshHttpsTransport(
+        IPeerCrypto crypto,
+        Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> clientForPeer,
+        RemotePeerRegistry peers,
+        TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(crypto);
-        ArgumentNullException.ThrowIfNull(clientForMachine);
+        ArgumentNullException.ThrowIfNull(clientForPeer);
         ArgumentNullException.ThrowIfNull(peers);
         ArgumentNullException.ThrowIfNull(clock);
         _crypto = crypto;
-        _clientForMachine = clientForMachine;
+        _clientForPeer = clientForPeer;
         _peers = peers;
         _clock = clock;
     }
 
     public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+    internal TimeSpan SyncTimeoutOverride { get; init; } = SyncProbeTimeout;
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HTTP client factory or caller owns the handler and disposes it when the client lifetime ends.")]
     internal static SocketsHttpHandler CreatePrimaryHandler(ReadOnlyMemory<byte> expectedSigningSpki)
@@ -87,11 +100,22 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         return loaded.PublicKey.ExportSubjectPublicKeyInfo();
     }
 
-    private static Func<MachineId, HttpClient> CreateFixedClientAccessor(HttpClient client)
+    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> CreateFixedClientAccessor(HttpClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        return _ => client;
+        return (_, _) => Result<HttpClient, string>.Success(client);
     }
+
+    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> WrapClientAccessor(Func<MachineId, HttpClient> accessor)
+    {
+        ArgumentNullException.ThrowIfNull(accessor);
+        return (peer, _) => Result<HttpClient, string>.Success(accessor(peer.Machine));
+    }
+
+    internal static bool IsSyncOrProbePath(string pathAndQuery) =>
+        pathAndQuery.StartsWith("/api/peer/v2/sync", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/telemetry", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/dashboard", StringComparison.Ordinal);
 
     public async Task<Result<PeerTransportResponse, string>> SendAsync(
         PeerTransportRequest request,
@@ -151,15 +175,36 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
 
+        bool isSyncOrProbe = IsSyncOrProbePath(pathAndQuery);
+        using CancellationTokenSource? timeoutCts = isSyncOrProbe
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        timeoutCts?.CancelAfter(SyncTimeoutOverride);
+        CancellationToken effectiveToken = timeoutCts?.Token ?? cancellationToken;
+
         try
         {
-            HttpClient client = _clientForMachine(request.Target.Machine);
-            using HttpResponseMessage response = await client.SendAsync(message, cancellationToken);
-            byte[] responseBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            Result<HttpClient, string> clientResult = _clientForPeer(peer, isSyncOrProbe);
+            if (clientResult.IsFailure)
+            {
+                return Result<PeerTransportResponse, string>.Failure(clientResult.Error);
+            }
+
+            using HttpResponseMessage response = await clientResult.Value.SendAsync(message, effectiveToken);
+            byte[] responseBytes = await response.Content.ReadAsByteArrayAsync(effectiveToken);
             return Result<PeerTransportResponse, string>.Success(
                 new PeerTransportResponse((int)response.StatusCode, responseBytes));
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (OperationCanceledException) when (timeoutCts is not null && !cancellationToken.IsCancellationRequested)
+        {
+            return Result<PeerTransportResponse, string>.Failure(
+                "peer transport timed out after " + SyncTimeoutOverride.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or ObjectDisposedException)
         {
             return Result<PeerTransportResponse, string>.Failure("peer transport error: " + exception.Message);
         }

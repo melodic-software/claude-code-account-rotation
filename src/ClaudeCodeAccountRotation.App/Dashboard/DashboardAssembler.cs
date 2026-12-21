@@ -1,8 +1,10 @@
 using System.Text;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -48,7 +50,10 @@ internal sealed partial class DashboardAssembler(
     ILogger<DashboardAssembler> logger,
     ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null,
     SubscriptionTierPolicy? tierPolicy = null,
-    ClaudeCodeAccountRotationConfiguration? configuration = null)
+    ClaudeCodeAccountRotationConfiguration? configuration = null,
+    PeerTelemetryCache? peerTelemetryCache = null,
+    RemotePeerRegistry? remotePeerRegistry = null,
+    FleetRuntimeConfig? fleetRuntimeConfig = null)
 {
     private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
@@ -245,18 +250,23 @@ internal sealed partial class DashboardAssembler(
                 cliLoggedOut));
         }
 
+        FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
         var byStanding = built.ToDictionary(
             static pair => pair.Standing,
             static pair => pair.Card,
             (IEqualityComparer<AccountStanding>)ReferenceEqualityComparer.Instance);
         List<AccountCardView> cards = [.. AccountAvailability
             .Arrange([.. built.Select(static pair => pair.Standing)], capturedAt)
-            .Select(arranged => byStanding[arranged.Standing] with
-            {
-                Standing = Wire(arranged.Key.Standing),
-                NextResetAt = arranged.Key.NextResetAt,
-                LimitedModel = arranged.Key.LimitedModel,
-            })];
+            .Select(arranged => EnrichCardWithFleet(
+                byStanding[arranged.Standing] with
+                {
+                    Standing = Wire(arranged.Key.Standing),
+                    NextResetAt = arranged.Key.NextResetAt,
+                    LimitedModel = arranged.Key.LimitedModel,
+                },
+                arranged.Standing.Email,
+                sides,
+                fleet))];
 
         if (liveEmail is null && livePair is not null)
         {
@@ -315,10 +325,6 @@ internal sealed partial class DashboardAssembler(
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
             quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
-        string machineLabel = string.IsNullOrWhiteSpace(configuration?.Machine?.Label)
-            ? "Desktop"
-            : configuration.Machine.Label;
-
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
             cards,
@@ -339,8 +345,11 @@ internal sealed partial class DashboardAssembler(
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
             LaneCatalogView.Of(laneCatalog),
             autoRotationView,
-            machineLabel,
-            AppComposition.Version);
+            fleet.LocalMachineLabel,
+            AppComposition.Version,
+            fleet.LocalMachineId,
+            fleet.SyncPaused,
+            fleet.RemotePeers);
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
