@@ -232,27 +232,54 @@ public sealed class SmartHybridCiDelegationTests
         refusal!["refusal"]!.GetValue<string>().ShouldBe("NoStoredToken");
     }
 
-    private sealed class InMemorySecretStore : ISecretStore
+    [Fact]
+    public async Task HostWithWorkingLocalGhAndZeroStoredSecretsRunsRolesCheckAndKillSwitchesLocally()
     {
-        private readonly Dictionary<(SecretKind Kind, string Email), string> _items = [];
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+        var laptopGh = new StubGhApiReader();
+        laptopGh.SetOrganizationSecrets(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+        laptopGh.SetOrganizationVariable(OrgName, "METERED_API_KEYS_ENABLED", "true");
 
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore)),
+            laptopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(laptopGh));
+            });
 
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            _items[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('Z', 60), Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
 
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
 
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            _items.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
+        mesh.SentRequests.Clear();
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+
+        HttpResponseMessage checkResp = await laptopClient.PostAsJsonAsync(
+            "/api/roles/check",
+            new { organization = OrgName },
+            Token);
+        checkResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject? checkJson = await checkResp.Content.ReadFromJsonAsync<JsonObject>(Token);
+        checkJson!["roles"]!.AsArray().Count.ShouldBeGreaterThan(0);
+
+        HttpResponseMessage killResp = await laptopClient.PostAsJsonAsync(
+            "/api/kill-switches",
+            new { name = "METERED_API_KEYS_ENABLED", org = OrgName, value = false },
+            Token);
+        killResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        mesh.Laptop.Variables.Calls.Count.ShouldBe(1);
+        mesh.Desktop.Variables.Calls.ShouldBeEmpty();
+        mesh.SentRequests.ShouldNotContain(static req =>
+            req.Operation.Contains("/roles/check", StringComparison.Ordinal)
+            || req.Operation.Contains("/kill-switches", StringComparison.Ordinal));
     }
 
     private sealed class StubGhApiReader : IGhApiReader

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
@@ -203,6 +204,7 @@ public sealed class PeerSyncEndToEndTests
 
         await desktopRoster.History.AppendAsync(entries, Token);
 
+        const int batchBudget = 4096;
         using PeerSyncService desktopSync = new(
             mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
             mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
@@ -216,14 +218,33 @@ public sealed class PeerSyncEndToEndTests
             mesh.Desktop.Clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
         {
-            MaxLaneHistoryBatchBytes = 4096,
+            MaxLaneHistoryBatchBytes = batchBudget,
         };
 
         PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
         outcome.Synced.ShouldBeTrue(outcome.Error);
         outcome.PagesExchanged.ShouldBeGreaterThan(2);
 
-        mesh.SentRequests.ShouldAllBe(static req => req.Payload.Length <= PeerRequestAuthenticator.MaxBodyBytes);
+        List<(MachineId From, MachineId To, string Operation, byte[] Payload)> syncRequests =
+        [
+            .. mesh.SentRequests.Where(static req => req.Operation == "POST /api/peer/v2/sync"),
+        ];
+        syncRequests.Count.ShouldBeGreaterThan(2);
+        foreach ((_, _, _, byte[] payload) in syncRequests)
+        {
+            payload.Length.ShouldBeLessThanOrEqualTo(PeerRequestAuthenticator.MaxBodyBytes);
+            JsonObject parsed = JsonNode.Parse(payload)!.AsObject();
+            int laneHistoryBytes = parsed["laneHistory"] is JsonNode laneNode
+                ? Encoding.UTF8.GetByteCount(laneNode.ToJsonString())
+                : 0;
+            laneHistoryBytes.ShouldBeLessThanOrEqualTo(batchBudget);
+
+            JsonObject envelopeOnly = parsed.DeepClone().AsObject();
+            envelopeOnly.Remove("laneHistory");
+            int envelopeBytes = Encoding.UTF8.GetByteCount(envelopeOnly.ToJsonString());
+            const int jsonFieldFramingOverhead = 64;
+            payload.Length.ShouldBeLessThanOrEqualTo(envelopeBytes + batchBudget + jsonFieldFramingOverhead);
+        }
 
         IReadOnlyList<LaneHistoryEntry> laptopHistory = await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token);
         laptopHistory.Count.ShouldBe(120);
@@ -268,7 +289,7 @@ public sealed class PeerSyncEndToEndTests
         using RemotePeerHttpClientPool pool = new(registry);
         Core.Result<HttpClient, string> probeClient = pool.TryGetClient(InProcessPeerMesh.LaptopId, useSyncProbeTimeout: true);
         probeClient.IsSuccess.ShouldBeTrue();
-        probeClient.Value.Timeout.ShouldBe(TimeSpan.FromSeconds(4));
+        probeClient.Value.Timeout.ShouldBe(Timeout.InfiniteTimeSpan);
 
         await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMilliseconds(200));
         mesh.SimulatedDelay = TimeSpan.FromSeconds(5);
@@ -278,7 +299,7 @@ public sealed class PeerSyncEndToEndTests
 
         timedOut.Synced.ShouldBeFalse();
         timedOut.Error.ShouldNotBeNull();
-        timedOut.Error.ShouldContain("timed out");
+        timedOut.Error.ShouldContain("timed out after 0.2s");
         timedOut.DurationMs.ShouldBeLessThan(3000);
     }
 
@@ -375,6 +396,7 @@ public sealed class PeerSyncEndToEndTests
 
         await desktopRoster.History.AppendAsync(entries, Token);
 
+        const int maxSyncPayloadBytes = 3500;
         using PeerSyncService desktopSync = new(
             mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
             mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
@@ -388,12 +410,15 @@ public sealed class PeerSyncEndToEndTests
             mesh.Desktop.Clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
         {
-            MaxSyncPayloadBytesOverride = 3500,
+            MaxSyncPayloadBytesOverride = maxSyncPayloadBytes,
         };
 
         PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
         outcome.Synced.ShouldBeTrue(outcome.Error);
         outcome.PagesExchanged.ShouldBeGreaterThanOrEqualTo(2);
+        mesh.SentRequests
+            .Where(static req => req.Operation == "POST /api/peer/v2/sync")
+            .ShouldAllBe(static req => req.Payload.Length <= maxSyncPayloadBytes);
 
         IReadOnlyList<LaneHistoryEntry> laptopHistory = await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token);
         laptopHistory.Count.ShouldBe(6);

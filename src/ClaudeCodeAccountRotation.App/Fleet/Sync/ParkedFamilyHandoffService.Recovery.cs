@@ -21,13 +21,36 @@ internal sealed partial class ParkedFamilyHandoffService
             return 0;
         }
 
+        Result<Unit, string> loadedReceipts = await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
+        if (loadedReceipts.IsFailure)
+        {
+            LogRetiredReceiptsReadFailed(loadedReceipts.Error);
+            return 0;
+        }
+
         int reclaimed = 0;
         foreach (string dir in Directory.EnumerateDirectories(handoffRoot))
         {
+            string dirHandoffId = Path.GetFileName(dir);
+            if (IsRetiredReceipt(dirHandoffId))
+            {
+                TryDeleteFile(Path.Combine(dir, FileSystemCredentialPairStore.FileName));
+                TryDeleteDirectory(dir);
+                continue;
+            }
+
             string metadataPath = Path.Combine(dir, "handoff.json");
             JsonObject? meta = await ReadJsonObjectAsync(metadataPath, cancellationToken);
             if (meta is null)
             {
+                continue;
+            }
+
+            string? metaHandoffId = PeerSyncJson.Text(meta, "handoffId");
+            if (!string.IsNullOrWhiteSpace(metaHandoffId) && IsRetiredReceipt(metaHandoffId))
+            {
+                TryDeleteFile(Path.Combine(dir, FileSystemCredentialPairStore.FileName));
+                TryDeleteDirectory(dir);
                 continue;
             }
 
@@ -110,28 +133,6 @@ internal sealed partial class ParkedFamilyHandoffService
         return false;
     }
 
-    private async Task RollbackInstalledSlotAsync(string slotPath, RefreshTokenFingerprint expectedFingerprint, CancellationToken cancellationToken)
-    {
-        IDisposable? permit = null;
-        try
-        {
-            permit = await _gate.AcquireAsync(TimeSpan.FromSeconds(2), cancellationToken);
-            CredentialPair? current = await TryReadParkedPairAsync(slotPath, cancellationToken);
-            if (current?.Fingerprint == expectedFingerprint)
-            {
-                StagedImportCredentialPairStore.DeleteIfPresent(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
-            }
-        }
-        catch (TimeoutException exception)
-        {
-            _ = exception;
-        }
-        finally
-        {
-            permit?.Dispose();
-        }
-    }
-
     private async Task<int> ReplayPendingAcksAsync(CancellationToken cancellationToken)
     {
         string pendingRoot = PendingAcksRootDirectory();
@@ -170,13 +171,23 @@ internal sealed partial class ParkedFamilyHandoffService
                 }
 
                 RefreshTokenFingerprint expectedFp = new(fingerprint.Trim());
-                string? recordedSlotPath = PeerSyncJson.Text(ack, "slotPath");
+                bool confirmed = ack["confirmed"] is JsonValue confirmedVal
+                    && confirmedVal.GetValueKind() == JsonValueKind.True;
                 string stagingDir = RequesterStagingDirectory(handoffId);
                 string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
 
                 bool hasStaged = await HasMatchingCredentialFileAsync(stagedCredPath, expectedFp, cancellationToken);
-                bool hasInstalled = !hasStaged && await HasLocalInstalledCopyAsync(email, recordedSlotPath, expectedFp, cancellationToken);
+                if (confirmed)
+                {
+                    if (await CompleteConfirmedPendingAckAsync(file, handoffId, sourceMachine.Value, email, expectedFp, stagingDir, hasStaged, cancellationToken))
+                    {
+                        replayed++;
+                    }
 
+                    continue;
+                }
+
+                bool hasInstalled = !hasStaged && await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken);
                 if (!hasStaged && !hasInstalled)
                 {
                     Result<int, string> aborted = await SendAckAsync(
@@ -210,52 +221,21 @@ internal sealed partial class ParkedFamilyHandoffService
 
                 if (sent.Value is >= 200 and < 300)
                 {
-                    if (hasStaged)
+                    await TryMarkPendingAckConfirmedAsync(
+                        handoffId,
+                        sourceMachine.Value,
+                        email,
+                        expectedFp.Sha256Hex,
+                        stagedCredPath);
+
+                    if (await CompleteConfirmedPendingAckAsync(file, handoffId, sourceMachine.Value, email, expectedFp, stagingDir, hasStaged, cancellationToken))
                     {
-                        if (AccountEmail.Parse(email) is not { IsSuccess: true } parsedEmail)
-                        {
-                            TryDeleteDirectory(stagingDir);
-                            StagedImportCredentialPairStore.DeleteIfPresent(file);
-                            replayed++;
-                            continue;
-                        }
-
-                        Result<(SessionFamilyId FamilyId, string SlotPath), string> promoted = await PromoteStagedFamilyAsync(
-                            parsedEmail.Value,
-                            stagingDir,
-                            expectedFp,
-                            CancellationToken.None);
-                        if (promoted.IsFailure)
-                        {
-                            if (await HasLocalInstalledCopyAsync(email, recordedSlotPath, expectedFp, cancellationToken))
-                            {
-                                TryDeleteDirectory(stagingDir);
-                                StagedImportCredentialPairStore.DeleteIfPresent(file);
-                                replayed++;
-                            }
-
-                            continue;
-                        }
-
-                        _syncTrigger.NotifyLocalMutation();
-                        LogParkedFamilyInstalled(email, promoted.Value.FamilyId.Value, sourceMachine.Value.Value, handoffId);
+                        replayed++;
                     }
-                    else
-                    {
-                        TryDeleteDirectory(stagingDir);
-                    }
-
-                    StagedImportCredentialPairStore.DeleteIfPresent(file);
-                    replayed++;
                 }
                 else if (IsTerminalAckRejection(sent.Value))
                 {
                     TryDeleteDirectory(stagingDir);
-                    if (!string.IsNullOrWhiteSpace(recordedSlotPath))
-                    {
-                        await RollbackInstalledAccountAsync(email, recordedSlotPath, expectedFp, cancellationToken);
-                    }
-
                     StagedImportCredentialPairStore.DeleteIfPresent(file);
                     replayed++;
                 }
@@ -267,6 +247,54 @@ internal sealed partial class ParkedFamilyHandoffService
         }
 
         return replayed;
+    }
+
+    private async Task<bool> CompleteConfirmedPendingAckAsync(
+        string pendingAckFile,
+        string handoffId,
+        MachineId sourceMachine,
+        string email,
+        RefreshTokenFingerprint expectedFp,
+        string stagingDir,
+        bool hasStaged,
+        CancellationToken cancellationToken)
+    {
+        if (hasStaged)
+        {
+            if (AccountEmail.Parse(email) is not { IsSuccess: true } parsedEmail)
+            {
+                TryDeleteDirectory(stagingDir);
+                StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+                return true;
+            }
+
+            Result<SessionFamilyId, string> promoted = await PromoteStagedFamilyAsync(
+                parsedEmail.Value,
+                stagingDir,
+                expectedFp,
+                CancellationToken.None);
+            if (promoted.IsFailure)
+            {
+                if (await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken))
+                {
+                    TryDeleteDirectory(stagingDir);
+                    StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+                    return true;
+                }
+
+                return false;
+            }
+
+            _syncTrigger.NotifyLocalMutation();
+            LogParkedFamilyInstalled(email, promoted.Value.Value, sourceMachine.Value, handoffId);
+        }
+        else
+        {
+            TryDeleteDirectory(stagingDir);
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+        return true;
     }
 
     private async Task<Result<int, string>> SendAckAsync(
@@ -310,7 +338,7 @@ internal sealed partial class ParkedFamilyHandoffService
         string email,
         string fingerprint,
         string? stagedPath,
-        string? slotPath,
+        bool confirmed,
         CancellationToken cancellationToken)
     {
         string dir = PendingAcksRootDirectory();
@@ -321,21 +349,41 @@ internal sealed partial class ParkedFamilyHandoffService
             ["sourceMachine"] = sourceMachine.Value,
             ["email"] = email,
             ["fingerprint"] = fingerprint,
+            ["confirmed"] = confirmed,
         };
         if (!string.IsNullOrWhiteSpace(stagedPath))
         {
             payload["stagedPath"] = stagedPath;
         }
 
-        if (!string.IsNullOrWhiteSpace(slotPath))
-        {
-            payload["slotPath"] = slotPath;
-        }
-
         await AtomicJsonFile.WriteAsync(
             Path.Combine(dir, handoffId + ".json"),
             payload,
             cancellationToken);
+    }
+
+    private async Task TryMarkPendingAckConfirmedAsync(
+        string handoffId,
+        MachineId sourceMachine,
+        string email,
+        string fingerprint,
+        string? stagedPath)
+    {
+        try
+        {
+            await WritePendingAckAsync(
+                handoffId,
+                sourceMachine,
+                email,
+                fingerprint,
+                stagedPath,
+                confirmed: true,
+                CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogHandoffAckConfirmPersistFailed(email, sourceMachine.Value, handoffId, exception.Message);
+        }
     }
 
     private void DeletePendingAck(string handoffId) =>
@@ -376,19 +424,9 @@ internal sealed partial class ParkedFamilyHandoffService
 
     private async Task<bool> HasLocalInstalledCopyAsync(
         string emailText,
-        string? recordedSlotPath,
         RefreshTokenFingerprint expectedFingerprint,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(recordedSlotPath))
-        {
-            CredentialPair? recorded = await TryReadParkedPairAsync(recordedSlotPath, cancellationToken);
-            if (recorded?.Fingerprint == expectedFingerprint)
-            {
-                return true;
-            }
-        }
-
         if (AccountEmail.Parse(emailText) is { IsSuccess: true } email)
         {
             string accountFolder = _profiles.FolderPathFor(email.Value);
@@ -409,55 +447,110 @@ internal sealed partial class ParkedFamilyHandoffService
         return livePair?.Fingerprint == expectedFingerprint;
     }
 
-    private async Task RollbackInstalledAccountAsync(
-        string emailText,
-        string? recordedSlotPath,
-        RefreshTokenFingerprint expectedFingerprint,
-        CancellationToken cancellationToken)
+    private bool TryGetRetiredReceipt(string handoffId, out (MachineId Requester, DateTimeOffset RetiredAt) receipt)
     {
-        if (!string.IsNullOrWhiteSpace(recordedSlotPath))
+        lock (_retiredLock)
         {
-            await RollbackInstalledSlotAsync(recordedSlotPath, expectedFingerprint, cancellationToken);
-            return;
-        }
-
-        if (AccountEmail.Parse(emailText) is not { IsSuccess: true } email)
-        {
-            return;
-        }
-
-        string accountFolder = _profiles.FolderPathFor(email.Value);
-        if (!Directory.Exists(accountFolder))
-        {
-            return;
-        }
-
-        foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
-        {
-            await RollbackInstalledSlotAsync(slotPath, expectedFingerprint, cancellationToken);
+            return _retiredReceipts.TryGetValue(handoffId, out receipt);
         }
     }
 
-    private async Task EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken cancellationToken)
+    private bool IsRetiredReceipt(string handoffId)
+    {
+        lock (_retiredLock)
+        {
+            return _retiredReceipts.ContainsKey(handoffId);
+        }
+    }
+
+    private async Task<Result<Unit, string>> SaveRetiredReceiptAsync(
+        string handoffId,
+        MachineId requester,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        Result<Unit, string> loaded = await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
+        if (loaded.IsFailure)
+        {
+            return loaded;
+        }
+
+        Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> snapshot;
+        lock (_retiredLock)
+        {
+            snapshot = new Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)>(_retiredReceipts, StringComparer.Ordinal)
+            {
+                [handoffId] = (requester, now),
+            };
+            PruneRetiredReceipts(snapshot, now);
+        }
+
+        try
+        {
+            await PersistRetiredReceiptsSnapshotAsync(snapshot, cancellationToken);
+            lock (_retiredLock)
+            {
+                _retiredReceipts.Clear();
+                foreach ((string key, (MachineId Requester, DateTimeOffset RetiredAt) value) in snapshot)
+                {
+                    _retiredReceipts[key] = value;
+                }
+            }
+
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Result<Unit, string>.Failure("could not persist retired handoff receipt: " + exception.Message);
+        }
+    }
+
+    private async Task<Result<Unit, string>> EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken cancellationToken)
     {
         lock (_retiredLock)
         {
             if (_retiredReceiptsLoaded)
             {
-                return;
+                return Result<Unit, string>.Success(Unit.Value);
             }
         }
 
-        JsonObject? root = await ReadJsonObjectAsync(RetiredReceiptsPath(), cancellationToken);
+        string path = RetiredReceiptsPath();
+        if (!File.Exists(path))
+        {
+            lock (_retiredLock)
+            {
+                _retiredReceiptsLoaded = true;
+            }
+
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        JsonObject? root;
+        try
+        {
+            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
+            root = JsonNode.Parse(bytes) as JsonObject;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return Result<Unit, string>.Failure("could not read retired handoff receipts: " + exception.Message);
+        }
+
+        if (root is null)
+        {
+            return Result<Unit, string>.Failure("retired handoff receipts file is not a JSON object");
+        }
+
         DateTimeOffset now = _clock.GetUtcNow();
         lock (_retiredLock)
         {
             if (_retiredReceiptsLoaded)
             {
-                return;
+                return Result<Unit, string>.Success(Unit.Value);
             }
 
-            if (root?["receipts"] is JsonObject receipts)
+            if (root["receipts"] is JsonObject receipts)
             {
                 foreach ((string handoffId, JsonNode? node) in receipts)
                 {
@@ -471,24 +564,24 @@ internal sealed partial class ParkedFamilyHandoffService
                 }
             }
 
-            PruneRetiredReceiptsLocked(now);
+            PruneRetiredReceipts(_retiredReceipts, now);
             _retiredReceiptsLoaded = true;
+            return Result<Unit, string>.Success(Unit.Value);
         }
     }
 
-    private async Task PersistRetiredReceiptsUnguardedAsync(CancellationToken cancellationToken)
+    private async Task PersistRetiredReceiptsSnapshotAsync(
+        Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> snapshot,
+        CancellationToken cancellationToken)
     {
         JsonObject receipts = [];
-        lock (_retiredLock)
+        foreach ((string handoffId, (MachineId requester, DateTimeOffset retiredAt)) in snapshot.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
         {
-            foreach ((string handoffId, (MachineId requester, DateTimeOffset retiredAt)) in _retiredReceipts.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+            receipts[handoffId] = new JsonObject
             {
-                receipts[handoffId] = new JsonObject
-                {
-                    ["requester"] = requester.Value,
-                    ["retiredAt"] = PeerSyncJson.FormatInstant(retiredAt),
-                };
-            }
+                ["requester"] = requester.Value,
+                ["retiredAt"] = PeerSyncJson.FormatInstant(retiredAt),
+            };
         }
 
         string path = RetiredReceiptsPath();
@@ -606,6 +699,25 @@ internal sealed partial class ParkedFamilyHandoffService
             : Result<string, string>.Failure("could not move credential pair into " + destinationLabel + " (errno " + renamed.ToString(CultureInfo.InvariantCulture) + ")");
     }
 
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException exception)
+        {
+            _ = exception;
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            _ = exception;
+        }
+    }
+
     private static void TryDeleteDirectory(string path)
     {
         try
@@ -625,12 +737,17 @@ internal sealed partial class ParkedFamilyHandoffService
         }
     }
 
-    private void PruneRetiredReceiptsLocked(DateTimeOffset now)
+    private void PruneRetiredReceipts(
+        Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> receipts,
+        DateTimeOffset now)
     {
         DateTimeOffset cutoff = now - TimeSpan.FromHours(24);
-        foreach (string key in _retiredReceipts.Where(kv => kv.Value.RetiredAt < cutoff).Select(static kv => kv.Key).ToList())
+        foreach (string key in receipts
+            .Where(kv => kv.Value.RetiredAt < cutoff && !Directory.Exists(HandoffDirectory(kv.Key)))
+            .Select(static kv => kv.Key)
+            .ToList())
         {
-            _retiredReceipts.Remove(key);
+            receipts.Remove(key);
         }
     }
 }

@@ -353,6 +353,73 @@ public sealed class FleetCiDelegationServiceTests
         pollStatus.ShouldBe(StatusCodes.Status502BadGateway);
     }
 
+    [Fact]
+    public async Task RolesCheckAndKillSwitchesRunLocallyWhenGhWorksEvenWithZeroStoredSecrets()
+    {
+        var transport = new StubPeerTransport();
+        await using AppFactory factory = CreateFactoryWithTransport(transport);
+        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+
+        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+
+        IResult? roleCheck = await delegation.TryDelegateRoleCheckAsync(
+            new JsonObject { ["organization"] = OrgName },
+            new StubGhApiReader(),
+            Token);
+        IResult? killSwitch = await delegation.TryDelegateKillSwitchAsync(
+            new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["org"] = OrgName, ["value"] = false },
+            new StubGhApiReader(),
+            factory.Variables,
+            Token);
+
+        roleCheck.ShouldBeNull();
+        killSwitch.ShouldBeNull();
+        transport.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RolesCheckAndKillSwitchesDelegateToOnlineFullOperatorPeerWithoutStoredSecretsWhenLocalGhUnavailable()
+    {
+        var transport = new StubPeerTransport
+        {
+            Responder = (req, _) => req.Operation switch
+            {
+                "POST /api/peer/v2/roles/check" => Result<PeerTransportResponse, string>.Success(
+                    new PeerTransportResponse(StatusCodes.Status200OK, """{"roles":[]}"""u8.ToArray())),
+                "POST /api/peer/v2/kill-switches" => Result<PeerTransportResponse, string>.Success(
+                    new PeerTransportResponse(StatusCodes.Status200OK, """{"updated":true}"""u8.ToArray())),
+                _ => Result<PeerTransportResponse, string>.Failure("sync skipped"),
+            },
+        };
+        await using AppFactory factory = CreateFactoryWithTransport(transport);
+        await SeedPeerAsync(factory, _readOnlyPeer, online: true, paused: false, PeerScope.ReadOnlyTelemetry, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: false, includeStoredSecretSummary: false);
+
+        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+
+        IResult? roleCheck = await delegation.TryDelegateRoleCheckAsync(
+            new JsonObject { ["organization"] = OrgName },
+            new UnavailableGhApiReader("gh missing"),
+            Token);
+        roleCheck.ShouldNotBeNull();
+        (int checkStatus, _) = await ExecuteResultAsync(roleCheck, factory.Services);
+        checkStatus.ShouldBe(StatusCodes.Status200OK);
+
+        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: false, includeStoredSecretSummary: false);
+        IResult? killSwitch = await delegation.TryDelegateKillSwitchAsync(
+            new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["org"] = OrgName, ["value"] = false },
+            new StubGhApiReader(),
+            new UnavailableGhVariableWriter("gh missing"),
+            Token);
+        killSwitch.ShouldNotBeNull();
+        (int killStatus, _) = await ExecuteResultAsync(killSwitch, factory.Services);
+        killStatus.ShouldBe(StatusCodes.Status200OK);
+
+        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/v2/roles/check");
+        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/v2/kill-switches");
+        transport.Calls.ShouldNotContain(c => c.Target.Machine == _readOnlyPeer);
+    }
+
     private static AppFactory CreateFactoryWithTransport(StubPeerTransport transport)
     {
         AppFactory factory = new()
@@ -369,7 +436,8 @@ public sealed class FleetCiDelegationServiceTests
         bool online,
         bool paused,
         PeerScope scope,
-        bool hasCiToken)
+        bool hasCiToken,
+        bool includeStoredSecretSummary = true)
     {
         using var keys = PeerKeyMaterial.Generate();
         factory.Services.GetRequiredService<RemotePeerRegistry>().Upsert(new RemotePeerConfiguration(
@@ -390,7 +458,9 @@ public sealed class FleetCiDelegationServiceTests
                 AppVersion: "3.7.0",
                 Sides: [],
                 LoggedInAccounts: [AlphaEmail],
-                StoredSecretAccounts: [new PeerStoredSecretSummary(AlphaEmail, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: hasCiToken)],
+                StoredSecretAccounts: includeStoredSecretSummary
+                    ? [new PeerStoredSecretSummary(AlphaEmail, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: hasCiToken)]
+                    : [],
                 ApiKeyAutoRotation: null),
             Token);
     }
@@ -427,29 +497,6 @@ public sealed class FleetCiDelegationServiceTests
 
         public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
             Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-    }
-
-    private sealed class InMemorySecretStore : ISecretStore
-    {
-        private readonly Dictionary<(SecretKind Kind, string Email), string> _items = [];
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            _items[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
-
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            _items.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
     }
 
     private sealed class StubGhApiReader : IGhApiReader

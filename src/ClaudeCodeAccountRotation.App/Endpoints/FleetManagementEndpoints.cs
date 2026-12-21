@@ -230,6 +230,19 @@ internal static class FleetManagementEndpoints
             nextPaused = parsedPaused;
         }
 
+        PeerScope? nextScope = null;
+        if (body.TryGetPropertyValue("scope", out JsonNode? scopeNode))
+        {
+            if (scopeNode is not JsonValue scopeVal
+                || !scopeVal.TryGetValue(out string? scopeText)
+                || !TryParsePeerScope(scopeText, out PeerScope parsedScope))
+            {
+                return Results.BadRequest(new { error = "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased" });
+            }
+
+            nextScope = parsedScope;
+        }
+
         Result<(RemotePeerConfiguration Previous, RemotePeerConfiguration Updated), (int StatusCode, string Error)> mutated =
             await runtimeConfig.MutateRemotePeersAsync(
                 () =>
@@ -245,6 +258,9 @@ internal static class FleetManagementEndpoints
                     {
                         Label = nextLabel ?? existing.Label,
                         Paused = nextPaused ?? existing.Paused,
+                        Policy = nextScope is PeerScope updatedScope
+                            ? existing.Policy with { Scope = updatedScope }
+                            : existing.Policy,
                     };
                     List<RemotePeerConfiguration> nextPeers =
                     [
@@ -425,22 +441,14 @@ internal static class FleetManagementEndpoints
             label = labelText.Trim();
         }
 
-        PeerScope scope = PeerScope.FullOperator;
-        if (PeerSyncJson.Text(bundle, "scope") is string scopeText)
+        PeerScope scope = PeerScope.ReadOnlyTelemetry;
+        if (bundle.TryGetPropertyValue("scope", out JsonNode? scopeNode)
+            && scopeNode is not null
+            && (scopeNode is not JsonValue scopeVal
+                || !scopeVal.TryGetValue(out string? scopeText)
+                || !TryParsePeerScope(scopeText, out scope)))
         {
-            PeerScope? parsedScope = scopeText.ToUpperInvariant() switch
-            {
-                "FULLOPERATOR" or "FULL-OPERATOR" => PeerScope.FullOperator,
-                "READONLYTELEMETRY" or "READ-ONLY-TELEMETRY" => PeerScope.ReadOnlyTelemetry,
-                "SINGLESLOTLEASED" or "SINGLE-SLOT-LEASED" => PeerScope.SingleSlotLeased,
-                _ => null,
-            };
-            if (parsedScope is null)
-            {
-                return Fail(StatusCodes.Status400BadRequest, "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased");
-            }
-
-            scope = parsedScope.Value;
+            return Fail(StatusCodes.Status400BadRequest, "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased");
         }
 
         List<SideName> sides = [SideName.Windows, SideName.Wsl];
@@ -481,6 +489,25 @@ internal static class FleetManagementEndpoints
                 new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, parsedKey.Value.ToPinnedString()),
                 new RemotePeerPolicy(scope, sides, RemotePeerPolicy.DefaultCommitBudget),
                 paused));
+    }
+
+    private static bool TryParsePeerScope(string scopeText, out PeerScope scope)
+    {
+        PeerScope? parsed = scopeText.Trim().ToUpperInvariant() switch
+        {
+            "FULLOPERATOR" or "FULL-OPERATOR" => PeerScope.FullOperator,
+            "READONLYTELEMETRY" or "READ-ONLY-TELEMETRY" => PeerScope.ReadOnlyTelemetry,
+            "SINGLESLOTLEASED" or "SINGLE-SLOT-LEASED" => PeerScope.SingleSlotLeased,
+            _ => null,
+        };
+        if (parsed is null)
+        {
+            scope = default;
+            return false;
+        }
+
+        scope = parsed.Value;
+        return true;
     }
 
     private static FleetConfigView BuildConfigView(

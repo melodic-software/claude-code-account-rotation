@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -263,26 +264,35 @@ internal static class SideEndpoints
             return Results.Json(SwitchRefusalView.Of(SwitchRefusal.SideOffline), statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (response.Value.StatusCode == StatusCodes.Status404NotFound)
+        int statusCode = response.Value.StatusCode;
+        if (statusCode == StatusCodes.Status404NotFound)
         {
             return null;
         }
 
         JsonObject? body = null;
-        try
+        if (response.Value.Payload.Length > 0)
         {
-            body = JsonNode.Parse(response.Value.Payload.Span) as JsonObject;
-        }
-        catch (JsonException)
-        {
-            body = null;
+            try
+            {
+                body = JsonNode.Parse(response.Value.Payload.Span) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                body = null;
+            }
         }
 
-        if (response.Value.StatusCode is >= 200 and < 300 && body is not null)
+        if (IsSingleSlotLeasedCapabilityRefusal(statusCode, body))
         {
-            string nowEmail = PeerSyncJson.Text(body, "now") ?? email.Value;
-            string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
-            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
+            return null;
+        }
+
+        if (statusCode is >= 200 and < 300)
+        {
+            string nowEmail = (body is null ? null : PeerSyncJson.Text(body, "now")) ?? email.Value;
+            string? parkedAs = body is null ? null : PeerSyncJson.Text(body, "parkedAs");
+            DateTimeOffset at = (body is null ? null : PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at"))) ?? clock.GetUtcNow();
             try
             {
                 _ = await syncService.SyncPeerAsync(target.Machine, cancellationToken);
@@ -307,20 +317,32 @@ internal static class SideEndpoints
                 VersionDrift: null));
         }
 
-        if (response.Value.StatusCode == StatusCodes.Status409Conflict && body is not null)
+        if (statusCode == StatusCodes.Status409Conflict)
         {
-            if (PeerSyncJson.Bool(body, "needsCredentials"))
+            if (body is not null && PeerSyncJson.Bool(body, "needsCredentials"))
             {
                 return null;
             }
 
-            string refusal = PeerSyncJson.Text(body, "refusal") ?? SwitchRefusal.SideOffline.ToString();
-            string message = PeerSyncJson.Text(body, "message") ?? "remote peer refused switch";
+            string refusal = (body is null ? null : PeerSyncJson.Text(body, "refusal")) ?? SwitchRefusal.SideOffline.ToString();
+            string message = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
+                ?? "remote peer refused switch";
             return Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
         }
 
-        return null;
+        string failureMessage = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
+            ?? ("remote peer returned HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
+        return Results.Json(
+            new SwitchRefusalView(SwitchRefusal.SideOffline.ToString(), failureMessage),
+            statusCode: StatusCodes.Status502BadGateway);
     }
+
+    private static bool IsSingleSlotLeasedCapabilityRefusal(int statusCode, JsonObject? body) =>
+        statusCode == StatusCodes.Status403Forbidden
+        && body is not null
+        && PeerSyncJson.Text(body, "error") is string error
+        && error.Contains(nameof(PeerScope.SingleSlotLeased), StringComparison.Ordinal)
+        && error.Contains(nameof(PeerCapability.ControlPlane), StringComparison.Ordinal);
 
     private static async Task<Result<AccountEmail, string>> ReadSwitchEmailAsync(
         HttpRequest request,

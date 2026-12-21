@@ -160,24 +160,15 @@ internal sealed class FleetCiDelegationService(
 
     public async Task<IResult?> TryDelegateRoleCheckAsync(
         JsonObject? body,
-        RosterFile rosterFile,
         IGhApiReader reader,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        if (runtimeConfig.SyncPaused)
+        if (runtimeConfig.SyncPaused || reader is not UnavailableGhApiReader)
         {
             return null;
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        bool hasLocalGh = reader is not UnavailableGhApiReader;
-        if (hasLocalGh && HasAnyLocalStoredSecret(roster))
-        {
-            return null;
-        }
-
-        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithAnyStoredSecret())
+        foreach (RemotePeerConfiguration targetPeer in FindOnlineFullOperatorPeers())
         {
             if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
             {
@@ -190,25 +181,17 @@ internal sealed class FleetCiDelegationService(
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
         JsonObject? body,
-        RosterFile rosterFile,
         IGhApiReader reader,
         IGhVariableWriter writer,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        if (runtimeConfig.SyncPaused)
+        if (runtimeConfig.SyncPaused
+            || (reader is not UnavailableGhApiReader && writer is not UnavailableGhVariableWriter))
         {
             return null;
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableGhVariableWriter;
-        if (hasLocalGh && HasAnyLocalStoredSecret(roster))
-        {
-            return null;
-        }
-
-        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithAnyStoredSecret())
+        foreach (RemotePeerConfiguration targetPeer in FindOnlineFullOperatorPeers())
         {
             if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
             {
@@ -339,7 +322,7 @@ internal sealed class FleetCiDelegationService(
         return matches;
     }
 
-    private List<RemotePeerConfiguration> FindOnlinePeersWithAnyStoredSecret()
+    private List<RemotePeerConfiguration> FindOnlineFullOperatorPeers()
     {
         List<RemotePeerConfiguration> matches = [];
         foreach (RemotePeerConfiguration peer in peers.All)
@@ -350,7 +333,7 @@ internal sealed class FleetCiDelegationService(
             }
 
             PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
-            if (snapshot is { Online: true } && snapshot.StoredSecretAccounts is { Count: > 0 })
+            if (snapshot is { Online: true })
             {
                 matches.Add(peer);
             }
@@ -403,12 +386,6 @@ internal sealed class FleetCiDelegationService(
 
         return true;
     }
-
-    private static bool HasAnyLocalStoredSecret(Roster roster) =>
-        roster.Entries.Any(static entry =>
-            entry.CiTokenStoredOn is not null
-            || entry.ConsoleApiKeySetOn is not null
-            || entry.AdminKeySetOn is not null);
 
     private static bool TryParseJson(ReadOnlySpan<byte> payload, out JsonNode? parsed)
     {
