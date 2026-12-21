@@ -3,10 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="application-name" content="claude-code-account-rotation">
   <meta name="ccar-instance-token" content="">
-  <title>claude-code-account-rotation</title>
+  <title>Account rotation</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/modules/views.css">
+  <link rel="stylesheet" href="/modules/drawer.css">
+  <link rel="stylesheet" href="/modules/overlays.css">
 </head>
 <body>
   <div id="app-shell" class="app-shell" data-shell="sidebar" hidden>
@@ -22,13 +26,29 @@
       <div id="banner" class="banner" role="status" hidden></div>
       <p id="view-status" class="visually-hidden" role="status"></p>
       <main id="view-root" class="view-root">
-        <p class="loading">Loading accounts...</p>
+        <div class="boot-skeleton" aria-busy="true">
+          <div class="skeleton-head">
+            <div class="skeleton-bar skeleton-title"></div>
+            <div class="skeleton-bar skeleton-sub"></div>
+          </div>
+          <div class="skeleton-rail">
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+          </div>
+          <div class="skeleton-table">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+          <p class="loading muted">Loading accounts...</p>
+        </div>
       </main>
     </div>
     <nav id="bottom-tabs" class="bottom-tabs" aria-label="Mobile navigation"></nav>
   </div>
   <div id="inspector-host" class="inspector-host" hidden></div>
-  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="toast" class="toast-stack" aria-live="polite" hidden></div>
   <script src="/app.js"></script>
 </body>
 </html>

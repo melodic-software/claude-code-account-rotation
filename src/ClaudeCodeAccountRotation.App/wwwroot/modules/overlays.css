@@ -1,0 +1,268 @@
+@layer components {
+  .banner {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    margin-block-end: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: color-mix(in oklch, var(--warn-fill) 14%, var(--surface));
+    border: 1px solid color-mix(in oklch, var(--warn-fill) 35%, var(--line));
+  }
+  .banner b {
+    color: var(--warn);
+    font-weight: 500;
+  }
+  .banner.reconnect {
+    background: color-mix(in oklch, var(--crit-fill) 12%, var(--surface));
+    border-color: color-mix(in oklch, var(--crit-fill) 36%, var(--line));
+  }
+  .banner.reconnect b {
+    color: var(--crit);
+  }
+  .setup-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    margin-block-end: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: color-mix(in oklch, var(--info) 10%, var(--surface));
+    border: 1px solid color-mix(in oklch, var(--info) 32%, var(--line));
+    font: var(--text-sm);
+  }
+  .alerts-ribbon {
+    margin-block-end: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid color-mix(in oklch, var(--warn-fill) 40%, var(--line));
+    border-radius: var(--radius-lg);
+    background: color-mix(in oklch, var(--warn-fill) 7%, var(--surface));
+  }
+  .ribbon-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-block-end: var(--space-2);
+    font: 500 13px / 18px var(--sans);
+  }
+  .alert-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-inline-start: 10px;
+    border-inline-start: 3px solid var(--warn-fill);
+  }
+  .alert-item.crit {
+    border-inline-start-color: var(--crit-fill);
+  }
+
+  .flyout-popover {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: calc(100% + 6px);
+    z-index: 35;
+    inline-size: min(312px, calc(100vw - 32px));
+    max-block-size: min(70dvh, 480px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-4);
+    background: var(--surface-overlay);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--inset-highlight), var(--shadow-overlay);
+    display: grid;
+    gap: var(--space-3);
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--dur-short) var(--ease-out),
+      transform var(--dur-short) var(--ease-out),
+      display var(--dur-short) allow-discrete;
+  }
+  @starting-style {
+    .flyout-popover {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  .app-shell[data-shell="sidebar"] .settings-popover {
+    inset-inline-end: auto;
+    inset-inline-start: 0;
+    inset-block-start: auto;
+    inset-block-end: calc(100% + 6px);
+  }
+  .flyout-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding-block-start: 4px;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .toast-stack {
+    position: fixed;
+    inset-inline-end: 20px;
+    inset-block-end: 20px;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    max-inline-size: min(440px, calc(100vw - 32px));
+    pointer-events: none;
+  }
+  .toast-item {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    inline-size: 100%;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--text);
+    color: var(--bg);
+    font: 500 13px / 18px var(--sans);
+    box-shadow: var(--inset-highlight), var(--shadow-overlay);
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--dur-medium) var(--ease-out),
+      transform var(--dur-medium) var(--ease-out);
+  }
+  @starting-style {
+    .toast-item {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  .toast-item.warn {
+    background: var(--warn);
+    color: var(--on-warn);
+  }
+  .toast-item.error {
+    background: var(--crit);
+    color: var(--on-crit);
+  }
+  .toast-text {
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .toast-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .toast-action-btn,
+  .toast-dismiss {
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklch, currentColor 14%, transparent);
+    color: inherit;
+    font: 500 12px / 1 var(--sans);
+    padding: 5px 8px;
+    cursor: pointer;
+  }
+  .toast-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 24px;
+    block-size: 24px;
+    padding: 0;
+  }
+  .toast-action-btn:hover,
+  .toast-dismiss:hover {
+    background: color-mix(in oklch, currentColor 24%, transparent);
+  }
+
+  .confirm-dialog {
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface-overlay);
+    color: var(--text);
+    box-shadow: var(--inset-highlight), var(--shadow-overlay);
+    inline-size: min(440px, calc(100vw - 32px));
+    max-block-size: calc(100dvh - 32px);
+    overflow: hidden;
+    opacity: 0;
+    transform: scale(0.96);
+    transition:
+      opacity var(--dur-short) var(--ease-out),
+      transform var(--dur-short) var(--ease-out),
+      overlay var(--dur-short) allow-discrete,
+      display var(--dur-short) allow-discrete;
+  }
+  .confirm-dialog[open] {
+    opacity: 1;
+    transform: scale(1);
+  }
+  @starting-style {
+    .confirm-dialog[open] {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  .confirm-dialog::backdrop {
+    background: oklch(0.14 0.005 80 / 0.52);
+    backdrop-filter: blur(2px);
+    opacity: 0;
+    transition:
+      opacity var(--dur-short) var(--ease-out),
+      overlay var(--dur-short) allow-discrete,
+      display var(--dur-short) allow-discrete;
+  }
+  .confirm-dialog[open]::backdrop {
+    opacity: 1;
+  }
+  @starting-style {
+    .confirm-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+  .confirm-dialog-form {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    max-block-size: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .confirm-dialog-title {
+    font: 500 18px / 24px var(--serif);
+    text-wrap: balance;
+  }
+  .confirm-dialog-body {
+    display: grid;
+    gap: 8px;
+    font: var(--text-sm);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .confirm-dialog-body p {
+    white-space: pre-line;
+  }
+  .confirm-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-start: 4px;
+  }
+
+  @media (max-width: 760px) {
+    .toast-stack {
+      inset-inline: 12px;
+      inset-block-end: calc(70px + env(safe-area-inset-bottom));
+      max-inline-size: none;
+    }
+  }
+}

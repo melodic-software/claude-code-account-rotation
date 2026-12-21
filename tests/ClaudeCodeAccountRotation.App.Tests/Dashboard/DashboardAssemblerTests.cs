@@ -116,9 +116,9 @@ public sealed class DashboardAssemblerTests
         Payload dashboard = await DashboardAsync(factory);
 
         Card(dashboard, FirstEmail).GetProperty("browserProfileWarning").GetString()
-            .ShouldBe("Shares browser profile with " + SecondEmail + "; change one in Edit.");
+            .ShouldBe("Shares browser profile with " + SecondEmail + "; change one in Edit roster settings and notes.");
         Card(dashboard, SecondEmail).GetProperty("browserProfileWarning").GetString()
-            .ShouldBe("Shares browser profile with " + FirstEmail + "; change one in Edit.");
+            .ShouldBe("Shares browser profile with " + FirstEmail + "; change one in Edit roster settings and notes.");
     }
 
     [Fact]

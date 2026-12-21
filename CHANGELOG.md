@@ -6,6 +6,54 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-20
+
+### Added
+
+- **Full-stack 14-pillar UX polish across the web dashboard and API contract.**
+  - **Dashboard and side metadata:** `GET /api/dashboard` and `GET /api/sides` now emit
+    `machineLabel` (configured `machine.label` or `"Desktop"` fallback) and build `version` so
+    fleet cards, holder badges, and service status display accurate host and version metadata.
+  - **Themed accessible confirmation dialogs:** Replaced all 17 native `window.confirm()` calls
+    with a shared `<dialog class="confirm-dialog">` featuring verb-first destructive labels,
+    dark/light parity, Escape/backdrop dismissal, Tab focus trapping, and focus restoration.
+  - **Keyboard shortcuts and URL hash navigation:** Added `/` (focus search), `1-4` (switch views),
+    and `r` (refresh) shortcuts alongside `#burn`, `#assign`, `#fleet`, and `#accounts` hash sync
+    (preserving `#t=` token extraction) and reduced-motion-aware View Transitions.
+  - **Stackable dismissible toasts and reconnect resilience:** Upgraded `#toast` into a
+    hover-pausing, dismissible toast stack with `role="alert"` on errors, Undo action support on
+    `Smart fill`, a reconnecting banner on transient fetch failures, `document.hidden` poll pause,
+    and inline 401 token recovery guidance pointing to `instance.url`.
+  - **Compact mobile Fleet Rail and empty states:** Collapsed secondary meters on `<= 760px` so the
+    Burn queue peeks above the fold, restored mobile row chevrons, expanded coarse-pointer touch
+    targets, differentiated zero-accounts onboarding (`Add an account`) from zero-filter results
+    (`Reset filters`), surfaced `setup` / `warnings` on Burn and `apiKeyAutoRotation` on Fleet, and
+    added dismissible active-filter pills and pace/alert micro-legends.
+
+### Changed
+
+- **Typography, color, and CSS architecture:** Paired bundled `Lora` serif headings with `Poppins`
+  UI copy and `--mono` technical values (session IDs, credential paths, timestamps, secret names),
+  unified light/dark `oklch()` tokens with WCAG AA contrast (`--accent-ink`, `--accent-press`,
+  `--line-strong`), added `@media (forced-colors: active)` support, extracted overlay/dialog/toast
+  styles into statically linked `modules/overlays.css`, and added container-query column folding
+  plus critically damped drawer motion.
+- **Signal hygiene and uniform UX writing:** Distinguished fresh cooldown skips (`"read N s ago"`)
+  from spent-budget errors so healthy accounts report `"all up to date"` instead of inflating
+  attention badges; reserved `"Burn now"` pills for accounts not yet active on every target;
+  standardized `Sign in` / `Sign in again`, `Needs attention`, `Token + key`, capitalized browser
+  names, sentence-case badges, and `"Edit roster settings and notes"` collision warnings.
+
+### Fixed
+
+- **Boot FOUC, drawer scroll loss, and interaction polish:** Statically linked all stylesheets in
+  `index.html` with a layout-matched skeleton and synchronous saved-theme boot; patched the open
+  inspector drawer in place (preserving scrollTop, adding `aria-labelledby`, focus trap, dirty/session
+  close guards, touch `Save`/`Cancel` on rename, and `aria-invalid` validation); fixed
+  `refresh(true)` force propagation, checkbox `.check-row` layout, unconfirmed billing safety
+  checkbox defaults, multi-active holder badges, orange high-usage beacon pulses, and duplicate
+  `Extra usage` labels.
+
 ## [3.7.1] - 2026-12-20
 
 ### Fixed

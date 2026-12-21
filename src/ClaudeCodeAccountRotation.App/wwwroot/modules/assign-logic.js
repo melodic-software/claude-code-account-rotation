@@ -97,7 +97,7 @@ export function assignHalves(roster, role) {
   const key = Boolean(roster?.consoleApiKeySetOn) && Boolean(role?.keyed);
   const choices = [];
   if (token && key) {
-    choices.push({ value: "both", label: "Token and key" });
+    choices.push({ value: "both", label: "Token + key" });
   }
   if (token) {
     choices.push({ value: "token", label: "Token only" });
@@ -285,7 +285,7 @@ export function assignGroups(roles) {
       const indexes = collectGroupIndexes(list, where, keyed);
       if (indexes.length) {
         groups.push({
-          title: `${prefix}${keyed ? "Token and key" : "Token only"}`,
+          title: `${prefix}${keyed ? "Token + key" : "Token only"}`,
           indexes,
         });
       }
@@ -415,9 +415,9 @@ export function killSwitchRows(view) {
   });
 }
 
-export function toggleKillSwitch(toggle, ask, post) {
-  if (!toggle || !ask(toggle.question)) {
-    return Promise.resolve(null);
+export async function toggleKillSwitch(toggle, ask, post) {
+  if (!toggle || !(await ask(toggle.question))) {
+    return null;
   }
   return post("/api/kill-switches", "POST", toggle.body);
 }

@@ -50,7 +50,7 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
   const sec = el("section", "drawer-section sessions-section");
   const head = el("div", "sessions-head");
   head.appendChild(
-    el("h4", "section-label", count > 0 ? `Session families (${count})` : "Session families"),
+    el("h3", "section-label", count > 0 ? `Session families (${count})` : "Session families"),
   );
   const multi = multiActiveBadge(account);
   if (multi) {

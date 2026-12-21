@@ -14,7 +14,7 @@ function remoteControlLabel(remoteControl) {
   return remoteControl.running ? `Running (${remoteControl.task || "task"})` : "Stopped";
 }
 
-function buildFleetHeader(api) {
+function buildFleetHeader() {
   const header = el("div", "view-header");
   const titles = el("div", "view-titles");
   titles.appendChild(el("h1", "view-title", "Fleet"));
@@ -26,39 +26,35 @@ function buildFleetHeader(api) {
     ),
   );
   header.appendChild(titles);
+  return header;
+}
 
-  const actions = el("div", "header-actions");
-  const refreshBtn = el("button", "btn secondary sm");
-  refreshBtn.type = "button";
-  refreshBtn.appendChild(icon("refresh", { size: 14 }));
-  refreshBtn.appendChild(el("span", null, "Refresh all"));
-  refreshBtn.disabled = api.isBusy();
-  refreshBtn.addEventListener("click", () => api.refreshAll());
-  actions.appendChild(refreshBtn);
-
+function buildServiceCard(dashboard, remoteControl, api) {
+  const serviceCard = el("section", "surface-card");
+  const head = el("div", "card-head-row");
+  head.appendChild(el("h2", "card-title", "Service and refresh state"));
   const stopBtn = el("button", "btn danger sm");
   stopBtn.type = "button";
   stopBtn.appendChild(icon("power", { size: 14 }));
   stopBtn.appendChild(el("span", null, "Stop service"));
   stopBtn.disabled = api.isBusy();
   stopBtn.addEventListener("click", () => api.stopService());
-  actions.appendChild(stopBtn);
-  header.appendChild(actions);
-  return header;
-}
+  head.appendChild(stopBtn);
+  serviceCard.appendChild(head);
 
-function buildServiceCard(dashboard, remoteControl) {
-  const serviceCard = el("section", "surface-card");
-  serviceCard.appendChild(el("h2", "card-title", "Service and refresh state"));
   const kv = el("dl", "kv-list");
+  if (dashboard.machineLabel) {
+    kv.appendChild(el("dt", null, "Machine"));
+    kv.appendChild(el("dd", null, dashboard.machineLabel));
+  }
   kv.appendChild(el("dt", null, "Last updated"));
-  kv.appendChild(el("dd", null, new Date(dashboard.capturedAt).toLocaleTimeString()));
+  kv.appendChild(el("dd", "mono", new Date(dashboard.capturedAt).toLocaleTimeString()));
   kv.appendChild(el("dt", null, "Refresh status"));
   const pass = passState(dashboard);
   kv.appendChild(el("dd", null, pass ? pass.charAt(0).toUpperCase() + pass.slice(1) : "Idle"));
   if (dashboard.version) {
     kv.appendChild(el("dt", null, "Leader version"));
-    kv.appendChild(el("dd", null, dashboard.version));
+    kv.appendChild(el("dd", "mono", dashboard.version));
   }
   if (remoteControl) {
     kv.appendChild(el("dt", null, "Remote Control"));
@@ -68,6 +64,40 @@ function buildServiceCard(dashboard, remoteControl) {
   return serviceCard;
 }
 
+function buildAutoRotationCard(autoRot) {
+  if (!autoRot) {
+    return null;
+  }
+  const card = el("section", "surface-card auto-rotation-card");
+  card.appendChild(el("h2", "card-title", "API key auto-rotation"));
+  const kv = el("dl", "kv-list");
+  kv.appendChild(el("dt", null, "Status"));
+  const statusText = autoRot.enabled
+    ? autoRot.inProgress
+      ? "Checking now"
+      : `Enabled (every ${autoRot.pollIntervalMinutes} min)`
+    : "Off";
+  kv.appendChild(el("dd", autoRot.enabled ? "say ok" : "muted", statusText));
+  if (autoRot.lastCheckedAt) {
+    kv.appendChild(el("dt", null, "Last checked"));
+    kv.appendChild(el("dd", "mono", new Date(autoRot.lastCheckedAt).toLocaleString()));
+  }
+  if (autoRot.lastSummary) {
+    kv.appendChild(el("dt", null, "Last result"));
+    kv.appendChild(el("dd", null, autoRot.lastSummary));
+  }
+  if (autoRot.lastError) {
+    kv.appendChild(el("dt", null, "Last error"));
+    kv.appendChild(el("dd", "say crit", autoRot.lastError));
+  }
+  if (autoRot.disabledOrganizations?.length) {
+    kv.appendChild(el("dt", null, "Paused orgs"));
+    kv.appendChild(el("dd", "say warn", autoRot.disabledOrganizations.join(", ")));
+  }
+  card.appendChild(kv);
+  return card;
+}
+
 function buildPeerRow(side, api) {
   const li = el("li", "peer-row");
   const meta = el("div", "peer-meta");
@@ -75,6 +105,9 @@ function buildPeerRow(side, api) {
   titleLine.appendChild(el("span", `dot ${side.online ? "ok" : "warn"}`));
   titleLine.appendChild(el("strong", null, sideLabel(side.side)));
   titleLine.appendChild(el("span", "badge", side.online ? "Online" : "Offline"));
+  if (side.version) {
+    titleLine.appendChild(el("span", "badge mono", side.version));
+  }
   if (side.versionDrift) {
     titleLine.appendChild(el("span", "badge drift", "Version drift"));
   }
@@ -152,12 +185,16 @@ export function renderFleetView(ctx) {
   const { dashboard, sides, state, api, onInspect, remoteControl } = ctx;
   const root = el("div", "view-fleet");
 
-  root.appendChild(buildFleetHeader(api));
+  root.appendChild(buildFleetHeader());
   root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
 
   const healthGrid = el("div", "fleet-health-grid");
-  healthGrid.appendChild(buildServiceCard(dashboard, remoteControl));
+  healthGrid.appendChild(buildServiceCard(dashboard, remoteControl, api));
   healthGrid.appendChild(buildPeersCard(sides, api));
+  const autoRotCard = buildAutoRotationCard(dashboard.apiKeyAutoRotation);
+  if (autoRotCard) {
+    healthGrid.appendChild(autoRotCard);
+  }
   root.appendChild(healthGrid);
 
   const alertsCard = buildFleetAlertsCard(dashboard, api);

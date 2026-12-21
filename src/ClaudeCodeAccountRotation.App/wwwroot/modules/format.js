@@ -199,8 +199,44 @@ export function roleWhere(role) {
   return role.repository || `org ${role.organization}`;
 }
 
+export function capitalizeBrowser(name) {
+  const clean = String(name || "").trim();
+  if (!clean) {
+    return "";
+  }
+  return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+}
+
+export function pluralize(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural || `${singular}s`}`;
+}
+
 export function browserLine(browser, profile) {
   return browser + (profile ? ` / ${profile}` : "");
+}
+
+export function historyEntryParts(entry, locale, zone) {
+  const role = entry.role || {};
+  const secretName = role.tokenSecret || role.prefix || "legacy (review lanes)";
+  const moved = `${entry.previous || "no account"} \u2192 ${entry.account || "no account"}`;
+  const instant = new Date(entry.at);
+  const stamp = Number.isNaN(instant.getTime())
+    ? String(entry.at || "")
+    : instant.toLocaleString(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: zone,
+      });
+  return {
+    stamp,
+    secretName,
+    where: roleWhere(role),
+    half: entry.half || "",
+    moved,
+    via: entry.via || "",
+  };
 }
 
 export function historyLines(entries) {

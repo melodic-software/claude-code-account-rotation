@@ -14,6 +14,7 @@ public sealed class SecurityHeadersTests
     [InlineData("/modules/boot.js")]
     [InlineData("/modules/views.css")]
     [InlineData("/modules/drawer.css")]
+    [InlineData("/modules/overlays.css")]
     [InlineData("/modules/views/burn-view.js")]
     [InlineData("/fonts/poppins-400.woff2")]
     public async Task ThePageAndItsAssetsCarryTheContentSecurityPolicyAndNosniff(string path)

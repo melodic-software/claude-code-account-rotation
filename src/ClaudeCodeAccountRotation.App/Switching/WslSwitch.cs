@@ -71,7 +71,8 @@ internal sealed record WslSideState(
     StatuslineSnapshot? Usage = null,
     DateTimeOffset? LoginExpiresAt = null,
     bool LiveLoginDead = false,
-    string? VersionDrift = null);
+    string? VersionDrift = null,
+    string? Version = null);
 
 /// <summary>
 /// The leader's coordinator for a switch of the <b>other</b> side of this
@@ -616,7 +617,7 @@ internal sealed partial class WslSwitch : IDisposable
             {
                 if (Incompatible(live) is string mismatch)
                 {
-                    return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart);
+                    return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart, Version: live.Version);
                 }
 
                 string? drift = VersionDrift(live);
@@ -635,7 +636,8 @@ internal sealed partial class WslSwitch : IDisposable
                     live.Tee,
                     live.LoginExpiresAt,
                     live.LiveLoginDead,
-                    drift);
+                    drift,
+                    live.Version);
             },
             reason => new WslSideState(peer.Side, Online: false, null, "offline: " + reason, canStart));
     }

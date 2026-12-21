@@ -1,5 +1,10 @@
-import { actionButton, el } from "../dom.js";
-import { historyReadLines, oldCredentialLine, oldCredentialQuestion } from "../domain.js";
+import { actionButton, confirmAction, el } from "../dom.js";
+import {
+  historyEntryParts,
+  oldCredentialLine,
+  oldCredentialQuestion,
+  pluralize,
+} from "../domain.js";
 import { icon } from "../icons.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { filterCounts, refused } from "../roles.js";
@@ -35,7 +40,7 @@ export function createAccountsView() {
       el(
         "p",
         "view-subtitle",
-        `${accounts.length} total accounts. Select any row to inspect details, edit roster settings, or manage credentials.`,
+        `${pluralize(accounts.length, "account")} total. Select any row to inspect details, edit roster settings, or manage credentials.`,
       ),
     );
     header.appendChild(titles);
@@ -57,7 +62,7 @@ export function createAccountsView() {
     search.type = "search";
     search.dataset.focusKey = "accounts-search";
     search.setAttribute("data-focus-key", "accounts-search");
-    search.placeholder = "Search directory by name, email, or note";
+    search.placeholder = "Search directory by name, email, or note (press /)";
     search.setAttribute("aria-label", "Search accounts directory");
     search.value = state.search || "";
     search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
@@ -68,7 +73,7 @@ export function createAccountsView() {
     for (const [val, label] of [
       ["all", "All"],
       ["usable", "Usable"],
-      ["attention", "Attention"],
+      ["attention", "Needs attention"],
       ["spent", "Spent"],
       ["paused", "Paused"],
     ]) {
@@ -94,6 +99,7 @@ export function createAccountsView() {
         api,
         onStateChange,
         onInspect,
+        onAddAccount,
       }),
     );
 
@@ -148,7 +154,16 @@ export function createAccountsView() {
       box.value = entry.path;
       box.dataset.area = entry.area;
       label.appendChild(box);
-      label.appendChild(el("span", null, oldCredentialLine(entry)));
+      const textWrap = el("span");
+      const fullLine = oldCredentialLine(entry);
+      const pathEnd = entry.path.length;
+      if (fullLine.startsWith(entry.path)) {
+        textWrap.appendChild(el("span", "mono", entry.path));
+        textWrap.appendChild(document.createTextNode(fullLine.slice(pathEnd)));
+      } else {
+        textWrap.textContent = fullLine;
+      }
+      label.appendChild(textWrap);
       li.appendChild(label);
       list.appendChild(li);
     }
@@ -165,7 +180,14 @@ export function createAccountsView() {
           api.showToast("Select the files to delete first.", "error");
           return;
         }
-        if (!window.confirm(oldCredentialQuestion(chosen))) {
+        const ask = api.confirm || confirmAction;
+        const ok = await ask({
+          title: `Delete ${pluralize(chosen.length, "old credential file")}?`,
+          body: oldCredentialQuestion(chosen),
+          confirmLabel: "Delete files",
+          tone: "danger",
+        });
+        if (!ok) {
           return;
         }
         delBtn.disabled = true;
@@ -213,8 +235,25 @@ export function createAccountsView() {
     }
 
     const list = el("ul", "history-list");
-    for (const line of historyReadLines(historyState)) {
-      list.appendChild(el("li", null, line));
+    if (!historyState?.ok) {
+      const suffix = historyState?.status ? ` (HTTP ${historyState.status})` : "";
+      list.appendChild(el("li", null, `Could not read the history${suffix}`));
+    } else if (historyState.entries?.length) {
+      for (const entry of historyState.entries.slice().reverse()) {
+        const parts = historyEntryParts(entry);
+        const li = el("li");
+        li.appendChild(el("span", "mono", parts.stamp));
+        li.appendChild(document.createTextNode(" \u00b7 "));
+        li.appendChild(el("span", "mono", parts.secretName));
+        li.appendChild(
+          document.createTextNode(
+            ` in ${parts.where} ${parts.half}: ${parts.moved} (${parts.via})`,
+          ),
+        );
+        list.appendChild(li);
+      }
+    } else {
+      list.appendChild(el("li", "muted", "No role changes in the last 30 days."));
     }
     card.appendChild(list);
     return card;
