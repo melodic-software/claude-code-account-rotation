@@ -83,7 +83,7 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
     addBtn.appendChild(icon("plus", { size: 14 }));
     addBtn.appendChild(el("span", null, "Add session login"));
     addBtn.title =
-      "Create an independent session login so Win and WSL can use this account together";
+      "Create an independent session login so multiple lanes can use this account together";
     addBtn.addEventListener("click", () =>
       api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session)),
     );

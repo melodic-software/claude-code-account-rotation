@@ -29,8 +29,12 @@ import {
   unverifiedLine,
 } from "./domain.js";
 import { switchRemotePeerSide } from "./fleet-api.js";
-import { compactAgo, formatSideShort, shortVersion } from "./fleet-domain.js";
+import { compactAgo, formatSideShort, localNativeSideLabel, shortVersion } from "./fleet-domain.js";
+import { bestRemoteCandidate, renderFleetStrip } from "./fleet-strip.js";
 import { icon } from "./icons.js";
+
+export { renderFleetStrip };
+
 import { ciTag, meterTicks, refused } from "./roles.js";
 
 function buildTrackSummary(limit, at, ticks, showPaceTick) {
@@ -145,7 +149,7 @@ function sideVersionDrift(side, dashboard) {
 
 function machineLabel(side, dashboard) {
   const host = side?.machineLabel || side?.machine || dashboard.machineLabel || "Desktop";
-  const sideText = side ? shortSideLabel(side.side) : "Win";
+  const sideText = side ? shortSideLabel(side.side) : localNativeSideLabel(dashboard);
   return `${host} \u00b7 ${sideText}`;
 }
 
@@ -405,7 +409,7 @@ function buildSideCard(ctx) {
   const wording = prompt ? promptWording(prompt, accounts, at) : null;
   const urgent = Boolean(wording) || say?.kind === "crit";
   const online = !side || side.online;
-  const active = Boolean(account && online && !account.cliLoggedOut);
+  const active = Boolean(account) && online && !account?.cliLoggedOut;
 
   const card = el("section", `side-card${urgent ? " attention" : ""}${online ? "" : " offline"}`);
   card.setAttribute("aria-label", machineLabel(side, dashboard));
@@ -436,34 +440,8 @@ function remoteSyncText(peer, sideOnline, at) {
   return seen ? `Offline \u00b7 last seen ${seen}` : "Offline \u00b7 not synced yet";
 }
 
-function bestRemoteCandidate(peer, side, accounts, at) {
-  const peerLabelLower = String(peer.label || "").toLowerCase();
-  const eligible = (accounts || []).filter(
-    (account) =>
-      account.email !== side.liveAccount &&
-      !account.roster?.paused &&
-      account.standing === "usable",
-  );
-  const peerReady = recommended(
-    eligible,
-    (account) =>
-      (account.peerLoggedInMachines || []).some(
-        (machine) => String(machine || "").toLowerCase() === peerLabelLower,
-      ),
-    at,
-  );
-  if (peerReady) {
-    return peerReady;
-  }
-  return recommended(
-    eligible,
-    (account) => Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0),
-    at,
-  );
-}
-
 function buildRemotePeerFoot(options) {
-  const { peer, side, sideOnline, title, accounts, dashboard, at, api } = options;
+  const { peer, side, sideOnline, title, accounts, dashboard, sides, at, api } = options;
   const foot = el("div", "remote-peer-foot");
   foot.appendChild(el("span", "remote-peer-sync", remoteSyncText(peer, sideOnline, at)));
 
@@ -472,7 +450,7 @@ function buildRemotePeerFoot(options) {
   if (!canRemoteSwitch) {
     return foot;
   }
-  const candidate = bestRemoteCandidate(peer, side, accounts, at);
+  const candidate = bestRemoteCandidate({ peer, side, accounts, dashboard, sides, at });
   if (!candidate) {
     return foot;
   }
@@ -491,14 +469,20 @@ function buildRemotePeerFoot(options) {
 }
 
 function remoteBeaconClass(sideOnline, account, peer) {
-  if (sideOnline && account) {
+  if (peer.paused || peer.lastSyncError) {
+    return "beacon warn";
+  }
+  if (!sideOnline) {
+    return "dot offline";
+  }
+  if (account) {
     return "beacon live";
   }
-  return `beacon ${peer.paused ? "paused" : "warn"}`;
+  return "dot idle";
 }
 
 function buildRemotePeerCard(options) {
-  const { peer, side, account, accounts, dashboard, at, api, onInspect } = options;
+  const { peer, side, account, accounts, dashboard, sides, at, api, onInspect } = options;
   const sideOnline = Boolean(peer.online && !peer.paused && side.online);
   const title = `${peer.label || peer.machineId} \u00b7 ${formatSideShort(side.side)}`;
   const card = el("section", `side-card remote-peer-card${sideOnline ? "" : " offline"}`);
@@ -537,13 +521,13 @@ function buildRemotePeerCard(options) {
   }
   card.appendChild(head);
   card.appendChild(
-    buildRemotePeerFoot({ peer, side, sideOnline, title, accounts, dashboard, at, api }),
+    buildRemotePeerFoot({ peer, side, sideOnline, title, accounts, dashboard, sides, at, api }),
   );
   return card;
 }
 
 function buildRemotePeersSection(options) {
-  const { dashboard, accounts, at, api, onInspect } = options;
+  const { dashboard, accounts, sides, at, api, onInspect } = options;
   const peers = dashboard.remotePeers || [];
   if (!peers.length) {
     return null;
@@ -577,6 +561,7 @@ function buildRemotePeersSection(options) {
           account: side.liveAccount ? findAccount(side.liveAccount) : null,
           accounts,
           dashboard,
+          sides,
           at,
           api,
           onInspect,
@@ -598,6 +583,24 @@ function buildRemotePeersSection(options) {
   return section;
 }
 
+function appendRemoteRail(host, options) {
+  const { dashboard, accounts, sides, state, at, api, onInspect } = options;
+  if (!(state?.showRemotePeersInRail ?? true) || !(dashboard.remotePeers || []).length) {
+    return;
+  }
+  const remoteSection = buildRemotePeersSection({
+    dashboard,
+    accounts,
+    sides: sides || [],
+    at,
+    api,
+    onInspect,
+  });
+  if (remoteSection) {
+    host.appendChild(remoteSection);
+  }
+}
+
 export function renderFleetRail(options) {
   const { dashboard, sides, state, api, onInspect } = options;
   const host = el("div", "fleet-rail");
@@ -609,6 +612,7 @@ export function renderFleetRail(options) {
   const at = new Date(dashboard.capturedAt).getTime();
   const findAccount = (email) => accounts.find((candidate) => candidate.email === email) || null;
   const liveHere = accounts.find((account) => account.isLive) || null;
+  const sideList = sides || [];
 
   host.appendChild(
     buildSideCard({
@@ -616,7 +620,7 @@ export function renderFleetRail(options) {
       account: liveHere,
       dashboard,
       accounts,
-      sides: sides || [],
+      sides: sideList,
       at,
       api,
       showPaceTick: state.showPaceTick,
@@ -624,14 +628,14 @@ export function renderFleetRail(options) {
     }),
   );
 
-  for (const side of sides || []) {
+  for (const side of sideList) {
     host.appendChild(
       buildSideCard({
         side,
         account: side.liveAccount ? findAccount(side.liveAccount) : null,
         dashboard,
         accounts,
-        sides: sides || [],
+        sides: sideList,
         at,
         api,
         showPaceTick: state.showPaceTick,
@@ -640,18 +644,6 @@ export function renderFleetRail(options) {
     );
   }
 
-  if ((state?.showRemotePeersInRail ?? true) && (dashboard.remotePeers || []).length > 0) {
-    const remoteSection = buildRemotePeersSection({
-      dashboard,
-      accounts,
-      at,
-      api,
-      onInspect,
-    });
-    if (remoteSection) {
-      host.appendChild(remoteSection);
-    }
-  }
-
+  appendRemoteRail(host, { dashboard, accounts, sides: sideList, state, at, api, onInspect });
   return host;
 }

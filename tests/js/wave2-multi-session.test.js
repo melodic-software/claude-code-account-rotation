@@ -254,8 +254,8 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
     assert.ok(dualSegs[1].className.includes("active"));
     const holderBadges = findAll(rows[0], (node) => node.className.includes("badge live"));
     assert.equal(holderBadges.length, 2);
-    assert.equal(holderBadges[0].textContent, "Desktop \u00b7 Win");
-    assert.equal(holderBadges[1].textContent, "Desktop \u00b7 WSL");
+    assert.equal(holderBadges[0].textContent, "D:Win");
+    assert.equal(holderBadges[1].textContent, "D:WSL");
     assert.equal(
       holderBadges[0].title,
       "Shared quota burn across Desktop \u00b7 Win and Desktop \u00b7 WSL",

@@ -12,7 +12,6 @@ import {
   browserLine,
   capitalizeBrowser,
   creditsValue,
-  displayName,
   localPart,
   loginLine,
   loginSoon,
@@ -24,8 +23,10 @@ import {
   sentence,
   stale,
   unbroken,
+  uniqueName,
 } from "./domain.js";
 import {
+  buildAcrossFleetSection,
   buildAddAccountBody,
   buildCiSecretsSection,
   buildDangerZoneSection,
@@ -39,7 +40,6 @@ import {
   buildStoreCiTokenPanel,
 } from "./drawer-secrets.js";
 import { buildSessionsSection } from "./drawer-sessions.js";
-import { accountHolders, formatHolderLabel, sharedHoldersTooltip } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import {
   apiCreditNotice,
@@ -354,142 +354,6 @@ function appendTelemetryBadges(sec, account, dashboard, at) {
   }
 }
 
-function restoreOffRosterAccount(account, api) {
-  if (account.isLive || typeof api.mutate !== "function") {
-    return api.adopt(account.email);
-  }
-  return api.mutate("/api/accounts", "POST", { email: account.email }, (res) => {
-    api.showToast?.(
-      res.ok ? `${account.email} is back on the roster` : refused(res.body),
-      res.ok ? "ok" : "error",
-    );
-  });
-}
-
-function uniqueMachineLabels(localPresent, localLabel, peers) {
-  const result = localPresent ? [localLabel] : [];
-  for (const label of peers) {
-    if (!result.includes(label)) {
-      result.push(label);
-    }
-  }
-  return result;
-}
-
-function appendFleetHoldersRow(list, holders) {
-  if (!holders.length) {
-    return;
-  }
-  list.appendChild(el("dt", null, "Active holders"));
-  const dd = el("dd", "drawer-fleet-holders");
-  const sharedTip = sharedHoldersTooltip(holders);
-  for (const holder of holders) {
-    const cls = holder.isLocal
-      ? "badge live"
-      : `badge holder-remote${holder.online ? "" : " offline"}`;
-    const pill = dd.appendChild(el("span", cls, formatHolderLabel(holder)));
-    if (sharedTip) {
-      pill.title = sharedTip;
-    }
-  }
-  list.appendChild(dd);
-}
-
-function buildOffRosterBox(account, api) {
-  const notice = el("div", "off-roster-box");
-  notice.appendChild(
-    el(
-      "p",
-      "muted",
-      "This account is not on the synced roster. Local credentials remain here until you add it back or remove them.",
-    ),
-  );
-  const acts = el("div", "off-roster-actions");
-  const addBackBtn = actionButton("Add back to roster", "btn primary sm", () => {
-    void restoreOffRosterAccount(account, api);
-  });
-  addBackBtn.disabled = api.isBusy();
-  acts.appendChild(addBackBtn);
-
-  const removeBtn = actionButton("Remove local credentials", "btn danger sm", () => {
-    void api.removeAccount(account.email);
-  });
-  removeBtn.disabled = Boolean(account.isLive || account.heldAway) || api.isBusy();
-  if (account.isLive) {
-    removeBtn.title = "Switch this machine to another account before removing local credentials";
-  } else if (account.heldAway) {
-    removeBtn.title = "Release this account from the other side before removing local credentials";
-  }
-  acts.appendChild(removeBtn);
-  notice.appendChild(acts);
-  return notice;
-}
-
-function buildAcrossFleetSection(account, dashboard, api) {
-  const holders = accountHolders(account, dashboard);
-  const localLabel = dashboard?.machineLabel || "Desktop";
-  const peerLogins = Array.isArray(account.peerLoggedInMachines)
-    ? account.peerLoggedInMachines
-    : [];
-  const peerSecrets = Array.isArray(account.peerStoredSecrets) ? account.peerStoredSecrets : [];
-  const hasPullHint = !account.hasCredentials && Boolean(account.peerPullAvailableFrom);
-  if (
-    !holders.length &&
-    !peerLogins.length &&
-    !peerSecrets.length &&
-    !hasPullHint &&
-    account.roster
-  ) {
-    return null;
-  }
-
-  const sec = el("section", "drawer-section across-fleet-section");
-  sec.appendChild(el("h3", "section-label", "Across fleet"));
-
-  const list = el("dl", "kv-list");
-  appendFleetHoldersRow(list, holders);
-
-  const loggedInMachines = uniqueMachineLabels(
-    Boolean(account.hasCredentials || account.isLive),
-    localLabel,
-    peerLogins,
-  );
-  if (loggedInMachines.length) {
-    list.appendChild(el("dt", null, "Local logins"));
-    list.appendChild(el("dd", null, loggedInMachines.join(", ")));
-  }
-
-  const hasLocalSecret = Boolean(
-    account.roster?.ciTokenStoredOn ||
-      account.roster?.consoleApiKeySetOn ||
-      account.roster?.adminKeySetOn,
-  );
-  const secretHosts = uniqueMachineLabels(hasLocalSecret, localLabel, peerSecrets);
-  if (secretHosts.length) {
-    list.appendChild(el("dt", null, "Stored CI secrets"));
-    list.appendChild(el("dd", null, `Stored on ${secretHosts.join(", ")}`));
-  }
-
-  if (hasPullHint) {
-    list.appendChild(el("dt", null, "Peer pull"));
-    list.appendChild(
-      el(
-        "dd",
-        null,
-        `Available via ${account.peerPullAvailableFrom} (clicking Win or WSL pulls a spare parked login)`,
-      ),
-    );
-  }
-
-  if (list.children.length) {
-    sec.appendChild(list);
-  }
-  if (!account.roster) {
-    sec.appendChild(buildOffRosterBox(account, api));
-  }
-  return sec;
-}
-
 function buildTelemetrySection(account, dashboard, at, profiles) {
   const sec = el("section", "drawer-section");
   sec.appendChild(el("h3", "section-label", "Usage and status"));
@@ -704,14 +568,14 @@ export function createInspectorDrawer(host) {
     }
   }
 
-  function renderAccountHeader(account, api) {
+  function renderAccountHeader(account, accounts, api) {
     const head = el("header", "drawer-head");
     const titles = el("div", "drawer-titles");
     const nameRow = el("div", "drawer-name-row");
 
     function showName() {
       nameRow.replaceChildren();
-      const h2 = el("h2", "drawer-title", displayName(account));
+      const h2 = el("h2", "drawer-title", uniqueName(account, accounts || [account]));
       h2.id = "drawer-title";
       nameRow.appendChild(h2);
       if (account.roster) {
@@ -934,9 +798,20 @@ export function createInspectorDrawer(host) {
       return null;
     }
     return {
-      head: renderAccountHeader(account, api),
+      head: renderAccountHeader(account, dashboard?.accounts || [account], api),
       body: renderAccountBody({ ...ctx, account }),
     };
+  }
+
+  function focusDrawerOnOpen(content, ctx) {
+    if (ctx.mode === "add") {
+      return;
+    }
+    const laneBtn = ctx.focusLanes
+      ? content.body.querySelector?.('[data-drawer-lanes="true"] button:not([disabled])')
+      : null;
+    const closeButton = content.head.querySelector?.("button[aria-label]");
+    (laneBtn || closeButton || panelNode).focus?.({ preventScroll: true });
   }
 
   function render(ctx) {
@@ -963,9 +838,8 @@ export function createInspectorDrawer(host) {
     }
     host.hidden = false;
 
-    if (freshlyOpened && mode !== "add") {
-      const closeButton = content.head.querySelector?.("button[aria-label]");
-      (closeButton || panelNode).focus?.({ preventScroll: true });
+    if (freshlyOpened) {
+      focusDrawerOnOpen(content, ctx);
     }
   }
 

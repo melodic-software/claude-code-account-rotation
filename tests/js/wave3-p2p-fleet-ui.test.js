@@ -489,8 +489,8 @@ test("ledger-grid renders machine-qualified holder pills, peer-pull badge, and r
     const alphaRow = gridAll.findAll((n) => n.className.includes("ledger-row"))[0];
     const localPill = alphaRow.findAll((n) => n.className.includes("badge live"))[0];
     const remotePill = alphaRow.findAll((n) => n.className.includes("holder-remote"))[0];
-    assert.equal(localPill.textContent, "Laptop \u00b7 Win");
-    assert.equal(remotePill.textContent, "Desktop \u00b7 Win");
+    assert.equal(localPill.textContent, "L:Win");
+    assert.equal(remotePill.textContent, "D:Win");
     assert.match(localPill.title, /Shared quota burn across Laptop · Win and Desktop · Win/);
 
     const betaRow = gridAll.findAll((n) => n.className.includes("ledger-row"))[1];

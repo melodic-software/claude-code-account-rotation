@@ -67,7 +67,7 @@
     inset-block-start: calc(100% + 6px);
     z-index: 35;
     inline-size: min(312px, calc(100vw - 32px));
-    max-block-size: min(70dvh, 480px);
+    max-block-size: min(calc(100dvh - 160px), 480px);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--space-4);

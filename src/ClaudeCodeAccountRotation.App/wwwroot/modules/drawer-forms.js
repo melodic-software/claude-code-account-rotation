@@ -1,11 +1,7 @@
 import { accountFields, actionButton, el, labeled } from "./dom.js";
-import {
-  canOfferSessionLoginForSide,
-  loginOffered,
-  shortSideLabel,
-  sideLabel,
-  switchBlocked,
-} from "./domain.js";
+import { loginOffered, sideLabel } from "./domain.js";
+import { accountHolders, formatHolderLabel, sharedHoldersTooltip } from "./fleet-domain.js";
+import { buildDrawerFleetLanes } from "./matrix-cells.js";
 import { refused } from "./roles.js";
 
 export function buildAddAccountBody(api, onClose, onDirty) {
@@ -99,13 +95,6 @@ function buildLoginQuickButton(account, at, api, onLoginSession) {
   if (!roster) {
     return null;
   }
-  if (!account.isLive && (loginOffered(account, at) || !account.hasCredentials)) {
-    return actionButton(
-      account.hasCredentials ? "Sign in again" : "Sign in",
-      "btn secondary sm fix",
-      () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
-    );
-  }
   if (account.loggedOutOn) {
     return actionButton(
       `Sign in on ${sideLabel(account.loggedOutOn)}`,
@@ -116,74 +105,23 @@ function buildLoginQuickButton(account, at, api, onLoginSession) {
         ),
     );
   }
-  if (!account.isLive) {
+  const heldRemotely = (account.holders || []).some((holder) => !holder.isLocal);
+  if (account.isLive || account.heldAway || account.liveOn || heldRemotely) {
+    return null;
+  }
+  if (loginOffered(account, at)) {
+    return actionButton(
+      account.hasCredentials ? "Sign in again" : "Sign in",
+      "btn secondary sm fix",
+      () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
+    );
+  }
+  if (account.hasCredentials) {
     return actionButton("Sign in again", "btn secondary sm", () =>
       api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
     );
   }
   return null;
-}
-
-function disabledSwitchReason(account, dashboard, targetLabel) {
-  if (dashboard.banner) {
-    return "Switching is off while reconciliation banner is active";
-  }
-  if (account.cliLoggedOut) {
-    return "Sign in again before switching";
-  }
-  if (!account.hasCredentials) {
-    return "Sign in first so credentials are parked here";
-  }
-  if (account.heldAway) {
-    return `Currently held by another target; add a session login to use on ${targetLabel} too`;
-  }
-  return `Unavailable on ${targetLabel}`;
-}
-
-function buildWinSwitchButton(account, dashboard, api, onLoginSession) {
-  const offerSession = !account.canSwitchHere && canOfferSessionLoginForSide(account, true);
-  const sw = actionButton(
-    offerSession ? "Add session for Win" : "Switch to Win",
-    offerSession ? "btn secondary sm fix" : "btn primary sm",
-    () =>
-      offerSession
-        ? api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session))
-        : api.switchTo(account.email),
-  );
-  sw.disabled = offerSession
-    ? Boolean(dashboard.banner) || api.isBusy()
-    : switchBlocked(account, dashboard, api.isBusy());
-  if (offerSession) {
-    sw.title = "Every existing session is active elsewhere; create a second login to share on Win";
-  } else if (sw.disabled) {
-    sw.title = disabledSwitchReason(account, dashboard, "Win");
-  }
-  return sw;
-}
-
-function buildSideSwitchButton(side, account, dashboard, api, onLoginSession) {
-  const refusedSide = !(account.offeredTo || []).includes(side.side);
-  const offerSideSession = refusedSide && canOfferSessionLoginForSide(account, side.online);
-  const label = shortSideLabel(side.side);
-  const swSide = actionButton(
-    offerSideSession ? `Add session for ${label}` : `Switch ${label}`,
-    offerSideSession ? "btn secondary sm fix" : "btn secondary sm",
-    () =>
-      offerSideSession
-        ? api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session))
-        : api.switchSide(side.side, account.email),
-  );
-  swSide.disabled = offerSideSession
-    ? Boolean(dashboard.banner) || api.isBusy()
-    : refusedSide || Boolean(dashboard.banner) || api.isBusy();
-  if (offerSideSession) {
-    swSide.title = `Every existing session is active elsewhere; add a session login to use on ${label}`;
-  } else if (swSide.disabled) {
-    swSide.title = side.online
-      ? disabledSwitchReason(account, dashboard, label)
-      : `${sideLabel(side.side)} is offline`;
-  }
-  return swSide;
 }
 
 function appendRosterQuickButtons(quickBtns, account, api) {
@@ -208,18 +146,13 @@ function appendRosterQuickButtons(quickBtns, account, api) {
 export function buildQuickActionsSection(ctx, at, onLoginSession) {
   const { account, dashboard, sides, api } = ctx;
   const roster = account.roster;
+  const wrap = el("div", "drawer-quick-wrap");
+  wrap.appendChild(buildDrawerFleetLanes({ account, dashboard, sides, api, onLoginSession }));
+
   const quick = el("section", "drawer-section");
   quick.appendChild(el("h3", "section-label", "Quick actions"));
   const quickBtns = el("div", "action-grid");
 
-  if (!account.isLive) {
-    quickBtns.appendChild(buildWinSwitchButton(account, dashboard, api, onLoginSession));
-  }
-  for (const side of sides || []) {
-    if (side.liveAccount !== account.email) {
-      quickBtns.appendChild(buildSideSwitchButton(side, account, dashboard, api, onLoginSession));
-    }
-  }
   quickBtns.appendChild(
     actionButton("Refresh usage", "btn secondary sm", () => api.refreshAccount(account.email)),
   );
@@ -236,7 +169,8 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
     appendRosterQuickButtons(quickBtns, account, api);
   }
   quick.appendChild(quickBtns);
-  return quick;
+  wrap.appendChild(quick);
+  return wrap;
 }
 
 export function buildCiSecretsSection(account, api, openSubpanel) {
@@ -328,4 +262,140 @@ export function buildDangerZoneSection(account, api) {
   }
   dangerSec.appendChild(row);
   return dangerSec;
+}
+
+function restoreOffRosterAccount(account, api) {
+  if (account.isLive || typeof api.mutate !== "function") {
+    return api.adopt(account.email);
+  }
+  return api.mutate("/api/accounts", "POST", { email: account.email }, (res) => {
+    api.showToast?.(
+      res.ok ? `${account.email} is back on the roster` : refused(res.body),
+      res.ok ? "ok" : "error",
+    );
+  });
+}
+
+function uniqueMachineLabels(localPresent, localLabel, peers) {
+  const result = localPresent ? [localLabel] : [];
+  for (const label of peers) {
+    if (!result.includes(label)) {
+      result.push(label);
+    }
+  }
+  return result;
+}
+
+function appendFleetHoldersRow(list, holders) {
+  if (!holders.length) {
+    return;
+  }
+  list.appendChild(el("dt", null, "Active holders"));
+  const dd = el("dd", "drawer-fleet-holders");
+  const sharedTip = sharedHoldersTooltip(holders);
+  for (const holder of holders) {
+    const cls = holder.isLocal
+      ? "badge live"
+      : `badge holder-remote${holder.online ? "" : " offline"}`;
+    const pill = dd.appendChild(el("span", cls, formatHolderLabel(holder)));
+    if (sharedTip) {
+      pill.title = sharedTip;
+    }
+  }
+  list.appendChild(dd);
+}
+
+function buildOffRosterBox(account, api) {
+  const notice = el("div", "off-roster-box");
+  notice.appendChild(
+    el(
+      "p",
+      "muted",
+      "This account is not on the synced roster. Local credentials remain here until you add it back or remove them.",
+    ),
+  );
+  const acts = el("div", "off-roster-actions");
+  const addBackBtn = actionButton("Add back to roster", "btn primary sm", () => {
+    void restoreOffRosterAccount(account, api);
+  });
+  addBackBtn.disabled = api.isBusy();
+  acts.appendChild(addBackBtn);
+
+  const removeBtn = actionButton("Remove local credentials", "btn danger sm", () => {
+    void api.removeAccount(account.email);
+  });
+  removeBtn.disabled = Boolean(account.isLive || account.heldAway) || api.isBusy();
+  if (account.isLive) {
+    removeBtn.title = "Switch this machine to another account before removing local credentials";
+  } else if (account.heldAway) {
+    removeBtn.title = "Release this account from the other side before removing local credentials";
+  }
+  acts.appendChild(removeBtn);
+  notice.appendChild(acts);
+  return notice;
+}
+
+export function buildAcrossFleetSection(account, dashboard, api) {
+  const holders = accountHolders(account, dashboard);
+  const localLabel = dashboard?.machineLabel || "Desktop";
+  const peerLogins = Array.isArray(account.peerLoggedInMachines)
+    ? account.peerLoggedInMachines
+    : [];
+  const peerSecrets = Array.isArray(account.peerStoredSecrets) ? account.peerStoredSecrets : [];
+  const hasPullHint = !account.hasCredentials && Boolean(account.peerPullAvailableFrom);
+  if (
+    !holders.length &&
+    !peerLogins.length &&
+    !peerSecrets.length &&
+    !hasPullHint &&
+    account.roster
+  ) {
+    return null;
+  }
+
+  const sec = el("section", "drawer-section across-fleet-section");
+  sec.appendChild(el("h3", "section-label", "Across fleet"));
+
+  const list = el("dl", "kv-list");
+  appendFleetHoldersRow(list, holders);
+
+  const loggedInMachines = uniqueMachineLabels(
+    Boolean(account.hasCredentials || account.isLive),
+    localLabel,
+    peerLogins,
+  );
+  if (loggedInMachines.length) {
+    list.appendChild(el("dt", null, "Local logins"));
+    list.appendChild(el("dd", null, loggedInMachines.join(", ")));
+  }
+
+  const hasLocalSecret = Boolean(
+    account.roster?.ciTokenStoredOn ||
+      account.roster?.consoleApiKeySetOn ||
+      account.roster?.adminKeySetOn,
+  );
+  const secretHosts = uniqueMachineLabels(hasLocalSecret, localLabel, peerSecrets);
+  if (secretHosts.length) {
+    list.appendChild(el("dt", null, "Stored CI secrets"));
+    list.appendChild(el("dd", null, `Stored on ${secretHosts.join(", ")}`));
+  }
+
+  if (hasPullHint) {
+    list.appendChild(el("dt", null, "Peer pull"));
+    list.appendChild(
+      el(
+        "dd",
+        null,
+        `Available via ${account.peerPullAvailableFrom} (switching a local lane pulls a spare parked login)`,
+      ),
+    );
+  }
+
+  if (list.children.length) {
+    sec.appendChild(list);
+  }
+  if (!account.roster) {
+    sec.appendChild(buildOffRosterBox(account, api));
+  }
+  return sec;
 }

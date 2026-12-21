@@ -153,11 +153,11 @@ test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullabl
     });
 
     const segButtons = grid.findAll((node) => node.className.includes("seg-opt"));
-    assert.equal(segButtons.length, 2);
+    assert.equal(segButtons.length, 3);
     assert.equal(segButtons[0].disabled, false);
     assert.equal(segButtons[1].disabled, false);
-    assert.match(segButtons[0].title, /Pull spare login from Desktop and switch Win/);
-    assert.match(segButtons[1].title, /Pull spare login from Desktop and switch WSL/);
+    assert.match(segButtons[0].title, /Pull spare login from Desktop and switch Laptop · Win/);
+    assert.match(segButtons[1].title, /Pull spare login from Desktop and switch Laptop · WSL/);
 
     const fixButtons = grid.findAll((node) => node.className.includes("fix"));
     assert.equal(fixButtons.length, 0);

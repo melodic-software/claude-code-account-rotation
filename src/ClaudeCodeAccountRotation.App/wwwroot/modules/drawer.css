@@ -92,6 +92,37 @@
     display: grid;
     gap: var(--space-2);
   }
+  .drawer-quick-wrap {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .drawer-lane-groups {
+    display: grid;
+    gap: 8px;
+  }
+  .drawer-lane-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+  .drawer-lane-host {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+    font: 500 13px / 18px var(--sans);
+  }
+  .drawer-lane-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .sessions-head {
     display: flex;
     align-items: center;
@@ -187,40 +218,69 @@
   }
 
   @media (max-width: 1024px) {
+    .app-shell[data-shell="sidebar"],
+    .app-shell[data-shell="topbar"] {
+      --sticky-nav-h: 53px;
+    }
     .app-shell[data-shell="sidebar"] {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto 1fr;
     }
-    .app-shell[data-shell="sidebar"] .primary-nav {
+    .app-shell[data-shell="sidebar"] .primary-nav,
+    .app-shell[data-shell="topbar"] .primary-nav {
       position: sticky;
       inset-block-start: 0;
       block-size: auto;
+      min-block-size: 52px;
       overflow-y: visible;
       z-index: 25;
       flex-direction: row;
       align-items: center;
-      flex-wrap: wrap;
-      gap: var(--space-2) var(--space-3);
-      padding: 10px 16px;
+      flex-wrap: nowrap;
+      gap: 8px;
+      padding: 8px 14px;
       border-inline-end: 0;
       border-block-end: 1px solid var(--line);
+    }
+    .primary-nav-inner {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 8px;
+      inline-size: 100%;
+    }
+    .primary-nav .brand-sub,
+    .nav-tools .btn > span,
+    .nav-tools .settings-label {
+      display: none;
     }
     .app-shell[data-shell="sidebar"] .nav-links {
       flex-direction: row;
       align-items: center;
+      gap: 2px;
     }
-    .app-shell[data-shell="sidebar"] .nav-tools {
+    .primary-nav .nav-item {
+      padding: 0 9px;
+      gap: 6px;
+      block-size: 32px;
+    }
+    .app-shell[data-shell="sidebar"] .nav-tools,
+    .app-shell[data-shell="topbar"] .nav-tools {
       margin-block-start: 0;
       margin-inline-start: auto;
       padding-block-start: 0;
       border-block-start: 0;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+      flex: none;
     }
-    .app-shell[data-shell="sidebar"] .nav-tools > .btn,
-    .app-shell[data-shell="sidebar"] .nav-tools > details > summary {
+    .nav-tools > .btn,
+    .nav-tools > details > summary {
       inline-size: auto;
+      min-inline-size: 28px;
+      min-block-size: 28px;
+      padding: 0 7px;
     }
     .app-shell[data-shell="sidebar"] .settings-popover {
       inset-inline-start: auto;
@@ -361,19 +421,47 @@
     .ledger-grid,
     .ledger-shell.no-5h .ledger-grid {
       column-gap: 8px;
-      grid-template-columns: 32px minmax(0, 1fr) 48px minmax(88px, max-content);
+      grid-template-columns: 28px minmax(0, 1fr) 44px auto;
     }
     .ledger-head .col-slot,
     .ledger-row .cell-slot {
-      padding-inline-start: 10px;
-      inline-size: 32px;
+      padding-inline-start: 8px;
+      inline-size: 28px;
+    }
+    .ledger-row .cell-account {
+      min-inline-size: 0;
+      overflow: hidden;
+    }
+    .ledger-row .account-name-row {
+      max-inline-size: 100%;
+      min-inline-size: 0;
+    }
+    .ledger-row .mobile-holder-badges {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+    .ledger-row .mobile-holder {
+      block-size: 18px;
+      padding: 0 5px;
+      font-size: 11px;
     }
     .ledger-head .col-reset,
     .ledger-row .cell-reset {
       padding-inline-end: 10px;
     }
-    .row-mobile-chevron {
+    .ledger-row .cell-reset .reset-when {
+      display: none;
+    }
+    .ledger-row .row-mobile-assign {
       display: inline-flex;
+      min-block-size: 28px;
+      block-size: 28px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+    .row-mobile-chevron {
+      display: none;
     }
     .ledger-head .col-5h,
     .ledger-head .col-act,

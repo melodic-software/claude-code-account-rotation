@@ -117,6 +117,7 @@ function buildViewSettingsPopover(state, onStateChange, wasOpen) {
   summary.appendChild(icon("sliders", { size: 15 }));
   summary.appendChild(el("span", "settings-label", "View"));
   summary.setAttribute("aria-label", "View and theme settings");
+  summary.title = "View and theme settings";
   details.appendChild(summary);
 
   const pop = el("div", "flyout-popover settings-popover");
@@ -262,6 +263,7 @@ export function startApp(runtime) {
   let sides = initialSides || [];
   let remoteControl = initialRemoteControl || null;
   let drawerMode = null;
+  let drawerFocusLanes = false;
   let connectionError = "";
 
   api.setHooks({
@@ -350,9 +352,11 @@ export function startApp(runtime) {
     }
   }
 
-  function openInspector(email) {
+  function openInspector(email, options) {
+    const focusLanes = Boolean(options?.focusLanes);
     const switchTarget = () => {
       drawerMode = "account";
+      drawerFocusLanes = focusLanes;
       store.setState({ inspector: email });
       renderDrawer();
     };
@@ -366,6 +370,7 @@ export function startApp(runtime) {
   function openAddAccount() {
     const open = () => {
       drawerMode = "add";
+      drawerFocusLanes = false;
       store.setState({ inspector: null });
       renderDrawer();
     };
@@ -378,6 +383,7 @@ export function startApp(runtime) {
 
   function closeDrawer() {
     drawerMode = null;
+    drawerFocusLanes = false;
     if (store.getState().inspector) {
       store.setState({ inspector: null });
     }
@@ -388,6 +394,7 @@ export function startApp(runtime) {
     return {
       mode: drawerMode,
       email: store.getState().inspector,
+      focusLanes: drawerFocusLanes,
       dashboard,
       sides,
       api,
@@ -423,6 +430,7 @@ export function startApp(runtime) {
 
   function populatePrimaryNav(state, badges, settingsWasOpen) {
     navHost.replaceChildren();
+    const inner = el("div", "primary-nav-inner");
     const brand = el("div", "nav-brand");
     const mark = el("span", "brand-mark");
     mark.appendChild(icon("flame", { size: 16 }));
@@ -433,7 +441,7 @@ export function startApp(runtime) {
       brandText.appendChild(el("span", "brand-sub", formatPassCaption(dashboard)));
     }
     brand.appendChild(brandText);
-    navHost.appendChild(brand);
+    inner.appendChild(brand);
 
     const syncInfo = dashboard
       ? fleetSyncSummary(dashboard, new Date(dashboard.capturedAt).getTime())
@@ -448,7 +456,7 @@ export function startApp(runtime) {
       );
       syncPill.appendChild(el("span", "nav-sync-label", syncInfo.label));
       syncPill.addEventListener("click", () => onStateChange({ tab: "fleet" }));
-      navHost.appendChild(syncPill);
+      inner.appendChild(syncPill);
     }
 
     const links = el("div", "nav-links");
@@ -461,7 +469,7 @@ export function startApp(runtime) {
         ),
       );
     }
-    navHost.appendChild(links);
+    inner.appendChild(links);
 
     const tools = el("div", "nav-tools");
     const refreshBtn = el("button", "btn secondary sm icon-inline nav-busy-target nav-refresh-btn");
@@ -489,11 +497,14 @@ export function startApp(runtime) {
     const stopBtn = el("button", "btn quiet sm icon-inline stop-btn nav-busy-target");
     stopBtn.type = "button";
     stopBtn.disabled = api.isBusy();
+    stopBtn.setAttribute("aria-label", "Stop service");
+    stopBtn.title = "Stop service";
     stopBtn.appendChild(icon("power", { size: 14 }));
     stopBtn.appendChild(el("span", null, "Stop"));
     stopBtn.addEventListener("click", () => api.stopService());
     tools.appendChild(stopBtn);
-    navHost.appendChild(tools);
+    inner.appendChild(tools);
+    navHost.appendChild(inner);
   }
 
   function renderNav(force) {

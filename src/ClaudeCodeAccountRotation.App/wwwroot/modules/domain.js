@@ -804,7 +804,13 @@ export function isBurnNow(account, at, sides) {
   if (!usableNow(account, at)) {
     return false;
   }
-  if (Array.isArray(sides) && isActiveOnEveryTarget(account, sides)) {
+  const hasHolders = (account.holders?.length ?? 0) > 0;
+  const hasActiveHolders = (account.activeHolders?.length ?? 0) > 0;
+  const liveOnSide =
+    Boolean(account.liveOn) ||
+    (Array.isArray(sides) &&
+      sides.some((side) => side.online && side.liveAccount === account.email));
+  if (account.isLive || hasHolders || hasActiveHolders || liveOnSide) {
     return false;
   }
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");

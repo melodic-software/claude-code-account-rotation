@@ -6,6 +6,39 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Unified multi-machine assignment matrix & remote side release (Waves 1 & 2):**
+  - Added per-account `remoteTargets` readiness contract (`active`, `local`, `handoff`,
+    `needs-session`, `disabled`), `localSide` metadata, `canRelease` side flags, truthful remote
+    `ActiveHolders`, and `POST /api/machines/{machine}/sides/{side}/release` control-plane release.
+  - Replaced the stacked Burn queue hero rail with a compact 1-row 4-lane fleet strip (`~64-72px`
+    tall) featuring neutral online-idle indicators, 7-day pace meters, non-live switch
+    recommendations, and one-click local/remote secondary lane release with confirmation dialogs.
+  - Upgraded the Burn queue and Accounts ledger into a grouped multi-machine assignment matrix
+    (`Desktop`, `Laptop`, etc.) with color-independent, `forced-colors`-safe check, handoff arrow,
+    and plus signifiers, dynamic local side labels (`Win`, `WSL`, `Mac`, `Linux`, `Local`), unified
+    all-machine lane controls in the Inspector drawer, and a mobile 1-tap `Assign` button.
+
+### Changed
+
+- **Burn queue defaults & truthfulness:** Defaulted `pageSize` to `"all"` (with `All`, `8`, `15`,
+  `25` choices and hidden 1-of-1 pagination navigation), suppressed `Burn now` for accounts active
+  on any local or remote lane, suppressed duplicate stacked email sublines, updated `Assign roles`
+  live-holder guards and `Fill every row` defaults to respect all fleet holders, and deduplicated
+  `Fleet` sections (local sides, remote peer sides, and API key auto-rotation).
+
+### Fixed
+
+- **CSS cascade, responsive layout, and WCAG 2.2 accessibility:** Moved responsive and
+  `forced-colors` rules in `fleet-peers.css` into `@layer layout` and `@layer overrides`,
+  eliminated mobile row text collision and `.nav-sync-pill` crushing, kept tablet (`<= 1024px`)
+  navigation on a single `52px` sticky row, aligned sticky `.ledger-head` under `--sticky-nav-h`,
+  removed `:focus-visible` ring clipping on `.seg-switch`, upgraded interactive control borders to
+  `--line-strong` (`>= 3:1` non-text contrast), replaced `.btn.primary:disabled` opacity fading
+  with high-legibility tokens, and fixed conflicting login actions on remote-held accounts in the
+  Inspector drawer.
+
 ## [3.9.2] - 2026-12-21
 
 ### Fixed
