@@ -1,10 +1,12 @@
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -22,7 +24,8 @@ internal sealed record StartupReconciliationServices(
     CredentialMutationGate Gate,
     SwitchOptions Options,
     UsageSnapshotCache Cache,
-    QuotaState Quota);
+    QuotaState Quota,
+    PeerTelemetryCache PeerTelemetry);
 
 /// <summary>
 /// Runs the switch executor's reconciliation once at startup, before the
@@ -86,12 +89,134 @@ internal sealed partial class StartupReconciliation(
             LastReconciliation = report ?? current.LastReconciliation,
             HandOffBanner = handOff.Decided ? handOff.Banner : current.HandOffBanner,
         });
+        await ReconcileLegacyTravelReserveAsync(cancellationToken);
         await ReconcileOrphanedLoginStagingAsync(cancellationToken);
         await RestoreStrandedPairsAsync(cancellationToken);
         await LoadCachedUsageAsync(cancellationToken);
+        await LoadPeerTelemetryCacheAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Cleans up any legacy <c>reserve-lease.json</c> files, <c>side: "reserve"</c>
+    /// <c>holder.json</c> locks, and stranded reserve transit pairs left over from
+    /// pre-P2P travel-reserve builds so no account is ever stranded on upgrade.
+    /// </summary>
+    private async Task ReconcileLegacyTravelReserveAsync(CancellationToken cancellationToken)
+    {
+        const string legacyReserveLeaseFileName = "reserve-lease.json";
+        const string legacyReserveSideName = "reserve";
+
+        IDisposable? permit = null;
+        try
+        {
+            try
+            {
+                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                LogLegacyReserveCleanupDeferred();
+                return;
+            }
+
+            string profilesRoot = Path.GetFullPath(services.Options.ProfilesRoot);
+            if (!Directory.Exists(profilesRoot))
+            {
+                return;
+            }
+
+            int restoredTransit = RestoreLegacyReserveTransitFiles(profilesRoot, legacyReserveSideName);
+            int cleanedMarkers = 0;
+
+            foreach (string folder in Directory.EnumerateDirectories(profilesRoot))
+            {
+                string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+                if (name.StartsWith('.') || DirectoryLinks.ItselfALink(folder))
+                {
+                    continue;
+                }
+
+                string leasePath = Path.Combine(folder, legacyReserveLeaseFileName);
+                if (File.Exists(leasePath))
+                {
+                    StagedImportCredentialPairStore.DeleteIfPresent(leasePath);
+                    cleanedMarkers++;
+                }
+
+                foreach (Core.Identity.SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(folder))
+                {
+                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+                    if (holder is not null && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
+                        cleanedMarkers++;
+                    }
+                }
+            }
+
+            if (restoredTransit > 0 || cleanedMarkers > 0)
+            {
+                LogLegacyReserveCleaned(cleanedMarkers, restoredTransit);
+            }
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogLegacyReserveCleanupFailed(exception.GetType().Name);
+            LogLegacyReserveCleanupFailedDetail(exception);
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
+
+    private static int RestoreLegacyReserveTransitFiles(string profilesRoot, string legacyReserveSideName)
+    {
+        string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
+        if (!Directory.Exists(transitRoot))
+        {
+            return 0;
+        }
+
+        int restored = 0;
+        string suffix = FileSystemCredentialPairStore.FileName;
+        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
+        {
+            string reserveDir = Path.Combine(machineDir, legacyReserveSideName);
+            if (!Directory.Exists(reserveDir))
+            {
+                continue;
+            }
+
+            foreach (string transitFile in Directory.EnumerateFiles(reserveDir))
+            {
+                string fileName = Path.GetFileName(transitFile);
+                if (fileName.Length <= suffix.Length || !fileName.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string folderName = fileName[..^suffix.Length];
+                string slotFolder = Path.Combine(profilesRoot, folderName);
+                string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
+                if (File.Exists(slotPairPath))
+                {
+                    continue;
+                }
+
+                Directory.CreateDirectory(slotFolder);
+                File.Move(transitFile, slotPairPath);
+                restored++;
+            }
+        }
+
+        return restored;
+    }
 
     /// <summary>
     /// Sweeps any orphaned directories left under <c>profiles/.login-staging/</c>
@@ -204,6 +329,25 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
+    private async Task LoadPeerTelemetryCacheAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            IReadOnlyList<PeerTelemetrySnapshot> loaded = await services.PeerTelemetry.LoadAsync(cancellationToken);
+            if (loaded.Count > 0)
+            {
+                LogPeerTelemetryLoaded(loaded.Count);
+            }
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogPeerTelemetryLoadFailed(exception.GetType().Name);
+            LogPeerTelemetryLoadFailedDetail(exception);
+        }
+    }
+
     [LoggerMessage(Level = LogLevel.Information, Message = "startup reconciliation: {JournalOutcome}; quarantined {QuarantinedCount}; switching blocked: {Blocked}")]
     private partial void LogReconciled(string journalOutcome, int quarantinedCount, bool blocked);
 
@@ -251,4 +395,25 @@ internal sealed partial class StartupReconciliation(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "the login staging sweep could not run")]
     private partial void LogStagingSweepFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "legacy travel-reserve cleanup did not run: another credential mutation holds the gate")]
+    private partial void LogLegacyReserveCleanupDeferred();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "cleaned {MarkerCount} legacy travel-reserve marker(s) and restored {RestoredCount} stranded reserve transit pair(s)")]
+    private partial void LogLegacyReserveCleaned(int markerCount, int restoredCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "legacy travel-reserve cleanup could not run ({Failure})")]
+    private partial void LogLegacyReserveCleanupFailed(string failure);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "legacy travel-reserve cleanup could not run")]
+    private partial void LogLegacyReserveCleanupFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "loaded cached telemetry for {PeerCount} remote peer(s)")]
+    private partial void LogPeerTelemetryLoaded(int peerCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "cached remote peer telemetry could not be loaded ({Failure})")]
+    private partial void LogPeerTelemetryLoadFailed(string failure);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "cached remote peer telemetry could not be loaded")]
+    private partial void LogPeerTelemetryLoadFailedDetail(Exception exception);
 }

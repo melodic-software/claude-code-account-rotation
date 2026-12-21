@@ -342,7 +342,8 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         desktop.Shown.ShouldBeEmpty();
         (await File.ReadAllBytesAsync(latchPath, cancellationToken)).ShouldBe(latchBytes);
 
-        IReadOnlyList<LaneHistoryEntry> history = await new LaneHistoryFile(appData).ReadAsync(null, cancellationToken);
+        using LaneHistoryFile historyFile = new(appData);
+        IReadOnlyList<LaneHistoryEntry> history = await historyFile.ReadAsync(null, cancellationToken);
         LaneHistoryEntry historyEntry = history.ShouldHaveSingleItem();
         historyEntry.Account.ShouldBe(OwnerEmail);
         historyEntry.Role.Prefix.ShouldBe("AUTOMATIONS");

@@ -26,6 +26,14 @@ internal sealed record LaneHistoryEntry(
 
     public const string KeyHalf = "key";
 
+    /// <summary>
+    /// Deterministic deduplication key derived solely from the entry's immutable
+    /// event fields so peer sync can merge without altering the JSONL wire schema.
+    /// </summary>
+    public string DeduplicationKey() => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{At.UtcDateTime:O}|{Role.Scope}|{Role.Owner.ToUpperInvariant()}|{Role.Prefix.ToUpperInvariant()}|{(Role.TokenSecretOverride ?? string.Empty).ToUpperInvariant()}|{Half.ToLowerInvariant()}|{(Account ?? string.Empty).ToLowerInvariant()}|{(Previous ?? string.Empty).ToLowerInvariant()}|{Via.ToLowerInvariant()}");
+
     public JsonObject ToJson()
     {
         JsonObject role = new()
@@ -71,6 +79,13 @@ internal static class LaneVia
     public static bool IsKnown(string? via) => via is Assign or Push or Edit or Delete or AutoRotate;
 }
 
+/// <summary>One bounded batch returned by <see cref="LaneHistoryFile.ReadSinceAsync"/>.</summary>
+internal sealed record LaneHistoryBatch(
+    IReadOnlyList<LaneHistoryEntry> Entries,
+    DateTimeOffset? NextCursor,
+    bool HasMore,
+    int EstimatedBytes);
+
 /// <summary>
 /// <c>lane-history.jsonl</c> under app data: an append-only record of which
 /// account backed which half of which role, and when. One JSON object per line.
@@ -82,7 +97,7 @@ internal static class LaneVia
 /// before, and reads cover both, oldest first.
 /// </para>
 /// </summary>
-internal sealed partial class LaneHistoryFile
+internal sealed partial class LaneHistoryFile : IDisposable
 {
     public const string FileName = "lane-history.jsonl";
 
@@ -91,6 +106,7 @@ internal sealed partial class LaneHistoryFile
     /// <summary>The same 1 MiB the follower-log wrapper caps <c>follower.log</c> generations at.</summary>
     public const long MaxBytes = 1_048_576;
 
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _path;
     private readonly string _previousPath;
     private readonly ILogger _logger;
@@ -145,6 +161,161 @@ internal sealed partial class LaneHistoryFile
             return;
         }
 
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await AppendUnguardedAsync(entries, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The entries at or after <paramref name="since"/> (all when null), oldest first.</summary>
+    public async Task<IReadOnlyList<LaneHistoryEntry>> ReadAsync(DateTimeOffset? since, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await ReadUnguardedAsync(since, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reads an incremental cursor batch of deduplicated entries at or after
+    /// <paramref name="since"/> strictly bounded to <paramref name="maxBytes"/>
+    /// serialized UTF-8 bytes so peer sync stays safely under the 256 KiB body cap.
+    /// </summary>
+    public async Task<LaneHistoryBatch> ReadSinceAsync(
+        DateTimeOffset? since,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            IReadOnlyList<LaneHistoryEntry> raw = await ReadUnguardedAsync(since, cancellationToken);
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            List<LaneHistoryEntry> ordered = [.. raw
+                .Where(entry => seen.Add(entry.DeduplicationKey()))
+                .OrderBy(static item => item.At)];
+
+            List<LaneHistoryEntry> batch = [];
+            int usedBytes = 2;
+            bool hasMore = false;
+            DateTimeOffset? nextCursor = since;
+
+            foreach (LaneHistoryEntry entry in ordered)
+            {
+                int entryBytes = Encoding.UTF8.GetByteCount(entry.ToJson().ToJsonString()) + (batch.Count > 0 ? 1 : 0);
+                if (usedBytes + entryBytes > maxBytes)
+                {
+                    hasMore = true;
+                    nextCursor = entry.At;
+                    break;
+                }
+
+                batch.Add(entry);
+                usedBytes += entryBytes;
+            }
+
+            if (!hasMore && batch.Count > 0)
+            {
+                nextCursor = batch[^1].At.AddTicks(1);
+            }
+
+            int estimatedBytes = batch.Count == 0 ? 0 : usedBytes;
+            return new LaneHistoryBatch(batch, nextCursor, hasMore, estimatedBytes);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Merges remote <paramref name="incoming"/> lane-history entries into this
+    /// file, skipping any entry already present (by <see cref="LaneHistoryEntry.DeduplicationKey"/>)
+    /// and any entry with an invalid half or route. Returns the number of newly appended entries.
+    /// </summary>
+    public async Task<int> MergeEntriesAsync(
+        IReadOnlyList<LaneHistoryEntry> incoming,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        if (incoming.Count == 0)
+        {
+            return 0;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            IReadOnlyList<LaneHistoryEntry> existing = await ReadUnguardedAsync(since: null, cancellationToken);
+            HashSet<string> existingKeys = new(existing.Select(static item => item.DeduplicationKey()), StringComparer.Ordinal);
+            List<LaneHistoryEntry> toAdd = [];
+
+            foreach (LaneHistoryEntry entry in incoming)
+            {
+                if (entry.Half is not (LaneHistoryEntry.TokenHalf or LaneHistoryEntry.KeyHalf)
+                    || !LaneVia.IsKnown(entry.Via))
+                {
+                    continue;
+                }
+
+                if (existingKeys.Add(entry.DeduplicationKey()))
+                {
+                    toAdd.Add(entry);
+                }
+            }
+
+            if (toAdd.Count == 0)
+            {
+                return 0;
+            }
+
+            toAdd.Sort(static (left, right) => left.At.CompareTo(right.At));
+            await AppendUnguardedAsync(toAdd, cancellationToken);
+            return toAdd.Count;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Dispose() => _gate.Dispose();
+
+    internal static LaneHistoryEntry? ParseJson(JsonNode? node)
+    {
+        if (node is not JsonObject entry || entry["role"] is not JsonObject role)
+        {
+            return null;
+        }
+
+        string? half = Text(entry, "half");
+        string? via = Text(entry, "via");
+        if (half is not (LaneHistoryEntry.TokenHalf or LaneHistoryEntry.KeyHalf)
+            || !LaneVia.IsKnown(via)
+            || !DateTimeOffset.TryParse(Text(entry, "at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
+        {
+            return null;
+        }
+
+        Result<CiRole, string> parsed = CiRole.Parse(Text(role, "prefix") ?? string.Empty, Text(role, "tokenSecret"), Text(role, "repository"), Text(role, "organization"));
+        return parsed.IsFailure
+            ? null
+            : new LaneHistoryEntry(at, parsed.Value, half, Text(entry, "account"), Text(entry, "previous"), via!);
+    }
+
+    private async Task AppendUnguardedAsync(IReadOnlyList<LaneHistoryEntry> entries, CancellationToken cancellationToken)
+    {
         StringBuilder text = new();
         foreach (LaneHistoryEntry entry in entries)
         {
@@ -171,8 +342,7 @@ internal sealed partial class LaneHistoryFile
         }
     }
 
-    /// <summary>The entries at or after <paramref name="since"/> (all when null), oldest first.</summary>
-    public async Task<IReadOnlyList<LaneHistoryEntry>> ReadAsync(DateTimeOffset? since, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<LaneHistoryEntry>> ReadUnguardedAsync(DateTimeOffset? since, CancellationToken cancellationToken)
     {
         List<LaneHistoryEntry> entries = [];
         foreach (string path in new[] { _previousPath, _path })
@@ -250,24 +420,7 @@ internal sealed partial class LaneHistoryFile
 
         try
         {
-            if (JsonNode.Parse(line) is not JsonObject entry || entry["role"] is not JsonObject role)
-            {
-                return null;
-            }
-
-            string? half = Text(entry, "half");
-            string? via = Text(entry, "via");
-            if (half is not (LaneHistoryEntry.TokenHalf or LaneHistoryEntry.KeyHalf)
-                || !LaneVia.IsKnown(via)
-                || !DateTimeOffset.TryParse(Text(entry, "at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
-            {
-                return null;
-            }
-
-            Result<CiRole, string> parsed = CiRole.Parse(Text(role, "prefix") ?? string.Empty, Text(role, "tokenSecret"), Text(role, "repository"), Text(role, "organization"));
-            return parsed.IsFailure
-                ? null
-                : new LaneHistoryEntry(at, parsed.Value, half, Text(entry, "account"), Text(entry, "previous"), via!);
+            return ParseJson(JsonNode.Parse(line));
         }
         catch (JsonException)
         {

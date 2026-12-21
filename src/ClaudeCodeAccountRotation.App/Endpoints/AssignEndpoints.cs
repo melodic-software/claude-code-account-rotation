@@ -42,46 +42,21 @@ internal static partial class AssignEndpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
-        api.MapPost("/accounts/{email}/assign", static async (
+        api.MapPost("/accounts/{email}/assign", static (
             string email,
             JsonObject body,
-            HttpContext http,
             [AsParameters] Services services,
             CancellationToken cancellationToken) =>
-        {
-            if (EdgeProxyEndpoints.IsEdge(http))
-            {
-                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-                return parsed.IsFailure
-                    ? Results.BadRequest(new { error = parsed.Error })
-                    : await EdgeProxyEndpoints.ProxyJsonMutationAsync(
-                        "POST",
-                        "/api/peer/v2/accounts/" + Uri.EscapeDataString(parsed.Value.Value) + "/assign",
-                        body,
-                        http);
-            }
-
-            return await AssignAsync(email, body, services, cancellationToken);
-        });
+                AssignAsync(email, body, services, cancellationToken));
         api.MapPost("/assign", static (
             JsonObject body,
-            HttpContext http,
             [AsParameters] Services services,
             CancellationToken cancellationToken) =>
-                EdgeProxyEndpoints.IsEdge(http)
-                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/assign", body, http)
-                    : AssignBatchAsync(body, services, cancellationToken));
-        routes.MapGet("/api/assign/{id}", static async (string id, HttpContext http, AssignJobs jobs) =>
-        {
-            if (EdgeProxyEndpoints.IsEdge(http))
-            {
-                return await EdgeProxyEndpoints.ProxyJsonMutationAsync("GET", "/api/peer/v2/assign/" + Uri.EscapeDataString(id), null, http);
-            }
-
-            return jobs.Find(id) is AssignJob job
+                AssignBatchAsync(body, services, cancellationToken));
+        routes.MapGet("/api/assign/{id}", static (string id, AssignJobs jobs) =>
+            jobs.Find(id) is AssignJob job
                 ? Results.Ok(job.View())
-                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
-        });
+                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" }));
     }
 
     internal static Task<IResult> AssignSingleFromPeerAsync(

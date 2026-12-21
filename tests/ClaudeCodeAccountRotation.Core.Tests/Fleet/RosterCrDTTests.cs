@@ -1,0 +1,316 @@
+using System.Collections.Immutable;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+
+namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
+
+public sealed class RosterCrDTTests
+{
+    private static readonly MachineId _desktop = MachineId.Parse("desktop-01").Value;
+    private static readonly MachineId _laptop = MachineId.Parse("laptop-01").Value;
+    private static readonly DateTimeOffset _t0 = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+    private static readonly CiRole _automations = new("AUTOMATIONS", CiSecretScope.Organization, "octo");
+    private static readonly CiRole _reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+
+    private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
+
+    [Fact]
+    public void ConcurrentOfflineEditsToDifferentFieldsBothSurviveAndMergeIsCommutative()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice, Alias: "Initial", Paused: false, Notes: "base"));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster desktopRoster = baseRoster.With(baseRoster.Find(alice)! with
+        {
+            Notes = "desktop-note",
+            ApiCreditResetDay = 15,
+            CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
+        });
+        RosterSyncMetadata desktopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, desktopRoster, new FieldStamp(_t0.AddMinutes(10), _desktop));
+        RosterSnapshot desktop = new(desktopRoster, desktopMeta);
+
+        DateTimeOffset exhaustedAt = _t0.AddMinutes(5);
+        Roster laptopRoster = baseRoster.With(baseRoster.Find(alice)! with
+        {
+            Alias = "Laptop-Alias",
+            Paused = true,
+            ApiCreditExhaustedAt = exhaustedAt,
+        });
+        RosterSyncMetadata laptopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, laptopRoster, new FieldStamp(_t0.AddMinutes(5), _laptop));
+        RosterSnapshot laptop = new(laptopRoster, laptopMeta);
+
+        RosterMergeResult desktopFirst = RosterCrDT.Merge(desktop, laptop, _t0.AddHours(1));
+        RosterMergeResult laptopFirst = RosterCrDT.Merge(laptop, desktop, _t0.AddHours(1));
+
+        desktopFirst.Changed.ShouldBeTrue();
+        laptopFirst.Changed.ShouldBeTrue();
+
+        RosterEntry entryDesktopFirst = desktopFirst.Merged.Roster.Find(alice)!;
+        RosterEntry entryLaptopFirst = laptopFirst.Merged.Roster.Find(alice)!;
+
+        entryDesktopFirst.Alias.ShouldBe("Laptop-Alias");
+        entryDesktopFirst.Paused.ShouldBeTrue();
+        entryDesktopFirst.Notes.ShouldBe("desktop-note");
+        entryDesktopFirst.ApiCreditResetDay.ShouldBe(15);
+        entryDesktopFirst.ApiCreditExhaustedAt.ShouldBe(exhaustedAt);
+        entryDesktopFirst.CostSettingsConfirmedOn.ShouldBe(new DateOnly(2026, 12, 1));
+
+        entryLaptopFirst.ShouldBe(entryDesktopFirst);
+        laptopFirst.Merged.Metadata.ShouldBe(desktopFirst.Merged.Metadata);
+    }
+
+    [Fact]
+    public void SameFieldConflictUsesNewestTimestampThenOrdinalMachineIdDeterministically()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice, Notes: "initial"));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        DateTimeOffset tieTime = _t0.AddMinutes(10);
+        Roster desktopRoster = baseRoster.With(baseRoster.Find(alice)! with { Notes = "from-desktop" });
+        RosterSyncMetadata desktopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, desktopRoster, new FieldStamp(tieTime, _desktop));
+
+        Roster laptopRoster = baseRoster.With(baseRoster.Find(alice)! with { Notes = "from-laptop" });
+        RosterSyncMetadata laptopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, laptopRoster, new FieldStamp(tieTime, _laptop));
+
+        RosterSnapshot desktop = new(desktopRoster, desktopMeta);
+        RosterSnapshot laptop = new(laptopRoster, laptopMeta);
+
+        RosterMergeResult desktopFirst = RosterCrDT.Merge(desktop, laptop, _t0.AddHours(1));
+        RosterMergeResult laptopFirst = RosterCrDT.Merge(laptop, desktop, _t0.AddHours(1));
+
+        desktopFirst.Merged.Roster.Find(alice)!.Notes.ShouldBe("from-laptop");
+        laptopFirst.Merged.Roster.Find(alice)!.Notes.ShouldBe("from-laptop");
+    }
+
+    [Fact]
+    public void MachineLocalFieldsStayStrictlyUntouchedOnMergeAndAreClearedOnRemoteImport()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+
+        RosterEntry localAlice = new(
+            alice,
+            Alias: "Old",
+            Browser: BrowserFamily.Chrome,
+            BrowserProfileDirectory: "Profile 2",
+            Notes: "local")
+        {
+            ConsoleApiKeySetOn = new DateOnly(2026, 11, 1),
+            AdminKeySetOn = new DateOnly(2026, 11, 2),
+            CiTokenStoredOn = new DateOnly(2026, 11, 3),
+        };
+        Roster localRoster = Roster.Empty.With(localAlice);
+        RosterSyncMetadata localMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, localRoster, new FieldStamp(_t0, _desktop));
+
+        RosterEntry remoteAlice = new(
+            alice,
+            Alias: "Renamed-On-Laptop",
+            Browser: BrowserFamily.Brave,
+            BrowserProfileDirectory: "Profile 9",
+            Notes: "remote")
+        {
+            ConsoleApiKeySetOn = new DateOnly(2026, 12, 10),
+            AdminKeySetOn = new DateOnly(2026, 12, 11),
+            CiTokenStoredOn = new DateOnly(2026, 12, 12),
+        };
+        RosterEntry remoteBob = new(
+            bob,
+            Alias: "New-From-Laptop",
+            Browser: BrowserFamily.Edge,
+            BrowserProfileDirectory: "Default")
+        {
+            ConsoleApiKeySetOn = new DateOnly(2026, 12, 5),
+            AdminKeySetOn = new DateOnly(2026, 12, 6),
+            CiTokenStoredOn = new DateOnly(2026, 12, 7),
+        };
+        Roster remoteRoster = Roster.Empty.With(remoteAlice).With(remoteBob);
+        RosterSyncMetadata remoteMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, remoteRoster, new FieldStamp(_t0.AddMinutes(5), _laptop));
+
+        RosterMergeResult merged = RosterCrDT.Merge(new RosterSnapshot(localRoster, localMeta), new RosterSnapshot(remoteRoster, remoteMeta), _t0.AddHours(1));
+
+        RosterEntry mergedAlice = merged.Merged.Roster.Find(alice)!;
+        mergedAlice.Alias.ShouldBe("Renamed-On-Laptop");
+        mergedAlice.Notes.ShouldBe("remote");
+        mergedAlice.Browser.ShouldBe(BrowserFamily.Chrome);
+        mergedAlice.BrowserProfileDirectory.ShouldBe("Profile 2");
+        mergedAlice.ConsoleApiKeySetOn.ShouldBe(new DateOnly(2026, 11, 1));
+        mergedAlice.AdminKeySetOn.ShouldBe(new DateOnly(2026, 11, 2));
+        mergedAlice.CiTokenStoredOn.ShouldBe(new DateOnly(2026, 11, 3));
+
+        RosterEntry mergedBob = merged.Merged.Roster.Find(bob)!;
+        mergedBob.Alias.ShouldBe("New-From-Laptop");
+        mergedBob.Browser.ShouldBeNull();
+        mergedBob.BrowserProfileDirectory.ShouldBeNull();
+        mergedBob.ConsoleApiKeySetOn.ShouldBeNull();
+        mergedBob.AdminKeySetOn.ShouldBeNull();
+        mergedBob.CiTokenStoredOn.ShouldBeNull();
+    }
+
+    [Fact]
+    public void CiRoleHalfExclusivityResolvesToNewestClaimAndUpdatesTokenDates()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+        DateOnly day2 = new(2026, 12, 2);
+
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice)).With(new RosterEntry(bob));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster desktopRoster = baseRoster.With(
+            baseRoster.Find(alice)!.ClaimingToken(_automations, day1, _t0.AddMinutes(1)).ClaimingKey(_automations, day1, _t0.AddMinutes(1)));
+        RosterSyncMetadata desktopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, desktopRoster, new FieldStamp(_t0.AddMinutes(1), _desktop));
+
+        Roster laptopRoster = baseRoster.With(
+            baseRoster.Find(bob)!.ClaimingToken(_automations, day2, _t0.AddMinutes(2)));
+        RosterSyncMetadata laptopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, laptopRoster, new FieldStamp(_t0.AddMinutes(2), _laptop));
+
+        RosterSnapshot desktop = new(desktopRoster, desktopMeta);
+        RosterSnapshot laptop = new(laptopRoster, laptopMeta);
+
+        RosterMergeResult desktopFirst = RosterCrDT.Merge(desktop, laptop, _t0.AddHours(1));
+        RosterMergeResult laptopFirst = RosterCrDT.Merge(laptop, desktop, _t0.AddHours(1));
+
+        RosterEntry aliceMerged = desktopFirst.Merged.Roster.Find(alice)!;
+        RosterEntry bobMerged = desktopFirst.Merged.Roster.Find(bob)!;
+
+        aliceMerged.CiRoles.ShouldHaveSingleItem();
+        aliceMerged.CiRoles[0].HasToken.ShouldBeFalse();
+        aliceMerged.CiRoles[0].HasKey.ShouldBeTrue();
+        aliceMerged.CiRoles[0].KeySetOn.ShouldBe(day1);
+        aliceMerged.CiTokenGeneratedOn.ShouldBeNull();
+
+        bobMerged.CiRoles.ShouldHaveSingleItem();
+        bobMerged.CiRoles[0].HasToken.ShouldBeTrue();
+        bobMerged.CiRoles[0].TokenSetOn.ShouldBe(day2);
+        bobMerged.CiRoles[0].HasKey.ShouldBeFalse();
+        bobMerged.CiTokenGeneratedOn.ShouldBe(day2);
+
+        laptopFirst.Merged.Roster.Find(alice).ShouldBe(aliceMerged);
+        laptopFirst.Merged.Roster.Find(bob).ShouldBe(bobMerged);
+    }
+
+    [Fact]
+    public void RoleHalfTombstonePreventsOlderPeerFromResurrectingRemovedRole()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+
+        Roster initial = Roster.Empty.With(new RosterEntry(alice).ClaimingToken(_reviews, day1, _t0));
+        RosterSyncMetadata initialMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, initial, new FieldStamp(_t0, _desktop));
+        RosterSnapshot stalePeer = new(initial, initialMeta);
+
+        Roster removed = initial.With(initial.Find(alice)!.WithCiRoles([]));
+        RosterSyncMetadata removedMeta = RosterCrDT.RecordLocalMutation(initial, initialMeta, removed, new FieldStamp(_t0.AddMinutes(5), _laptop));
+        RosterSnapshot updatedPeer = new(removed, removedMeta);
+
+        RosterMergeResult merged = RosterCrDT.Merge(stalePeer, updatedPeer, _t0.AddHours(1));
+        RosterEntry mergedAlice = merged.Merged.Roster.Find(alice)!;
+
+        mergedAlice.CiRoles.ShouldBeEmpty();
+        mergedAlice.CiTokenGeneratedOn.ShouldBeNull();
+        merged.Merged.Metadata.MetadataFor(alice).CiRoleHalves[new CiRoleHalfKey(_reviews, CiRoleHalf.Token)].IsDeleted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void StandaloneCiTokenGeneratedOnExclusivityResolvesToNewestStamp()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+        DateOnly day2 = new(2026, 12, 2);
+
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice)).With(new RosterEntry(bob));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster desktopRoster = baseRoster.With(baseRoster.Find(alice)! with { CiTokenGeneratedOn = day1 });
+        RosterSyncMetadata desktopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, desktopRoster, new FieldStamp(_t0.AddMinutes(1), _desktop));
+
+        Roster laptopRoster = baseRoster.With(baseRoster.Find(bob)! with { CiTokenGeneratedOn = day2 });
+        RosterSyncMetadata laptopMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, laptopRoster, new FieldStamp(_t0.AddMinutes(3), _laptop));
+
+        RosterMergeResult desktopFirst = RosterCrDT.Merge(new RosterSnapshot(desktopRoster, desktopMeta), new RosterSnapshot(laptopRoster, laptopMeta), _t0.AddHours(1));
+        RosterMergeResult laptopFirst = RosterCrDT.Merge(new RosterSnapshot(laptopRoster, laptopMeta), new RosterSnapshot(desktopRoster, desktopMeta), _t0.AddHours(1));
+
+        desktopFirst.Merged.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBeNull();
+        desktopFirst.Merged.Roster.Find(bob)!.CiTokenGeneratedOn.ShouldBe(day2);
+        laptopFirst.Merged.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBeNull();
+        laptopFirst.Merged.Roster.Find(bob)!.CiTokenGeneratedOn.ShouldBe(day2);
+    }
+
+    [Fact]
+    public void AccountDeletionTombstoneDeletesEntryAndNewerReAddSupersedesTombstone()
+    {
+        AccountEmail alice = Email("alice@example.com");
+
+        Roster initial = Roster.Empty.With(new RosterEntry(alice, Alias: "v1"));
+        RosterSyncMetadata initialMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, initial, new FieldStamp(_t0, _desktop));
+
+        Roster deletedRoster = initial.Without(alice);
+        RosterSyncMetadata deletedMeta = RosterCrDT.RecordLocalMutation(initial, initialMeta, deletedRoster, new FieldStamp(_t0.AddMinutes(10), _laptop));
+        RosterSnapshot laptopDeleted = new(deletedRoster, deletedMeta);
+
+        RosterMergeResult afterDelete = RosterCrDT.Merge(new RosterSnapshot(initial, initialMeta), laptopDeleted, _t0.AddHours(1));
+        afterDelete.Merged.Roster.Find(alice).ShouldBeNull();
+        afterDelete.Merged.Metadata.Tombstones.ContainsKey(alice).ShouldBeTrue();
+
+        Roster reAddedRoster = afterDelete.Merged.Roster.With(new RosterEntry(alice, Alias: "v2"));
+        RosterSyncMetadata reAddedMeta = RosterCrDT.RecordLocalMutation(afterDelete.Merged.Roster, afterDelete.Merged.Metadata, reAddedRoster, new FieldStamp(_t0.AddMinutes(20), _desktop));
+        RosterSnapshot desktopReAdded = new(reAddedRoster, reAddedMeta);
+
+        RosterMergeResult resurrected = RosterCrDT.Merge(laptopDeleted, desktopReAdded, _t0.AddHours(1));
+        resurrected.Merged.Roster.Find(alice)!.Alias.ShouldBe("v2");
+        resurrected.Merged.Metadata.Tombstones.ContainsKey(alice).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void TombstonesOlderThan90DaysArePrunedDuringMerge()
+    {
+        AccountEmail deletedAccount = Email("gone@example.com");
+        AccountEmail alice = Email("alice@example.com");
+
+        RosterSyncMetadata meta = new(
+            ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Empty.Add(
+                alice,
+                RosterEntrySyncMetadata.Empty with
+                {
+                    CreatedAt = new FieldStamp(_t0, _desktop),
+                    CiRoleHalves = ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Empty.Add(
+                        new CiRoleHalfKey(_reviews, CiRoleHalf.Token),
+                        new CiRoleHalfStamp(new FieldStamp(_t0, _desktop), IsDeleted: true)),
+                }),
+            ImmutableDictionary<AccountEmail, AccountTombstone>.Empty.Add(
+                deletedAccount,
+                new AccountTombstone(deletedAccount, new FieldStamp(_t0, _laptop))));
+
+        RosterSnapshot snapshot = new(Roster.Empty.With(new RosterEntry(alice)), meta);
+
+        RosterMergeResult at89Days = RosterCrDT.Merge(snapshot, RosterSnapshot.Empty, _t0.AddDays(89));
+        at89Days.Merged.Metadata.Tombstones.ContainsKey(deletedAccount).ShouldBeTrue();
+        at89Days.Merged.Metadata.MetadataFor(alice).CiRoleHalves.ContainsKey(new CiRoleHalfKey(_reviews, CiRoleHalf.Token)).ShouldBeTrue();
+
+        RosterMergeResult at91Days = RosterCrDT.Merge(snapshot, RosterSnapshot.Empty, _t0.AddDays(91));
+        at91Days.Merged.Metadata.Tombstones.ShouldBeEmpty();
+        at91Days.Merged.Metadata.MetadataFor(alice).CiRoleHalves.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ExplicitClearToNullPropagatesOverOlderNonNullValue()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice, Notes: "keep-me", Paused: true));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster cleared = baseRoster.With(baseRoster.Find(alice)! with { Notes = null, Paused = false });
+        RosterSyncMetadata clearedMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, cleared, new FieldStamp(_t0.AddMinutes(5), _laptop));
+
+        RosterMergeResult merged = RosterCrDT.Merge(new RosterSnapshot(baseRoster, baseMeta), new RosterSnapshot(cleared, clearedMeta), _t0.AddHours(1));
+        RosterEntry entry = merged.Merged.Roster.Find(alice)!;
+
+        entry.Notes.ShouldBeNull();
+        entry.Paused.ShouldBeFalse();
+    }
+}

@@ -52,13 +52,10 @@ internal static class RefreshEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/refresh", static (
-            HttpContext http,
             QuotaRefreshWorker worker,
             QuotaState state,
             TimeProvider timeProvider) =>
-                EdgeProxyEndpoints.IsEdge(http)
-                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/refresh", null, http)
-                    : Task.FromResult(Start(worker, state, timeProvider, RefreshRequest.All)));
+                Start(worker, state, timeProvider, RefreshRequest.All));
 
         mutations.MapPost("/refresh/ci-roles", static async (
             bool? wait,
@@ -96,21 +93,9 @@ internal static class RefreshEndpoints
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
-            if (target.IsFailure)
-            {
-                return Results.BadRequest(new { error = target.Error });
-            }
-
-            if (EdgeProxyEndpoints.IsEdge(http))
-            {
-                return await EdgeProxyEndpoints.ProxyJsonMutationAsync(
-                    "POST",
-                    "/api/peer/v2/accounts/" + Uri.EscapeDataString(target.Value.Value) + "/refresh",
-                    null,
-                    http);
-            }
-
-            return await RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
+            return target.IsFailure
+                ? Results.BadRequest(new { error = target.Error })
+                : await RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
         });
 
         mutations.MapPost("/hooks/rate-limit", static async (

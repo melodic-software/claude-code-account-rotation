@@ -47,10 +47,17 @@ public static class PeerScopePolicy
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
     };
 
-    public static bool CanCheckoutTravelReserve(PeerScope scope) => scope switch
+    public static bool CanSync(PeerScope scope) => scope switch
     {
-        PeerScope.FullOperator or PeerScope.SingleSlotLeased => true,
-        PeerScope.LocalWsl or PeerScope.ReadOnlyTelemetry => false,
+        PeerScope.FullOperator or PeerScope.ReadOnlyTelemetry => true,
+        PeerScope.LocalWsl or PeerScope.SingleSlotLeased => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
+    };
+
+    public static bool CanPullParkedFamily(PeerScope scope) => scope switch
+    {
+        PeerScope.FullOperator => true,
+        PeerScope.LocalWsl or PeerScope.SingleSlotLeased or PeerScope.ReadOnlyTelemetry => false,
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
     };
 

@@ -90,7 +90,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     public void ConfigureMachine(
         Core.Fleet.MachineId id,
         string? label = null,
-        Core.Fleet.MachineRole role = Core.Fleet.MachineRole.Edge)
+        Core.Fleet.MachineRole role = Core.Fleet.MachineRole.Peer)
     {
         JsonObject raw = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
         raw["machine"] = new JsonObject

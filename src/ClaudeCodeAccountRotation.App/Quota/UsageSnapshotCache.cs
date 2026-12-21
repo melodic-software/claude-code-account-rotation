@@ -78,6 +78,41 @@ internal sealed class UsageSnapshotCache : IDisposable
     }
 
     /// <summary>
+    /// Merges <paramref name="snapshot"/> into the cached entry for its account
+    /// per limit bucket by newest capture timestamp, preserving
+    /// <see cref="QuotaSource.OnDemandRefresh"/> and Ultra's sessionless semantics.
+    /// Returns the resulting merged snapshot.
+    /// </summary>
+    public async Task<UsageSnapshot> MergeAsync(UsageSnapshot snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        await _mutex.WaitAsync(cancellationToken);
+        try
+        {
+            JsonObject entries = await ReadForMergeAsync(cancellationToken) ?? [];
+            (UsageSnapshot merged, Dictionary<QuotaState.UsageBucketKey, DateTimeOffset> bucketTimes) =
+                entries[snapshot.Account.Value] is JsonObject existingObj
+                && TryReadPersistedEntry(snapshot.Account, existingObj, out PersistedEntry? existing)
+                    ? MergePersisted(existing!, snapshot)
+                    : (snapshot, snapshot.Limits.ToDictionary(QuotaState.UsageBucketKey.Of, _ => snapshot.CapturedAt));
+
+            entries[snapshot.Account.Value] = Entry(merged, bucketTimes);
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            await AtomicJsonFile.WriteAsync(_path, entries, cancellationToken);
+            return merged;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = exception;
+            return snapshot;
+        }
+        finally
+        {
+            _mutex.Release();
+        }
+    }
+
+    /// <summary>
     /// Every entry the file still holds, as snapshots attributed to
     /// <see cref="QuotaSource.Cached"/> and keeping the instant they were captured
     /// at. Read once at startup.
@@ -127,11 +162,17 @@ internal sealed class UsageSnapshotCache : IDisposable
 
     public void Dispose() => _mutex.Dispose();
 
-    private static JsonObject Entry(UsageSnapshot snapshot)
+    private static JsonObject Entry(
+        UsageSnapshot snapshot,
+        Dictionary<QuotaState.UsageBucketKey, DateTimeOffset>? bucketTimes = null)
     {
         JsonArray limits = [];
         foreach (UsageLimit limit in snapshot.Limits)
         {
+            DateTimeOffset limitCapturedAt = bucketTimes is not null
+                && bucketTimes.TryGetValue(QuotaState.UsageBucketKey.Of(limit), out DateTimeOffset recorded)
+                    ? recorded
+                    : snapshot.CapturedAt;
             limits.Add(new JsonObject
             {
                 ["rawKind"] = limit.RawKind,
@@ -142,6 +183,7 @@ internal sealed class UsageSnapshotCache : IDisposable
                 ["resetsAt"] = Instant(limit.ResetsAt),
                 ["scopeDisplayName"] = limit.ScopeDisplayName,
                 ["isActive"] = limit.IsActive,
+                ["capturedAt"] = Instant(limitCapturedAt),
             });
         }
 
@@ -160,6 +202,117 @@ internal sealed class UsageSnapshotCache : IDisposable
                 : null,
         };
     }
+
+    private static (UsageSnapshot Merged, Dictionary<QuotaState.UsageBucketKey, DateTimeOffset> BucketTimes) MergePersisted(
+        PersistedEntry existing,
+        UsageSnapshot incoming)
+    {
+        Dictionary<QuotaState.UsageBucketKey, QuotaState.StampedLimit> buckets = new(existing.Buckets);
+        DateTimeOffset? sessionlessAt = existing.Current.Source == QuotaSource.OnDemandRefresh
+            && !existing.Current.Limits.Any(static limit => limit.Kind == LimitKind.Session)
+                ? existing.Current.CapturedAt
+                : null;
+
+        bool incomingSessionless = incoming.Source == QuotaSource.OnDemandRefresh
+            && !incoming.Limits.Any(static limit => limit.Kind == LimitKind.Session);
+        if (incomingSessionless && (sessionlessAt is null || incoming.CapturedAt > sessionlessAt.Value))
+        {
+            sessionlessAt = incoming.CapturedAt;
+        }
+
+        if (sessionlessAt is DateTimeOffset cutoff)
+        {
+            foreach (QuotaState.UsageBucketKey sessionKey in buckets
+                .Where(kv => kv.Key.Kind == LimitKind.Session && kv.Value.CapturedAt < cutoff)
+                .Select(static kv => kv.Key)
+                .ToList())
+            {
+                buckets.Remove(sessionKey);
+            }
+        }
+
+        foreach (UsageLimit limit in incoming.Limits)
+        {
+            if (limit.Kind == LimitKind.Session
+                && sessionlessAt is DateTimeOffset sl
+                && incoming.CapturedAt <= sl)
+            {
+                continue;
+            }
+
+            var key = QuotaState.UsageBucketKey.Of(limit);
+            if (!buckets.TryGetValue(key, out QuotaState.StampedLimit current) || incoming.CapturedAt > current.CapturedAt)
+            {
+                buckets[key] = new QuotaState.StampedLimit(limit, incoming.CapturedAt);
+            }
+        }
+
+        bool hasSessionNow = buckets.Keys.Any(static key => key.Kind == LimitKind.Session);
+        ExtraUsageState? mergedExtra = existing.Current.ExtraUsage;
+        if (incoming.ExtraUsage is not null && (mergedExtra is null || incoming.CapturedAt > existing.Current.CapturedAt))
+        {
+            mergedExtra = incoming.ExtraUsage;
+        }
+
+        DateTimeOffset mergedCapturedAt = incoming.CapturedAt > existing.Current.CapturedAt
+            ? incoming.CapturedAt
+            : existing.Current.CapturedAt;
+        QuotaSource mergedSource = QuotaState.MergeSource(existing.Current, incoming, sessionlessAt is not null && !hasSessionNow);
+
+        List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit)];
+        var bucketTimes = buckets.ToDictionary(
+            static kv => kv.Key,
+            static kv => kv.Value.CapturedAt);
+        return (new UsageSnapshot(incoming.Account, mergedCapturedAt, mergedSource, mergedLimits, mergedExtra), bucketTimes);
+    }
+
+    private static bool TryReadPersistedEntry(AccountEmail account, JsonObject entryObj, out PersistedEntry? result)
+    {
+        result = null;
+        try
+        {
+            using var document = JsonDocument.Parse(entryObj.ToJsonString());
+            JsonElement element = document.RootElement;
+            if (JsonInstant.Read(element, "capturedAt") is not DateTimeOffset capturedAt
+                || !element.TryGetProperty("limits", out JsonElement rows)
+                || rows.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            QuotaSource source = Text(element, "source") is string sourceText
+                && Enum.TryParse(sourceText, out QuotaSource parsedSource)
+                    ? parsedSource
+                    : QuotaSource.Cached;
+
+            List<UsageLimit> limits = [];
+            Dictionary<QuotaState.UsageBucketKey, QuotaState.StampedLimit> buckets = [];
+            foreach (JsonElement row in rows.EnumerateArray())
+            {
+                if (Limit(row) is not UsageLimit limit)
+                {
+                    return false;
+                }
+
+                DateTimeOffset limitTime = JsonInstant.Read(row, "capturedAt") ?? capturedAt;
+                limits.Add(limit);
+                buckets[QuotaState.UsageBucketKey.Of(limit)] = new QuotaState.StampedLimit(limit, limitTime);
+            }
+
+            result = new PersistedEntry(
+                new UsageSnapshot(account, capturedAt, source, limits, Credits(element)),
+                buckets);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private sealed record PersistedEntry(
+        UsageSnapshot Current,
+        Dictionary<QuotaState.UsageBucketKey, QuotaState.StampedLimit> Buckets);
 
     /// <summary>Round-trip form, so the instant that comes back is the instant that went in.</summary>
     private static string? Instant(DateTimeOffset? value) =>

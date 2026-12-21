@@ -213,28 +213,17 @@ public sealed class PeerRequestAuthTests
     }
 
     [Fact]
-    public async Task TravelReserveCheckoutRejectsLocalWslAndNonReserveSingleSlotPeersWith403()
+    public void SyncAndPullParkedFamilyCapabilitiesEnforceLeastPrivilegeScopes()
     {
-        using var serverKeys = PeerKeyMaterial.Generate();
-        using var callerKeys = PeerKeyMaterial.Generate();
-        TargetId target = new(_serverMachine, SideName.Windows);
-        byte[] body = "{\"email\":\"alice@example.com\"}"u8.ToArray();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.Sync).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.Sync).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.SingleSlotLeased, PeerCapability.Sync).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.LocalWsl, PeerCapability.Sync).ShouldBeFalse();
 
-        await using (AppFactory wslServer = CreatePeerServer(serverKeys, callerKeys, PeerScope.LocalWsl))
-        {
-            using HttpClient wslHttp = wslServer.CreateAnonymousClient();
-            DirectMeshHttpsTransport wslTransport = CreateTransport(callerKeys, serverKeys, wslHttp, wslServer.Clock);
-            (await wslTransport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/travel-reserve/checkout", body, wslServer.Clock.GetUtcNow()), Token))
-                .Value.StatusCode.ShouldBe(403);
-        }
-
-        await using (AppFactory leasedServer = CreatePeerServer(serverKeys, callerKeys, PeerScope.SingleSlotLeased))
-        {
-            using HttpClient leasedHttp = leasedServer.CreateAnonymousClient();
-            DirectMeshHttpsTransport leasedTransport = CreateTransport(callerKeys, serverKeys, leasedHttp, leasedServer.Clock);
-            (await leasedTransport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/travel-reserve/checkout", body, leasedServer.Clock.GetUtcNow()), Token))
-                .Value.StatusCode.ShouldBe(403);
-        }
+        PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.PullParkedFamily).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.PullParkedFamily).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.SingleSlotLeased, PeerCapability.PullParkedFamily).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.LocalWsl, PeerCapability.PullParkedFamily).ShouldBeFalse();
     }
 
     [Fact]

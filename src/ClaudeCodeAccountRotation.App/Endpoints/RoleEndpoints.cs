@@ -48,21 +48,15 @@ internal static partial class RoleEndpoints
 
         mutations.MapPost("/roles/check", static (
             JsonObject? body,
-            HttpContext http,
             [AsParameters] RoleCheckServices services,
             CancellationToken cancellationToken) =>
-                EdgeProxyEndpoints.IsEdge(http)
-                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/roles/check", body, http)
-                    : CheckRolesAsync(body, services, cancellationToken));
+                CheckRolesAsync(body, services, cancellationToken));
 
         mutations.MapPost("/kill-switches", static (
             JsonObject? body,
-            HttpContext http,
             [AsParameters] KillSwitchServices services,
             CancellationToken cancellationToken) =>
-                EdgeProxyEndpoints.IsEdge(http)
-                    ? EdgeProxyEndpoints.ProxyJsonMutationAsync("POST", "/api/peer/v2/kill-switches", body, http)
-                    : SetKillSwitchAsync(body, services, cancellationToken));
+                SetKillSwitchAsync(body, services, cancellationToken));
     }
 
     internal static async Task<IResult> CheckRolesAsync(

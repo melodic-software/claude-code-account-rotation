@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -253,6 +254,74 @@ public sealed class StartupReconciliationTests
         string[] quarantinedFiles = Directory.GetFiles(supersededQuarantine, CredentialFiles.FileName, SearchOption.AllDirectories);
         quarantinedFiles.Length.ShouldBe(1);
         (await File.ReadAllTextAsync(quarantinedFiles[0], TestContext.Current.CancellationToken)).ShouldContain("refresh-orphan-staged");
+    }
+
+    [Fact]
+    public async Task StartupReconciliationCleansLegacyTravelReserveMarkersAndRestoresStrandedReservePairs()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string reserveFolder = Path.Combine(factory.ProfilesRoot, "reserve@example.com");
+        Directory.CreateDirectory(reserveFolder);
+        await File.WriteAllTextAsync(Path.Combine(reserveFolder, "reserve-lease.json"), """{"primaryMachine":"desktop-01"}""", ct);
+        await HolderRecordFile.WriteAsync(
+            reserveFolder,
+            new HolderRecord(new SideName("reserve"), CredentialFiles.Pair("refresh-res").Fingerprint, factory.Clock.GetUtcNow(), MachineId.Parse("laptop-01").Value),
+            ct);
+
+        string strandedTransitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        Directory.CreateDirectory(strandedTransitDir);
+        string strandedTransitFile = Path.Combine(strandedTransitDir, FileSystemCredentialPairStore.ClaimedFileName("reserve@example.com"));
+        await File.WriteAllTextAsync(strandedTransitFile, CredentialFiles.Shape("refresh-stranded-res").ToJsonString(), ct);
+
+        string wslFolder = Path.Combine(factory.ProfilesRoot, "wsl@example.com");
+        Directory.CreateDirectory(wslFolder);
+        await HolderRecordFile.WriteAsync(
+            wslFolder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-wsl").Fingerprint, factory.Clock.GetUtcNow()),
+            ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        File.Exists(Path.Combine(reserveFolder, "reserve-lease.json")).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(reserveFolder, ct)).ShouldBeNull();
+        File.Exists(strandedTransitFile).ShouldBeFalse();
+        File.Exists(Path.Combine(reserveFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+
+        HolderRecord? wslHolder = await HolderRecordFile.ReadAsync(wslFolder, ct);
+        wslHolder.ShouldNotBeNull();
+        wslHolder.Side.ShouldBe(SideName.Wsl);
+    }
+
+    [Fact]
+    public async Task SharedStoreSlotsRemainsDisabledWhenOnlyRemotePeersAreConfiguredAndStoreSharedIsFalse()
+    {
+        using var remoteKeys = PeerKeyMaterial.Generate();
+        await using AppFactory factory = new(sharedStore: false);
+        JsonObject raw = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
+        raw["machine"] = new JsonObject
+        {
+            ["id"] = "laptop-01",
+            ["label"] = "Laptop",
+            ["role"] = "peer",
+        };
+        raw["remotePeers"] = new JsonArray(new JsonObject
+        {
+            ["machine"] = "desktop-01",
+            ["label"] = "Desktop",
+            ["transport"] = "directMesh",
+            ["baseUrl"] = "https://100.64.0.10:48215/",
+            ["pinnedPublicKey"] = remoteKeys.PublicBundle.ToPinnedString(),
+            ["scope"] = "fullOperator",
+            ["sides"] = new JsonArray("windows", "wsl"),
+        });
+        await File.WriteAllTextAsync(factory.ConfigPath, raw.ToJsonString(), TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken)).IsSuccessStatusCode.ShouldBeTrue();
+        factory.Services.GetRequiredService<SharedStoreSlots>().Enabled.ShouldBeFalse();
     }
 
     private const string Parked = "a@example.com";
