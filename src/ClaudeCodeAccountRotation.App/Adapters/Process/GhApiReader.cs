@@ -400,7 +400,7 @@ internal static class GhApiReads
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(target);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ActionsScopePath.ValidateName(name);
         if (target.Scope == GitHubScopeKind.Enterprise)
         {
             return Task.FromResult(Result<string?, GhApiFailure>.Failure(

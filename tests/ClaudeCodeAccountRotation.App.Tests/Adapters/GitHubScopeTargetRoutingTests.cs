@@ -54,12 +54,27 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
     }
 
     [Fact]
-    public void GitHubScopeTargetRejectsBlankOwnersAndUnknownScopes()
+    public void GitHubScopeTargetRejectsBlankInvalidOwnersUnknownScopesAndUnsafeNames()
     {
         Should.Throw<ArgumentException>(() => GitHubScopeTarget.Organization(" "));
         Should.Throw<ArgumentException>(() => GitHubScopeTarget.Enterprise(string.Empty));
         Should.Throw<ArgumentException>(() => GitHubScopeTarget.Repository(" "));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Organization("--org"));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Organization("octo/../evil"));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Enterprise("acme?x=1"));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Enterprise("acme#frag"));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Repository("octo"));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Repository("octo/.."));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Repository("octo/."));
+        Should.Throw<ArgumentException>(() => GitHubScopeTarget.Repository("--flag/repo"));
         Should.Throw<ArgumentOutOfRangeException>(() => new GitHubScopeTarget((GitHubScopeKind)99, "octo"));
+
+        var org = GitHubScopeTarget.Organization("octo");
+        Should.Throw<ArgumentException>(() => ActionsScopePath.Variable(org, "--flag"));
+        Should.Throw<ArgumentException>(() => ActionsScopePath.Variable(org, "VAR/../OTHER"));
+        Should.Throw<ArgumentException>(() => ActionsScopePath.Variable(org, "VAR?x=1"));
+        Should.Throw<ArgumentException>(() => ActionsScopePath.Secret(org, "SEC#frag"));
+        Should.Throw<ArgumentException>(() => ActionsScopePath.Secret(org, "1STARTS_WITH_DIGIT"));
     }
 
     [Fact]
@@ -175,7 +190,7 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
     }
 
     [Fact]
-    public void GhSecretWriterArgumentsRouteOrganizationAndRepositoryAndRefuseEnterprise()
+    public void GhSecretWriterArgumentsRouteOrganizationAndRefuseRepositoryAndEnterprise()
     {
         GhSecretWriter.Arguments(GitHubScopeTarget.Organization("octo"), "TOKEN", OrgSecretVisibility.All, [])
             .ShouldBe(["secret", "set", "TOKEN", "--app", "actions", "--org", "octo", "--visibility", "all"]);
@@ -183,8 +198,9 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
         GhSecretWriter.Arguments(GitHubScopeTarget.Organization("octo"), "TOKEN", OrgSecretVisibility.Selected, ["one", "two"])
             .ShouldBe(["secret", "set", "TOKEN", "--app", "actions", "--org", "octo", "--repos", "one,two"]);
 
-        GhSecretWriter.Arguments(GitHubScopeTarget.Repository("octo/lanes"), "TOKEN")
-            .ShouldBe(["secret", "set", "TOKEN", "--app", "actions", "--repo", "octo/lanes"]);
+        ArgumentException repoError = Should.Throw<ArgumentException>(() =>
+            GhSecretWriter.Arguments(GitHubScopeTarget.Repository("octo/lanes"), "TOKEN"));
+        repoError.Message.ShouldContain(CiTokenSecret.RepositorySecretRefusal);
 
         NotSupportedException enterpriseError = Should.Throw<NotSupportedException>(() =>
             GhSecretWriter.Arguments(GitHubScopeTarget.Enterprise("acme-ent"), "TOKEN", OrgSecretVisibility.All, []));
@@ -228,7 +244,7 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
         enterpriseVariableResult.Error.Message.ShouldBe(GhVariableWriter.EnterpriseVariableRefusal);
         repoVariableResult.Error.Message.ShouldBe("gh missing");
         enterpriseSecretResult.Error.ShouldBe(GhSecretWriter.EnterpriseSecretRefusal);
-        repoSecretResult.Error.ShouldBe("gh missing");
+        repoSecretResult.Error.ShouldBe(CiTokenSecret.RepositorySecretRefusal);
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "The stand-in gh is a shell script")]
@@ -274,17 +290,25 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
             SecretScopeOptions.None,
             "secret-value",
             Token);
+        Result<Unit, string> orgSecret = await secrets.SetScopedAsync(
+            GitHubScopeTarget.Organization("octo"),
+            "TOKEN",
+            new SecretScopeOptions(OrgSecretVisibility.All, []),
+            "secret-value",
+            Token);
 
         enterpriseVar.IsFailure.ShouldBeTrue();
         enterpriseVar.Error.Message.ShouldBe(GhVariableWriter.EnterpriseVariableRefusal);
         repoVar.IsSuccess.ShouldBeTrue();
         enterpriseSecret.IsFailure.ShouldBeTrue();
         enterpriseSecret.Error.ShouldBe(GhSecretWriter.EnterpriseSecretRefusal);
-        repoSecret.IsSuccess.ShouldBeTrue();
+        repoSecret.IsFailure.ShouldBeTrue();
+        repoSecret.Error.ShouldBe(CiTokenSecret.RepositorySecretRefusal);
+        orgSecret.IsSuccess.ShouldBeTrue();
 
         (await File.ReadAllLinesAsync(calls, Token)).ShouldBe([
             "api --method PATCH repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED -f value=true",
-            "secret set TOKEN --app actions --repo octo/lanes",
+            "secret set TOKEN --app actions --org octo --visibility all",
         ]);
         (await File.ReadAllTextAsync(stdinFile, Token)).ShouldBe("secret-value");
     }

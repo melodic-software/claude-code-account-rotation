@@ -53,6 +53,11 @@ internal interface ICiSecretWriter
             return Task.FromResult(Result<Unit, string>.Failure(GhSecretWriter.EnterpriseSecretRefusal));
         }
 
+        if (target.Scope == GitHubScopeKind.Repository)
+        {
+            return Task.FromResult(Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal));
+        }
+
         if (target.Scope == GitHubScopeKind.Organization)
         {
             Result<CiTokenSecret, string> parsed = CiTokenSecret.Parse(name, null, target.Owner);
@@ -90,8 +95,13 @@ internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return Task.FromResult(Result<Unit, string>.Failure(
-            target.Scope == GitHubScopeKind.Enterprise ? GhSecretWriter.EnterpriseSecretRefusal : reason));
+        string refusal = target.Scope switch
+        {
+            GitHubScopeKind.Enterprise => GhSecretWriter.EnterpriseSecretRefusal,
+            GitHubScopeKind.Repository => CiTokenSecret.RepositorySecretRefusal,
+            _ => reason,
+        };
+        return Task.FromResult(Result<Unit, string>.Failure(refusal));
     }
 }
 
@@ -159,7 +169,7 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
     /// <summary>
     /// Builds native <c>gh secret set</c> arguments for <paramref name="target"/>
     /// without including the secret value. Organization targets require visibility;
-    /// repository targets pass <c>--repo</c>; enterprise targets are refused.
+    /// repository and enterprise targets are refused.
     /// </summary>
     public static IReadOnlyList<string> Arguments(
         GitHubScopeTarget target,
@@ -168,11 +178,11 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         IReadOnlyList<string>? repositories = null)
     {
         ArgumentNullException.ThrowIfNull(target);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ActionsScopePath.ValidateName(name);
         return target.Scope switch
         {
             GitHubScopeKind.Organization => OrganizationArguments(target.Owner, name, visibility, repositories),
-            GitHubScopeKind.Repository => ["secret", "set", name, "--app", "actions", "--repo", target.Owner],
+            GitHubScopeKind.Repository => throw new ArgumentException(CiTokenSecret.RepositorySecretRefusal, nameof(target)),
             GitHubScopeKind.Enterprise => throw new NotSupportedException(EnterpriseSecretRefusal),
             _ => throw new ArgumentOutOfRangeException(nameof(target), target.Scope, "Unknown GitHub scope."),
         };
@@ -247,12 +257,17 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (target.Scope == GitHubScopeKind.Enterprise)
         {
             return Result<Unit, string>.Failure(EnterpriseSecretRefusal);
         }
 
+        if (target.Scope == GitHubScopeKind.Repository)
+        {
+            return Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal);
+        }
+
+        ActionsScopePath.ValidateName(name);
         ArgumentException.ThrowIfNullOrEmpty(value);
         IReadOnlyList<string> arguments = Arguments(target, name, options.Visibility, options.Repositories);
         Result<GhExit, string> set = await gate.RunAsync(() => GhProcess.RunAsync(executable, arguments, value, timeout, cancellationToken), cancellationToken);

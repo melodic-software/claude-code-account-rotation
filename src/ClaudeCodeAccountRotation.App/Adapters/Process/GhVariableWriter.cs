@@ -129,6 +129,7 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility = null)
     {
         ArgumentNullException.ThrowIfNull(target);
+        ActionsScopePath.ValidateName(name);
         if (target.Scope == GitHubScopeKind.Enterprise)
         {
             throw new NotSupportedException(EnterpriseVariableRefusal);
@@ -157,7 +158,7 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     public async Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ActionsScopePath.ValidateName(name);
         if (target.Scope == GitHubScopeKind.Enterprise)
         {
             return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(EnterpriseVariableRefusal, RateLimited: false));
