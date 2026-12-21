@@ -31,6 +31,8 @@ class FakeNode {
     this.type = "";
     this.scrollLeft = 0;
     this.scrollTop = 0;
+    this.clientWidth = 0;
+    this.scrollWidth = 0;
     this.scrolledBy = [];
     this.listeners = new Map();
   }
@@ -844,6 +846,13 @@ test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard m
       doc.body.appendChild(shell);
       doc.body.appendChild(insp);
 
+      const resizeListeners = [];
+      globalThis.window.addEventListener = (name, fn) => {
+        if (name === "resize") {
+          resizeListeners.push(fn);
+        }
+      };
+
       let hooks = null;
       const acct = makeAccount("alpha@example.com");
       const peers = [
@@ -869,9 +878,25 @@ test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard m
 
       const viewRoot = doc.getElementById("view-root");
       const scrollWrap = viewRoot.querySelector(".ledger-scroll-wrap");
+      const scrollHint = viewRoot.querySelector(".ledger-scroll-hint");
       const stripTrack = viewRoot.querySelector(".fleet-strip-track");
       assert.ok(scrollWrap, "5+ lane burn view renders .ledger-scroll-wrap");
+      assert.ok(scrollHint, "5+ lane burn view renders .ledger-scroll-hint");
       assert.ok(stripTrack, "5+ lane burn view renders .fleet-strip-track");
+
+      scrollWrap.clientWidth = 1200;
+      scrollWrap.scrollWidth = 1180;
+      for (const fn of resizeListeners) {
+        fn();
+      }
+      assert.equal(scrollHint.hidden, true);
+
+      scrollWrap.scrollWidth = 1520;
+      for (const fn of resizeListeners) {
+        fn();
+      }
+      assert.equal(scrollHint.hidden, false);
+
       scrollWrap.scrollLeft = 240;
       scrollWrap.scrollTop = 120;
       stripTrack.scrollLeft = 310;

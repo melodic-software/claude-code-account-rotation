@@ -213,6 +213,22 @@ function restoreScrollState(container, saved) {
   }
 }
 
+function syncMatrixScrollHints(container) {
+  if (!container || typeof container.querySelector !== "function") {
+    return;
+  }
+  const hint = container.querySelector(".ledger-scroll-hint");
+  const wrap = container.querySelector(".ledger-scroll-wrap");
+  if (!hint || !wrap) {
+    return;
+  }
+  const clientWidth = Number(wrap.clientWidth || 0);
+  const scrollWidth = Number(wrap.scrollWidth || 0);
+  if (clientWidth > 0) {
+    hint.hidden = scrollWidth <= clientWidth + 2;
+  }
+}
+
 function captureFocusState(container) {
   const activeEl = document.activeElement;
   if (!activeEl || !container.contains(activeEl)) {
@@ -633,6 +649,7 @@ export function startApp(runtime) {
     viewRoot.replaceChildren(renderTab(ctx));
     renderedTab = state.tab;
     restoreScrollState(viewRoot, savedScroll);
+    syncMatrixScrollHints(viewRoot);
     restoreFocusState(viewRoot, savedFocus);
   }
 
@@ -778,6 +795,7 @@ export function startApp(runtime) {
         onStateChange({ tab: next });
       }
     });
+    window.addEventListener("resize", () => syncMatrixScrollHints(viewRoot));
   }
 
   shellRoot.hidden = false;
