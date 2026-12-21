@@ -47,10 +47,17 @@ public static class PeerScopePolicy
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
     };
 
-    public static bool CanSync(PeerScope scope) => scope switch
+    public static bool CanSyncRead(PeerScope scope) => scope switch
     {
         PeerScope.FullOperator or PeerScope.ReadOnlyTelemetry => true,
         PeerScope.LocalWsl or PeerScope.SingleSlotLeased => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
+    };
+
+    public static bool CanSyncWrite(PeerScope scope) => scope switch
+    {
+        PeerScope.FullOperator => true,
+        PeerScope.LocalWsl or PeerScope.SingleSlotLeased or PeerScope.ReadOnlyTelemetry => false,
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null),
     };
 

@@ -234,7 +234,7 @@ internal static class AppComposition
         services.AddSingleton<CredentialMutationGate>();
         services.AddSingleton(provider => new SharedStoreSlots(
             configuration.ProfilesRoot,
-            configuration.SharedStore,
+            configuration.SharedStore || configuration.RemotePeers is { Count: > 0 },
             provider.GetRequiredService<CredentialMutationGate>(),
             provider.GetRequiredService<ILoginSessionRunner>(),
             provider.GetRequiredService<ILogger<SharedStoreSlots>>())

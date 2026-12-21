@@ -222,8 +222,7 @@ internal sealed class QuotaState
             AccountEmail account = incoming.Account;
             if (!_latest.TryGetValue(account, out UsageSnapshot? existing))
             {
-                StoreLatestLocked(incoming);
-                return incoming;
+                return StoreLatestLocked(incoming);
             }
 
             Dictionary<UsageBucketKey, StampedLimit> buckets = GetOrCreateBucketsLocked(account, existing);
@@ -260,17 +259,18 @@ internal sealed class QuotaState
 
             foreach (UsageLimit limit in incoming.Limits)
             {
+                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? incoming.CapturedAt;
                 if (limit.Kind == LimitKind.Session
                     && sessionlessAt is DateTimeOffset sl
-                    && incoming.CapturedAt < sl)
+                    && limitCapturedAt < sl)
                 {
                     continue;
                 }
 
                 var key = UsageBucketKey.Of(limit);
-                if (!buckets.TryGetValue(key, out StampedLimit current) || incoming.CapturedAt > current.CapturedAt)
+                if (!buckets.TryGetValue(key, out StampedLimit current) || limitCapturedAt > current.CapturedAt)
                 {
-                    buckets[key] = new StampedLimit(limit, incoming.CapturedAt);
+                    buckets[key] = new StampedLimit(limit with { CapturedAt = limitCapturedAt }, limitCapturedAt);
                 }
             }
 
@@ -297,24 +297,28 @@ internal sealed class QuotaState
                 : existing.CapturedAt;
             QuotaSource mergedSource = MergeSource(existing, incoming, sessionlessAt is not null && !hasSessionNow);
 
-            List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit)];
+            List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit with { CapturedAt = item.CapturedAt })];
             UsageSnapshot merged = new(account, mergedCapturedAt, mergedSource, mergedLimits, mergedExtra);
             _latest[account] = merged;
             return merged;
         }
     }
 
-    private void StoreLatestLocked(UsageSnapshot snapshot)
+    private UsageSnapshot StoreLatestLocked(UsageSnapshot snapshot)
     {
         AccountEmail account = snapshot.Account;
-        _latest[account] = snapshot;
-
         Dictionary<UsageBucketKey, StampedLimit> buckets = [];
+        List<UsageLimit> stampedLimits = new(snapshot.Limits.Count);
         foreach (UsageLimit limit in snapshot.Limits)
         {
-            buckets[UsageBucketKey.Of(limit)] = new StampedLimit(limit, snapshot.CapturedAt);
+            DateTimeOffset limitCapturedAt = limit.CapturedAt ?? snapshot.CapturedAt;
+            UsageLimit stamped = limit with { CapturedAt = limitCapturedAt };
+            buckets[UsageBucketKey.Of(limit)] = new StampedLimit(stamped, limitCapturedAt);
+            stampedLimits.Add(stamped);
         }
 
+        UsageSnapshot normalized = snapshot with { Limits = stampedLimits };
+        _latest[account] = normalized;
         _latestBuckets[account] = buckets;
 
         if (snapshot.Source == QuotaSource.OnDemandRefresh
@@ -335,6 +339,8 @@ internal sealed class QuotaState
         {
             _extraUsageAt.Remove(account);
         }
+
+        return normalized;
     }
 
     private Dictionary<UsageBucketKey, StampedLimit> GetOrCreateBucketsLocked(AccountEmail account, UsageSnapshot existing)
@@ -344,7 +350,8 @@ internal sealed class QuotaState
             buckets = [];
             foreach (UsageLimit limit in existing.Limits)
             {
-                buckets[UsageBucketKey.Of(limit)] = new StampedLimit(limit, existing.CapturedAt);
+                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? existing.CapturedAt;
+                buckets[UsageBucketKey.Of(limit)] = new StampedLimit(limit with { CapturedAt = limitCapturedAt }, limitCapturedAt);
             }
 
             _latestBuckets[account] = buckets;

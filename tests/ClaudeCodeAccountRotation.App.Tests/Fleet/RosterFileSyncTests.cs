@@ -168,5 +168,18 @@ public sealed class RosterFileSyncTests : IDisposable
         RosterSnapshot reloaded = await reopened.ReadSnapshotAsync(Token);
         reloaded.Metadata.MetadataFor(alice).DeletedBefore.IsZero.ShouldBeFalse();
         reloaded.Metadata.MetadataFor(alice).CreatedAt.ShouldBeGreaterThan(reloaded.Metadata.MetadataFor(alice).DeletedBefore);
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await reopened.UpdateAsync(
+            roster => roster.With(roster.Find(alice)!.ClaimingToken(_automations, new DateOnly(2026, 12, 10), _clock.GetUtcNow())),
+            Token);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await reopened.UpdateAsync(roster => roster.Without(alice), Token, via: LaneVia.Delete);
+
+        using RosterFile reloadedAfterDelete = new(peerDir, _clock, localMachine: _laptop);
+        RosterSnapshot tombstoneSnapshot = await reloadedAfterDelete.ReadSnapshotAsync(Token);
+        tombstoneSnapshot.Metadata.Tombstones[alice].DeletedCiRoleHalves
+            .ContainsKey(new CiRoleHalfKey(_automations, CiRoleHalf.Token))
+            .ShouldBeTrue();
     }
 }

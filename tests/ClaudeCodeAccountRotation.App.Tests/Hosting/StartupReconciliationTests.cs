@@ -272,7 +272,7 @@ public sealed class StartupReconciliationTests
 
         string strandedTransitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
         Directory.CreateDirectory(strandedTransitDir);
-        string strandedTransitFile = Path.Combine(strandedTransitDir, FileSystemCredentialPairStore.ClaimedFileName("reserve@example.com"));
+        string strandedTransitFile = Path.Combine(strandedTransitDir, FileSystemCredentialPairStore.ClaimedFileName("stranded@example.com"));
         await File.WriteAllTextAsync(strandedTransitFile, CredentialFiles.Shape("refresh-stranded-res").ToJsonString(), ct);
 
         string wslFolder = Path.Combine(factory.ProfilesRoot, "wsl@example.com");
@@ -288,11 +288,154 @@ public sealed class StartupReconciliationTests
         File.Exists(Path.Combine(reserveFolder, "reserve-lease.json")).ShouldBeFalse();
         (await HolderRecordFile.ReadAsync(reserveFolder, ct)).ShouldBeNull();
         File.Exists(strandedTransitFile).ShouldBeFalse();
-        File.Exists(Path.Combine(reserveFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+        File.Exists(Path.Combine(factory.ProfilesRoot, "stranded@example.com", FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
 
         HolderRecord? wslHolder = await HolderRecordFile.ReadAsync(wslFolder, ct);
         wslHolder.ShouldNotBeNull();
         wslHolder.Side.ShouldBe(SideName.Wsl);
+    }
+
+    [Fact]
+    public async Task StartupReconciliationSkipsClaimedLegacyReserveTransitWhenReserveHolderExists()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string reserveFolder = Path.Combine(factory.ProfilesRoot, "checkout@example.com");
+        Directory.CreateDirectory(reserveFolder);
+        await HolderRecordFile.WriteAsync(
+            reserveFolder,
+            new HolderRecord(new SideName("reserve"), CredentialFiles.Pair("refresh-edge-held").Fingerprint, factory.Clock.GetUtcNow(), MachineId.Parse("laptop-01").Value),
+            ct);
+
+        string transitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        Directory.CreateDirectory(transitDir);
+        string claimedFile = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("checkout@example.com"));
+        await File.WriteAllTextAsync(claimedFile, CredentialFiles.Shape("refresh-edge-held").ToJsonString(), ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        File.Exists(Path.Combine(reserveFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse(
+            "an unacknowledged checkout with a reserve holder must not re-park a refresh token still held by the edge");
+        File.Exists(claimedFile).ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(reserveFolder, ct)).ShouldNotBeNull();
+        factory.Logs.Lines.ShouldContain(line => line.Contains("unacknowledged", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("reconcile manually", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task StartupReconciliationPrefersValidIncomingExportOverClaimedLegacyReserveTransitAndQuarantinesClaim()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string slotFolder = Path.Combine(factory.ProfilesRoot, "checkin@example.com");
+        Directory.CreateDirectory(slotFolder);
+        await HolderRecordFile.WriteAsync(
+            slotFolder,
+            new HolderRecord(new SideName("reserve"), CredentialFiles.Pair("refresh-old-claim").Fingerprint, factory.Clock.GetUtcNow(), MachineId.Parse("laptop-01").Value),
+            ct);
+
+        string transitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        Directory.CreateDirectory(transitDir);
+        string claimedFile = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("checkin@example.com"));
+        string incomingFile = claimedFile + FileSystemCredentialPairStore.IncomingSuffix;
+        await File.WriteAllTextAsync(claimedFile, CredentialFiles.Shape("refresh-old-claim").ToJsonString(), ct);
+        await File.WriteAllTextAsync(incomingFile, CredentialFiles.Shape("refresh-new-incoming").ToJsonString(), ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
+        File.Exists(slotPairPath).ShouldBeTrue();
+        (await StagedImportCredentialPairStore.ReadFreshAsync(slotPairPath, ct))!
+            .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-new-incoming").Fingerprint);
+
+        File.Exists(incomingFile).ShouldBeFalse();
+        File.Exists(claimedFile).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(slotFolder, ct)).ShouldBeNull();
+
+        string supersededDir = Path.Combine(factory.AppData, "quarantine", "superseded");
+        string[] quarantined = Directory.GetFiles(supersededDir, FileSystemCredentialPairStore.FileName, SearchOption.AllDirectories);
+        quarantined.Length.ShouldBe(1);
+        (await StagedImportCredentialPairStore.ReadFreshAsync(quarantined[0], ct))!
+            .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-old-claim").Fingerprint);
+    }
+
+    [Fact]
+    public async Task StartupReconciliationDoesNotOverwriteExistingParkedPairWithLegacyReserveTransit()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string slotFolder = await factory.ParkedProfileAsync("conflict@example.com", "refresh-parked-winner", ct);
+        string transitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        Directory.CreateDirectory(transitDir);
+        string transitFile = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("conflict@example.com") + FileSystemCredentialPairStore.IncomingSuffix);
+        await File.WriteAllTextAsync(transitFile, CredentialFiles.Shape("refresh-transit-loser").ToJsonString(), ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
+        (await StagedImportCredentialPairStore.ReadFreshAsync(slotPairPath, ct))!
+            .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-parked-winner").Fingerprint);
+        File.Exists(transitFile).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task StartupReconciliationHandlesCorruptIncomingAlongsideValidClaimDependingOnReserveHolder()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string transitDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        Directory.CreateDirectory(transitDir);
+
+        string heldSlot = Path.Combine(factory.ProfilesRoot, "held-corrupt@example.com");
+        Directory.CreateDirectory(heldSlot);
+        await HolderRecordFile.WriteAsync(
+            heldSlot,
+            new HolderRecord(new SideName("reserve"), CredentialFiles.Pair("refresh-held-claim").Fingerprint, factory.Clock.GetUtcNow(), MachineId.Parse("laptop-01").Value),
+            ct);
+        string heldClaim = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("held-corrupt@example.com"));
+        string heldCorruptIncoming = heldClaim + FileSystemCredentialPairStore.IncomingSuffix;
+        await File.WriteAllTextAsync(heldClaim, CredentialFiles.Shape("refresh-held-claim").ToJsonString(), ct);
+        await File.WriteAllTextAsync(heldCorruptIncoming, "{not valid json", ct);
+
+        string fallbackSlot = Path.Combine(factory.ProfilesRoot, "fallback-corrupt@example.com");
+        Directory.CreateDirectory(fallbackSlot);
+        string fallbackClaim = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("fallback-corrupt@example.com"));
+        string fallbackCorruptIncoming = fallbackClaim + FileSystemCredentialPairStore.IncomingSuffix;
+        await File.WriteAllTextAsync(fallbackClaim, CredentialFiles.Shape("refresh-fallback-claim").ToJsonString(), ct);
+        await File.WriteAllTextAsync(fallbackCorruptIncoming, "{not valid json", ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        File.Exists(Path.Combine(heldSlot, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        File.Exists(heldClaim).ShouldBeTrue();
+        File.Exists(heldCorruptIncoming).ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(heldSlot, ct)).ShouldNotBeNull();
+        factory.Logs.Lines.ShouldContain(line => line.Contains("held-corrupt@example.com", StringComparison.OrdinalIgnoreCase)
+            && (line.Contains("unacknowledged", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("reconcile manually", StringComparison.OrdinalIgnoreCase)));
+
+        string fallbackPairPath = Path.Combine(fallbackSlot, FileSystemCredentialPairStore.FileName);
+        File.Exists(fallbackPairPath).ShouldBeTrue();
+        (await StagedImportCredentialPairStore.ReadFreshAsync(fallbackPairPath, ct))!
+            .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-fallback-claim").Fingerprint);
+        File.Exists(fallbackClaim).ShouldBeFalse();
+        File.Exists(fallbackCorruptIncoming).ShouldBeFalse();
+        string quarantinedCorrupt = Path.Combine(
+            factory.AppData,
+            "quarantine",
+            "superseded",
+            "fallback-corrupt@example.com",
+            "legacy-reserve",
+            Path.GetFileName(fallbackCorruptIncoming));
+        File.Exists(quarantinedCorrupt).ShouldBeTrue();
     }
 
     [Fact]
@@ -333,7 +476,7 @@ public sealed class StartupReconciliationTests
     }
 
     [Fact]
-    public async Task SharedStoreSlotsRemainsDisabledWhenOnlyRemotePeersAreConfiguredAndStoreSharedIsFalse()
+    public async Task SharedStoreSlotsIsEnabledWhenRemotePeersAreConfiguredEvenIfStoreSharedIsFalse()
     {
         using var remoteKeys = PeerKeyMaterial.Generate();
         await using AppFactory factory = new(sharedStore: false);
@@ -358,7 +501,7 @@ public sealed class StartupReconciliationTests
 
         using HttpClient client = factory.CreateClient();
         (await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken)).IsSuccessStatusCode.ShouldBeTrue();
-        factory.Services.GetRequiredService<SharedStoreSlots>().Enabled.ShouldBeFalse();
+        factory.Services.GetRequiredService<SharedStoreSlots>().Enabled.ShouldBeTrue();
     }
 
     private const string Parked = "a@example.com";

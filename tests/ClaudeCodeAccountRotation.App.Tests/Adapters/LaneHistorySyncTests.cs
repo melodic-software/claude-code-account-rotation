@@ -121,6 +121,54 @@ public sealed class LaneHistorySyncTests : IDisposable
         batch.Entries.ShouldBeEmpty();
         batch.HasMore.ShouldBeTrue();
         batch.EstimatedBytes.ShouldBe(0);
+        batch.NextCursor.ShouldBe(_t0);
+        batch.NextAfterKey.ShouldNotBeNullOrEmpty();
+
+        LaneHistoryBatch next = await file.ReadSinceAsync(batch.NextCursor, maxBytes: 16, Token, batch.NextAfterKey);
+        next.Entries.ShouldBeEmpty();
+        next.HasMore.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ReadSinceAsyncAdvancesPastOversizedFirstEntryAndDeliversSubsequentEntriesWithoutLooping()
+    {
+        string appData = Path.Combine(_root, "oversized-progress");
+        using LaneHistoryFile file = new(appData);
+
+        CiRole oversizedRole = new("LONG_" + new string('X', 120), CiSecretScope.Organization, "aaa-very-long-org-" + new string('a', 120));
+        LaneHistoryEntry oversized = new(_t0, oversizedRole, LaneHistoryEntry.TokenHalf, "oversized@example.com", null, LaneVia.Assign);
+        LaneHistoryEntry normalSameTick = new(_t0, _reviews, LaneHistoryEntry.TokenHalf, "same-tick@example.com", null, LaneVia.Assign);
+        LaneHistoryEntry normalLater = new(_t0.AddMinutes(5), _automations, LaneHistoryEntry.KeyHalf, "later@example.com", null, LaneVia.Push);
+
+        await file.AppendAsync([oversized, normalSameTick, normalLater], Token);
+
+        int normalBytes = Encoding.UTF8.GetByteCount(normalSameTick.ToJson().ToJsonString()) + 16;
+        int oversizedBytes = Encoding.UTF8.GetByteCount(oversized.ToJson().ToJsonString());
+        normalBytes.ShouldBeLessThan(oversizedBytes);
+
+        DateTimeOffset? cursor = null;
+        string? afterKey = null;
+        List<LaneHistoryEntry> collected = [];
+        int pages = 0;
+
+        while (true)
+        {
+            LaneHistoryBatch batch = await file.ReadSinceAsync(cursor, normalBytes, Token, afterKey);
+            pages++;
+            batch.EstimatedBytes.ShouldBeLessThanOrEqualTo(normalBytes);
+            collected.AddRange(batch.Entries);
+
+            cursor = batch.NextCursor;
+            afterKey = batch.NextAfterKey;
+            if (!batch.HasMore)
+            {
+                break;
+            }
+
+            pages.ShouldBeLessThan(10, "oversized entry must advance cursor and never loop forever");
+        }
+
+        collected.Select(static e => e.Account).ShouldBe(["same-tick@example.com", "later@example.com"]);
     }
 
     [Fact]

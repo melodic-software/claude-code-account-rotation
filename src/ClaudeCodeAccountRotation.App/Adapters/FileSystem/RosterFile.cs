@@ -255,7 +255,40 @@ internal sealed partial class RosterFile : IDisposable
         JsonObject tombstones = [];
         foreach ((AccountEmail email, AccountTombstone tombstone) in metadata.Tombstones.OrderBy(static kv => kv.Key.Value, StringComparer.Ordinal))
         {
-            tombstones[email.Value] = StampToJson(tombstone.Deleted);
+            JsonObject tombstoneObj = StampToJson(tombstone.Deleted);
+            if (!tombstone.DeletedCiRoleHalves.IsEmpty)
+            {
+                JsonArray deletedHalves = [];
+                foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in tombstone.DeletedCiRoleHalves
+                    .OrderBy(static kv => kv.Key.Role.Owner, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static kv => kv.Key.Role.Scope)
+                    .ThenBy(static kv => kv.Key.Role.Prefix, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static kv => kv.Key.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static kv => kv.Key.Half))
+                {
+                    JsonObject roleObj = new()
+                    {
+                        ["prefix"] = key.Role.Prefix,
+                        [key.Role.Scope == CiSecretScope.Repository ? "repository" : "organization"] = key.Role.Owner,
+                    };
+                    if (key.Role.TokenSecretOverride is not null)
+                    {
+                        roleObj["tokenSecret"] = key.Role.TokenSecretOverride;
+                    }
+
+                    deletedHalves.Add(new JsonObject
+                    {
+                        ["role"] = roleObj,
+                        ["half"] = key.Half == CiRoleHalf.Token ? LaneHistoryEntry.TokenHalf : LaneHistoryEntry.KeyHalf,
+                        ["at"] = halfStamp.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
+                        ["by"] = halfStamp.UpdatedBy.Value,
+                    });
+                }
+
+                tombstoneObj["deletedCiRoleHalves"] = deletedHalves;
+            }
+
+            tombstones[email.Value] = tombstoneObj;
         }
 
         return new JsonObject
@@ -309,7 +342,20 @@ internal sealed partial class RosterFile : IDisposable
                     && StampFromJson(value) is FieldStamp deleted
                     && !deleted.IsZero)
                 {
-                    tombstones[email.Value] = new AccountTombstone(email.Value, deleted);
+                    ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder deletedHalves =
+                        ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
+                    if (value is JsonObject tombstoneObj && tombstoneObj["deletedCiRoleHalves"] is JsonArray deletedHalvesArray)
+                    {
+                        foreach (JsonNode? item in deletedHalvesArray)
+                        {
+                            if (TryParseRoleHalfStamp(item, out CiRoleHalfKey? key, out FieldStamp halfStamp))
+                            {
+                                deletedHalves[key!] = halfStamp;
+                            }
+                        }
+                    }
+
+                    tombstones[email.Value] = new AccountTombstone(email.Value, deleted, deletedHalves.ToImmutable());
                 }
             }
         }
@@ -325,41 +371,11 @@ internal sealed partial class RosterFile : IDisposable
         {
             foreach (JsonNode? item in halvesArray)
             {
-                if (item is not JsonObject halfObj || halfObj["role"] is not JsonObject roleObj)
+                if (item is JsonObject halfObj && TryParseRoleHalfStamp(halfObj, out CiRoleHalfKey? key, out FieldStamp stamp))
                 {
-                    continue;
+                    bool deleted = halfObj["deleted"] is JsonValue delVal && delVal.TryGetValue(out bool isDel) && isDel;
+                    halves[key!] = new CiRoleHalfStamp(stamp, deleted);
                 }
-
-                string? prefix = roleObj["prefix"] is JsonValue pv && pv.TryGetValue(out string? pText) ? pText : string.Empty;
-                Result<CiRole, string> parsedRole = CiRole.Parse(
-                    prefix,
-                    Text(roleObj, "tokenSecret"),
-                    Text(roleObj, "repository"),
-                    Text(roleObj, "organization"));
-                if (parsedRole.IsFailure)
-                {
-                    continue;
-                }
-
-                CiRoleHalf? half = Text(halfObj, "half") switch
-                {
-                    LaneHistoryEntry.TokenHalf => CiRoleHalf.Token,
-                    LaneHistoryEntry.KeyHalf => CiRoleHalf.Key,
-                    _ => null,
-                };
-                if (half is null)
-                {
-                    continue;
-                }
-
-                FieldStamp? stamp = StampFromJson(halfObj);
-                if (stamp is null)
-                {
-                    continue;
-                }
-
-                bool deleted = halfObj["deleted"] is JsonValue delVal && delVal.TryGetValue(out bool isDel) && isDel;
-                halves[new CiRoleHalfKey(parsedRole.Value, half.Value)] = new CiRoleHalfStamp(stamp.Value, deleted);
             }
         }
 
@@ -376,6 +392,48 @@ internal sealed partial class RosterFile : IDisposable
         {
             DeletedBefore = StampFromJson(obj["deletedBefore"]) ?? FieldStamp.Zero,
         };
+    }
+
+    private static bool TryParseRoleHalfStamp(JsonNode? item, out CiRoleHalfKey? key, out FieldStamp stamp)
+    {
+        key = null;
+        stamp = FieldStamp.Zero;
+        if (item is not JsonObject halfObj || halfObj["role"] is not JsonObject roleObj)
+        {
+            return false;
+        }
+
+        string? prefix = roleObj["prefix"] is JsonValue pv && pv.TryGetValue(out string? pText) ? pText : string.Empty;
+        Result<CiRole, string> parsedRole = CiRole.Parse(
+            prefix,
+            Text(roleObj, "tokenSecret"),
+            Text(roleObj, "repository"),
+            Text(roleObj, "organization"));
+        if (parsedRole.IsFailure)
+        {
+            return false;
+        }
+
+        CiRoleHalf? half = Text(halfObj, "half") switch
+        {
+            LaneHistoryEntry.TokenHalf => CiRoleHalf.Token,
+            LaneHistoryEntry.KeyHalf => CiRoleHalf.Key,
+            _ => null,
+        };
+        if (half is null)
+        {
+            return false;
+        }
+
+        FieldStamp? parsedStamp = StampFromJson(halfObj);
+        if (parsedStamp is null)
+        {
+            return false;
+        }
+
+        key = new CiRoleHalfKey(parsedRole.Value, half.Value);
+        stamp = parsedStamp.Value;
+        return true;
     }
 
     private static FieldStamp? StampFromJson(JsonNode? node)

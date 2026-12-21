@@ -178,7 +178,7 @@ internal sealed class UsageSnapshotCache : IDisposable
             DateTimeOffset limitCapturedAt = bucketTimes is not null
                 && bucketTimes.TryGetValue(QuotaState.UsageBucketKey.Of(limit), out DateTimeOffset recorded)
                     ? recorded
-                    : snapshot.CapturedAt;
+                    : limit.CapturedAt ?? snapshot.CapturedAt;
             limits.Add(new JsonObject
             {
                 ["rawKind"] = limit.RawKind,
@@ -233,9 +233,18 @@ internal sealed class UsageSnapshotCache : IDisposable
     {
         bool isSessionless = snapshot.Source == QuotaSource.OnDemandRefresh
             && !snapshot.Limits.Any(static limit => limit.Kind == LimitKind.Session);
+        Dictionary<QuotaState.UsageBucketKey, DateTimeOffset> bucketTimes = [];
+        List<UsageLimit> stampedLimits = new(snapshot.Limits.Count);
+        foreach (UsageLimit limit in snapshot.Limits)
+        {
+            DateTimeOffset limitCapturedAt = limit.CapturedAt ?? snapshot.CapturedAt;
+            bucketTimes[QuotaState.UsageBucketKey.Of(limit)] = limitCapturedAt;
+            stampedLimits.Add(limit with { CapturedAt = limitCapturedAt });
+        }
+
         return new PersistedMergeResult(
-            snapshot,
-            snapshot.Limits.ToDictionary(QuotaState.UsageBucketKey.Of, _ => snapshot.CapturedAt),
+            snapshot with { Limits = stampedLimits },
+            bucketTimes,
             isSessionless ? snapshot.CapturedAt : null,
             snapshot.ExtraUsage is not null ? snapshot.CapturedAt : null);
     }
@@ -268,17 +277,18 @@ internal sealed class UsageSnapshotCache : IDisposable
 
         foreach (UsageLimit limit in incoming.Limits)
         {
+            DateTimeOffset limitCapturedAt = limit.CapturedAt ?? incoming.CapturedAt;
             if (limit.Kind == LimitKind.Session
                 && sessionlessAt is DateTimeOffset sl
-                && incoming.CapturedAt < sl)
+                && limitCapturedAt < sl)
             {
                 continue;
             }
 
             var key = QuotaState.UsageBucketKey.Of(limit);
-            if (!buckets.TryGetValue(key, out QuotaState.StampedLimit current) || incoming.CapturedAt > current.CapturedAt)
+            if (!buckets.TryGetValue(key, out QuotaState.StampedLimit current) || limitCapturedAt > current.CapturedAt)
             {
-                buckets[key] = new QuotaState.StampedLimit(limit, incoming.CapturedAt);
+                buckets[key] = new QuotaState.StampedLimit(limit with { CapturedAt = limitCapturedAt }, limitCapturedAt);
             }
         }
 
@@ -300,7 +310,7 @@ internal sealed class UsageSnapshotCache : IDisposable
             : existing.Current.CapturedAt;
         QuotaSource mergedSource = QuotaState.MergeSource(existing.Current, incoming, sessionlessAt is not null && !hasSessionNow);
 
-        List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit)];
+        List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit with { CapturedAt = item.CapturedAt })];
         var bucketTimes = buckets.ToDictionary(
             static kv => kv.Key,
             static kv => kv.Value.CapturedAt);
@@ -339,9 +349,10 @@ internal sealed class UsageSnapshotCache : IDisposable
                     return false;
                 }
 
-                DateTimeOffset limitTime = JsonInstant.Read(row, "capturedAt") ?? capturedAt;
-                limits.Add(limit);
-                buckets[QuotaState.UsageBucketKey.Of(limit)] = new QuotaState.StampedLimit(limit, limitTime);
+                DateTimeOffset limitTime = limit.CapturedAt ?? capturedAt;
+                UsageLimit stamped = limit with { CapturedAt = limitTime };
+                limits.Add(stamped);
+                buckets[QuotaState.UsageBucketKey.Of(limit)] = new QuotaState.StampedLimit(stamped, limitTime);
             }
 
             ExtraUsageState? extraUsage = Credits(element);
@@ -431,7 +442,8 @@ internal sealed class UsageSnapshotCache : IDisposable
             Text(row, "severity"),
             JsonInstant.Read(row, "resetsAt"),
             Text(row, "scopeDisplayName"),
-            active.GetBoolean());
+            active.GetBoolean(),
+            JsonInstant.Read(row, "capturedAt"));
     }
 
     private static ExtraUsageState? Credits(JsonElement entry) =>

@@ -431,7 +431,9 @@ public sealed class RosterCrDTTests
         order2.Metadata.ShouldBe(order1.Metadata);
         order3.Roster.Entries.ShouldBe(order1.Roster.Entries);
         order3.Metadata.ShouldBe(order1.Metadata);
-        acThenB.Roster.Find(alice)!.Notes.ShouldBeNull();
+        RosterCrDT.StripMachineLocalFields(acThenB.Roster.Find(alice)!)
+            .ShouldBe(RosterCrDT.StripMachineLocalFields(entryAbC));
+        acThenB.Metadata.ShouldBe(abThenC.Metadata);
     }
 
     [Fact]
@@ -479,5 +481,211 @@ public sealed class RosterCrDTTests
 
         merged.Merged.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBeNull();
         merged.Merged.Roster.Find(bob)!.CiTokenGeneratedOn.ShouldBe(day2);
+    }
+
+    [Fact]
+    public void AccountDeleteRetainsRoleHalfDeletionEvidenceForAssociativeThreePeerMerge()
+    {
+        MachineId peerC = MachineId.Parse("workstation-03").Value;
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+        DateOnly day2 = new(2026, 12, 2);
+        DateTimeOffset now = _t0.AddHours(1);
+
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice)).With(new RosterEntry(bob));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster rosterA = baseRoster.With(baseRoster.Find(alice)!.ClaimingToken(_automations, day1, _t0.AddMinutes(1)));
+        RosterSnapshot peerA = new(rosterA, RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, rosterA, new FieldStamp(_t0.AddMinutes(1), _desktop)));
+
+        Roster rosterB = baseRoster.With(baseRoster.Find(bob)!.ClaimingToken(_automations, day2, _t0.AddMinutes(2)));
+        RosterSnapshot peerB = new(rosterB, RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, rosterB, new FieldStamp(_t0.AddMinutes(2), _laptop)));
+
+        Roster rosterC = rosterB.Without(bob);
+        RosterSnapshot peerCState = new(rosterC, RosterCrDT.RecordLocalMutation(rosterB, peerB.Metadata, rosterC, new FieldStamp(_t0.AddMinutes(3), peerC)));
+
+        RosterSnapshot abThenC = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerB, now).Merged, peerCState, now).Merged;
+        RosterSnapshot aThenBc = RosterCrDT.Merge(peerA, RosterCrDT.Merge(peerB, peerCState, now).Merged, now).Merged;
+        RosterSnapshot acThenB = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerCState, now).Merged, peerB, now).Merged;
+
+        abThenC.Roster.Find(bob).ShouldBeNull();
+        abThenC.Roster.Find(alice)!.CiRoles.ShouldBeEmpty();
+        abThenC.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBeNull();
+        abThenC.Metadata.Tombstones[bob].DeletedCiRoleHalves.ContainsKey(new CiRoleHalfKey(_automations, CiRoleHalf.Token)).ShouldBeTrue();
+
+        aThenBc.Roster.Entries.ShouldBe(abThenC.Roster.Entries);
+        aThenBc.Metadata.ShouldBe(abThenC.Metadata);
+        acThenB.Roster.Entries.ShouldBe(abThenC.Roster.Entries);
+        acThenB.Metadata.ShouldBe(abThenC.Metadata);
+
+        Roster rosterCFromBase = baseRoster.Without(bob);
+        RosterSnapshot peerCFromBase = new(
+            rosterCFromBase,
+            RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, rosterCFromBase, new FieldStamp(_t0.AddMinutes(3), peerC)));
+
+        RosterSnapshot baseAbThenC = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerB, now).Merged, peerCFromBase, now).Merged;
+        RosterSnapshot baseAThenBc = RosterCrDT.Merge(peerA, RosterCrDT.Merge(peerB, peerCFromBase, now).Merged, now).Merged;
+        RosterSnapshot baseAcThenB = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerCFromBase, now).Merged, peerB, now).Merged;
+
+        baseAThenBc.Roster.Entries.ShouldBe(baseAbThenC.Roster.Entries);
+        baseAThenBc.Metadata.ShouldBe(baseAbThenC.Metadata);
+        baseAcThenB.Roster.Entries.ShouldBe(baseAbThenC.Roster.Entries);
+        baseAcThenB.Metadata.ShouldBe(baseAbThenC.Metadata);
+    }
+
+    [Fact]
+    public void UnstampedLegacyTokenHalfLosingExclusivityNullsCiTokenGeneratedOnUnlessNewerStandaloneStampExists()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+        DateOnly day2 = new(2026, 12, 2);
+        DateTimeOffset now = _t0.AddHours(1);
+
+        Roster legacyRoster = Roster.Empty.With(new RosterEntry(alice).ClaimingToken(_automations, day1, _t0));
+        RosterSnapshot legacyPeer = new(legacyRoster, RosterSyncMetadata.Empty);
+
+        Roster modernRoster = Roster.Empty.With(new RosterEntry(bob).ClaimingToken(_automations, day2, _t0.AddMinutes(5)));
+        RosterSyncMetadata modernMeta = RosterCrDT.RecordLocalMutation(
+            Roster.Empty,
+            RosterSyncMetadata.Empty,
+            modernRoster,
+            new FieldStamp(_t0.AddMinutes(5), _laptop));
+        RosterSnapshot modernPeer = new(modernRoster, modernMeta);
+
+        RosterMergeResult merged = RosterCrDT.Merge(legacyPeer, modernPeer, now);
+
+        RosterEntry mergedAlice = merged.Merged.Roster.Find(alice)!;
+        mergedAlice.CiRoles.ShouldBeEmpty();
+        mergedAlice.CiTokenGeneratedOn.ShouldBeNull("losing an unstamped legacy token half must not leave a phantom standalone token claim");
+        merged.Merged.Roster.Find(bob)!.CiTokenGeneratedOn.ShouldBe(day2);
+
+        DateOnly standaloneDay = new(2026, 12, 3);
+        RosterSyncMetadata explicitStandaloneMeta = RosterSyncMetadata.Empty with
+        {
+            Entries = ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Empty.Add(
+                alice,
+                RosterEntrySyncMetadata.Empty with
+                {
+                    CiTokenGeneratedOn = new FieldStamp(_t0.AddMinutes(10), _desktop),
+                }),
+        };
+        RosterSnapshot legacyWithExplicitStandalone = new(
+            Roster.Empty.With(new RosterEntry(alice).ClaimingToken(_automations, day1, _t0) with { CiTokenGeneratedOn = standaloneDay }),
+            explicitStandaloneMeta);
+
+        RosterMergeResult mergedWithStandalone = RosterCrDT.Merge(legacyWithExplicitStandalone, modernPeer, now);
+        mergedWithStandalone.Merged.Roster.Find(alice)!.CiRoles.ShouldBeEmpty();
+        mergedWithStandalone.Merged.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBe(standaloneDay);
+    }
+
+    [Fact]
+    public void AccountDeleteThenReAddFromBaseRetainsKilledRoleHalfEvidenceAssociativelyAcrossThreePeers()
+    {
+        MachineId peerC = MachineId.Parse("workstation-03").Value;
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        DateOnly day1 = new(2026, 12, 1);
+        DateOnly day2 = new(2026, 12, 2);
+        DateTimeOffset now = _t0.AddHours(1);
+
+        Roster baseRoster = Roster.Empty.With(new RosterEntry(alice)).With(new RosterEntry(bob));
+        RosterSyncMetadata baseMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, baseRoster, new FieldStamp(_t0, _desktop));
+
+        Roster rosterA = baseRoster.With(baseRoster.Find(alice)!.ClaimingToken(_automations, day1, _t0.AddMinutes(1)));
+        RosterSnapshot peerA = new(rosterA, RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, rosterA, new FieldStamp(_t0.AddMinutes(1), _desktop)));
+
+        Roster rosterB = baseRoster.With(baseRoster.Find(bob)!.ClaimingToken(_automations, day2, _t0.AddMinutes(2)));
+        RosterSnapshot peerB = new(rosterB, RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, rosterB, new FieldStamp(_t0.AddMinutes(2), _laptop)));
+
+        Roster deletedBob = baseRoster.Without(bob);
+        RosterSyncMetadata deletedBobMeta = RosterCrDT.RecordLocalMutation(baseRoster, baseMeta, deletedBob, new FieldStamp(_t0.AddMinutes(3), peerC));
+        Roster reAddedBob = deletedBob.With(new RosterEntry(bob, Alias: "Bob Reborn"));
+        RosterSyncMetadata reAddedBobMeta = RosterCrDT.RecordLocalMutation(deletedBob, deletedBobMeta, reAddedBob, new FieldStamp(_t0.AddMinutes(4), peerC));
+        RosterSnapshot peerCState = new(reAddedBob, reAddedBobMeta);
+
+        RosterSnapshot abThenC = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerB, now).Merged, peerCState, now).Merged;
+        RosterSnapshot aThenBc = RosterCrDT.Merge(peerA, RosterCrDT.Merge(peerB, peerCState, now).Merged, now).Merged;
+        RosterSnapshot acThenB = RosterCrDT.Merge(RosterCrDT.Merge(peerA, peerCState, now).Merged, peerB, now).Merged;
+
+        abThenC.Roster.Find(alice)!.CiRoles.ShouldBeEmpty();
+        abThenC.Roster.Find(alice)!.CiTokenGeneratedOn.ShouldBeNull();
+        abThenC.Roster.Find(bob)!.Alias.ShouldBe("Bob Reborn");
+        abThenC.Roster.Find(bob)!.CiRoles.ShouldBeEmpty();
+
+        aThenBc.Roster.Entries.ShouldBe(abThenC.Roster.Entries);
+        aThenBc.Metadata.ShouldBe(abThenC.Metadata);
+        acThenB.Roster.Entries.ShouldBe(abThenC.Roster.Entries);
+        acThenB.Metadata.ShouldBe(abThenC.Metadata);
+    }
+
+    [Fact]
+    public void FutureSkewedRemoteTombstoneAndFieldStampsAreRejectedAndCannotBlockLaterReAdd()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        AccountEmail charlie = Email("charlie@example.com");
+        DateTimeOffset mergeNow = _t0.AddHours(1);
+        DateTimeOffset farFuture = mergeNow.AddYears(2);
+        DateOnly futureDay = new(2028, 12, 1);
+
+        Roster initial = Roster.Empty.With(new RosterEntry(alice, Notes: "initial")).With(new RosterEntry(bob, Notes: "honest"));
+        RosterSyncMetadata initialMeta = RosterCrDT.RecordLocalMutation(Roster.Empty, RosterSyncMetadata.Empty, initial, new FieldStamp(_t0, _desktop));
+        RosterSnapshot local = new(initial, initialMeta);
+
+        Roster validAliasEdit = initial.With(initial.Find(bob)! with { Alias = "ValidAlias" });
+        RosterSyncMetadata validAliasMeta = RosterCrDT.RecordLocalMutation(initial, initialMeta, validAliasEdit, new FieldStamp(_t0.AddMinutes(5), _laptop));
+
+        Roster skewedMutations = validAliasEdit
+            .Without(alice)
+            .With(validAliasEdit.Find(bob)!.ClaimingToken(_automations, futureDay, farFuture) with { Notes = "skewed-edit" })
+            .With(new RosterEntry(charlie, Alias: "FutureAccount"));
+        RosterSyncMetadata skewedMeta = RosterCrDT.RecordLocalMutation(validAliasEdit, validAliasMeta, skewedMutations, new FieldStamp(farFuture, _laptop));
+        RosterSnapshot skewedRemote = new(skewedMutations, skewedMeta);
+
+        RosterMergeResult afterSkewed = RosterCrDT.Merge(local, skewedRemote, mergeNow);
+        afterSkewed.Merged.Roster.Find(alice).ShouldNotBeNull("far-future remote tombstone must be rejected");
+        afterSkewed.Merged.Metadata.Tombstones.ContainsKey(alice).ShouldBeFalse();
+        afterSkewed.Merged.Roster.Find(bob)!.Alias.ShouldBe("ValidAlias", "in-window remote field edits on the same account must still merge");
+        afterSkewed.Merged.Roster.Find(bob)!.Notes.ShouldBe("honest", "far-future remote field stamps must be rejected");
+        afterSkewed.Merged.Roster.Find(bob)!.CiRoles.ShouldBeEmpty("far-future remote CI role claims must be rejected");
+        afterSkewed.Merged.Roster.Find(bob)!.CiTokenGeneratedOn.ShouldBeNull();
+        afterSkewed.Merged.Roster.Find(charlie).ShouldBeNull("far-future remote account creation must be rejected");
+
+        DateTimeOffset legitDeleteAt = mergeNow.AddMinutes(1);
+        Roster legitDeleted = afterSkewed.Merged.Roster.Without(alice);
+        RosterSyncMetadata legitDeletedMeta = RosterCrDT.RecordLocalMutation(
+            afterSkewed.Merged.Roster,
+            afterSkewed.Merged.Metadata,
+            legitDeleted,
+            new FieldStamp(legitDeleteAt, _desktop));
+
+        DateTimeOffset reAddAt = mergeNow.AddMinutes(2);
+        Roster reAddedRoster = legitDeleted
+            .With(new RosterEntry(alice, Alias: "Recovered"))
+            .With(legitDeleted.Find(bob)! with { Notes = "recovered-note" });
+        RosterSyncMetadata reAddedMeta = RosterCrDT.RecordLocalMutation(
+            legitDeleted,
+            legitDeletedMeta,
+            reAddedRoster,
+            new FieldStamp(reAddAt, _desktop));
+        RosterSnapshot reAdded = new(reAddedRoster, reAddedMeta);
+
+        RosterMergeResult resyncLater = RosterCrDT.Merge(reAdded, skewedRemote, reAddAt.AddMinutes(10));
+        resyncLater.Merged.Roster.Find(alice)!.Alias.ShouldBe("Recovered");
+        resyncLater.Merged.Metadata.Tombstones.ContainsKey(alice).ShouldBeFalse();
+        resyncLater.Merged.Roster.Find(bob)!.Notes.ShouldBe("recovered-note");
+
+        RosterMergeResult resyncNextDay = RosterCrDT.Merge(resyncLater.Merged, skewedRemote, reAddAt.AddDays(1));
+        resyncNextDay.Merged.Roster.Find(alice)!.Alias.ShouldBe("Recovered");
+        resyncNextDay.Merged.Roster.Find(bob)!.Notes.ShouldBe("recovered-note");
+
+        DateTimeOffset withinSkew = mergeNow.AddMinutes(4);
+        Roster slightSkewDelete = initial.Without(alice);
+        RosterSyncMetadata slightSkewMeta = RosterCrDT.RecordLocalMutation(initial, initialMeta, slightSkewDelete, new FieldStamp(withinSkew, _laptop));
+        RosterMergeResult acceptedWithinSkew = RosterCrDT.Merge(local, new RosterSnapshot(slightSkewDelete, slightSkewMeta), mergeNow);
+        acceptedWithinSkew.Merged.Roster.Find(alice).ShouldBeNull();
+        acceptedWithinSkew.Merged.Metadata.Tombstones[alice].DeletedAt.ShouldBe(withinSkew);
     }
 }

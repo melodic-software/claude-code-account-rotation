@@ -123,11 +123,31 @@ public sealed record RosterEntrySyncMetadata(
 }
 
 /// <summary>90-day deletion tombstone for an account removed from the roster.</summary>
-public sealed record AccountTombstone(AccountEmail Email, FieldStamp Deleted)
+public sealed record AccountTombstone(
+    AccountEmail Email,
+    FieldStamp Deleted,
+    ImmutableDictionary<CiRoleHalfKey, FieldStamp>? DeletedCiRoleHalves = null)
 {
+    /// <summary>
+    /// Role-half deletion evidence carried forward from the deleted account so
+    /// cross-account CI exclusivity converges associatively across 3+ peers even
+    /// when one peer deletes the winning holder before merging with an older claimant.
+    /// </summary>
+    public ImmutableDictionary<CiRoleHalfKey, FieldStamp> DeletedCiRoleHalves { get; init; } =
+        DeletedCiRoleHalves ?? ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty;
+
     public DateTimeOffset DeletedAt => Deleted.UpdatedAt;
 
     public MachineId DeletedBy => Deleted.UpdatedBy;
+
+    public bool Equals(AccountTombstone? other) =>
+        ReferenceEquals(this, other)
+        || (other is not null
+            && Email == other.Email
+            && Deleted == other.Deleted
+            && RosterEntrySyncMetadata.DictionaryEquals(DeletedCiRoleHalves, other.DeletedCiRoleHalves));
+
+    public override int GetHashCode() => HashCode.Combine(Email, Deleted, DeletedCiRoleHalves.Count);
 }
 
 /// <summary>Fleet-wide CRDT sync metadata persisted alongside <see cref="Roster"/>.</summary>
@@ -156,7 +176,17 @@ public sealed record RosterSyncMetadata(
         {
             if (now - tombstone.DeletedAt <= TombstoneRetention)
             {
-                tombstones[email] = tombstone;
+                ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder retainedHalves =
+                    ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
+                foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in tombstone.DeletedCiRoleHalves)
+                {
+                    if (now - halfStamp.UpdatedAt <= TombstoneRetention)
+                    {
+                        retainedHalves[key] = halfStamp;
+                    }
+                }
+
+                tombstones[email] = tombstone with { DeletedCiRoleHalves = retainedHalves.ToImmutable() };
             }
         }
 

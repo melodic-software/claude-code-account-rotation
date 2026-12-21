@@ -193,7 +193,14 @@ internal sealed partial class LaneHistoryFile : IDisposable
     /// serialized UTF-8 bytes so peer sync stays safely under the 256 KiB body cap.
     /// Pass <see cref="LaneHistoryBatch.NextAfterKey"/> alongside
     /// <see cref="LaneHistoryBatch.NextCursor"/> to guarantee forward progress
-    /// even when a single timestamp burst exceeds <paramref name="maxBytes"/>.
+    /// even when a single timestamp burst or an oversized entry exceeds
+    /// <paramref name="maxBytes"/>.
+    /// <para>
+    /// Event-timestamp cursor pagination assumes pairwise full-mesh peer sync
+    /// where each peer tracks an independent cursor per remote peer; entries
+    /// merged out of timestamp order from a third peer older than an already
+    /// advanced cursor are delivered directly by that originating peer.
+    /// </para>
     /// </summary>
     public async Task<LaneHistoryBatch> ReadSinceAsync(
         DateTimeOffset? since,
@@ -262,6 +269,12 @@ internal sealed partial class LaneHistoryFile : IDisposable
                             nextAfterKey = lastKey;
                         }
                     }
+                    else
+                    {
+                        nextCursor = entry.At;
+                        nextAfterKey = key;
+                        LogOversizedEntrySkipped(entryBytes, maxBytes);
+                    }
 
                     break;
                 }
@@ -299,6 +312,12 @@ internal sealed partial class LaneHistoryFile : IDisposable
     /// Merges remote <paramref name="incoming"/> lane-history entries into this
     /// file, skipping any entry already present (by <see cref="LaneHistoryEntry.DeduplicationKey"/>)
     /// and any entry with an invalid half or route. Returns the number of newly appended entries.
+    /// <para>
+    /// Because <see cref="ReadSinceAsync"/> paginates by event timestamp
+    /// (<see cref="LaneHistoryEntry.At"/>), incremental sync assumes pairwise
+    /// full-mesh peer sync rather than relying on transitive relay of older
+    /// timestamps behind another peer's already-advanced cursor.
+    /// </para>
     /// </summary>
     public async Task<int> MergeEntriesAsync(
         IReadOnlyList<LaneHistoryEntry> incoming,
@@ -452,6 +471,9 @@ internal sealed partial class LaneHistoryFile : IDisposable
             LogRotateFailedDetail(FileName, exception);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipped oversized lane-history entry ({EntryBytes} bytes > {MaxBytes} byte batch cap) to preserve sync cursor progress")]
+    private partial void LogOversizedEntrySkipped(int entryBytes, int maxBytes);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not rotate {File} to {Previous}: {ExceptionType}")]
     private partial void LogRotateFailed(string file, string previous, string exceptionType);

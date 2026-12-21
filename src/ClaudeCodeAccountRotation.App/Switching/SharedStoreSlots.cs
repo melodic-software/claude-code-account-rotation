@@ -19,6 +19,8 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 /// </summary>
 internal sealed partial class SharedStoreSlots
 {
+    private const string LegacyReserveSideName = "reserve";
+
     private readonly string _profilesRoot;
     private readonly CredentialMutationGate _gate;
     private readonly ILoginSessionRunner _logins;
@@ -75,13 +77,14 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken,
         SessionFamilyId? familyId = null)
     {
-        if (!Enabled)
+        HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
+        bool remoteHolder = IsRemoteMachineHolder(record);
+        if (!Enabled && !remoteHolder)
         {
             return null;
         }
 
-        HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
-        bool inTransit = HasTransitFile(folderPath);
+        bool inTransit = Enabled && HasTransitFile(folderPath);
         SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
         SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, inTransit, LocalMachine);
         bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
@@ -93,7 +96,7 @@ internal sealed partial class SharedStoreSlots
             SlotState.Parked when record is not null => new SlotSnapshot(SlotState.Parked, StaleRecord: true, record),
             SlotState.HeldHere when !windowsHoldsIt => new SlotSnapshot(SlotState.NeverLoggedIn, StaleRecord: true, record),
             SlotState.NeverLoggedIn when windowsHoldsIt => new SlotSnapshot(SlotState.HeldHere, StaleRecord: false, record),
-            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, record, HasReturningExport(folderPath)),
+            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, record, Enabled && HasReturningExport(folderPath)),
             _ => new SlotSnapshot(state, StaleRecord: false, record),
         };
     }
@@ -119,7 +122,7 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(observed);
-        if (!Enabled)
+        if (!Enabled && !IsRemoteMachineHolder(observed.Record))
         {
             return;
         }
@@ -210,7 +213,8 @@ internal sealed partial class SharedStoreSlots
         WindowsHold live,
         CancellationToken cancellationToken)
     {
-        if (!Enabled || await SupersededFamilyFile.ReadAsync(folderPath, cancellationToken) is not HolderRecord record)
+        if (await SupersededFamilyFile.ReadAsync(folderPath, cancellationToken) is not HolderRecord record
+            || (!Enabled && !IsRemoteMachineHolder(record)))
         {
             return null;
         }
@@ -226,7 +230,7 @@ internal sealed partial class SharedStoreSlots
     /// a login that dies half way still leaves the fact behind.
     /// </summary>
     public Task SupersedeAsync(string folderPath, HolderRecord record, CancellationToken cancellationToken) =>
-        Enabled
+        Enabled || IsRemoteMachineHolder(record)
             ? SupersededFamilyFile.WriteAsync(folderPath, record, cancellationToken)
             : Task.CompletedTask;
 
@@ -253,7 +257,7 @@ internal sealed partial class SharedStoreSlots
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(observed);
-        if (!Enabled)
+        if (!Enabled && !IsRemoteMachineHolder(observed.Record))
         {
             return;
         }
@@ -335,6 +339,11 @@ internal sealed partial class SharedStoreSlots
             + FileSystemCredentialPairStore.IncomingSuffix;
         return Directory.EnumerateFiles(transitRoot, export, SearchOption.AllDirectories).Any();
     }
+
+    private bool IsRemoteMachineHolder(HolderRecord? record) =>
+        record is not null
+        && !string.Equals(record.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase)
+        && !IsLocalMachineHolder(record);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "holder record dropped: slot holds a pair ({Account})")]
     private partial void LogRecordDroppedForPair(string account);

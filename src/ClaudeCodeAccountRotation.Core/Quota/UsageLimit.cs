@@ -17,7 +17,9 @@ public enum LimitKind
 /// <summary>
 /// One entry of the usage response's <c>limits[]</c> array: the five-hour
 /// session window, the weekly all-models window, or a weekly window scoped to
-/// one model.
+/// one model. <paramref name="CapturedAt"/> preserves per-bucket freshness when
+/// snapshots from multiple peers are merged and re-exported; when null, the
+/// owning <see cref="UsageSnapshot.CapturedAt"/> applies.
 /// </summary>
 public sealed record UsageLimit(
     string RawKind,
@@ -27,7 +29,8 @@ public sealed record UsageLimit(
     string? Severity,
     DateTimeOffset? ResetsAt,
     string? ScopeDisplayName,
-    bool IsActive)
+    bool IsActive,
+    DateTimeOffset? CapturedAt = null)
 {
     /// <summary>
     /// What the card calls this bucket. The only place a label is decided: the

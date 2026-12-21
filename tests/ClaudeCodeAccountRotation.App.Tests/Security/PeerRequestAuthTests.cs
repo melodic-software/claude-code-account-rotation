@@ -215,10 +215,15 @@ public sealed class PeerRequestAuthTests
     [Fact]
     public void SyncAndPullParkedFamilyCapabilitiesEnforceLeastPrivilegeScopes()
     {
-        PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.Sync).ShouldBeTrue();
-        PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.Sync).ShouldBeTrue();
-        PeerRequestAuthenticator.IsPermitted(PeerScope.SingleSlotLeased, PeerCapability.Sync).ShouldBeFalse();
-        PeerRequestAuthenticator.IsPermitted(PeerScope.LocalWsl, PeerCapability.Sync).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.SyncRead).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.SyncRead).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.SingleSlotLeased, PeerCapability.SyncRead).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.LocalWsl, PeerCapability.SyncRead).ShouldBeFalse();
+
+        PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.SyncWrite).ShouldBeTrue();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.SyncWrite).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.SingleSlotLeased, PeerCapability.SyncWrite).ShouldBeFalse();
+        PeerRequestAuthenticator.IsPermitted(PeerScope.LocalWsl, PeerCapability.SyncWrite).ShouldBeFalse();
 
         PeerRequestAuthenticator.IsPermitted(PeerScope.FullOperator, PeerCapability.PullParkedFamily).ShouldBeTrue();
         PeerRequestAuthenticator.IsPermitted(PeerScope.ReadOnlyTelemetry, PeerCapability.PullParkedFamily).ShouldBeFalse();

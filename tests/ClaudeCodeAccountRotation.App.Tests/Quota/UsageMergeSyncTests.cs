@@ -219,6 +219,64 @@ public sealed class UsageMergeSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task QuotaStateThreePeerTransitiveMergePreservesPerBucketFreshness()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        QuotaState peerA = new();
+        QuotaState peerC = new();
+
+        peerA.MergeSnapshot(new UsageSnapshot(
+            alice,
+            _t0,
+            QuotaSource.OnDemandRefresh,
+            [Fable(30)],
+            ExtraUsage: null));
+        peerA.MergeSnapshot(new UsageSnapshot(
+            alice,
+            _t0.AddMinutes(10),
+            QuotaSource.OnDemandRefresh,
+            [Weekly(40)],
+            ExtraUsage: null));
+
+        peerC.MergeSnapshot(new UsageSnapshot(
+            alice,
+            _t0.AddMinutes(5),
+            QuotaSource.OnDemandRefresh,
+            [Fable(65)],
+            ExtraUsage: null));
+
+        UsageSnapshot exportedFromA = peerA.AllLatest().ShouldHaveSingleItem();
+        exportedFromA.CapturedAt.ShouldBe(_t0.AddMinutes(10));
+        exportedFromA.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).CapturedAt.ShouldBe(_t0.AddMinutes(10));
+        exportedFromA.Limits.Single(static l => l.ScopeDisplayName == "Fable").CapturedAt.ShouldBe(_t0);
+
+        UsageSnapshot mergedOnC = peerC.MergeSnapshot(exportedFromA);
+        mergedOnC.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
+        mergedOnC.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).CapturedAt.ShouldBe(_t0.AddMinutes(10));
+        mergedOnC.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+        mergedOnC.Limits.Single(static l => l.ScopeDisplayName == "Fable").CapturedAt.ShouldBe(_t0.AddMinutes(5));
+
+        UsageSnapshot exportedFromC = peerC.AllLatest().ShouldHaveSingleItem();
+        UsageSnapshot mergedOnA = peerA.MergeSnapshot(exportedFromC);
+        mergedOnA.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
+        mergedOnA.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+
+        Directory.CreateDirectory(_root);
+        SwitchOptions cacheOptions = new(
+            Path.Combine(_root, "live-c"),
+            Path.Combine(_root, ".claude-c.json"),
+            Path.Combine(_root, "profiles-c"),
+            Path.Combine(_root, "appdata-c"),
+            TimeSpan.FromSeconds(2),
+            TimeSpan.Zero);
+        using UsageSnapshotCache cacheC = new(cacheOptions);
+        await cacheC.MergeAsync(new UsageSnapshot(alice, _t0.AddMinutes(5), QuotaSource.OnDemandRefresh, [Fable(65)], null), Token);
+        UsageSnapshot cacheMerged = await cacheC.MergeAsync(exportedFromA, Token);
+        cacheMerged.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
+        cacheMerged.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+    }
+
+    [Fact]
     public void CiUsageScheduleSkipsFreshSyncedAccountsAndPollsStaleOrMissingAccounts()
     {
         AccountEmail freshCi = Email("fresh@example.com");
@@ -240,11 +298,11 @@ public sealed class UsageMergeSyncTests : IDisposable
             .With(new RosterEntry(pausedCi, Paused: true).ClaimingToken(roleD, day, _t0))
             .With(new RosterEntry(nonCi));
 
-        QuotaState state = new();
-        state.MergeSnapshot(new UsageSnapshot(freshCi, _t0.AddSeconds(1), QuotaSource.OnDemandRefresh, [Weekly(10)], null));
-        state.MergeSnapshot(new UsageSnapshot(staleCi, _t0, QuotaSource.OnDemandRefresh, [Weekly(20)], null));
-
         DateTimeOffset now = _t0.Add(CiUsageSchedule.Interval);
+        QuotaState state = new();
+        state.MergeSnapshot(new UsageSnapshot(freshCi, now.Add(-CiUsageSchedule.FreshSkipWindow).AddSeconds(1), QuotaSource.OnDemandRefresh, [Weekly(10)], null));
+        state.MergeSnapshot(new UsageSnapshot(staleCi, now.Add(-CiUsageSchedule.FreshSkipWindow), QuotaSource.OnDemandRefresh, [Weekly(20)], null));
+
         IReadOnlyList<AccountEmail> due = CiUsageSchedule.SelectStaleCiRoleAccounts(roster, state, now);
 
         due.ShouldNotContain(freshCi);
@@ -337,6 +395,154 @@ public sealed class UsageMergeSyncTests : IDisposable
         await worker.StopAsync(Token);
 
         harness.Usage.Calls.ShouldBe(1, "offline peer with no fresh synced snapshot must still poll Anthropic normally");
+    }
+
+    [Fact]
+    public async Task CiUsageScheduleConsecutiveTicksDoNotDoubleSkipWhenFirstTickWritesSnapshotAtTPlusDelta()
+    {
+        using RefreshHarness harness = new();
+        AccountEmail alice = Email("alice@example.com");
+        await harness.ParkAsync(alice.Value, "refresh-alice", harness.Valid, Token);
+        await harness.Roster.UpdateAsync(
+            roster => roster.With(new RosterEntry(alice).ClaimingToken(_automations, new DateOnly(2026, 12, 10), harness.Clock.GetUtcNow())),
+            Token);
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        using QuotaRefreshWorker worker = new(harness.Engine, harness.State, Microsoft.Extensions.Logging.Abstractions.NullLogger<QuotaRefreshWorker>.Instance);
+        int ticks = 0;
+        TaskCompletionSource secondTickReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowSecondTick = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource thirdDelayReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CiUsageSchedule schedule = new(
+            worker,
+            harness.State,
+            harness.Roster,
+            harness.Clock,
+            async (_, ct) =>
+            {
+                int tick = ++ticks;
+                if (tick == 1)
+                {
+                    return;
+                }
+
+                if (tick == 2)
+                {
+                    secondTickReady.TrySetResult();
+                    await allowSecondTick.Task.WaitAsync(ct);
+                    return;
+                }
+
+                thirdDelayReached.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            });
+
+        await worker.StartAsync(Token);
+        await schedule.StartAsync(Token);
+        await secondTickReady.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        await WaitForCurrentRunAsync(harness);
+        harness.Usage.Calls.ShouldBe(1);
+
+        DateTimeOffset tick1Start = harness.Clock.GetUtcNow();
+        DateTimeOffset tick1Finished = tick1Start.AddSeconds(5);
+        harness.State.MergeSnapshot(new UsageSnapshot(alice, tick1Finished, QuotaSource.OnDemandRefresh, [Weekly(25)], null));
+
+        harness.Clock.Advance(CiUsageSchedule.Interval);
+        allowSecondTick.TrySetResult();
+        await thirdDelayReached.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        await schedule.StopAsync(Token);
+        await WaitForCurrentRunAsync(harness);
+        await worker.StopAsync(Token);
+
+        harness.Usage.Calls.ShouldBe(2, "tick at T+15m must still run when tick 1 wrote its snapshot at T+delta");
+    }
+
+    [Fact]
+    public async Task CiUsageScheduleLogsAndContinuesToNextTickWhenRosterReadFailsWithIoOrAccessError()
+    {
+        using RefreshHarness harness = new();
+        AccountEmail alice = Email("alice@example.com");
+        await harness.ParkAsync(alice.Value, "refresh-alice", harness.Valid, Token);
+        await harness.Roster.UpdateAsync(
+            roster => roster.With(new RosterEntry(alice).ClaimingToken(_automations, new DateOnly(2026, 12, 10), harness.Clock.GetUtcNow())),
+            Token);
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        string rosterPath = Path.Combine(harness.AppData, RosterFile.FileName);
+        using QuotaRefreshWorker worker = new(harness.Engine, harness.State, Microsoft.Extensions.Logging.Abstractions.NullLogger<QuotaRefreshWorker>.Instance);
+        int ticks = 0;
+        TaskCompletionSource secondTickWaiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowSecondTick = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource thirdDelayReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CiUsageSchedule schedule = new(
+            worker,
+            harness.State,
+            harness.Roster,
+            harness.Clock,
+            async (_, ct) =>
+            {
+                int tick = ++ticks;
+                if (tick == 1)
+                {
+                    return;
+                }
+
+                if (tick == 2)
+                {
+                    secondTickWaiting.TrySetResult();
+                    await allowSecondTick.Task.WaitAsync(ct);
+                    return;
+                }
+
+                thirdDelayReached.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            });
+
+        await worker.StartAsync(Token);
+        using (UnreadableFileGuard unreadable = new(rosterPath))
+        {
+            await schedule.StartAsync(Token);
+            await secondTickWaiting.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+            harness.Usage.Calls.ShouldBe(0);
+            _ = unreadable;
+        }
+
+        allowSecondTick.TrySetResult();
+        await thirdDelayReached.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        await schedule.StopAsync(Token);
+        await WaitForCurrentRunAsync(harness);
+        await worker.StopAsync(Token);
+
+        harness.Usage.Calls.ShouldBe(1, "schedule must recover after a transient roster I/O error and run the next tick");
+    }
+
+    private sealed class UnreadableFileGuard : IDisposable
+    {
+        private readonly string _path;
+        private readonly FileStream? _windowsLock;
+
+        public UnreadableFileGuard(string path)
+        {
+            _path = path;
+            if (OperatingSystem.IsWindows())
+            {
+                _windowsLock = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            else
+            {
+                File.SetUnixFileMode(path, UnixFileMode.None);
+            }
+        }
+
+        public void Dispose()
+        {
+            _windowsLock?.Dispose();
+            if (!OperatingSystem.IsWindows() && File.Exists(_path))
+            {
+                File.SetUnixFileMode(_path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
     }
 
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test synchronization helper awaits QuotaState.CurrentRun to wait for the background refresh worker; no UI SynchronizationContext exists.")]
