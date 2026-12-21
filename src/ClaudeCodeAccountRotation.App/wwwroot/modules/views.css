@@ -816,13 +816,30 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
     gap: var(--space-4);
   }
+  .fleet-health-grid > .surface-card,
+  .housekeeping-grid > .surface-card {
+    min-inline-size: 0;
+  }
   .peer-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--space-3);
     padding: var(--space-2) 0;
     border-block-end: 1px solid var(--line);
+  }
+  .peer-meta {
+    flex: 1 1 180px;
+    min-inline-size: 0;
+  }
+  .peer-actions {
+    flex: none;
+  }
+  .peer-title-line .badge.mono {
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .history-list li {
     font: var(--text-xs);

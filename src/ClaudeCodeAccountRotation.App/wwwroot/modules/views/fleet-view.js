@@ -4,6 +4,14 @@ import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
 import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
 
+const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
+
+function shortVersion(version) {
+  const text = String(version || "").trim();
+  const match = BUILD_SHA_PATTERN.exec(text);
+  return match ? `${match[1]}+${match[2].slice(0, 7)}` : text;
+}
+
 function remoteControlLabel(remoteControl) {
   if (remoteControl.error) {
     return `Unknown (${remoteControl.error})`;
@@ -54,7 +62,9 @@ function buildServiceCard(dashboard, remoteControl, api) {
   kv.appendChild(el("dd", null, pass ? pass.charAt(0).toUpperCase() + pass.slice(1) : "Idle"));
   if (dashboard.version) {
     kv.appendChild(el("dt", null, "Leader version"));
-    kv.appendChild(el("dd", "mono", dashboard.version));
+    const dd = el("dd", "mono", shortVersion(dashboard.version));
+    dd.title = dashboard.version;
+    kv.appendChild(dd);
   }
   if (remoteControl) {
     kv.appendChild(el("dt", null, "Remote Control"));
@@ -106,7 +116,9 @@ function buildPeerRow(side, api) {
   titleLine.appendChild(el("strong", null, sideLabel(side.side)));
   titleLine.appendChild(el("span", "badge", side.online ? "Online" : "Offline"));
   if (side.version) {
-    titleLine.appendChild(el("span", "badge mono", side.version));
+    const badge = el("span", "badge mono", shortVersion(side.version));
+    badge.title = side.version;
+    titleLine.appendChild(badge);
   }
   if (side.versionDrift) {
     titleLine.appendChild(el("span", "badge drift", "Version drift"));

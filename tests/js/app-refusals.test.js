@@ -520,3 +520,43 @@ test("fleet rail updates plural window labels while expanded and keeps peer loca
     globalThis.document = prevDoc;
   }
 });
+
+test("fleet view shortens 40-char build SHAs while preserving the full version in title", async () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: makeFakeElement,
+    createElementNS: (_ns, tag) => makeFakeElement(tag),
+    createTextNode: (value) => ({
+      textContent: String(value),
+      collectText: () => String(value),
+      findAll: () => [],
+    }),
+  };
+  const fullVersion = "3.8.1+0123456789abcdef0123456789abcdef01234567";
+  try {
+    const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href);
+    const root = mod.renderFleetView({
+      dashboard: {
+        capturedAt: "2026-06-01T12:05:00Z",
+        machineLabel: "Desktop",
+        version: fullVersion,
+        refresh: { inProgress: false, summary: "all up to date" },
+        accounts: [],
+        alerts: [],
+        alertThresholds: [],
+      },
+      sides: [{ side: "wsl", online: true, version: fullVersion, liveAccount: "a@example.com" }],
+      state: { showPaceTick: true },
+      api: { isBusy: () => false, stopService: () => {}, releaseSide: () => {} },
+      onInspect: () => {},
+      remoteControl: null,
+    });
+    const monoNodes = root.findAll((n) => n.className.includes("mono") && n.title === fullVersion);
+    assert.equal(monoNodes.length, 2);
+    for (const node of monoNodes) {
+      assert.equal(node.textContent, "3.8.1+0123456");
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
