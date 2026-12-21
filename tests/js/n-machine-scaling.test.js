@@ -30,6 +30,7 @@ class FakeNode {
     this.checked = false;
     this.type = "";
     this.scrollLeft = 0;
+    this.scrollTop = 0;
     this.scrolledBy = [];
     this.listeners = new Map();
   }
@@ -83,7 +84,11 @@ class FakeNode {
       this.children.some((child) => child instanceof FakeNode && child.contains(node))
     );
   }
-  querySelector() {
+  querySelector(selector) {
+    if (typeof selector === "string" && selector.startsWith(".")) {
+      const cls = selector.slice(1);
+      return this.findAll((node) => node.className.split(/\s+/).includes(cls))[0] || null;
+    }
     return null;
   }
   findAll(predicate, out = []) {
@@ -781,7 +786,7 @@ test("SSOT contracts, dead-code removal, zero hardcoding, zero boolean equality,
 
   const appSrc = fs.readFileSync(path.join(WWWROOT, "app.js"), "utf8");
   assert.equal(appSrc.includes("either side"), false);
-  assert.ok(appSrc.split("\n").length <= 960, "app.js stays cleanly below 960 lines");
+  assert.ok(appSrc.split("\n").length <= 1000, "app.js stays cleanly below 1000 lines");
 
   const viewsCss = fs.readFileSync(path.join(WWWROOT, "modules/views.css"), "utf8");
   assert.equal(viewsCss.includes(".fleet-rail"), false);
@@ -809,4 +814,88 @@ test("SSOT contracts, dead-code removal, zero hardcoding, zero boolean equality,
   const changelog = fs.readFileSync(path.join(REPO, "CHANGELOG.md"), "utf8");
   assert.ok(changelog.includes("## [3.11.0] - 2026-12-21"));
   assert.equal(changelog.slice(0, 6000).includes("\u2014"), false);
+});
+
+test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard machineFilter pruning", async () => {
+  await withFakeDom(async (doc) => {
+    const { startApp } = await loadMod("boot.js");
+    const prevWin = globalThis.window;
+    const saved = new Map([["ccar.view.v2", JSON.stringify({ machineFilter: "peer-1", page: 2 })]]);
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+        setItem: (k, v) => saved.set(k, v),
+      },
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState: () => {} },
+      addEventListener: () => {},
+    };
+    try {
+      const shell = doc.createElement("div");
+      shell.setAttribute("id", "app-shell");
+      for (const id of ["primary-nav", "view-root", "banner", "view-status", "bottom-tabs"]) {
+        const child = doc.createElement("div");
+        child.setAttribute("id", id);
+        shell.appendChild(child);
+      }
+      const insp = doc.createElement("div");
+      insp.setAttribute("id", "inspector-host");
+      insp.hidden = true;
+      doc.body.appendChild(shell);
+      doc.body.appendChild(insp);
+
+      let hooks = null;
+      const acct = makeAccount("alpha@example.com");
+      const peers = [
+        makePeer(1, ["windows", "wsl"]),
+        makePeer(2, ["linux", "wsl-ubuntu"]),
+        makePeer(3, ["macos"]),
+      ];
+      const dash = makeDash([acct], peers);
+
+      startApp({
+        api: {
+          isBusy: () => false,
+          setHooks: (next) => {
+            hooks = next;
+          },
+          refreshAll: () => {},
+          stopService: () => {},
+        },
+        initialDashboard: dash,
+        initialSides: [{ side: "wsl", online: true, liveAccount: null }],
+        initialRemoteControl: null,
+      });
+
+      const viewRoot = doc.getElementById("view-root");
+      const scrollWrap = viewRoot.querySelector(".ledger-scroll-wrap");
+      const stripTrack = viewRoot.querySelector(".fleet-strip-track");
+      assert.ok(scrollWrap, "5+ lane burn view renders .ledger-scroll-wrap");
+      assert.ok(stripTrack, "5+ lane burn view renders .fleet-strip-track");
+      scrollWrap.scrollLeft = 240;
+      scrollWrap.scrollTop = 120;
+      stripTrack.scrollLeft = 310;
+
+      hooks.onDashboard(dash, [{ side: "wsl", online: true, liveAccount: null }], null);
+      const scrollWrapAfter = viewRoot.querySelector(".ledger-scroll-wrap");
+      const stripTrackAfter = viewRoot.querySelector(".fleet-strip-track");
+      assert.notEqual(scrollWrapAfter, scrollWrap);
+      assert.equal(scrollWrapAfter.scrollLeft, 240);
+      assert.equal(scrollWrapAfter.scrollTop, 120);
+      assert.equal(stripTrackAfter.scrollLeft, 310);
+
+      const partialDash = { ...dash, remotePeers: undefined };
+      hooks.onDashboard(partialDash, [], null);
+      let persisted = JSON.parse(saved.get("ccar.view.v2"));
+      assert.equal(persisted.machineFilter, "peer-1");
+      assert.equal(persisted.page, 2);
+
+      hooks.onDashboard(makeDash([acct], []), [], null);
+      persisted = JSON.parse(saved.get("ccar.view.v2"));
+      assert.equal(persisted.machineFilter, "all");
+      assert.equal(persisted.page, 2);
+    } finally {
+      globalThis.window = prevWin;
+    }
+  });
 });

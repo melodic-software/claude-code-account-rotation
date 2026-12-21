@@ -89,12 +89,17 @@
       : { text: refused(result.body), kind: "error" });
   const switchedToast = (body) =>
     hooks?.switchedToast?.(body) || { text: `Switched to ${body.now}`, kind: "ok" };
-  const remoteControlQuestion = (remoteControl, name) =>
-    hooks?.remoteControlQuestion
-      ? hooks.remoteControlQuestion(remoteControl, name)
-      : remoteControl?.running
-        ? `Switch to ${name}? Remote Control restarts under ${name}.`
-        : null;
+  const remoteControlQuestion = (remoteControl, name) => {
+    if (hooks?.remoteControlQuestion) {
+      return hooks.remoteControlQuestion(remoteControl, name);
+    }
+    if (typeof remoteControl?.running !== "boolean") {
+      return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
+    }
+    return remoteControl.running
+      ? `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`
+      : null;
+  };
 
   function askConfirm(options) {
     if (hooks?.confirmAction) {
