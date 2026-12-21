@@ -204,6 +204,7 @@ internal sealed partial class RosterFile : IDisposable
         {
             JsonObject entryObj = [];
             AddStampIfNonZero(entryObj, "createdAt", meta.CreatedAt);
+            AddStampIfNonZero(entryObj, "deletedBefore", meta.DeletedBefore);
             AddStampIfNonZero(entryObj, "alias", meta.Alias);
             AddStampIfNonZero(entryObj, "paused", meta.Paused);
             AddStampIfNonZero(entryObj, "notes", meta.Notes);
@@ -217,7 +218,9 @@ internal sealed partial class RosterFile : IDisposable
                 JsonArray halves = [];
                 foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in meta.CiRoleHalves
                     .OrderBy(static kv => kv.Key.Role.Owner, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static kv => kv.Key.Role.Scope)
                     .ThenBy(static kv => kv.Key.Role.Prefix, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static kv => kv.Key.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(static kv => kv.Key.Half))
                 {
                     JsonObject roleObj = new()
@@ -369,7 +372,10 @@ internal sealed partial class RosterFile : IDisposable
             CostSettingsConfirmedOn: StampFromJson(obj["costSettingsConfirmedOn"]) ?? FieldStamp.Zero,
             ApiCreditResetDay: StampFromJson(obj["apiCreditResetDay"]) ?? FieldStamp.Zero,
             ApiCreditExhaustedAt: StampFromJson(obj["apiCreditExhaustedAt"]) ?? FieldStamp.Zero,
-            CiRoleHalves: halves.ToImmutable());
+            CiRoleHalves: halves.ToImmutable())
+        {
+            DeletedBefore = StampFromJson(obj["deletedBefore"]) ?? FieldStamp.Zero,
+        };
     }
 
     private static FieldStamp? StampFromJson(JsonNode? node)
@@ -379,15 +385,17 @@ internal sealed partial class RosterFile : IDisposable
             return null;
         }
 
-        DateTimeOffset? at = ParseInstant(Text(obj, "at"));
+        string? atText = Text(obj, "at");
         string? byText = Text(obj, "by");
-        if (at is null || byText is null)
+        if (atText is null
+            || byText is null
+            || !DateTimeOffset.TryParse(atText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
         {
             return null;
         }
 
         Result<MachineId, string> machine = MachineId.Parse(byText);
-        return machine.IsSuccess ? new FieldStamp(at.Value, machine.Value) : null;
+        return machine.IsSuccess ? new FieldStamp(at, machine.Value) : null;
     }
 
     private static JsonObject? SecretToJson(CiTokenSecret? secret)

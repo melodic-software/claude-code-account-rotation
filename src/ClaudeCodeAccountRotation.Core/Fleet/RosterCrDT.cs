@@ -56,11 +56,15 @@ public static class RosterCrDT
         foreach (RosterEntry updated in after.Entries)
         {
             RosterEntry? previous = before.Find(updated.Email);
+            beforeMeta.Tombstones.TryGetValue(updated.Email, out AccountTombstone? priorTombstone);
             tombstones.Remove(updated.Email);
 
             if (previous is null)
             {
-                entries[updated.Email] = StampNewEntry(updated, stamp);
+                FieldStamp deletedBefore = priorTombstone is not null && stamp > priorTombstone.Deleted
+                    ? priorTombstone.Deleted
+                    : FieldStamp.Zero;
+                entries[updated.Email] = StampNewEntry(updated, stamp, deletedBefore);
             }
             else
             {
@@ -113,21 +117,37 @@ public static class RosterCrDT
             RosterEntrySyncMetadata localMeta = local.Metadata.MetadataFor(email);
             RosterEntrySyncMetadata remoteMeta = remote.Metadata.MetadataFor(email);
 
-            FieldStamp createdAt = ResolveCreatedAt(localEntry, localMeta, remoteEntry, remoteMeta);
+            mergedTombstones.TryGetValue(email, out AccountTombstone? tombstone);
+            FieldStamp effectiveDeletion = ResolveEffectiveDeletion(
+                tombstone,
+                localEntry is not null ? localMeta.DeletedBefore : FieldStamp.Zero,
+                remoteEntry is not null ? remoteMeta.DeletedBefore : FieldStamp.Zero,
+                now);
 
-            if (mergedTombstones.TryGetValue(email, out AccountTombstone? tombstone))
+            bool localAlive = localEntry is not null && (effectiveDeletion.IsZero || localMeta.CreatedAt > effectiveDeletion);
+            bool remoteAlive = remoteEntry is not null && (effectiveDeletion.IsZero || remoteMeta.CreatedAt > effectiveDeletion);
+
+            if (!localAlive && !remoteAlive)
             {
-                if (createdAt > tombstone.Deleted)
-                {
-                    mergedTombstones.Remove(email);
-                }
-                else
-                {
-                    continue;
-                }
+                continue;
             }
 
-            working.Add(MergeAccount(localEntry, localMeta, remoteEntry, remoteMeta, createdAt));
+            mergedTombstones.Remove(email);
+
+            RosterEntry? effectiveLocal = localAlive ? localEntry : null;
+            RosterEntrySyncMetadata effectiveLocalMeta = localAlive ? localMeta : RosterEntrySyncMetadata.Empty;
+            RosterEntry? effectiveRemote = remoteAlive ? remoteEntry : null;
+            RosterEntrySyncMetadata effectiveRemoteMeta = remoteAlive ? remoteMeta : RosterEntrySyncMetadata.Empty;
+            FieldStamp createdAt = ResolveCreatedAt(effectiveLocal, effectiveLocalMeta, effectiveRemote, effectiveRemoteMeta);
+
+            working.Add(MergeAccount(
+                effectiveLocal,
+                effectiveLocalMeta,
+                effectiveRemote,
+                effectiveRemoteMeta,
+                createdAt,
+                effectiveDeletion,
+                localEntry));
         }
 
         EnforceCiRoleHalfExclusivity(working);
@@ -150,7 +170,7 @@ public static class RosterCrDT
         return new RosterMergeResult(new RosterSnapshot(mergedRoster, mergedMeta), changed);
     }
 
-    private static RosterEntrySyncMetadata StampNewEntry(RosterEntry entry, FieldStamp stamp)
+    private static RosterEntrySyncMetadata StampNewEntry(RosterEntry entry, FieldStamp stamp, FieldStamp deletedBefore)
     {
         ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Builder halves =
             ImmutableDictionary.CreateBuilder<CiRoleHalfKey, CiRoleHalfStamp>();
@@ -168,7 +188,10 @@ public static class RosterCrDT
             CostSettingsConfirmedOn: entry.CostSettingsConfirmedOn is not null ? stamp : FieldStamp.Zero,
             ApiCreditResetDay: entry.ApiCreditResetDay is not null ? stamp : FieldStamp.Zero,
             ApiCreditExhaustedAt: entry.ApiCreditExhaustedAt is not null ? stamp : FieldStamp.Zero,
-            CiRoleHalves: halves.ToImmutable());
+            CiRoleHalves: halves.ToImmutable())
+        {
+            DeletedBefore = deletedBefore,
+        };
     }
 
     private static RosterEntrySyncMetadata StampEditedEntry(
@@ -195,9 +218,15 @@ public static class RosterCrDT
         }
 
         FieldStamp ciTokenStamp = beforeMeta.CiTokenGeneratedOn;
-        if (!after.HasTokenHalf && (before.CiTokenGeneratedOn != after.CiTokenGeneratedOn || before.HasTokenHalf))
+        if (!after.HasTokenHalf)
         {
-            ciTokenStamp = stamp;
+            bool becameExplicitStandalone = after.CiTokenGeneratedOn is not null
+                && (before.CiTokenGeneratedOn != after.CiTokenGeneratedOn || before.HasTokenHalf);
+            bool editedStandalone = !before.HasTokenHalf && before.CiTokenGeneratedOn != after.CiTokenGeneratedOn;
+            if (becameExplicitStandalone || editedStandalone)
+            {
+                ciTokenStamp = stamp;
+            }
         }
 
         return new RosterEntrySyncMetadata(
@@ -209,7 +238,10 @@ public static class RosterCrDT
             CostSettingsConfirmedOn: before.CostSettingsConfirmedOn == after.CostSettingsConfirmedOn ? beforeMeta.CostSettingsConfirmedOn : stamp,
             ApiCreditResetDay: before.ApiCreditResetDay == after.ApiCreditResetDay ? beforeMeta.ApiCreditResetDay : stamp,
             ApiCreditExhaustedAt: before.ApiCreditExhaustedAt == after.ApiCreditExhaustedAt ? beforeMeta.ApiCreditExhaustedAt : stamp,
-            CiRoleHalves: halfStamps.ToImmutable());
+            CiRoleHalves: halfStamps.ToImmutable())
+        {
+            DeletedBefore = beforeMeta.DeletedBefore,
+        };
     }
 
     private static Dictionary<AccountEmail, AccountTombstone> MergeActiveTombstones(
@@ -239,25 +271,37 @@ public static class RosterCrDT
         RosterEntrySyncMetadata localMeta,
         RosterEntry? remoteEntry,
         RosterEntrySyncMetadata remoteMeta,
-        FieldStamp createdAt)
+        FieldStamp createdAt,
+        FieldStamp deletedBefore,
+        RosterEntry? machineLocalSource)
     {
         if (localEntry is not null && remoteEntry is null)
         {
             return new WorkingAccount(
                 localEntry,
-                localMeta with { CreatedAt = createdAt },
-                ExtractHalves(localEntry),
-                hadTokenHalf: localEntry.HasTokenHalf);
+                localMeta with { CreatedAt = createdAt, DeletedBefore = deletedBefore },
+                ExtractHalves(localEntry));
         }
 
         if (localEntry is null && remoteEntry is not null)
         {
             RosterEntry sanitized = StripMachineLocalFields(remoteEntry);
+            if (machineLocalSource is not null)
+            {
+                sanitized = sanitized with
+                {
+                    Browser = machineLocalSource.Browser,
+                    BrowserProfileDirectory = machineLocalSource.BrowserProfileDirectory,
+                    ConsoleApiKeySetOn = machineLocalSource.ConsoleApiKeySetOn,
+                    AdminKeySetOn = machineLocalSource.AdminKeySetOn,
+                    CiTokenStoredOn = machineLocalSource.CiTokenStoredOn,
+                };
+            }
+
             return new WorkingAccount(
                 sanitized,
-                remoteMeta with { CreatedAt = createdAt },
-                ExtractHalves(sanitized),
-                hadTokenHalf: sanitized.HasTokenHalf);
+                remoteMeta with { CreatedAt = createdAt, DeletedBefore = deletedBefore },
+                ExtractHalves(sanitized));
         }
 
         RosterEntry local = localEntry!;
@@ -310,13 +354,12 @@ public static class RosterCrDT
             costConfirmedStamp,
             resetDayStamp,
             exhaustedStamp,
-            halfStamps);
+            halfStamps)
+        {
+            DeletedBefore = deletedBefore,
+        };
 
-        return new WorkingAccount(
-            mergedEntry,
-            mergedMeta,
-            activeHalves,
-            hadTokenHalf: local.HasTokenHalf || remote.HasTokenHalf);
+        return new WorkingAccount(mergedEntry, mergedMeta, activeHalves);
     }
 
     private static (Dictionary<CiRoleHalfKey, HalfValue> Active, ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> Stamps)
@@ -433,53 +476,69 @@ public static class RosterCrDT
 
     private static void EnforceCiRoleHalfExclusivity(List<WorkingAccount> accounts)
     {
-        Dictionary<CiRoleHalfKey, List<(WorkingAccount Account, FieldStamp Stamp)>> claimsByHalf = [];
+        Dictionary<CiRoleHalfKey, List<RoleHalfRecord>> recordsByHalf = [];
         foreach (WorkingAccount account in accounts)
         {
-            foreach (CiRoleHalfKey key in account.ActiveHalves.Keys)
+            HashSet<CiRoleHalfKey> keys = [.. account.ActiveHalves.Keys, .. account.Metadata.CiRoleHalves.Keys];
+            foreach (CiRoleHalfKey key in keys)
             {
-                FieldStamp stamp = account.Metadata.CiRoleHalves.TryGetValue(key, out CiRoleHalfStamp halfStamp) && !halfStamp.IsDeleted
-                    ? halfStamp.Stamp
-                    : FieldStamp.Zero;
-
-                if (!claimsByHalf.TryGetValue(key, out List<(WorkingAccount, FieldStamp)>? claimants))
+                if (account.ActiveHalves.TryGetValue(key, out HalfValue activeValue))
                 {
-                    claimants = [];
-                    claimsByHalf[key] = claimants;
+                    FieldStamp stamp = account.Metadata.CiRoleHalves.TryGetValue(key, out CiRoleHalfStamp halfStamp) && !halfStamp.IsDeleted
+                        ? halfStamp.Stamp
+                        : FieldStamp.Zero;
+                    AddRoleHalfRecord(recordsByHalf, key, new RoleHalfRecord(account, stamp, IsActive: true, activeValue));
                 }
-
-                claimants.Add((account, stamp));
+                else if (account.Metadata.CiRoleHalves.TryGetValue(key, out CiRoleHalfStamp deletedStamp) && deletedStamp.IsDeleted)
+                {
+                    AddRoleHalfRecord(recordsByHalf, key, new RoleHalfRecord(account, deletedStamp.Stamp, IsActive: false, Value: null));
+                }
             }
         }
 
-        foreach ((CiRoleHalfKey key, List<(WorkingAccount Account, FieldStamp Stamp)> claimants) in claimsByHalf)
+        foreach ((CiRoleHalfKey key, List<RoleHalfRecord> records) in recordsByHalf)
         {
-            if (claimants.Count <= 1)
+            if (records.Count <= 1 || !records.Any(static record => record.IsActive))
             {
                 continue;
             }
 
-            (WorkingAccount winner, FieldStamp winnerStamp) = claimants
-                .OrderByDescending(static c => c.Stamp)
-                .ThenByDescending(c => c.Account.ActiveHalves[key].SetOn)
-                .ThenByDescending(c => c.Account.ActiveHalves[key].SetAt)
-                .ThenByDescending(static c => c.Account.Entry.Email.Value, StringComparer.Ordinal)
+            RoleHalfRecord winner = records
+                .OrderByDescending(static record => record.Stamp)
+                .ThenByDescending(static record => record.IsActive)
+                .ThenByDescending(static record => record.Value?.SetOn)
+                .ThenByDescending(static record => record.Value?.SetAt)
+                .ThenByDescending(static record => record.Account.Entry.Email.Value, StringComparer.Ordinal)
                 .First();
 
-            foreach ((WorkingAccount claimant, _) in claimants)
+            foreach (RoleHalfRecord record in records)
             {
-                if (ReferenceEquals(claimant, winner))
+                if (!record.IsActive || (winner.IsActive && ReferenceEquals(record.Account, winner.Account)))
                 {
                     continue;
                 }
 
-                claimant.ActiveHalves.Remove(key);
-                claimant.Metadata = claimant.Metadata with
+                record.Account.ActiveHalves.Remove(key);
+                record.Account.Metadata = record.Account.Metadata with
                 {
-                    CiRoleHalves = claimant.Metadata.CiRoleHalves.SetItem(key, new CiRoleHalfStamp(winnerStamp, IsDeleted: true)),
+                    CiRoleHalves = record.Account.Metadata.CiRoleHalves.SetItem(key, new CiRoleHalfStamp(record.Stamp, IsDeleted: true)),
                 };
             }
         }
+    }
+
+    private static void AddRoleHalfRecord(
+        Dictionary<CiRoleHalfKey, List<RoleHalfRecord>> recordsByHalf,
+        CiRoleHalfKey key,
+        RoleHalfRecord record)
+    {
+        if (!recordsByHalf.TryGetValue(key, out List<RoleHalfRecord>? list))
+        {
+            list = [];
+            recordsByHalf[key] = list;
+        }
+
+        list.Add(record);
     }
 
     private static void SettleCiRolesAndTokenDates(List<WorkingAccount> accounts)
@@ -500,26 +559,25 @@ public static class RosterCrDT
                 .. byRole.Values
                     .Where(static assignment => assignment.HasToken || assignment.HasKey)
                     .OrderBy(static assignment => assignment.Role.Owner, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static assignment => assignment.Role.Scope)
                     .ThenBy(static assignment => assignment.Role.Prefix, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(static assignment => assignment.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase),
             ];
 
             DateOnly? maxTokenDate = sortedRoles.Max(static assignment => assignment.TokenSetOn);
+            FieldStamp newestTokenTombstone = account.Metadata.CiRoleHalves
+                .Where(static kv => kv.Key.Half == CiRoleHalf.Token && kv.Value.IsDeleted)
+                .Select(static kv => kv.Value.Stamp)
+                .DefaultIfEmpty(FieldStamp.Zero)
+                .Max();
             DateOnly? settledTokenDate;
             if (maxTokenDate is not null)
             {
                 settledTokenDate = maxTokenDate;
             }
-            else if (account.HadTokenHalf)
+            else if (!newestTokenTombstone.IsZero && account.Metadata.CiTokenGeneratedOn <= newestTokenTombstone)
             {
-                FieldStamp newestTokenTombstone = account.Metadata.CiRoleHalves
-                    .Where(static kv => kv.Key.Half == CiRoleHalf.Token && kv.Value.IsDeleted)
-                    .Select(static kv => kv.Value.Stamp)
-                    .DefaultIfEmpty(FieldStamp.Zero)
-                    .Max();
-                settledTokenDate = account.Metadata.CiTokenGeneratedOn > newestTokenTombstone
-                    ? account.Entry.CiTokenGeneratedOn
-                    : null;
+                settledTokenDate = null;
             }
             else
             {
@@ -536,31 +594,33 @@ public static class RosterCrDT
 
     private static void EnforceStandaloneCiTokenExclusivity(List<WorkingAccount> accounts)
     {
-        List<WorkingAccount> standaloneHolders =
+        List<WorkingAccount> standaloneRecords =
         [
-            .. accounts.Where(static a => a.Entry.CiRoles.IsEmpty && a.Entry.CiTokenGeneratedOn is not null),
+            .. accounts.Where(static a =>
+                a.Entry.CiRoles.IsEmpty
+                && (a.Entry.CiTokenGeneratedOn is not null || !a.Metadata.CiTokenGeneratedOn.IsZero)),
         ];
-        if (standaloneHolders.Count <= 1)
+        if (standaloneRecords.Count <= 1 || !standaloneRecords.Any(static a => a.Entry.CiTokenGeneratedOn is not null))
         {
             return;
         }
 
-        WorkingAccount winner = standaloneHolders
+        WorkingAccount winner = standaloneRecords
             .OrderByDescending(static a => a.Metadata.CiTokenGeneratedOn)
+            .ThenByDescending(static a => a.Entry.CiTokenGeneratedOn is not null)
             .ThenByDescending(static a => a.Entry.CiTokenGeneratedOn)
             .ThenByDescending(static a => a.Entry.Email.Value, StringComparer.Ordinal)
             .First();
-        FieldStamp winnerStamp = winner.Metadata.CiTokenGeneratedOn;
+        bool winnerIsActive = winner.Entry.CiTokenGeneratedOn is not null;
 
-        foreach (WorkingAccount loser in standaloneHolders)
+        foreach (WorkingAccount account in standaloneRecords)
         {
-            if (ReferenceEquals(loser, winner))
+            if (account.Entry.CiTokenGeneratedOn is null || (winnerIsActive && ReferenceEquals(account, winner)))
             {
                 continue;
             }
 
-            loser.Entry = loser.Entry with { CiTokenGeneratedOn = null };
-            loser.Metadata = loser.Metadata with { CiTokenGeneratedOn = winnerStamp };
+            account.Entry = account.Entry with { CiTokenGeneratedOn = null };
         }
     }
 
@@ -731,6 +791,26 @@ public static class RosterCrDT
             : (localValue, localStamp);
     }
 
+    private static FieldStamp ResolveEffectiveDeletion(
+        AccountTombstone? tombstone,
+        FieldStamp localDeletedBefore,
+        FieldStamp remoteDeletedBefore,
+        DateTimeOffset now)
+    {
+        FieldStamp effective = tombstone?.Deleted ?? FieldStamp.Zero;
+        if (!localDeletedBefore.IsZero && now - localDeletedBefore.UpdatedAt <= RosterSyncMetadata.TombstoneRetention)
+        {
+            effective = MaxStamp(effective, localDeletedBefore);
+        }
+
+        if (!remoteDeletedBefore.IsZero && now - remoteDeletedBefore.UpdatedAt <= RosterSyncMetadata.TombstoneRetention)
+        {
+            effective = MaxStamp(effective, remoteDeletedBefore);
+        }
+
+        return effective;
+    }
+
     private static FieldStamp ResolveCreatedAt(
         RosterEntry? localEntry,
         RosterEntrySyncMetadata localMeta,
@@ -760,18 +840,21 @@ public static class RosterCrDT
         FieldStamp Stamp,
         HalfValue? Value);
 
+    private readonly record struct RoleHalfRecord(
+        WorkingAccount Account,
+        FieldStamp Stamp,
+        bool IsActive,
+        HalfValue? Value);
+
     private sealed class WorkingAccount(
         RosterEntry entry,
         RosterEntrySyncMetadata metadata,
-        Dictionary<CiRoleHalfKey, HalfValue> activeHalves,
-        bool hadTokenHalf)
+        Dictionary<CiRoleHalfKey, HalfValue> activeHalves)
     {
         public RosterEntry Entry { get; set; } = entry;
 
         public RosterEntrySyncMetadata Metadata { get; set; } = metadata;
 
         public Dictionary<CiRoleHalfKey, HalfValue> ActiveHalves { get; } = activeHalves;
-
-        public bool HadTokenHalf { get; } = hadTokenHalf;
     }
 }

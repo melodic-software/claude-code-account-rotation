@@ -141,46 +141,54 @@ internal sealed class PeerTelemetryCache : IDisposable
     /// </summary>
     public async Task<IReadOnlyList<PeerTelemetrySnapshot>> LoadAsync(CancellationToken cancellationToken)
     {
-        if (!File.Exists(_path))
-        {
-            return [];
-        }
-
-        JsonObject? raw;
+        await _writeGate.WaitAsync(cancellationToken);
         try
         {
-            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
-            raw = JsonNode.Parse(bytes) as JsonObject;
-        }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-
-        if (raw is null || PeerPayloadSanitizer.ContainsForbiddenSecretKey(raw) || raw["peers"] is not JsonArray peersArray)
-        {
-            return [];
-        }
-
-        List<PeerTelemetrySnapshot> loaded = [];
-        foreach (JsonNode? item in peersArray)
-        {
-            if (FromJson(item) is PeerTelemetrySnapshot parsed)
+            if (!File.Exists(_path))
             {
-                loaded.Add(parsed);
+                return [];
             }
-        }
 
-        lock (_memoryLock)
-        {
-            _snapshots.Clear();
-            foreach (PeerTelemetrySnapshot snapshot in loaded)
+            JsonObject? raw;
+            try
             {
-                _snapshots[snapshot.MachineId] = snapshot;
+                byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
+                raw = JsonNode.Parse(bytes) as JsonObject;
             }
-        }
+            catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+            {
+                return [];
+            }
 
-        return loaded;
+            if (raw is null || PeerPayloadSanitizer.ContainsForbiddenSecretKey(raw) || raw["peers"] is not JsonArray peersArray)
+            {
+                return [];
+            }
+
+            List<PeerTelemetrySnapshot> loaded = [];
+            foreach (JsonNode? item in peersArray)
+            {
+                if (FromJson(item) is PeerTelemetrySnapshot parsed)
+                {
+                    loaded.Add(parsed);
+                }
+            }
+
+            lock (_memoryLock)
+            {
+                _snapshots.Clear();
+                foreach (PeerTelemetrySnapshot snapshot in loaded)
+                {
+                    _snapshots[snapshot.MachineId] = snapshot;
+                }
+            }
+
+            return loaded;
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
     }
 
     public void Dispose() => _writeGate.Dispose();

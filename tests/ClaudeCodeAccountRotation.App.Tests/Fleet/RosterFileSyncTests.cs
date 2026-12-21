@@ -113,4 +113,60 @@ public sealed class RosterFileSyncTests : IDisposable
 
         File.Exists(Path.Combine(aliceFolder, CredentialFiles.FileName)).ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task LegacyCiTokenSecretRosterMergesCleanlyWithPeerRoleRemovalAndPersistsDeletedBefore()
+    {
+        string legacyDir = Path.Combine(_root, "legacy-secret");
+        string peerDir = Path.Combine(_root, "peer-modern");
+        Directory.CreateDirectory(legacyDir);
+        AccountEmail alice = Email("alice@example.com");
+
+        const string legacyJson = """
+            {
+              "accounts": [
+                {
+                  "email": "alice@example.com",
+                  "alias": "Legacy",
+                  "paused": false,
+                  "ciTokenGeneratedOn": "2026-12-01",
+                  "ciTokenSecret": {
+                    "name": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN",
+                    "organization": "octo"
+                  }
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Combine(legacyDir, RosterFile.FileName), legacyJson, Token);
+
+        using RosterFile legacyFile = new(legacyDir, _clock, localMachine: _desktop);
+        using RosterFile peerFile = new(peerDir, _clock, localMachine: _laptop);
+
+        await peerFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(alice).ClaimingToken(_automations, new DateOnly(2026, 12, 1), _clock.GetUtcNow())),
+            Token);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await peerFile.UpdateAsync(
+            roster => roster.With(roster.Find(alice)!.WithCiRoles([])),
+            Token);
+
+        RosterMergeResult merged = await legacyFile.MergeFromPeerAsync(await peerFile.ReadSnapshotAsync(Token), Token);
+        merged.Changed.ShouldBeTrue();
+
+        RosterEntry upgraded = (await legacyFile.ReadAsync(Token)).Find(alice)!;
+        upgraded.CiRoles.ShouldBeEmpty();
+        upgraded.CiTokenGeneratedOn.ShouldBeNull();
+        upgraded.Alias.ShouldBe("Legacy");
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await peerFile.UpdateAsync(roster => roster.Without(alice), Token, via: LaneVia.Delete);
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await peerFile.UpdateAsync(roster => roster.With(new RosterEntry(alice)), Token);
+
+        using RosterFile reopened = new(peerDir, _clock, localMachine: _laptop);
+        RosterSnapshot reloaded = await reopened.ReadSnapshotAsync(Token);
+        reloaded.Metadata.MetadataFor(alice).DeletedBefore.IsZero.ShouldBeFalse();
+        reloaded.Metadata.MetadataFor(alice).CreatedAt.ShouldBeGreaterThan(reloaded.Metadata.MetadataFor(alice).DeletedBefore);
+    }
 }

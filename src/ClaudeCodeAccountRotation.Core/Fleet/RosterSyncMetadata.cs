@@ -57,6 +57,13 @@ public sealed record RosterEntrySyncMetadata(
     FieldStamp ApiCreditExhaustedAt,
     ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> CiRoleHalves)
 {
+    /// <summary>
+    /// Highest deletion tombstone superseded by this entry's incarnation, so
+    /// re-added accounts never resurrect stale fields from pre-deletion peers
+    /// and 3-peer merges remain strictly associative.
+    /// </summary>
+    public FieldStamp DeletedBefore { get; init; } = FieldStamp.Zero;
+
     public static RosterEntrySyncMetadata Empty { get; } = new(
         FieldStamp.Zero,
         FieldStamp.Zero,
@@ -72,6 +79,7 @@ public sealed record RosterEntrySyncMetadata(
         ReferenceEquals(this, other)
         || (other is not null
             && CreatedAt == other.CreatedAt
+            && DeletedBefore == other.DeletedBefore
             && Alias == other.Alias
             && Paused == other.Paused
             && Notes == other.Notes
@@ -82,7 +90,9 @@ public sealed record RosterEntrySyncMetadata(
             && DictionaryEquals(CiRoleHalves, other.CiRoleHalves));
 
     public override int GetHashCode() =>
-        HashCode.Combine(CreatedAt, Alias, Paused, Notes, CiTokenGeneratedOn, CostSettingsConfirmedOn, ApiCreditResetDay, ApiCreditExhaustedAt);
+        HashCode.Combine(
+            HashCode.Combine(CreatedAt, DeletedBefore, Alias, Paused),
+            HashCode.Combine(Notes, CiTokenGeneratedOn, CostSettingsConfirmedOn, ApiCreditResetDay, ApiCreditExhaustedAt));
 
     internal static bool DictionaryEquals<TKey, TValue>(
         ImmutableDictionary<TKey, TValue> left,
@@ -164,7 +174,15 @@ public sealed record RosterSyncMetadata(
                 }
             }
 
-            entries[email] = meta with { CiRoleHalves = halves.ToImmutable() };
+            FieldStamp deletedBefore = !meta.DeletedBefore.IsZero && now - meta.DeletedBefore.UpdatedAt <= TombstoneRetention
+                ? meta.DeletedBefore
+                : FieldStamp.Zero;
+
+            entries[email] = meta with
+            {
+                DeletedBefore = deletedBefore,
+                CiRoleHalves = halves.ToImmutable(),
+            };
         }
 
         return new RosterSyncMetadata(entries.ToImmutable(), tombstones.ToImmutable());

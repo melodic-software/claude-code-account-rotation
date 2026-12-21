@@ -148,6 +148,13 @@ internal sealed partial class StartupReconciliation(
                 foreach (Core.Identity.SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(folder))
                 {
                     string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
+                    string slotLeasePath = Path.Combine(slotPath, legacyReserveLeaseFileName);
+                    if (!string.Equals(slotLeasePath, leasePath, StringComparison.Ordinal) && File.Exists(slotLeasePath))
+                    {
+                        StagedImportCredentialPairStore.DeleteIfPresent(slotLeasePath);
+                        cleanedMarkers++;
+                    }
+
                     HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
                     if (holder is not null && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase))
                     {
@@ -178,31 +185,43 @@ internal sealed partial class StartupReconciliation(
     private static int RestoreLegacyReserveTransitFiles(string profilesRoot, string legacyReserveSideName)
     {
         string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot))
+        if (!Directory.Exists(transitRoot) || DirectoryLinks.ItselfALink(transitRoot))
         {
             return 0;
         }
 
-        int restored = 0;
-        string suffix = FileSystemCredentialPairStore.FileName;
+        List<string> reserveDirs = [];
+        string directReserveDir = Path.Combine(transitRoot, legacyReserveSideName);
+        if (Directory.Exists(directReserveDir) && !DirectoryLinks.ItselfALink(directReserveDir))
+        {
+            reserveDirs.Add(directReserveDir);
+        }
+
         foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
         {
-            string reserveDir = Path.Combine(machineDir, legacyReserveSideName);
-            if (!Directory.Exists(reserveDir))
+            if (DirectoryLinks.ItselfALink(machineDir))
             {
                 continue;
             }
 
+            string reserveDir = Path.Combine(machineDir, legacyReserveSideName);
+            if (Directory.Exists(reserveDir) && !DirectoryLinks.ItselfALink(reserveDir))
+            {
+                reserveDirs.Add(reserveDir);
+            }
+        }
+
+        int restored = 0;
+        foreach (string reserveDir in reserveDirs)
+        {
             foreach (string transitFile in Directory.EnumerateFiles(reserveDir))
             {
                 string fileName = Path.GetFileName(transitFile);
-                if (fileName.Length <= suffix.Length || !fileName.EndsWith(suffix, StringComparison.Ordinal))
+                if (!SessionFamilyStore.TryResolveMailboxSlot(profilesRoot, fileName, out string slotFolder, out _, out _))
                 {
                     continue;
                 }
 
-                string folderName = fileName[..^suffix.Length];
-                string slotFolder = Path.Combine(profilesRoot, folderName);
                 string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
                 if (File.Exists(slotPairPath))
                 {
@@ -210,6 +229,11 @@ internal sealed partial class StartupReconciliation(
                 }
 
                 Directory.CreateDirectory(slotFolder);
+                if (DirectoryLinks.ItselfALink(slotFolder))
+                {
+                    continue;
+                }
+
                 File.Move(transitFile, slotPairPath);
                 restored++;
             }

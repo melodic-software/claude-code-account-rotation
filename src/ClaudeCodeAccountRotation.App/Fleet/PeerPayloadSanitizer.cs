@@ -28,6 +28,8 @@ internal static class PeerPayloadSanitizer
         string.Concat("sk-ant-", "ort01-"),
         string.Concat("sk-ant-", "api03-"),
         string.Concat("sk-ant-", "admin"),
+        string.Concat("-----BEGIN ", "PRIVATE KEY"),
+        string.Concat("-----BEGIN EC ", "PRIVATE KEY"),
     ];
 
     /// <summary>

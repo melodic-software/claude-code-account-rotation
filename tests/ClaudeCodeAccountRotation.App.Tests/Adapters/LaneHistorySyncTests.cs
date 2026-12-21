@@ -124,6 +124,50 @@ public sealed class LaneHistorySyncTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadSinceAsyncPaginatesLargeSameTimestampBurstWithZeroDuplicatesAndForwardProgress()
+    {
+        string appData = Path.Combine(_root, "same-tick-burst");
+        using LaneHistoryFile file = new(appData);
+
+        List<LaneHistoryEntry> burst = [];
+        for (int i = 0; i < 8; i++)
+        {
+            CiRole role = new($"ROLE_{i}", CiSecretScope.Organization, "octo");
+            burst.Add(new LaneHistoryEntry(_t0, role, LaneHistoryEntry.TokenHalf, $"user{i}@example.com", null, LaneVia.Assign));
+        }
+
+        await file.AppendAsync(burst, Token);
+
+        const int maxBytes = 420;
+        DateTimeOffset? cursor = null;
+        string? afterKey = null;
+        List<LaneHistoryEntry> collected = [];
+        int pages = 0;
+
+        while (true)
+        {
+            LaneHistoryBatch batch = await file.ReadSinceAsync(cursor, maxBytes, Token, afterKey);
+            pages++;
+            batch.EstimatedBytes.ShouldBeLessThanOrEqualTo(maxBytes);
+            batch.Entries.ShouldNotBeEmpty();
+            collected.AddRange(batch.Entries);
+
+            cursor = batch.NextCursor;
+            afterKey = batch.NextAfterKey;
+            if (!batch.HasMore)
+            {
+                break;
+            }
+
+            pages.ShouldBeLessThan(15, "same-timestamp burst must make strict forward progress");
+        }
+
+        pages.ShouldBeGreaterThan(2);
+        collected.Count.ShouldBe(burst.Count);
+        collected.Select(static e => e.DeduplicationKey()).Distinct(StringComparer.Ordinal).Count().ShouldBe(burst.Count);
+    }
+
+    [Fact]
     public async Task MergeEntriesAsyncDeduplicatesExistingIncomingAndRejectsInvalidEntries()
     {
         string sourceDir = Path.Combine(_root, "source");

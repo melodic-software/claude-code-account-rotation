@@ -262,7 +262,7 @@ internal sealed class QuotaState
             {
                 if (limit.Kind == LimitKind.Session
                     && sessionlessAt is DateTimeOffset sl
-                    && incoming.CapturedAt <= sl)
+                    && incoming.CapturedAt < sl)
                 {
                     continue;
                 }

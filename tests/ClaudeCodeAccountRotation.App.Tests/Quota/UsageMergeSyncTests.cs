@@ -171,6 +171,54 @@ public sealed class UsageMergeSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task UsageSnapshotCacheAndQuotaStateAgreeOnSessionlessCutoffExtraUsageTimestampAndSameInstantCommutativity()
+    {
+        Directory.CreateDirectory(_root);
+        SwitchOptions options = new(
+            Path.Combine(_root, "live"),
+            Path.Combine(_root, ".claude.json"),
+            Path.Combine(_root, "profiles"),
+            _root,
+            TimeSpan.FromSeconds(2),
+            TimeSpan.Zero);
+        using UsageSnapshotCache cache = new(options);
+        QuotaState state = new();
+        AccountEmail ultra = Email("ultra@example.com");
+
+        UsageSnapshot s1 = new(ultra, _t0.AddMinutes(5), QuotaSource.OnDemandRefresh, [Weekly(15)], new ExtraUsageState(true, null, false));
+        UsageSnapshot s2 = new(ultra, _t0.AddMinutes(10), QuotaSource.Cached, [Weekly(25)], ExtraUsage: null);
+        UsageSnapshot s3 = new(ultra, _t0.AddMinutes(8), QuotaSource.StatuslineSnapshot, [Session(33)], new ExtraUsageState(false, "off", false));
+
+        state.MergeSnapshot(s1);
+        state.MergeSnapshot(s2);
+        UsageSnapshot stateMerged = state.MergeSnapshot(s3);
+
+        await cache.MergeAsync(s1, Token);
+        await cache.MergeAsync(s2, Token);
+        UsageSnapshot cacheMerged = await cache.MergeAsync(s3, Token);
+
+        stateMerged.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(33);
+        stateMerged.ExtraUsage!.IsEnabled.ShouldBeFalse();
+
+        cacheMerged.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(33);
+        cacheMerged.ExtraUsage!.IsEnabled.ShouldBeFalse();
+
+        AccountEmail tieAccount = Email("tie@example.com");
+        UsageSnapshot withSession = new(tieAccount, _t0, QuotaSource.Cached, [Session(50), Weekly(20)], null);
+        UsageSnapshot sessionless = new(tieAccount, _t0, QuotaSource.OnDemandRefresh, [Weekly(20)], null);
+
+        QuotaState leftFirst = new();
+        leftFirst.MergeSnapshot(withSession);
+        UsageSnapshot lr = leftFirst.MergeSnapshot(sessionless);
+
+        QuotaState rightFirst = new();
+        rightFirst.MergeSnapshot(sessionless);
+        UsageSnapshot rl = rightFirst.MergeSnapshot(withSession);
+
+        lr.Limits.Any(static l => l.Kind == LimitKind.Session).ShouldBe(rl.Limits.Any(static l => l.Kind == LimitKind.Session));
+    }
+
+    [Fact]
     public void CiUsageScheduleSkipsFreshSyncedAccountsAndPollsStaleOrMissingAccounts()
     {
         AccountEmail freshCi = Email("fresh@example.com");

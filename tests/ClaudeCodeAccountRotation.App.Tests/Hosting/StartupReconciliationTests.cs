@@ -296,6 +296,43 @@ public sealed class StartupReconciliationTests
     }
 
     [Fact]
+    public async Task StartupReconciliationRestoresSecondaryFamilyAndReturningExportLegacyReserveTransitFiles()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using AppFactory factory = new(sharedStore: true);
+
+        string machineReserveDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "laptop-01", "reserve");
+        string directReserveDir = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "reserve");
+        Directory.CreateDirectory(machineReserveDir);
+        Directory.CreateDirectory(directReserveDir);
+
+        string secondaryTransit = Path.Combine(machineReserveDir, FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2"));
+        await File.WriteAllTextAsync(secondaryTransit, CredentialFiles.Shape("refresh-s2-stranded").ToJsonString(), ct);
+
+        string returningExport = Path.Combine(directReserveDir, FileSystemCredentialPairStore.ClaimedFileName("bob@example.com") + FileSystemCredentialPairStore.IncomingSuffix);
+        await File.WriteAllTextAsync(returningExport, CredentialFiles.Shape("refresh-bob-export").ToJsonString(), ct);
+
+        string malformed = Path.Combine(directReserveDir, "not-an-email" + FileSystemCredentialPairStore.FileName);
+        await File.WriteAllTextAsync(malformed, CredentialFiles.Shape("refresh-ignored").ToJsonString(), ct);
+
+        using HttpClient client = factory.CreateClient();
+        (await client.GetAsync(new Uri("/healthz", UriKind.Relative), ct)).IsSuccessStatusCode.ShouldBeTrue();
+
+        string expectedSecondary = Path.Combine(factory.ProfilesRoot, "alice@example.com", SessionFamilyStore.SessionsDirectoryName, "s2", FileSystemCredentialPairStore.FileName);
+        string expectedBob = Path.Combine(factory.ProfilesRoot, "bob@example.com", FileSystemCredentialPairStore.FileName);
+
+        File.Exists(expectedSecondary).ShouldBeTrue();
+        File.Exists(secondaryTransit).ShouldBeFalse();
+        Directory.Exists(Path.Combine(factory.ProfilesRoot, "alice@example.com~s2")).ShouldBeFalse();
+
+        File.Exists(expectedBob).ShouldBeTrue();
+        File.Exists(returningExport).ShouldBeFalse();
+
+        File.Exists(malformed).ShouldBeTrue();
+        Directory.Exists(Path.Combine(factory.ProfilesRoot, "not-an-email")).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SharedStoreSlotsRemainsDisabledWhenOnlyRemotePeersAreConfiguredAndStoreSharedIsFalse()
     {
         using var remoteKeys = PeerKeyMaterial.Generate();

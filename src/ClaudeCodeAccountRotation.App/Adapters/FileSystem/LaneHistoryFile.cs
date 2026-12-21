@@ -84,7 +84,8 @@ internal sealed record LaneHistoryBatch(
     IReadOnlyList<LaneHistoryEntry> Entries,
     DateTimeOffset? NextCursor,
     bool HasMore,
-    int EstimatedBytes);
+    int EstimatedBytes,
+    string? NextAfterKey = null);
 
 /// <summary>
 /// <c>lane-history.jsonl</c> under app data: an append-only record of which
@@ -190,11 +191,15 @@ internal sealed partial class LaneHistoryFile : IDisposable
     /// Reads an incremental cursor batch of deduplicated entries at or after
     /// <paramref name="since"/> strictly bounded to <paramref name="maxBytes"/>
     /// serialized UTF-8 bytes so peer sync stays safely under the 256 KiB body cap.
+    /// Pass <see cref="LaneHistoryBatch.NextAfterKey"/> alongside
+    /// <see cref="LaneHistoryBatch.NextCursor"/> to guarantee forward progress
+    /// even when a single timestamp burst exceeds <paramref name="maxBytes"/>.
     /// </summary>
     public async Task<LaneHistoryBatch> ReadSinceAsync(
         DateTimeOffset? since,
         int maxBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? afterKey = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         await _gate.WaitAsync(cancellationToken);
@@ -202,36 +207,87 @@ internal sealed partial class LaneHistoryFile : IDisposable
         {
             IReadOnlyList<LaneHistoryEntry> raw = await ReadUnguardedAsync(since, cancellationToken);
             HashSet<string> seen = new(StringComparer.Ordinal);
-            List<LaneHistoryEntry> ordered = [.. raw
-                .Where(entry => seen.Add(entry.DeduplicationKey()))
-                .OrderBy(static item => item.At)];
+            List<(LaneHistoryEntry Entry, string Key)> ordered = [];
+            foreach (LaneHistoryEntry entry in raw)
+            {
+                string key = entry.DeduplicationKey();
+                if (!seen.Add(key))
+                {
+                    continue;
+                }
+
+                if (since is DateTimeOffset cursor
+                    && entry.At == cursor
+                    && afterKey is not null
+                    && string.CompareOrdinal(key, afterKey) <= 0)
+                {
+                    continue;
+                }
+
+                ordered.Add((entry, key));
+            }
+
+            ordered.Sort(static (left, right) =>
+            {
+                int atCompare = left.Entry.At.CompareTo(right.Entry.At);
+                return atCompare != 0
+                    ? atCompare
+                    : string.CompareOrdinal(left.Key, right.Key);
+            });
 
             List<LaneHistoryEntry> batch = [];
             int usedBytes = 2;
             bool hasMore = false;
             DateTimeOffset? nextCursor = since;
+            string? nextAfterKey = afterKey;
+            string? lastKey = null;
 
-            foreach (LaneHistoryEntry entry in ordered)
+            foreach ((LaneHistoryEntry entry, string key) in ordered)
             {
                 int entryBytes = Encoding.UTF8.GetByteCount(entry.ToJson().ToJsonString()) + (batch.Count > 0 ? 1 : 0);
                 if (usedBytes + entryBytes > maxBytes)
                 {
                     hasMore = true;
-                    nextCursor = entry.At;
+                    if (batch.Count > 0)
+                    {
+                        DateTimeOffset lastAt = batch[^1].At;
+                        if (entry.At > lastAt)
+                        {
+                            nextCursor = entry.At;
+                            nextAfterKey = null;
+                        }
+                        else
+                        {
+                            nextCursor = lastAt;
+                            nextAfterKey = lastKey;
+                        }
+                    }
+
                     break;
                 }
 
                 batch.Add(entry);
+                lastKey = key;
                 usedBytes += entryBytes;
             }
 
             if (!hasMore && batch.Count > 0)
             {
-                nextCursor = batch[^1].At.AddTicks(1);
+                DateTimeOffset lastAt = batch[^1].At;
+                if (lastAt < DateTimeOffset.MaxValue)
+                {
+                    nextCursor = lastAt.AddTicks(1);
+                    nextAfterKey = null;
+                }
+                else
+                {
+                    nextCursor = DateTimeOffset.MaxValue;
+                    nextAfterKey = lastKey;
+                }
             }
 
             int estimatedBytes = batch.Count == 0 ? 0 : usedBytes;
-            return new LaneHistoryBatch(batch, nextCursor, hasMore, estimatedBytes);
+            return new LaneHistoryBatch(batch, nextCursor, hasMore, estimatedBytes, nextAfterKey);
         }
         finally
         {
