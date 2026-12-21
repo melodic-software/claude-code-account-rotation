@@ -216,17 +216,27 @@ internal static class GhApiReads
     /// held to GitHub's login rules: it is part of the path. A secret whose
     /// <c>updated_at</c> cannot be read is kept with no time.
     /// </summary>
-    public static async Task<Result<OrganizationSecrets, GhApiFailure>> ListOrganizationSecretsAsync(
+    public static Task<Result<OrganizationSecrets, GhApiFailure>> ListOrganizationSecretsAsync(
         this IGhApiReader reader,
         string organization,
+        CancellationToken cancellationToken) =>
+        reader.ListSecretsAsync(GitHubScopeTarget.Organization(organization), cancellationToken);
+
+    /// <summary>
+    /// Every Actions secret of <paramref name="target"/>, a page per call until a
+    /// page comes back short of <see cref="PageSize"/>.
+    /// </summary>
+    public static async Task<Result<OrganizationSecrets, GhApiFailure>> ListSecretsAsync(
+        this IGhApiReader reader,
+        GitHubScopeTarget target,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(target);
         List<ListedSecret> secrets = [];
         for (int page = 1; page <= MaxPages; page++)
         {
-            string path = "orgs/" + organization + "/actions/secrets?per_page=" + PageSize.ToString(CultureInfo.InvariantCulture)
-                + "&page=" + page.ToString(CultureInfo.InvariantCulture);
+            string path = ActionsScopePath.SecretsPage(target, PageSize, page);
             Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
             if (read.IsFailure)
             {
@@ -236,7 +246,7 @@ internal static class GhApiReads
             if (read.Value["secrets"] is not JsonArray listed)
             {
                 return Result<OrganizationSecrets, GhApiFailure>.Failure(
-                    new GhApiFailure("GitHub's secret list for " + organization + " was not in the shape its documentation gives", RateLimited: false));
+                    new GhApiFailure("GitHub's secret list for " + target.Owner + " was not in the shape its documentation gives", RateLimited: false));
             }
 
             foreach (JsonNode? item in listed)
@@ -253,12 +263,12 @@ internal static class GhApiReads
 
             if (listed.Count < PageSize)
             {
-                return Result<OrganizationSecrets, GhApiFailure>.Success(new OrganizationSecrets(organization, secrets));
+                return Result<OrganizationSecrets, GhApiFailure>.Success(new OrganizationSecrets(target.Owner, secrets));
             }
         }
 
         return Result<OrganizationSecrets, GhApiFailure>.Failure(new GhApiFailure(
-            "the secret list for " + organization + " ran past " + MaxPages.ToString(CultureInfo.InvariantCulture)
+            "the secret list for " + target.Owner + " ran past " + MaxPages.ToString(CultureInfo.InvariantCulture)
             + " pages, so the check read none of it rather than part",
             RateLimited: false));
     }
@@ -288,7 +298,7 @@ internal static class GhApiReads
             return Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, null, []));
         }
 
-        string path = "orgs/" + secret.Owner + "/actions/secrets/" + secret.Name;
+        string path = ActionsScopePath.Secret(GitHubScopeTarget.FromSecret(secret), secret.Name);
         Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
         if (read.IsFailure)
         {
@@ -315,7 +325,7 @@ internal static class GhApiReads
         for (int page = 1; page <= MaxPages; page++)
         {
             Result<JsonNode, GhApiFailure> listed = await reader.GetAsync(
-                path + "/repositories?per_page=" + PageSize.ToString(CultureInfo.InvariantCulture) + "&page=" + page.ToString(CultureInfo.InvariantCulture),
+                ActionsScopePath.SelectedRepositoriesPage(path, PageSize, page),
                 cancellationToken);
             if (listed.IsFailure)
             {
@@ -372,6 +382,17 @@ internal static class GhApiReads
     }
 
     /// <summary>
+    /// The value of one Actions variable at <paramref name="target"/>, or null
+    /// when GitHub answers 404.
+    /// </summary>
+    public static Task<Result<string?, GhApiFailure>> GetVariableAsync(
+        this IGhApiReader reader,
+        GitHubScopeTarget target,
+        string name,
+        CancellationToken cancellationToken) =>
+        reader.GetVariableAsync(ActionsScopePath.Variable(target, name), cancellationToken);
+
+    /// <summary>
     /// The current visibility of an organization variable: <c>all</c>,
     /// <c>private</c>, or <c>selected</c> with every selected repository's id,
     /// a page per call until a page comes back short. Any failure, a 404
@@ -379,14 +400,32 @@ internal static class GhApiReads
     /// Basis: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable and
     /// https://docs.github.com/en/rest/actions/variables#list-selected-repositories-for-an-organization-variable.
     /// </summary>
-    public static async Task<Result<VariableVisibility, GhApiFailure>> GetOrganizationVariableVisibilityAsync(
+    public static Task<Result<VariableVisibility, GhApiFailure>> GetOrganizationVariableVisibilityAsync(
         this IGhApiReader reader,
         string organization,
+        string name,
+        CancellationToken cancellationToken) =>
+        reader.GetVariableVisibilityAsync(GitHubScopeTarget.Organization(organization), name, cancellationToken);
+
+    /// <summary>
+    /// The current visibility of a scoped Actions variable at <paramref name="target"/>.
+    /// Repository variables do not carry visibility and fail without issuing an API call.
+    /// </summary>
+    public static async Task<Result<VariableVisibility, GhApiFailure>> GetVariableVisibilityAsync(
+        this IGhApiReader reader,
+        GitHubScopeTarget target,
         string name,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        string path = "orgs/" + organization + "/actions/variables/" + name;
+        ArgumentNullException.ThrowIfNull(target);
+        string path = ActionsScopePath.Variable(target, name);
+        if (target.Scope == GitHubScopeKind.Repository)
+        {
+            return Result<VariableVisibility, GhApiFailure>.Failure(
+                new GhApiFailure("repository variables do not carry visibility: " + path, RateLimited: false));
+        }
+
         Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
         if (read.IsFailure)
         {
@@ -407,7 +446,7 @@ internal static class GhApiReads
         List<long> ids = [];
         for (int page = 1; page <= MaxPages; page++)
         {
-            string listing = path + "/repositories?per_page=" + PageSize.ToString(CultureInfo.InvariantCulture) + "&page=" + page.ToString(CultureInfo.InvariantCulture);
+            string listing = ActionsScopePath.SelectedRepositoriesPage(path, PageSize, page);
             Result<JsonNode, GhApiFailure> listed = await reader.GetAsync(listing, cancellationToken);
             if (listed.IsFailure)
             {

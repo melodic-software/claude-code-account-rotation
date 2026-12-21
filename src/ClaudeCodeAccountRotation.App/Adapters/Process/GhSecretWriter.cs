@@ -14,6 +14,12 @@ internal enum OrgSecretVisibility
 /// <summary>One secret to set and who may read it: <c>Visibility</c> and <c>Repositories</c> are as <see cref="ICiSecretWriter.SetAsync"/> takes them.</summary>
 internal sealed record SecretTarget(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories);
 
+/// <summary>Visibility options when writing a scoped Actions secret.</summary>
+internal sealed record SecretScopeOptions(OrgSecretVisibility? Visibility = null, IReadOnlyList<string>? Repositories = null)
+{
+    public static SecretScopeOptions None { get; } = new();
+}
+
 /// <summary>Writes one GitHub Actions secret. The value is handed over in memory and kept by nothing here.</summary>
 internal interface ICiSecretWriter
 {
@@ -31,6 +37,32 @@ internal interface ICiSecretWriter
         IReadOnlyList<string> repositories,
         string value,
         CancellationToken cancellationToken);
+
+    /// <summary>Writes one Actions secret for <paramref name="target"/> without placing the value on the command line.</summary>
+    Task<Result<Unit, string>> SetScopedAsync(
+        GitHubScopeTarget target,
+        string name,
+        SecretScopeOptions options,
+        string value,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(options);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Task.FromResult(Result<Unit, string>.Failure(GhSecretWriter.EnterpriseSecretRefusal));
+        }
+
+        if (target.Scope == GitHubScopeKind.Organization)
+        {
+            Result<CiTokenSecret, string> parsed = CiTokenSecret.Parse(name, null, target.Owner);
+            return parsed.IsSuccess
+                ? SetAsync(parsed.Value, options.Visibility, options.Repositories ?? [], value, cancellationToken)
+                : Task.FromResult(Result<Unit, string>.Failure(parsed.Error));
+        }
+
+        return Task.FromResult(Result<Unit, string>.Failure("this secret writer supports organization secrets only"));
+    }
 }
 
 /// <summary>The writer when no <c>gh</c> could be found: every set fails with the reason, before any token is made.</summary>
@@ -48,6 +80,18 @@ internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
     {
         ArgumentNullException.ThrowIfNull(secret);
         return Task.FromResult(Result<Unit, string>.Failure(secret.Scope == CiSecretScope.Repository ? CiTokenSecret.RepositorySecretRefusal : reason));
+    }
+
+    public Task<Result<Unit, string>> SetScopedAsync(
+        GitHubScopeTarget target,
+        string name,
+        SecretScopeOptions options,
+        string value,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Task.FromResult(Result<Unit, string>.Failure(
+            target.Scope == GitHubScopeKind.Enterprise ? GhSecretWriter.EnterpriseSecretRefusal : reason));
     }
 }
 
@@ -73,6 +117,10 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
 
     public const string RateLimitMessage =
         "GitHub's API rate limit was reached, so this write and every one after it was stopped and nothing retried them. Wait for the limit to reset, then try again.";
+
+    /// <summary>Why enterprise-scoped Actions secrets are refused before invoking <c>gh secret set</c>.</summary>
+    public const string EnterpriseSecretRefusal =
+        "gh secret set does not support enterprise-scoped Actions secrets; target an organization or repository instead";
 
     /// <summary>The <c>gh</c> on PATH, or the reason there is none.</summary>
     public static Result<string, string> Locate(string? pathVariable, bool isWindows)
@@ -105,16 +153,46 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
             throw new ArgumentException(CiTokenSecret.RepositorySecretRefusal, nameof(secret));
         }
 
-        List<string> arguments = ["secret", "set", secret.Name, "--app", "actions"];
+        return Arguments(GitHubScopeTarget.Organization(secret.Owner), secret.Name, visibility, repositories);
+    }
+
+    /// <summary>
+    /// Builds native <c>gh secret set</c> arguments for <paramref name="target"/>
+    /// without including the secret value. Organization targets require visibility;
+    /// repository targets pass <c>--repo</c>; enterprise targets are refused.
+    /// </summary>
+    public static IReadOnlyList<string> Arguments(
+        GitHubScopeTarget target,
+        string name,
+        OrgSecretVisibility? visibility = null,
+        IReadOnlyList<string>? repositories = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return target.Scope switch
+        {
+            GitHubScopeKind.Organization => OrganizationArguments(target.Owner, name, visibility, repositories),
+            GitHubScopeKind.Repository => ["secret", "set", name, "--app", "actions", "--repo", target.Owner],
+            GitHubScopeKind.Enterprise => throw new NotSupportedException(EnterpriseSecretRefusal),
+            _ => throw new ArgumentOutOfRangeException(nameof(target), target.Scope, "Unknown GitHub scope."),
+        };
+    }
+
+    private static List<string> OrganizationArguments(
+        string organization,
+        string name,
+        OrgSecretVisibility? visibility,
+        IReadOnlyList<string>? repositories)
+    {
         if (visibility is null)
         {
             throw new ArgumentException("an organization secret needs its visibility, or gh makes it private", nameof(visibility));
         }
 
-        arguments.AddRange(["--org", secret.Owner]);
+        List<string> arguments = ["secret", "set", name, "--app", "actions", "--org", organization];
         if (visibility == OrgSecretVisibility.Selected)
         {
-            arguments.AddRange(["--repos", string.Join(',', repositories)]);
+            arguments.AddRange(["--repos", string.Join(',', repositories ?? [])]);
         }
         else
         {
@@ -138,7 +216,7 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
             : Result<Unit, string>.Failure("the GitHub CLI is not signed in; run `gh auth login` first");
     }
 
-    public async Task<Result<Unit, string>> SetAsync(
+    public Task<Result<Unit, string>> SetAsync(
         CiTokenSecret secret,
         OrgSecretVisibility? visibility,
         IReadOnlyList<string> repositories,
@@ -148,11 +226,35 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         ArgumentNullException.ThrowIfNull(secret);
         if (secret.Scope == CiSecretScope.Repository)
         {
-            return Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal);
+            return Task.FromResult(Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal));
+        }
+
+        ArgumentNullException.ThrowIfNull(repositories);
+        return SetScopedAsync(
+            GitHubScopeTarget.Organization(secret.Owner),
+            secret.Name,
+            new SecretScopeOptions(visibility, repositories),
+            value,
+            cancellationToken);
+    }
+
+    public async Task<Result<Unit, string>> SetScopedAsync(
+        GitHubScopeTarget target,
+        string name,
+        SecretScopeOptions options,
+        string value,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Result<Unit, string>.Failure(EnterpriseSecretRefusal);
         }
 
         ArgumentException.ThrowIfNullOrEmpty(value);
-        IReadOnlyList<string> arguments = Arguments(secret, visibility, repositories);
+        IReadOnlyList<string> arguments = Arguments(target, name, options.Visibility, options.Repositories);
         Result<GhExit, string> set = await gate.RunAsync(() => GhProcess.RunAsync(executable, arguments, value, timeout, cancellationToken), cancellationToken);
 
         if (set.IsFailure)
@@ -169,7 +271,7 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
             ? Result<Unit, string>.Failure(RateLimitMessage)
             : Result<Unit, string>.Failure(
                 "gh secret set exited with code " + set.Value.ExitCode
-                + "; check `gh auth status` and that you may write secrets for " + secret.Owner);
+                + "; check `gh auth status` and that you may write secrets for " + target.Owner);
     }
 
     /// <summary>Runs gh with <paramref name="input"/>, if any, on its standard input, and returns its exit code alone.</summary>

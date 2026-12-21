@@ -7,6 +7,7 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 internal enum KillSwitchScope
 {
     Organization,
+    Enterprise,
     Repository,
 }
 
@@ -32,8 +33,15 @@ internal sealed record KillSwitch(
     public bool NeedsExplicitValue =>
         string.Equals(Name, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
 
-    public string PathIn(string owner) =>
-        (Scope == KillSwitchScope.Organization ? "orgs/" : "repos/") + owner + "/actions/variables/" + Name;
+    public GitHubScopeTarget TargetIn(string owner) => Scope switch
+    {
+        KillSwitchScope.Organization => GitHubScopeTarget.Organization(owner),
+        KillSwitchScope.Enterprise => GitHubScopeTarget.Enterprise(owner),
+        KillSwitchScope.Repository => GitHubScopeTarget.Repository(owner),
+        _ => throw new InvalidOperationException("Unknown kill switch scope: " + Scope),
+    };
+
+    public string PathIn(string owner) => ActionsScopePath.Variable(TargetIn(owner), Name);
 }
 
 /// <summary>
@@ -101,7 +109,13 @@ internal sealed record KillSwitchView(
     public static KillSwitchView Of(KillSwitch kill, string owner, Result<string?, GhApiFailure> read)
     {
         ArgumentNullException.ThrowIfNull(kill);
-        string scope = kill.Scope == KillSwitchScope.Organization ? "organization" : "repository";
+        string scope = kill.Scope switch
+        {
+            KillSwitchScope.Organization => "organization",
+            KillSwitchScope.Enterprise => "enterprise",
+            KillSwitchScope.Repository => "repository",
+            _ => throw new ArgumentOutOfRangeException(nameof(kill), kill.Scope, "Unknown kill switch scope."),
+        };
         if (read.IsFailure)
         {
             return new KillSwitchView(
