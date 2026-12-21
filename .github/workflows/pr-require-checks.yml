@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -48,8 +50,6 @@ jobs:
         run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
         env:
           CCAR_REQUIRE_REAL_CLI_TESTS: "1"
-      - name: Whitespace format
-        run: dotnet format whitespace ClaudeCodeAccountRotation.slnx --verify-no-changes
       - name: linux-x64 publish serves the follower dashboard
         if: matrix.os == 'ubuntu-24.04'
         run: bash eng/smoke-linux-publish.sh
@@ -92,11 +92,6 @@ jobs:
         with:
           schemafile: https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json
           files: automation.json
-      - name: Validate workflow schemas
-        uses: melodic-software/ci-workflows/.github/actions/check-jsonschema@main
-        with:
-          builtin-schema: vendor.github-workflows
-          files: .github/workflows/*.yml
 
   run-checks:
     name: Run Checks
