@@ -175,9 +175,11 @@ internal sealed partial class DashboardAssembler(
         IReadOnlyList<WslSideState> sides = await coordinator.ReadSidesAsync(cancellationToken);
 
         WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, profiles, _liveOwner, cancellationToken, slots.LocalMachine);
+        FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
+        string FormatSessionHolder(HolderRecord record) => FormatHolderDisplayLabel(record, fleet);
 
         List<string> warnings = [];
-        List<(AccountCardView Card, AccountStanding Standing)> built = [];
+        List<(AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily)> built = [];
         DashboardSnapshot published = state.Read();
         ObserveSides(sides, published);
         if (liveEmail is AccountEmail live)
@@ -191,7 +193,7 @@ internal sealed partial class DashboardAssembler(
             }
 
             CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                live, liveFolder, hold, sides, roster.Find(live), capturedAt, cliLoggedOut, warnings, cancellationToken);
+                live, liveFolder, hold, sides, roster.Find(live), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
             built.Add(Card(
                 live,
                 isLive: true,
@@ -205,6 +207,7 @@ internal sealed partial class DashboardAssembler(
                 liveAccount?.ProfileFetchedAt,
                 sessionInfo,
                 sides,
+                fleet,
                 cliLoggedOut,
                 cliLoggedOutSentence));
         }
@@ -213,7 +216,7 @@ internal sealed partial class DashboardAssembler(
         {
             CredentialPair? parkedPair = await ReadParkedPairAsync(profile, cancellationToken);
             CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken);
+                profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
             CredentialPair? effectivePair = sessionInfo.UsableParkedPair ?? parkedPair;
             built.Add(Card(
                 profile.Email,
@@ -228,6 +231,7 @@ internal sealed partial class DashboardAssembler(
                 profile.Account?.ProfileFetchedAt,
                 sessionInfo,
                 sides,
+                fleet,
                 cliLoggedOut,
                 loginDead: quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint),
                 loginPaused: quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)
@@ -240,25 +244,25 @@ internal sealed partial class DashboardAssembler(
         {
             string folder = profiles.FolderPathFor(email);
             CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                email, folder, hold, sides, roster.Find(email), capturedAt, cliLoggedOut, warnings, cancellationToken);
+                email, folder, hold, sides, roster.Find(email), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
             built.Add(Card(
                 email, isLive: false, hasCredentials: sessionInfo.ParkedSessionCount > 0, folder, observed: null, note: null, roster, capturedAt,
                 loginExpiresAt: sessionInfo.UsableParkedPair?.LoginExpiresAt,
                 loggedInAt: null,
                 sessionInfo: sessionInfo,
                 sides,
+                fleet,
                 cliLoggedOut));
         }
 
-        FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
         var byStanding = built.ToDictionary(
             static pair => pair.Standing,
-            static pair => pair.Card,
+            static pair => (pair.Card, pair.HasUsableParkedFamily),
             (IEqualityComparer<AccountStanding>)ReferenceEqualityComparer.Instance);
         List<AccountCardView> cards = [.. AccountAvailability
             .Arrange([.. built.Select(static pair => pair.Standing)], capturedAt)
             .Select(arranged => EnrichCardWithFleet(
-                byStanding[arranged.Standing] with
+                byStanding[arranged.Standing].Card with
                 {
                     Standing = Wire(arranged.Key.Standing),
                     NextResetAt = arranged.Key.NextResetAt,
@@ -268,7 +272,8 @@ internal sealed partial class DashboardAssembler(
                 sides,
                 fleet,
                 cliLoggedOut,
-                slots.Enabled))];
+                slots.Enabled,
+                byStanding[arranged.Standing].HasUsableParkedFamily))];
 
         if (liveEmail is null && livePair is not null)
         {
@@ -351,7 +356,8 @@ internal sealed partial class DashboardAssembler(
             AppComposition.Version,
             fleet.LocalMachineId,
             fleet.SyncPaused,
-            fleet.RemotePeers);
+            fleet.RemotePeers,
+            LocalSide: PeerV2ImportHandler.LocalSideName.Value);
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
@@ -447,7 +453,7 @@ internal sealed partial class DashboardAssembler(
     /// order was computed from drift apart on the live card, which is exactly the
     /// disagreement the merged snapshot exists to make impossible.
     /// </summary>
-    private (AccountCardView Card, AccountStanding Standing) Card(
+    private (AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily) Card(
         AccountEmail email,
         bool isLive,
         bool hasCredentials,
@@ -460,19 +466,20 @@ internal sealed partial class DashboardAssembler(
         DateTimeOffset? loggedInAt,
         CardSessionSummary sessionInfo,
         IReadOnlyList<WslSideState> sides,
+        FleetDashboardSnapshot fleet,
         bool cliLoggedOut = false,
         string? cliLoggedOutSentence = null,
         bool loginDead = false,
         bool loginPaused = false)
     {
         SlotSnapshot? slot = sessionInfo.PrimarySlot;
-        WslSideState? holder = Holder(slot, sides);
+        WslSideState? holder = Holder(slot, sides, fleet);
         bool heldAway = sessionInfo.AnyFamilyHeldElsewhere;
         MergedUsage? merged = quota.MergedFor(email, observed);
 
         if (slot?.State == SlotState.HeldElsewhere && !isLive)
         {
-            string side = Named(slot, holder);
+            string side = Named(slot, holder, fleet);
             note = "in use by " + side + "; figures come from " + side + " sessions and from Refresh";
             loginExpiresAt = holder is { Online: true } && holder.LiveAccount == email
                 ? holder.LoginExpiresAt
@@ -481,7 +488,10 @@ internal sealed partial class DashboardAssembler(
 
         string? liveOn = isLive ? null : sides.FirstOrDefault(side => side.Online && side.LiveAccount == email)?.Side.Value;
         RosterEntry? entry = roster.Find(email);
-        RefreshStateView refresh = Refresh(email, folder);
+        RefreshStateView refresh = ApplyRemoteHolderRefreshNote(
+            Refresh(email, folder),
+            sessionInfo.HeldElsewhereRecord ?? slot?.Record,
+            fleet);
         bool stranded = refresh.State == Kebab(RefreshOutcomeKind.Stranded);
         if (!stranded)
         {
@@ -538,7 +548,7 @@ internal sealed partial class DashboardAssembler(
                 LoginPaused: loginPaused && !stranded,
                 LiveOn: liveOn,
                 Slot: Word(slot),
-                Chip: Chip(slot, holder),
+                Chip: Chip(slot, holder, fleet),
                 CanSwitchHere: !isLive && hasUsableParkedFamily,
                 HeldAway: heldAway,
                 OfferedTo: [.. sides
@@ -552,50 +562,8 @@ internal sealed partial class DashboardAssembler(
                 ActiveHolders: sessionInfo.ActiveHolders,
                 IsMultiActive: sessionInfo.IsMultiActive,
                 SessionFamilies: sessionInfo.SessionFamilies),
-            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily));
-    }
-
-    /// <summary>
-    /// The side a slot's pair has gone to, as that side last answered, or null
-    /// when the slot names none or none is configured. A record names the side
-    /// for both the held and the in-transit states, because the claim writes it
-    /// before the pair leaves.
-    /// </summary>
-    private static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides)
-    {
-        if (slot?.Record is HolderRecord record)
-        {
-            return sides.FirstOrDefault(side => side.Side == record.Side);
-        }
-
-        return sides.Count == 1 ? sides[0] : null;
-    }
-
-    /// <summary>
-    /// The side a slot's pair is with, named: the record's own word first,
-    /// because it is the store's statement of who took the pair, then the one
-    /// configured side, and only then the default. A card never says "the other
-    /// side" when a file on disk names it.
-    /// </summary>
-    private static string Named(SlotSnapshot? slot, WslSideState? holder) =>
-        slot?.Record?.Side.Value ?? holder?.Side.Value ?? SideName.Wsl.Value;
-
-    /// <summary>
-    /// One account's chip, in design 12's vocabulary, or null when there is
-    /// nothing for it to add: an unshared store, or a slot nothing has ever
-    /// been parked in, whose card already says it needs a login.
-    /// </summary>
-    private static string? Chip(SlotSnapshot? slot, WslSideState? holder)
-    {
-        string side = Named(slot, holder);
-        return slot?.State switch
-        {
-            SlotState.HeldHere => "live here",
-            SlotState.Parked => "parked",
-            SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + side,
-            SlotState.HeldElsewhere => "in use by " + side + (holder is null or { Online: false } ? " (offline)" : string.Empty),
-            _ => null,
-        };
+            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily),
+            hasUsableParkedFamily);
     }
 
     /// <summary>One account's slot as the plain word the wire has carried since the store was shared.</summary>

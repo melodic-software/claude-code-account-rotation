@@ -226,6 +226,7 @@ internal static class PeerSyncJson
                 ["liveAccount"] = side.LiveAccount,
                 ["appVersion"] = side.AppVersion,
                 ["detail"] = side.Detail,
+                ["canRelease"] = side.EffectiveCanRelease,
             });
         }
 
@@ -302,7 +303,8 @@ internal static class PeerSyncJson
                         Bool(sideObj, "online"),
                         Text(sideObj, "liveAccount"),
                         Text(sideObj, "appVersion"),
-                        Text(sideObj, "detail")));
+                        Text(sideObj, "detail"),
+                        NullableBool(sideObj, "canRelease") ?? !PeerSideTelemetry.IsNativeSideName(sideName)));
                 }
             }
         }
@@ -458,6 +460,9 @@ internal static class PeerSyncJson
 
     public static bool Bool(JsonObject obj, string key) =>
         obj[key] is JsonValue value && value.TryGetValue(out bool parsed) && parsed;
+
+    public static bool? NullableBool(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 
     private static List<string> ParseStringList(JsonNode? node)
     {

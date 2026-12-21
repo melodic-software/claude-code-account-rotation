@@ -117,8 +117,18 @@ internal static class SideEndpoints
             string side,
             bool? quarantineForeignFamily,
             WslSwitch coordinator,
+            PeerSyncTrigger syncTrigger,
             CancellationToken cancellationToken) =>
-                View(await coordinator.ReleaseAsync(new SideName(side), quarantineForeignFamily == true, cancellationToken)));
+        {
+            Result<WslSwitchOutcome, SwitchRefusal> outcome =
+                await coordinator.ReleaseAsync(new SideName(side), quarantineForeignFamily == true, cancellationToken);
+            if (outcome.IsSuccess)
+            {
+                syncTrigger.NotifyLocalMutation();
+            }
+
+            return View(outcome);
+        });
 
         mutations.MapPost("/sides/transit/cancel", static async (WslSwitch coordinator, CancellationToken cancellationToken) =>
         {
@@ -137,6 +147,7 @@ internal static class SideEndpoints
         });
 
         mutations.MapPost("/machines/{machine}/sides/{side}/switch", HandleRemoteMachineSwitchAsync);
+        mutations.MapPost("/machines/{machine}/sides/{side}/release", HandleRemoteMachineReleaseAsync);
 
         routes.MapGet("/api/sides", static async (
             WslSwitch coordinator,
@@ -270,18 +281,7 @@ internal static class SideEndpoints
             return null;
         }
 
-        JsonObject? body = null;
-        if (response.Value.Payload.Length > 0)
-        {
-            try
-            {
-                body = JsonNode.Parse(response.Value.Payload.Span) as JsonObject;
-            }
-            catch (JsonException)
-            {
-                body = null;
-            }
-        }
+        JsonObject? body = TryParseJsonObject(response.Value.Payload.Span);
 
         if (IsSingleSlotLeasedCapabilityRefusal(statusCode, body))
         {
@@ -293,20 +293,7 @@ internal static class SideEndpoints
             string nowEmail = (body is null ? null : PeerSyncJson.Text(body, "now")) ?? email.Value;
             string? parkedAs = body is null ? null : PeerSyncJson.Text(body, "parkedAs");
             DateTimeOffset at = (body is null ? null : PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at"))) ?? clock.GetUtcNow();
-            try
-            {
-                _ = await syncService.SyncPeerAsync(target.Machine, cancellationToken);
-            }
-            catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
-            {
-                _ = exception;
-            }
-#pragma warning disable CA1031 // Best-effort immediate telemetry sync after remote switch.
-            catch (Exception exception)
-#pragma warning restore CA1031
-            {
-                _ = exception;
-            }
+            await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
 
             return Results.Ok(new RemoteSideSwitchView(
                 target.Machine.Value,
@@ -335,6 +322,148 @@ internal static class SideEndpoints
         return Results.Json(
             new SwitchRefusalView(SwitchRefusal.SideOffline.ToString(), failureMessage),
             statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    private static async Task<IResult> HandleRemoteMachineReleaseAsync(
+        string machine,
+        string side,
+        HttpContext http,
+        CancellationToken cancellationToken)
+    {
+        Result<MachineId, string> parsedMachine = MachineId.Parse(machine);
+        if (parsedMachine.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsedMachine.Error });
+        }
+
+        if (!IsSafeSideSegment(side))
+        {
+            return Results.BadRequest(new { error = "invalid side name" });
+        }
+
+        RemotePeerRegistry remotePeers = http.RequestServices.GetRequiredService<RemotePeerRegistry>();
+        RemotePeerConfiguration? peer = remotePeers.ForMachine(parsedMachine.Value);
+        if (peer is null)
+        {
+            return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
+        }
+
+        SideName namedSide = new(side);
+        if (!peer.Policy.Sides.Contains(namedSide))
+        {
+            return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
+        }
+
+        if (peer.Policy.Scope != PeerScope.FullOperator)
+        {
+            return Results.Json(
+                new SwitchRefusalView(
+                    "ReleaseUnsupported",
+                    "Peer '" + peer.Label + "' does not allow remote control-plane release."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        FleetRuntimeConfig runtimeConfig = http.RequestServices.GetRequiredService<FleetRuntimeConfig>();
+        if (runtimeConfig.SyncPaused)
+        {
+            return Results.Json(
+                new SwitchRefusalView("SyncPaused", "Sync is paused on this machine."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (peer.Paused)
+        {
+            return Results.Json(
+                new SwitchRefusalView("SyncPaused", "Sync is paused for peer '" + peer.Label + "'."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        TargetId target = new(parsedMachine.Value, namedSide);
+        IPeerTransport transport = http.RequestServices.GetRequiredService<IPeerTransport>();
+        TimeProvider clock = http.RequestServices.GetRequiredService<TimeProvider>();
+        PeerSyncService syncService = http.RequestServices.GetRequiredService<PeerSyncService>();
+
+        byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["side"] = target.Side.Value,
+        }.ToJsonString());
+
+        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+            new PeerTransportRequest(target, "POST /api/peer/v2/remote-release", payload, clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Results.Json(SwitchRefusalView.Of(SwitchRefusal.SideOffline), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        int statusCode = response.Value.StatusCode;
+        if (statusCode == StatusCodes.Status404NotFound)
+        {
+            return Results.Json(
+                new SwitchRefusalView("ReleaseUnsupported", "Update the remote peer to release sides remotely."),
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        JsonObject? body = TryParseJsonObject(response.Value.Payload.Span);
+        if (statusCode is >= 200 and < 300)
+        {
+            string? parkedAs = body is null ? null : PeerSyncJson.Text(body, "parkedAs");
+            DateTimeOffset at = (body is null ? null : PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at"))) ?? clock.GetUtcNow();
+            await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
+            return Results.Ok(new RemoteSideReleaseView(target.Machine.Value, target.Side.Value, parkedAs, at));
+        }
+
+        if (statusCode == StatusCodes.Status409Conflict)
+        {
+            string refusal = (body is null ? null : PeerSyncJson.Text(body, "refusal")) ?? SwitchRefusal.SideOffline.ToString();
+            string message = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
+                ?? "remote peer refused release";
+            return Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
+        }
+
+        string failureMessage = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
+            ?? ("remote peer returned HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
+        return Results.Json(
+            new SwitchRefusalView(SwitchRefusal.SideOffline.ToString(), failureMessage),
+            statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    private static JsonObject? TryParseJsonObject(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(payload) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task TrySyncPeerAfterMutationAsync(
+        PeerSyncService syncService,
+        MachineId machine,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await syncService.SyncPeerAsync(machine, cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+#pragma warning disable CA1031 // Best-effort immediate telemetry sync after remote control-plane mutation.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            _ = exception;
+        }
     }
 
     private static bool IsSingleSlotLeasedCapabilityRefusal(int statusCode, JsonObject? body) =>
@@ -412,6 +541,12 @@ internal static class SideEndpoints
         string? ParkedAs,
         DateTimeOffset At,
         string? VersionDrift = null);
+
+    internal sealed record RemoteSideReleaseView(
+        string Machine,
+        string Side,
+        string? ParkedAs,
+        DateTimeOffset At);
 
     /// <summary>
     /// What a hand-off moved. <c>Now</c> is null after a release, which leaves

@@ -131,7 +131,8 @@ internal sealed partial class PeerSyncService : IDisposable
                 Online: true,
                 LiveAccount: liveEmail?.Value,
                 AppVersion: AppComposition.Version,
-                Detail: liveEmail is null ? "online, holding nothing" : "online"),
+                Detail: liveEmail is null ? "online, holding nothing" : "online",
+                CanRelease: false),
         ];
 
         HashSet<AccountEmail> childLiveAccounts = [];
@@ -160,7 +161,8 @@ internal sealed partial class PeerSyncService : IDisposable
                         Online: true,
                         LiveAccount: childView.Value.LiveAccount?.Value,
                         AppVersion: childView.Value.Version,
-                        Detail: childView.Value.LiveAccount is null ? "online, holding nothing" : "online"));
+                        Detail: childView.Value.LiveAccount is null ? "online, holding nothing" : "online",
+                        CanRelease: true));
                 }
                 else
                 {
@@ -169,12 +171,13 @@ internal sealed partial class PeerSyncService : IDisposable
                         Online: false,
                         LiveAccount: null,
                         AppVersion: null,
-                        Detail: "offline: " + childView.Error));
+                        Detail: "offline: " + childView.Error,
+                        CanRelease: true));
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                sides.Add(new PeerSideTelemetry(child.Side.Value, Online: false, LiveAccount: null, AppVersion: null, Detail: "offline: timed out"));
+                sides.Add(new PeerSideTelemetry(child.Side.Value, Online: false, LiveAccount: null, AppVersion: null, Detail: "offline: timed out", CanRelease: true));
             }
         }
 
