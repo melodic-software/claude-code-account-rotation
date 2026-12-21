@@ -261,7 +261,7 @@ internal sealed partial class PeerSyncService : IDisposable
 
         return new PeerTelemetrySnapshot(
             machine.Id,
-            machine.Label,
+            _runtimeConfig.DashboardMachineLabel,
             Online: true,
             LastSeenAt: now,
             LastSyncedAt: now,
@@ -335,19 +335,32 @@ internal sealed partial class PeerSyncService : IDisposable
             return [];
         }
 
-        IReadOnlyList<RemotePeerConfiguration> configured = _peers.All;
-        List<PeerSyncOutcome> outcomes = new(configured.Count);
-        foreach (RemotePeerConfiguration peer in configured)
+        List<RemotePeerConfiguration> ordered =
+        [
+            .. _peers.All.OrderBy(static peer => peer.Machine.Value, StringComparer.Ordinal),
+        ];
+        if (ordered.Count == 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (peer.Paused)
-            {
-                outcomes.Add(new PeerSyncOutcome(peer.Machine, peer.Label, Synced: false, Skipped: true, PagesExchanged: 0, DurationMs: 0));
-                continue;
-            }
-
-            outcomes.Add(await SyncPeerAsync(peer.Machine, cancellationToken));
+            return [];
         }
+
+        var outcomes = new PeerSyncOutcome[ordered.Count];
+        ParallelOptions parallelOptions = new()
+        {
+            MaxDegreeOfParallelism = 4,
+            CancellationToken = cancellationToken,
+        };
+
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, ordered.Count),
+            parallelOptions,
+            async (index, ct) =>
+            {
+                RemotePeerConfiguration peer = ordered[index];
+                outcomes[index] = peer.Paused
+                    ? new PeerSyncOutcome(peer.Machine, peer.Label, Synced: false, Skipped: true, PagesExchanged: 0, DurationMs: 0)
+                    : await SyncPeerAsync(peer.Machine, ct);
+            });
 
         return outcomes;
     }
@@ -722,12 +735,23 @@ internal sealed partial class PeerSyncService : IDisposable
         CancellationToken cancellationToken)
     {
         PeerTelemetrySnapshot? existing = _telemetryCache.TryGet(peer.Machine);
+        IReadOnlyList<PeerSideTelemetry> offlineSides = existing is { Sides.Count: > 0 }
+            ? [.. existing.Sides.Select(static side => side with { Online = false })]
+            : [.. peer.Policy.Sides.Select(static side => new PeerSideTelemetry(
+                side.Value,
+                Online: false,
+                LiveAccount: null,
+                AppVersion: null,
+                Detail: "offline",
+                CanRelease: PeerSideTelemetry.ResolveCanRelease(side.Value, explicitCanRelease: null)))];
+
         PeerTelemetrySnapshot offline = existing is not null
             ? existing with
             {
                 Label = peer.Label,
                 Online = false,
                 LastSyncError = sanitizedError,
+                Sides = offlineSides,
             }
             : new PeerTelemetrySnapshot(
                 peer.Machine,
@@ -737,7 +761,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 LastSyncedAt: null,
                 LastSyncError: sanitizedError,
                 AppVersion: null,
-                Sides: [],
+                Sides: offlineSides,
                 LoggedInAccounts: [],
                 StoredSecretAccounts: [],
                 ApiKeyAutoRotation: null,

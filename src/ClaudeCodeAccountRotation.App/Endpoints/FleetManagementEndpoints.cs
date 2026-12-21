@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -22,6 +23,8 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 /// </summary>
 internal static class FleetManagementEndpoints
 {
+    private static readonly string[] _bundleOverrideFields = ["label", "scope", "sides", "inboundSides", "paused"];
+
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -31,8 +34,9 @@ internal static class FleetManagementEndpoints
             FleetRuntimeConfig runtimeConfig,
             PeerKeyMaterial peerKeys,
             RemotePeerRegistry peers,
+            PeerRegistry localPeers,
             PeerTelemetryCache telemetryCache) =>
-                Results.Ok(BuildConfigView(runtimeConfig, peerKeys, peers, telemetryCache)));
+                Results.Ok(BuildConfigView(runtimeConfig, peerKeys, peers, localPeers, telemetryCache)));
 
         mutations.MapPatch("/machine", HandlePatchMachineAsync);
         mutations.MapPost("/peers", HandleAddPeerAsync);
@@ -105,7 +109,7 @@ internal static class FleetManagementEndpoints
         MachineConfiguration machine = runtimeConfig.Machine;
         return Results.Ok(new FleetMachineView(
             machine.Id.Value,
-            machine.Label,
+            runtimeConfig.DashboardMachineLabel,
             WireRole(machine.Role),
             machine.MeshListenAddress,
             machine.SyncPaused,
@@ -117,6 +121,7 @@ internal static class FleetManagementEndpoints
         FleetRuntimeConfig runtimeConfig,
         PeerKeyMaterial peerKeys,
         RemotePeerRegistry peers,
+        PeerRegistry localPeers,
         PeerTelemetryCache telemetryCache,
         PeerSyncService syncService,
         CancellationToken cancellationToken)
@@ -146,6 +151,7 @@ internal static class FleetManagementEndpoints
                     return Results.BadRequest(new { error = "pairing bundle must contain only public keys, never private keys or tokens" });
                 }
 
+                ApplyTopLevelOverrides(body, parsedBundle);
                 bundle = parsedBundle;
             }
             catch (JsonException)
@@ -154,11 +160,12 @@ internal static class FleetManagementEndpoints
             }
         }
 
+        IReadOnlyList<SideName> defaultInboundSides = LocalSides(localPeers);
         Result<RemotePeerConfiguration, (int StatusCode, string Error)> mutated = await runtimeConfig.MutateRemotePeersAsync(
             () =>
             {
                 Result<RemotePeerConfiguration, (int StatusCode, string Error)> parsed =
-                    ParseAndValidateNewPeer(bundle, runtimeConfig.Machine.Id, peerKeys.PublicBundle.KeyId, peers);
+                    ParseAndValidateNewPeer(bundle, runtimeConfig.Machine.Id, peerKeys.PublicBundle.KeyId, peers, defaultInboundSides);
                 if (parsed.IsFailure)
                 {
                     return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, RemotePeerConfiguration), (int, string)>.Failure(parsed.Error);
@@ -243,6 +250,30 @@ internal static class FleetManagementEndpoints
             nextScope = parsedScope;
         }
 
+        List<SideName>? nextSides = null;
+        if (body.TryGetPropertyValue("sides", out JsonNode? sidesNode))
+        {
+            Result<List<SideName>, string> parsedSides = ParseSideArray(sidesNode, "sides");
+            if (parsedSides.IsFailure)
+            {
+                return Results.BadRequest(new { error = parsedSides.Error });
+            }
+
+            nextSides = parsedSides.Value;
+        }
+
+        List<SideName>? nextInboundSides = null;
+        if (body.TryGetPropertyValue("inboundSides", out JsonNode? inboundSidesNode))
+        {
+            Result<List<SideName>, string> parsedInboundSides = ParseSideArray(inboundSidesNode, "inboundSides");
+            if (parsedInboundSides.IsFailure)
+            {
+                return Results.BadRequest(new { error = parsedInboundSides.Error });
+            }
+
+            nextInboundSides = parsedInboundSides.Value;
+        }
+
         Result<(RemotePeerConfiguration Previous, RemotePeerConfiguration Updated), (int StatusCode, string Error)> mutated =
             await runtimeConfig.MutateRemotePeersAsync(
                 () =>
@@ -254,13 +285,17 @@ internal static class FleetManagementEndpoints
                             (StatusCodes.Status404NotFound, "unknown remote peer '" + parsedId.Value.Value + "'"));
                     }
 
+                    RemotePeerPolicy updatedPolicy = existing.Policy with
+                    {
+                        Scope = nextScope ?? existing.Policy.Scope,
+                        Sides = nextSides ?? existing.Policy.Sides,
+                        InboundSides = nextInboundSides ?? existing.Policy.InboundSides,
+                    };
                     RemotePeerConfiguration updatedPeer = existing with
                     {
                         Label = nextLabel ?? existing.Label,
                         Paused = nextPaused ?? existing.Paused,
-                        Policy = nextScope is PeerScope updatedScope
-                            ? existing.Policy with { Scope = updatedScope }
-                            : existing.Policy,
+                        Policy = updatedPolicy,
                     };
                     List<RemotePeerConfiguration> nextPeers =
                     [
@@ -366,7 +401,8 @@ internal static class FleetManagementEndpoints
         JsonObject bundle,
         MachineId localMachine,
         string localKeyId,
-        RemotePeerRegistry existingPeers)
+        RemotePeerRegistry existingPeers,
+        IReadOnlyList<SideName> defaultInboundSides)
     {
         string? machineText = PeerSyncJson.Text(bundle, "machine");
         Result<MachineId, string> machine = MachineId.Parse(machineText ?? string.Empty);
@@ -451,24 +487,28 @@ internal static class FleetManagementEndpoints
             return Fail(StatusCodes.Status400BadRequest, "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased");
         }
 
-        List<SideName> sides = [SideName.Windows, SideName.Wsl];
+        List<SideName> sides = [];
         if (bundle.TryGetPropertyValue("sides", out JsonNode? sidesNode) && sidesNode is not null)
         {
-            if (sidesNode is not JsonArray sidesArray || sidesArray.Count == 0)
+            Result<List<SideName>, string> parsedSides = ParseSideArray(sidesNode, "sides");
+            if (parsedSides.IsFailure)
             {
-                return Fail(StatusCodes.Status400BadRequest, "sides must be a non-empty array of side names");
+                return Fail(StatusCodes.Status400BadRequest, parsedSides.Error);
             }
 
-            sides = [];
-            foreach (JsonNode? item in sidesArray)
-            {
-                if (item is not JsonValue itemVal || !itemVal.TryGetValue(out string? sideText) || !IsSafeSideSegment(sideText))
-                {
-                    return Fail(StatusCodes.Status400BadRequest, "sides entries must be valid single-segment side names");
-                }
+            sides = parsedSides.Value;
+        }
 
-                sides.Add(new SideName(sideText.Trim()));
+        IReadOnlyList<SideName> inboundSides = defaultInboundSides;
+        if (bundle.TryGetPropertyValue("inboundSides", out JsonNode? inboundSidesNode) && inboundSidesNode is not null)
+        {
+            Result<List<SideName>, string> parsedInbound = ParseSideArray(inboundSidesNode, "inboundSides");
+            if (parsedInbound.IsFailure)
+            {
+                return Fail(StatusCodes.Status400BadRequest, parsedInbound.Error);
             }
+
+            inboundSides = parsedInbound.Value;
         }
 
         bool paused = false;
@@ -487,7 +527,7 @@ internal static class FleetManagementEndpoints
                 machine.Value,
                 label,
                 new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, parsedKey.Value.ToPinnedString()),
-                new RemotePeerPolicy(scope, sides, RemotePeerPolicy.DefaultCommitBudget),
+                new RemotePeerPolicy(scope, sides, RemotePeerPolicy.DefaultCommitBudget, inboundSides),
                 paused));
     }
 
@@ -514,14 +554,18 @@ internal static class FleetManagementEndpoints
         FleetRuntimeConfig runtimeConfig,
         PeerKeyMaterial peerKeys,
         RemotePeerRegistry peers,
+        PeerRegistry localPeers,
         PeerTelemetryCache telemetryCache)
     {
         MachineConfiguration machine = runtimeConfig.Machine;
+        string machineLabel = runtimeConfig.DashboardMachineLabel;
+        IReadOnlyList<string> localSideNames = [.. LocalSides(localPeers).Select(static s => s.Value)];
         PairingBundleView pairingBundle = new(
             machine.Id.Value,
-            machine.Label,
+            machineLabel,
             DeriveMeshBaseUrl(machine.MeshListenAddress),
-            peerKeys.PublicBundle.ToPinnedString());
+            peerKeys.PublicBundle.ToPinnedString(),
+            localSideNames);
 
         List<FleetPeerView> peerViews =
         [
@@ -532,7 +576,7 @@ internal static class FleetManagementEndpoints
 
         return new FleetConfigView(
             machine.Id.Value,
-            machine.Label,
+            machineLabel,
             WireRole(machine.Role),
             machine.MeshListenAddress,
             machine.SyncPaused,
@@ -560,7 +604,12 @@ internal static class FleetManagementEndpoints
             telemetry?.LastSyncError,
             telemetry?.AppVersion,
             drift,
-            [.. (telemetry?.Sides ?? []).Select(s => new FleetPeerSideView(s.Side, telemetry!.Online && s.Online, s.LiveAccount, s.Detail))],
+            [.. (telemetry?.Sides ?? []).Select(s => new FleetPeerSideView(
+                s.Side,
+                telemetry!.Online && s.Online,
+                s.LiveAccount,
+                s.Detail,
+                s.EffectiveCanRelease))],
             telemetry?.ApiKeyAutoRotation);
     }
 
@@ -614,11 +663,50 @@ internal static class FleetManagementEndpoints
         && string.IsNullOrEmpty(uri.Query)
         && string.IsNullOrEmpty(uri.Fragment);
 
-    private static bool IsSafeSideSegment(string? side) =>
-        !string.IsNullOrWhiteSpace(side)
-        && side == side.Trim()
-        && side is not ("." or "..")
-        && side.AsSpan().IndexOfAny('/', '\\', ':') < 0;
+    private static void ApplyTopLevelOverrides(JsonObject requestBody, JsonObject parsedBundle)
+    {
+        foreach (string field in _bundleOverrideFields)
+        {
+            if (requestBody.TryGetPropertyValue(field, out JsonNode? overrideNode) && overrideNode is not null)
+            {
+                parsedBundle[field] = overrideNode.DeepClone();
+            }
+        }
+    }
+
+    private static List<SideName> LocalSides(PeerRegistry localPeers) =>
+    [
+        PeerV2ImportHandler.LocalSideName,
+        .. localPeers.All
+            .Select(static peer => peer.Side)
+            .Where(static side => side != PeerV2ImportHandler.LocalSideName)
+            .Distinct(),
+    ];
+
+    private static Result<List<SideName>, string> ParseSideArray(JsonNode? node, string fieldName)
+    {
+        if (node is not JsonArray sidesArray)
+        {
+            return Result<List<SideName>, string>.Failure(fieldName + " must be an array of side names");
+        }
+
+        List<SideName> sides = [];
+        foreach (JsonNode? item in sidesArray)
+        {
+            if (item is not JsonValue itemVal || !itemVal.TryGetValue(out string? sideText) || !SideName.IsValidSegment(sideText))
+            {
+                return Result<List<SideName>, string>.Failure(fieldName + " entries must be valid single-segment side names");
+            }
+
+            SideName side = new(sideText);
+            if (!sides.Contains(side))
+            {
+                sides.Add(side);
+            }
+        }
+
+        return Result<List<SideName>, string>.Success(sides);
+    }
 
     private static string WireRole(MachineRole role) => role switch
     {
@@ -651,13 +739,15 @@ internal static class FleetManagementEndpoints
         string Machine,
         string Label,
         string? BaseUrl,
-        string PinnedPublicKey);
+        string PinnedPublicKey,
+        IReadOnlyList<string>? Sides = null);
 
     internal sealed record FleetPeerSideView(
         string Side,
         bool Online,
         string? LiveAccount,
-        string? Detail);
+        string? Detail,
+        bool CanRelease = false);
 
     internal sealed record FleetPeerView(
         string Machine,

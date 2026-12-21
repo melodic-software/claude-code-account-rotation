@@ -135,7 +135,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             ProtocolVersion = ProtocolVersion.Current.Value,
             AppVersion = AppComposition.Version,
             MachineId = machine.Id.Value,
-            MachineLabel = machine.Label,
+            MachineLabel = Fleet.FleetRuntimeConfig.ResolveDisplayLabel(machine.Label),
             MachineRole = machine.Role.ToString().ToLowerInvariant(),
             Sides = sides,
         };
@@ -588,7 +588,28 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
     private string LocalStagingPath => Path.Combine(Path.GetFullPath(_storage.Options.LiveConfigDirectory), StagedImportCredentialPairStore.StagingFileName);
 
-    internal static SideName LocalSideName => OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
+    internal static SideName LocalSideName
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return SideName.Windows;
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return new SideName("macos");
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                return new SideName("linux");
+            }
+
+            return new SideName("local");
+        }
+    }
 
     internal static SideName ResolveTargetSide(string? side) =>
         string.IsNullOrWhiteSpace(side) ? LocalSideName : new SideName(side.Trim());

@@ -117,7 +117,7 @@ internal static class FleetConfigurationParser
         JsonArray array = [];
         foreach (RemotePeerConfiguration peer in peers)
         {
-            array.Add(new JsonObject
+            JsonObject entry = new()
             {
                 ["machine"] = peer.Machine.Value,
                 ["label"] = peer.Label,
@@ -128,7 +128,13 @@ internal static class FleetConfigurationParser
                 ["sides"] = new JsonArray([.. peer.Policy.Sides.Select(static side => (JsonNode)side.Value)]),
                 ["commitBudgetSeconds"] = peer.Policy.CommitBudget.TotalSeconds,
                 ["paused"] = peer.Paused,
-            });
+            };
+            if (peer.Policy.InboundSides is IReadOnlyList<SideName> inboundSides)
+            {
+                entry["inboundSides"] = new JsonArray([.. inboundSides.Select(static side => (JsonNode)side.Value)]);
+            }
+
+            array.Add(entry);
         }
 
         return array;
@@ -214,9 +220,15 @@ internal static class FleetConfigurationParser
                 "remotePeers commitBudgetSeconds must be greater than 0 and at most 300 for " + peer.Machine.Value);
         }
 
-        if (peer.Policy.Sides.Count == 0 || peer.Policy.Sides.Any(static side => !IsSafeSideSegment(side.Value)))
+        if (peer.Policy.Sides.Any(static side => !SideName.IsValidSegment(side.Value)))
         {
-            return Result<Unit, string>.Failure("remotePeers sides must list at least one valid single-segment side name for " + peer.Machine.Value);
+            return Result<Unit, string>.Failure("remotePeers sides entries must be valid single-segment side names for " + peer.Machine.Value);
+        }
+
+        if (peer.Policy.InboundSides is IReadOnlyList<SideName> inboundSides
+            && inboundSides.Any(static side => !SideName.IsValidSegment(side.Value)))
+        {
+            return Result<Unit, string>.Failure("remotePeers inboundSides entries must be valid single-segment side names for " + peer.Machine.Value);
         }
 
         return Result<Unit, string>.Success(Unit.Value);
@@ -266,6 +278,12 @@ internal static class FleetConfigurationParser
             return Result<RemotePeerConfiguration, string>.Failure(sides.Error);
         }
 
+        Result<List<SideName>?, string> inboundSides = ParseOptionalSides(peer, "inboundSides");
+        if (inboundSides.IsFailure)
+        {
+            return Result<RemotePeerConfiguration, string>.Failure(inboundSides.Error);
+        }
+
         TimeSpan budget = RemotePeerPolicy.DefaultCommitBudget;
         if (peer.TryGetPropertyValue("commitBudgetSeconds", out JsonNode? budgetNode) && budgetNode is not null)
         {
@@ -293,15 +311,28 @@ internal static class FleetConfigurationParser
             machine.Value,
             label,
             new RemotePeerEndpoint(transport.Value, baseUri, pinnedKey),
-            new RemotePeerPolicy(scope.Value, sides.Value, budget),
+            new RemotePeerPolicy(scope.Value, sides.Value, budget, inboundSides.Value),
             paused.Value));
     }
 
     private static Result<List<SideName>, string> ParseSides(JsonObject peer)
     {
-        if (peer["sides"] is not JsonArray entries || entries.Count == 0)
+        Result<List<SideName>?, string> parsed = ParseOptionalSides(peer, "sides");
+        return parsed.IsFailure
+            ? Result<List<SideName>, string>.Failure(parsed.Error)
+            : Result<List<SideName>, string>.Success(parsed.Value ?? []);
+    }
+
+    private static Result<List<SideName>?, string> ParseOptionalSides(JsonObject peer, string propertyName)
+    {
+        if (!peer.TryGetPropertyValue(propertyName, out JsonNode? node) || node is null)
         {
-            return Result<List<SideName>, string>.Failure("remotePeers.sides must be a non-empty array of side names");
+            return Result<List<SideName>?, string>.Success(null);
+        }
+
+        if (node is not JsonArray entries)
+        {
+            return Result<List<SideName>?, string>.Failure("remotePeers." + propertyName + " must be an array of side names");
         }
 
         List<SideName> sides = [];
@@ -309,13 +340,13 @@ internal static class FleetConfigurationParser
         {
             if (item is not JsonValue value || !value.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
             {
-                return Result<List<SideName>, string>.Failure("remotePeers.sides entries must be non-empty strings");
+                return Result<List<SideName>?, string>.Failure("remotePeers." + propertyName + " entries must be non-empty strings");
             }
 
             sides.Add(new SideName(text.Trim()));
         }
 
-        return Result<List<SideName>, string>.Success(sides);
+        return Result<List<SideName>?, string>.Success(sides);
     }
 
     private static Result<bool, string> ParseOptionalBool(JsonObject obj, string propertyName, string fieldPath)
@@ -406,12 +437,6 @@ internal static class FleetConfigurationParser
         (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
         && string.IsNullOrEmpty(uri.Query)
         && string.IsNullOrEmpty(uri.Fragment);
-
-    private static bool IsSafeSideSegment(string side) =>
-        !string.IsNullOrWhiteSpace(side)
-        && side == side.Trim()
-        && side is not ("." or "..")
-        && side.AsSpan().IndexOfAny('/', '\\', ':') < 0;
 
     private static string? Text(JsonObject raw, string key) =>
         raw[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;

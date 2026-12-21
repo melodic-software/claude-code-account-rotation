@@ -26,7 +26,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
     private readonly string _configPath;
 
     private MachineConfiguration _machine;
-    private bool _hasExplicitMachineLabel;
     private bool _apiKeyAutoRotationEnabled;
     private readonly int _apiKeyAutoRotationPollIntervalMinutes;
 
@@ -40,7 +39,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
                 ? Path.Combine(configuration.AppDataDirectory, "config.json")
                 : configPath);
         _machine = configuration.Machine ?? MachineConfiguration.Default;
-        _hasExplicitMachineLabel = !string.IsNullOrWhiteSpace(configuration.Machine?.Label);
         _apiKeyAutoRotationEnabled = configuration.ApiKeyAutoRotation?.Enabled == true;
         _apiKeyAutoRotationPollIntervalMinutes = configuration.ApiKeyAutoRotation?.PollIntervalMinutes
             ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes;
@@ -60,9 +58,28 @@ internal sealed class FleetRuntimeConfig : IDisposable
     }
 
     /// <summary>
-    /// Display label for the dashboard: returns the live machine label when
-    /// configured or updated, falling back to <c>"Desktop"</c> for legacy
-    /// single-machine configs without a <c>machine</c> section.
+    /// Single source of truth for this machine's user-facing display label across
+    /// <c>/api/dashboard</c>, <c>/api/sides</c>, and <c>/api/fleet/config</c>.
+    /// </summary>
+    public static string ResolveDisplayLabel(string? configuredLabel)
+    {
+        if (!string.IsNullOrWhiteSpace(configuredLabel))
+        {
+            string trimmed = configuredLabel.Trim();
+            if (!string.Equals(trimmed, MachineConfiguration.Default.Label, StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(Environment.MachineName)
+            ? Environment.MachineName.Trim()
+            : "This machine";
+    }
+
+    /// <summary>
+    /// Display label for this machine: returns the configured label when explicit
+    /// and non-default, otherwise the host machine name.
     /// </summary>
     public string DashboardMachineLabel
     {
@@ -70,9 +87,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
         {
             lock (_stateLock)
             {
-                return _hasExplicitMachineLabel && !string.IsNullOrWhiteSpace(_machine.Label)
-                    ? _machine.Label
-                    : "Desktop";
+                return ResolveDisplayLabel(_machine.Label);
             }
         }
     }
@@ -185,11 +200,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
             lock (_stateLock)
             {
                 _machine = nextMachine;
-                if (label is not null)
-                {
-                    _hasExplicitMachineLabel = true;
-                }
-
                 _apiKeyAutoRotationEnabled = nextAutoRotation;
             }
 

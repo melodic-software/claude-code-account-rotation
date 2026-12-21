@@ -528,20 +528,35 @@ internal sealed class SessionFamilyStore
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>User-facing target label matching the UI segment buttons (<c>Win</c>, <c>WSL</c>).</summary>
+    /// <summary>User-facing target label matching the UI segment buttons (<c>Win</c>, <c>Mac</c>, <c>Linux</c>, <c>WSL</c>).</summary>
     public static string HolderDisplayLabel(SideName side)
     {
-        if (side == SideName.Windows)
+        string raw = side.Value;
+        if (string.Equals(raw, SideName.Windows.Value, StringComparison.OrdinalIgnoreCase))
         {
             return "Win";
         }
 
-        if (side == SideName.Wsl)
+        if (string.Equals(raw, SideName.Wsl.Value, StringComparison.OrdinalIgnoreCase))
         {
             return "WSL";
         }
 
-        string raw = side.Value;
+        if (string.Equals(raw, "macos", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Mac";
+        }
+
+        if (string.Equals(raw, "linux", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Linux";
+        }
+
+        if (string.Equals(raw, "local", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Local";
+        }
+
         return raw.Length <= 3
             ? raw.ToUpperInvariant()
             : char.ToUpperInvariant(raw[0]) + raw[1..];

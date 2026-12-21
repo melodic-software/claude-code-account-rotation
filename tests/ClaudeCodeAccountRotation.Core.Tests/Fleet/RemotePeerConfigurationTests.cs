@@ -46,4 +46,77 @@ public sealed class RemotePeerConfigurationTests
 
         first.ShouldBe(second);
     }
+
+    [Fact]
+    public void PolicyInboundAndOutboundAuthorizationSplitsDirectionalAclsAndPreservesLegacyBehavior()
+    {
+        RemotePeerPolicy crossOsPolicy = new(
+            PeerScope.FullOperator,
+            Sides: [new SideName("macos")],
+            RemotePeerPolicy.DefaultCommitBudget,
+            InboundSides: [SideName.Windows, SideName.Wsl]);
+
+        crossOsPolicy.IsOutboundSideAuthorized(new SideName("macos"), reportedSides: null).ShouldBeTrue();
+        crossOsPolicy.IsOutboundSideAuthorized(SideName.Windows, reportedSides: null).ShouldBeFalse();
+        crossOsPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => false).ShouldBeTrue();
+        crossOsPolicy.IsInboundSideAuthorized(SideName.Wsl, static _ => false).ShouldBeTrue();
+        crossOsPolicy.IsInboundSideAuthorized(new SideName("macos"), static _ => true).ShouldBeFalse();
+
+        RemotePeerPolicy legacyExplicitPolicy = new(
+            PeerScope.FullOperator,
+            Sides: [SideName.Windows],
+            RemotePeerPolicy.DefaultCommitBudget);
+
+        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => false).ShouldBeTrue();
+        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Wsl, static _ => true).ShouldBeFalse();
+
+        RemotePeerPolicy legacyDynamicPolicy = new(
+            PeerScope.FullOperator,
+            Sides: [],
+            RemotePeerPolicy.DefaultCommitBudget);
+
+        legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), ["macos"]).ShouldBeTrue();
+        legacyDynamicPolicy.IsOutboundSideAuthorized(SideName.Wsl, ["macos"]).ShouldBeFalse();
+        legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), reportedSides: null).ShouldBeFalse();
+        legacyDynamicPolicy.IsInboundSideAuthorized(new SideName("linux"), static side => side == new SideName("linux")).ShouldBeTrue();
+        legacyDynamicPolicy.IsInboundSideAuthorized(SideName.Wsl, static side => side == new SideName("linux")).ShouldBeFalse();
+
+        RemotePeerPolicy readOnlyDynamicPolicy = new(
+            PeerScope.ReadOnlyTelemetry,
+            Sides: [],
+            RemotePeerPolicy.DefaultCommitBudget);
+
+        readOnlyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), ["macos"]).ShouldBeFalse();
+
+        RemotePeerPolicy denyAllInboundPolicy = new(
+            PeerScope.FullOperator,
+            Sides: [new SideName("macos")],
+            RemotePeerPolicy.DefaultCommitBudget,
+            InboundSides: []);
+
+        denyAllInboundPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => true).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("windows", true)]
+    [InlineData("wsl", true)]
+    [InlineData("macos", true)]
+    [InlineData("linux", true)]
+    [InlineData("linux_box-1", true)]
+    [InlineData("", false)]
+    [InlineData(" ", false)]
+    [InlineData(" windows", false)]
+    [InlineData("WSL", false)]
+    [InlineData("../wsl", false)]
+    [InlineData("a/b", false)]
+    [InlineData("a\\b", false)]
+    [InlineData("a:b", false)]
+    [InlineData(".", false)]
+    [InlineData("..", false)]
+    [InlineData("con", false)]
+    public void SideNameIsValidSegmentMatchesTargetIdGrammar(string candidate, bool expected)
+    {
+        SideName.IsValidSegment(candidate).ShouldBe(expected);
+        TargetId.Parse("node-1/" + candidate).IsSuccess.ShouldBe(expected);
+    }
 }

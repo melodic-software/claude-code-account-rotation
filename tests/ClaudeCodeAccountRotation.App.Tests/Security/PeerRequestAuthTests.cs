@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -323,7 +324,7 @@ public sealed class PeerRequestAuthTests
             callerMachine ?? _callerMachine,
             "Laptop",
             new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), callerKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(callerScope, [SideName.Windows, SideName.Wsl, new SideName("local")], RemotePeerPolicy.DefaultCommitBudget));
+            new RemotePeerPolicy(callerScope, [SideName.Windows, SideName.Wsl, PeerV2ImportHandler.LocalSideName], RemotePeerPolicy.DefaultCommitBudget));
         server.Overrides = services =>
         {
             services.Replace(ServiceDescriptor.Singleton(serverKeys));

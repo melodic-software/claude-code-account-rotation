@@ -30,7 +30,7 @@ public sealed class PeerV2SecurityRegressionTests
     private static readonly MachineId _peerB = MachineId.Parse("desktop-02").Value;
     private static readonly MachineId _laptop = MachineId.Parse("laptop-01").Value;
 
-    private static SideName RemoteLocalSide => OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
+    private static SideName RemoteLocalSide => PeerV2ImportHandler.LocalSideName;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 

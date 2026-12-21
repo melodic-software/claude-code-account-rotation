@@ -189,7 +189,7 @@ internal static class SideEndpoints
             return Results.BadRequest(new { error = parsedMachine.Error });
         }
 
-        if (!IsSafeSideSegment(side))
+        if (!SideName.IsValidSegment(side))
         {
             return Results.BadRequest(new { error = "invalid side name" });
         }
@@ -207,8 +207,10 @@ internal static class SideEndpoints
             return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
         }
 
+        PeerTelemetryCache telemetryCache = http.RequestServices.GetRequiredService<PeerTelemetryCache>();
+        PeerTelemetrySnapshot? telemetry = telemetryCache.TryGet(peer.Machine);
         SideName namedSide = new(side);
-        if (!peer.Policy.Sides.Contains(namedSide))
+        if (!peer.Policy.IsOutboundSideAuthorized(namedSide, telemetry?.Sides.Select(static s => s.Side)))
         {
             return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
         }
@@ -336,7 +338,7 @@ internal static class SideEndpoints
             return Results.BadRequest(new { error = parsedMachine.Error });
         }
 
-        if (!IsSafeSideSegment(side))
+        if (!SideName.IsValidSegment(side))
         {
             return Results.BadRequest(new { error = "invalid side name" });
         }
@@ -348,8 +350,10 @@ internal static class SideEndpoints
             return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
         }
 
+        PeerTelemetryCache telemetryCache = http.RequestServices.GetRequiredService<PeerTelemetryCache>();
+        PeerTelemetrySnapshot? telemetry = telemetryCache.TryGet(peer.Machine);
         SideName namedSide = new(side);
-        if (!peer.Policy.Sides.Contains(namedSide))
+        if (!peer.Policy.IsOutboundSideAuthorized(namedSide, telemetry?.Sides.Select(static s => s.Side)))
         {
             return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
         }
@@ -520,12 +524,6 @@ internal static class SideEndpoints
 
         return AccountEmail.Parse(emailText ?? string.Empty);
     }
-
-    private static bool IsSafeSideSegment(string side) =>
-        !string.IsNullOrWhiteSpace(side)
-        && side == side.Trim()
-        && side is not ("." or "..")
-        && side.AsSpan().IndexOfAny('/', '\\', ':') < 0;
 
     /// <summary>One answer for both directions: what moved, or the refusal's sentence.</summary>
     private static IResult View(Result<WslSwitchOutcome, SwitchRefusal> outcome) => outcome.Match(

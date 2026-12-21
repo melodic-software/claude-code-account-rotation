@@ -414,12 +414,12 @@ public sealed class UnifiedFleetMatrixContractTests
         remoteHeldCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>().ShouldBe("Laptop \u00B7 Win");
         remoteHeldCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Laptop \u00B7 Win"]);
 
+        string localSideLabel = SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName);
         JsonObject sharedCard = FindCard(onlineDash, sharedActiveEmail);
         sharedCard["isMultiActive"]!.GetValue<bool>().ShouldBeTrue();
         sharedCard["holders"]!.AsArray().Count.ShouldBe(2);
-        sharedCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Win", "Laptop \u00B7 Win"]);
-        sharedCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>()
-            .ShouldBe(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
+        sharedCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe([localSideLabel, "Laptop \u00B7 Win"]);
+        sharedCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>().ShouldBe(localSideLabel);
 
         _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
             _laptopId,

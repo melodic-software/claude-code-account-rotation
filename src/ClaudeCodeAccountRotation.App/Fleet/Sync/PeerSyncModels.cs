@@ -210,69 +210,42 @@ internal sealed class PeerSyncCursorStore : IDisposable
     }
 }
 
-/// <summary>Wire JSON serialization/deserialization helpers for <c>/api/peer/v2/sync</c> and <c>/api/peer/v2/telemetry</c>.</summary>
+/// <summary>Wire and cache JSON serialization/deserialization helpers for peer telemetry and sync payloads.</summary>
 internal static class PeerSyncJson
 {
     public static JsonObject TelemetryToJson(PeerTelemetrySnapshot telemetry)
     {
         ArgumentNullException.ThrowIfNull(telemetry);
-        JsonArray sides = [];
-        foreach (PeerSideTelemetry side in telemetry.Sides ?? [])
-        {
-            sides.Add(new JsonObject
-            {
-                ["side"] = side.Side,
-                ["online"] = side.Online,
-                ["liveAccount"] = side.LiveAccount,
-                ["appVersion"] = side.AppVersion,
-                ["detail"] = side.Detail,
-                ["canRelease"] = side.EffectiveCanRelease,
-            });
-        }
-
-        JsonArray loggedIn = [];
-        foreach (string email in telemetry.LoggedInAccounts ?? [])
-        {
-            loggedIn.Add(email);
-        }
-
-        JsonArray parkedPullable = [];
-        foreach (string email in telemetry.ParkedPullableAccounts ?? [])
-        {
-            parkedPullable.Add(email);
-        }
-
-        JsonArray storedSecrets = [];
-        foreach (PeerStoredSecretSummary secret in telemetry.StoredSecretAccounts ?? [])
-        {
-            storedSecrets.Add(new JsonObject
-            {
-                ["email"] = secret.Email,
-                ["hasConsoleApiKey"] = secret.HasConsoleApiKey,
-                ["hasAdminKey"] = secret.HasAdminKey,
-                ["hasCiToken"] = secret.HasCiToken,
-            });
-        }
-
-        JsonObject? autoRotation = telemetry.ApiKeyAutoRotation is PeerApiKeyAutoRotationSummary rot
-            ? new JsonObject
-            {
-                ["enabled"] = rot.Enabled,
-                ["pollIntervalMinutes"] = rot.PollIntervalMinutes,
-                ["lastRunAt"] = FormatInstant(rot.LastRunAt),
-            }
-            : null;
-
         return new JsonObject
         {
             ["machineId"] = telemetry.MachineId.Value,
             ["machineLabel"] = telemetry.Label,
             ["appVersion"] = telemetry.AppVersion,
-            ["sides"] = sides,
-            ["loggedInAccounts"] = loggedIn,
-            ["parkedPullableAccounts"] = parkedPullable,
-            ["storedSecretAccounts"] = storedSecrets,
-            ["apiKeyAutoRotation"] = autoRotation,
+            ["sides"] = BuildSidesJson(telemetry.Sides),
+            ["loggedInAccounts"] = BuildStringListJson(telemetry.LoggedInAccounts),
+            ["parkedPullableAccounts"] = BuildStringListJson(telemetry.ParkedPullableAccounts),
+            ["storedSecretAccounts"] = BuildStoredSecretsJson(telemetry.StoredSecretAccounts),
+            ["apiKeyAutoRotation"] = BuildAutoRotationJson(telemetry.ApiKeyAutoRotation),
+        };
+    }
+
+    public static JsonObject CachedTelemetryToJson(PeerTelemetrySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return new JsonObject
+        {
+            ["machineId"] = snapshot.MachineId.Value,
+            ["label"] = snapshot.Label,
+            ["online"] = snapshot.Online,
+            ["lastSeenAt"] = FormatInstant(snapshot.LastSeenAt),
+            ["lastSyncedAt"] = FormatInstant(snapshot.LastSyncedAt),
+            ["lastSyncError"] = snapshot.LastSyncError,
+            ["appVersion"] = snapshot.AppVersion,
+            ["sides"] = BuildSidesJson(snapshot.Sides),
+            ["loggedInAccounts"] = BuildStringListJson(snapshot.LoggedInAccounts),
+            ["parkedPullableAccounts"] = BuildStringListJson(snapshot.ParkedPullableAccounts),
+            ["storedSecretAccounts"] = BuildStoredSecretsJson(snapshot.StoredSecretAccounts),
+            ["apiKeyAutoRotation"] = BuildAutoRotationJson(snapshot.ApiKeyAutoRotation),
         };
     }
 
@@ -289,57 +262,6 @@ internal static class PeerSyncJson
         }
 
         string label = Text(obj, "machineLabel") ?? Text(obj, "label") ?? fallbackLabel;
-        string? appVersion = Text(obj, "appVersion");
-
-        List<PeerSideTelemetry> sides = [];
-        if (obj["sides"] is JsonArray sidesArray)
-        {
-            foreach (JsonNode? sideNode in sidesArray)
-            {
-                if (sideNode is JsonObject sideObj && Text(sideObj, "side") is string sideName)
-                {
-                    sides.Add(new PeerSideTelemetry(
-                        sideName,
-                        Bool(sideObj, "online"),
-                        Text(sideObj, "liveAccount"),
-                        Text(sideObj, "appVersion"),
-                        Text(sideObj, "detail"),
-                        NullableBool(sideObj, "canRelease") ?? !PeerSideTelemetry.IsNativeSideName(sideName)));
-                }
-            }
-        }
-
-        List<string> loggedIn = ParseStringList(obj["loggedInAccounts"]);
-        List<string> parkedPullable = ParseStringList(obj["parkedPullableAccounts"]);
-
-        List<PeerStoredSecretSummary> storedSecrets = [];
-        if (obj["storedSecretAccounts"] is JsonArray secretsArray)
-        {
-            foreach (JsonNode? secretNode in secretsArray)
-            {
-                if (secretNode is JsonObject secretObj && Text(secretObj, "email") is string email)
-                {
-                    storedSecrets.Add(new PeerStoredSecretSummary(
-                        email,
-                        Bool(secretObj, "hasConsoleApiKey"),
-                        Bool(secretObj, "hasAdminKey"),
-                        Bool(secretObj, "hasCiToken")));
-                }
-            }
-        }
-
-        PeerApiKeyAutoRotationSummary? autoRotation = null;
-        if (obj["apiKeyAutoRotation"] is JsonObject rotObj)
-        {
-            int pollMinutes = rotObj["pollIntervalMinutes"] is JsonValue pollVal && pollVal.TryGetValue(out int minutes)
-                ? minutes
-                : 0;
-            autoRotation = new PeerApiKeyAutoRotationSummary(
-                Bool(rotObj, "enabled"),
-                pollMinutes,
-                ParseInstant(Text(rotObj, "lastRunAt")));
-        }
-
         return new PeerTelemetrySnapshot(
             expectedMachine,
             label,
@@ -347,12 +269,162 @@ internal static class PeerSyncJson
             LastSeenAt: observedAt,
             LastSyncedAt: syncedAt,
             LastSyncError: null,
-            AppVersion: appVersion,
-            Sides: sides,
-            LoggedInAccounts: loggedIn,
-            StoredSecretAccounts: storedSecrets,
-            ApiKeyAutoRotation: autoRotation,
-            ParkedPullableAccounts: parkedPullable);
+            AppVersion: Text(obj, "appVersion"),
+            Sides: ParseSides(obj["sides"]),
+            LoggedInAccounts: ParseStringList(obj["loggedInAccounts"]),
+            StoredSecretAccounts: ParseStoredSecrets(obj["storedSecretAccounts"]),
+            ApiKeyAutoRotation: ParseAutoRotation(obj["apiKeyAutoRotation"]),
+            ParkedPullableAccounts: ParseStringList(obj["parkedPullableAccounts"]));
+    }
+
+    public static PeerTelemetrySnapshot? CachedTelemetryFromJson(JsonNode? node)
+    {
+        if (node is not JsonObject obj || Text(obj, "machineId") is not string machineIdText)
+        {
+            return null;
+        }
+
+        Result<MachineId, string> machineId = MachineId.Parse(machineIdText);
+        if (machineId.IsFailure)
+        {
+            return null;
+        }
+
+        string label = Text(obj, "label") ?? Text(obj, "machineLabel") ?? machineId.Value.Value;
+        return new PeerTelemetrySnapshot(
+            machineId.Value,
+            label,
+            Online: Bool(obj, "online"),
+            LastSeenAt: ParseInstant(Text(obj, "lastSeenAt")),
+            LastSyncedAt: ParseInstant(Text(obj, "lastSyncedAt")),
+            LastSyncError: Text(obj, "lastSyncError"),
+            AppVersion: Text(obj, "appVersion"),
+            Sides: ParseSides(obj["sides"]),
+            LoggedInAccounts: ParseStringList(obj["loggedInAccounts"]),
+            StoredSecretAccounts: ParseStoredSecrets(obj["storedSecretAccounts"]),
+            ApiKeyAutoRotation: ParseAutoRotation(obj["apiKeyAutoRotation"]),
+            ParkedPullableAccounts: ParseStringList(obj["parkedPullableAccounts"]));
+    }
+
+    private static JsonArray BuildSidesJson(IReadOnlyList<PeerSideTelemetry>? sides)
+    {
+        JsonArray result = [];
+        foreach (PeerSideTelemetry side in sides ?? [])
+        {
+            result.Add(new JsonObject
+            {
+                ["side"] = side.Side,
+                ["online"] = side.Online,
+                ["liveAccount"] = side.LiveAccount,
+                ["appVersion"] = side.AppVersion,
+                ["detail"] = side.Detail,
+                ["canRelease"] = side.EffectiveCanRelease,
+            });
+        }
+
+        return result;
+    }
+
+    private static JsonArray BuildStringListJson(IReadOnlyList<string>? values)
+    {
+        JsonArray result = [];
+        foreach (string item in values ?? [])
+        {
+            result.Add(item);
+        }
+
+        return result;
+    }
+
+    private static JsonArray BuildStoredSecretsJson(IReadOnlyList<PeerStoredSecretSummary>? secrets)
+    {
+        JsonArray result = [];
+        foreach (PeerStoredSecretSummary secret in secrets ?? [])
+        {
+            result.Add(new JsonObject
+            {
+                ["email"] = secret.Email,
+                ["hasConsoleApiKey"] = secret.HasConsoleApiKey,
+                ["hasAdminKey"] = secret.HasAdminKey,
+                ["hasCiToken"] = secret.HasCiToken,
+            });
+        }
+
+        return result;
+    }
+
+    private static JsonObject? BuildAutoRotationJson(PeerApiKeyAutoRotationSummary? summary) =>
+        summary is null
+            ? null
+            : new JsonObject
+            {
+                ["enabled"] = summary.Enabled,
+                ["pollIntervalMinutes"] = summary.PollIntervalMinutes,
+                ["lastRunAt"] = FormatInstant(summary.LastRunAt),
+            };
+
+    private static List<PeerSideTelemetry> ParseSides(JsonNode? node)
+    {
+        List<PeerSideTelemetry> sides = [];
+        if (node is not JsonArray sidesArray)
+        {
+            return sides;
+        }
+
+        foreach (JsonNode? sideNode in sidesArray)
+        {
+            if (sideNode is JsonObject sideObj && Text(sideObj, "side") is string sideName)
+            {
+                sides.Add(new PeerSideTelemetry(
+                    sideName,
+                    Bool(sideObj, "online"),
+                    Text(sideObj, "liveAccount"),
+                    Text(sideObj, "appVersion"),
+                    Text(sideObj, "detail"),
+                    PeerSideTelemetry.ResolveCanRelease(sideName, NullableBool(sideObj, "canRelease"))));
+            }
+        }
+
+        return sides;
+    }
+
+    private static List<PeerStoredSecretSummary> ParseStoredSecrets(JsonNode? node)
+    {
+        List<PeerStoredSecretSummary> storedSecrets = [];
+        if (node is not JsonArray secretsArray)
+        {
+            return storedSecrets;
+        }
+
+        foreach (JsonNode? secretNode in secretsArray)
+        {
+            if (secretNode is JsonObject secretObj && Text(secretObj, "email") is string email)
+            {
+                storedSecrets.Add(new PeerStoredSecretSummary(
+                    email,
+                    Bool(secretObj, "hasConsoleApiKey"),
+                    Bool(secretObj, "hasAdminKey"),
+                    Bool(secretObj, "hasCiToken")));
+            }
+        }
+
+        return storedSecrets;
+    }
+
+    private static PeerApiKeyAutoRotationSummary? ParseAutoRotation(JsonNode? node)
+    {
+        if (node is not JsonObject rotObj)
+        {
+            return null;
+        }
+
+        int pollMinutes = rotObj["pollIntervalMinutes"] is JsonValue pollVal && pollVal.TryGetValue(out int minutes)
+            ? minutes
+            : 0;
+        return new PeerApiKeyAutoRotationSummary(
+            Bool(rotObj, "enabled"),
+            pollMinutes,
+            ParseInstant(Text(rotObj, "lastRunAt")));
     }
 
     public static JsonObject UsageSnapshotToJson(UsageSnapshot snapshot)
