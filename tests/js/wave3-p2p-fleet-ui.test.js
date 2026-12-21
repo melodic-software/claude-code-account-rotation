@@ -18,26 +18,28 @@ function createFakeDom() {
 
   class FakeNode {
     constructor(tagName) {
-      this.tagName = tagName.toUpperCase();
-      this.className = "";
-      this.id = "";
-      this.textContent = "";
-      this.title = "";
-      this.type = "";
-      this.value = "";
-      this.placeholder = "";
-      this.checked = false;
-      this.disabled = false;
-      this.hidden = false;
-      this.open = false;
-      this.readOnly = false;
-      this.dataset = {};
-      this.style = {};
-      this.attributes = {};
-      this.children = [];
-      this.listeners = {};
-      this.parentNode = null;
-      this.returnValue = "";
+      Object.assign(this, {
+        tagName: tagName.toUpperCase(),
+        className: "",
+        id: "",
+        textContent: "",
+        title: "",
+        type: "",
+        value: "",
+        placeholder: "",
+        checked: false,
+        disabled: false,
+        hidden: false,
+        open: false,
+        readOnly: false,
+        dataset: {},
+        style: {},
+        attributes: {},
+        children: [],
+        listeners: {},
+        parentNode: null,
+        returnValue: "",
+      });
     }
     appendChild(child) {
       child.parentNode = this;
@@ -690,7 +692,7 @@ test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair 
     isoBox.dispatch("change");
     assert.ok(
       calls.some(
-        (c) => c.url === "/api/fleet/machine" && c.method === "PATCH" && c.body.syncPaused === true,
+        (c) => c.url === "/api/fleet/machine" && c.method === "PATCH" && Boolean(c.body.syncPaused),
       ),
     );
 
@@ -882,4 +884,116 @@ test("index.html statically links fleet-peers.css and Wave 3 files respect hygie
   const changelog = fs.readFileSync(path.resolve(__dirname, "../../CHANGELOG.md"), "utf8");
   assert.ok(changelog.includes("## [3.9.0] - 2026-12-21"));
   assert.equal(changelog.slice(0, 4000).includes("\u2014"), false);
+});
+
+test("fleet-view avoids retry loop on failed config fetch and merges live dashboard telemetry", async () => {
+  await withFakeDom(async () => {
+    const { createFleetView } = await loadMod("views/fleet-view.js");
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const baseCtx = (dashboard, api, onRerender) => ({
+      dashboard,
+      sides: [],
+      remoteControl: null,
+      state: { showPaceTick: false, showRemotePeersInRail: true },
+      api,
+      onInspect: () => {},
+      onRerender,
+    });
+
+    let fetchCount = 0;
+    const failApi = {
+      isBusy: () => false,
+      send: async () => {
+        fetchCount += 1;
+        return { ok: false, status: 500, body: { error: "offline" } };
+      },
+    };
+    const failView = createFleetView();
+    const failDash = makeDashboard([makeAccount("alpha@example.com")]);
+    const renderFail = () => failView.render(baseCtx(failDash, failApi, renderFail));
+    renderFail();
+    await flush();
+    await flush();
+    assert.equal(fetchCount, 1);
+
+    const cachedConfig = {
+      machineId: "laptop-01",
+      machineLabel: "Laptop",
+      role: "peer",
+      syncPaused: false,
+      apiKeyAutoRotationEnabled: false,
+      remotePeers: [
+        {
+          machine: "desktop-01",
+          label: "Desktop",
+          scope: "fullOperator",
+          paused: false,
+          online: true,
+          lastSeenAt: new Date(NOW - 60000).toISOString(),
+          lastSyncedAt: new Date(NOW - 60000).toISOString(),
+          lastSyncError: "old error",
+          appVersion: "3.9.0+1111111",
+          versionDrift: false,
+          liveSides: [{ side: "windows", online: true, liveAccount: "alpha@example.com" }],
+        },
+      ],
+    };
+    const mergeView = createFleetView();
+    const mergeApi = {
+      isBusy: () => false,
+      send: async () => ({ ok: true, status: 200, body: cachedConfig }),
+    };
+    const acct = makeAccount("alpha@example.com");
+    mergeView.render(baseCtx(makeDashboard([acct]), mergeApi, () => {}));
+    await flush();
+
+    const updatedDash = makeDashboard([acct], {
+      remotePeers: [
+        {
+          machineId: "desktop-01",
+          label: "Desktop",
+          online: false,
+          paused: false,
+          lastSeenAt: new Date(NOW - 300000).toISOString(),
+          lastSyncedAt: new Date(NOW - 300000).toISOString(),
+          lastSyncError: "connection timed out",
+          version: "3.9.1+2222222",
+          versionDrift: true,
+          canRemoteSwitch: true,
+          sides: [{ side: "windows", online: false, liveAccount: "beta@example.com" }],
+        },
+      ],
+    });
+    const text = mergeView.render(baseCtx(updatedDash, mergeApi, () => {})).collectText();
+    assert.match(text, /Offline · last seen 5m ago/);
+    assert.match(text, /connection timed out/);
+    assert.match(text, /Version drift/);
+    assert.match(text, /beta@example\.com/);
+  });
+});
+
+test("fleet-rail hides remote switch when canRemoteSwitch is false or syncPaused is true", async () => {
+  await withFakeDom(async () => {
+    const { renderFleetRail, resetExpandedSideMeters } = await loadMod("fleet-rail.js");
+    resetExpandedSideMeters();
+    const accounts = [
+      makeAccount("alpha@example.com", { isLive: true }),
+      makeAccount("beta@example.com", { peerLoggedInMachines: ["Desktop"] }),
+    ];
+    const basePeer = makeDashboard([]).remotePeers[0];
+    const switchCount = (overrides) =>
+      renderFleetRail({
+        dashboard: makeDashboard(accounts, overrides),
+        sides: [],
+        state: { showPaceTick: false, showRemotePeersInRail: true },
+        api: { isBusy: () => false },
+        onInspect: () => {},
+      }).findAll((n) => n.tagName === "BUTTON" && n.textContent.startsWith("Switch to ")).length;
+
+    assert.equal(switchCount({ remotePeers: [{ ...basePeer, canRemoteSwitch: false }] }), 0);
+    assert.equal(
+      switchCount({ syncPaused: true, remotePeers: [{ ...basePeer, canRemoteSwitch: true }] }),
+      0,
+    );
+  });
 });

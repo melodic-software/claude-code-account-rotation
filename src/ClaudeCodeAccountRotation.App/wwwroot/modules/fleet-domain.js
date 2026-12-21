@@ -86,7 +86,7 @@ function normalizeHolder(holder, dashboard) {
     machineLabel: String(holder.machineLabel || fallbackLabel || "Desktop"),
     side: String(holder.side || "windows"),
     isLocal,
-    online: holder.online !== false,
+    online: Boolean(holder.online ?? true),
   };
 }
 
@@ -144,7 +144,7 @@ export function accountHolders(account, dashboard) {
 export function formatHolderLabel(holder) {
   const machine = holder?.machineLabel || "Desktop";
   const side = formatSideShort(holder?.side);
-  const offlineSuffix = holder?.online === false ? " (offline)" : "";
+  const offlineSuffix = (holder?.online ?? true) ? "" : " (offline)";
   return `${machine} \u00b7 ${side}${offlineSuffix}`;
 }
 

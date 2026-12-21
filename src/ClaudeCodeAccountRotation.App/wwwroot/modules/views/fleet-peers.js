@@ -617,14 +617,44 @@ function buildPairedPeerRow(options) {
   return li;
 }
 
+function livePeerMap(dashboard) {
+  const map = new Map();
+  for (const peer of dashboard?.remotePeers || []) {
+    const key = String(peer.machineId || peer.machine || "").toLowerCase();
+    if (key) {
+      map.set(key, peer);
+    }
+  }
+  return map;
+}
+
+function mergeLivePeer(cfgPeer, livePeer) {
+  if (!livePeer) {
+    return cfgPeer;
+  }
+  return {
+    ...cfgPeer,
+    online: Boolean(livePeer.online),
+    lastSeenAt: livePeer.lastSeenAt ?? cfgPeer.lastSeenAt,
+    lastSyncedAt: livePeer.lastSyncedAt ?? cfgPeer.lastSyncedAt,
+    lastSyncError: livePeer.lastSyncError ?? null,
+    appVersion: livePeer.version ?? cfgPeer.appVersion,
+    versionDrift: Boolean(livePeer.versionDrift),
+    liveSides: Array.isArray(livePeer.sides) ? livePeer.sides : cfgPeer.liveSides || [],
+  };
+}
+
 function normalizePeersFromSources(config, dashboard) {
+  const liveById = livePeerMap(dashboard);
   if (Array.isArray(config?.remotePeers)) {
-    return config.remotePeers;
+    return config.remotePeers.map((peer) =>
+      mergeLivePeer(peer, liveById.get(String(peer.machine || "").toLowerCase())),
+    );
   }
   return (dashboard?.remotePeers || []).map((peer) => ({
     machine: peer.machineId,
     label: peer.label,
-    scope: peer.scope || "fullOperator",
+    scope: peer.scope || ((peer.canRemoteSwitch ?? true) ? "fullOperator" : "readOnlyTelemetry"),
     paused: Boolean(peer.paused),
     online: Boolean(peer.online),
     lastSeenAt: peer.lastSeenAt,

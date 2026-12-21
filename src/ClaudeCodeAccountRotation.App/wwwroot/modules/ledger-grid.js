@@ -249,12 +249,12 @@ function computeRowTone(account, say, alerted, at) {
 }
 
 function appendHolderBadges(badgeRow, account, dashboard, state) {
-  if (state.showHolder === false) {
+  if (!(state.showHolder ?? true)) {
     return;
   }
   const allHolders = accountHolders(account, dashboard);
   const visible =
-    state.showRemoteHolders === false ? allHolders.filter((holder) => holder.isLocal) : allHolders;
+    (state.showRemoteHolders ?? true) ? allHolders : allHolders.filter((holder) => holder.isLocal);
   const sharedTip = sharedHoldersTooltip(allHolders);
   for (const holder of visible) {
     const baseCls = holder.isLocal

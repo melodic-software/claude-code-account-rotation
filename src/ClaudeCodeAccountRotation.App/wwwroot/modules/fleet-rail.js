@@ -467,7 +467,9 @@ function buildRemotePeerFoot(options) {
   const foot = el("div", "remote-peer-foot");
   foot.appendChild(el("span", "remote-peer-sync", remoteSyncText(peer, sideOnline, at)));
 
-  if (!sideOnline || dashboard.syncPaused) {
+  const canRemoteSwitch =
+    Boolean(peer.canRemoteSwitch ?? true) && !dashboard.syncPaused && !peer.paused && sideOnline;
+  if (!canRemoteSwitch) {
     return foot;
   }
   const candidate = bestRemoteCandidate(peer, side, accounts, at);
@@ -638,7 +640,7 @@ export function renderFleetRail(options) {
     );
   }
 
-  if (state?.showRemotePeersInRail !== false && (dashboard.remotePeers || []).length > 0) {
+  if ((state?.showRemotePeersInRail ?? true) && (dashboard.remotePeers || []).length > 0) {
     const remoteSection = buildRemotePeersSection({
       dashboard,
       accounts,

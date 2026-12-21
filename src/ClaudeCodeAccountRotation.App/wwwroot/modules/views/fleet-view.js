@@ -255,30 +255,50 @@ function renderFleetRoot(ctx, peerState) {
   return root;
 }
 
+const CONFIG_RETRY_COOLDOWN_MS = 15000;
+
 export function createFleetView() {
   let config = null;
   let loaded = false;
   let loading = false;
+  let reloadQueued = false;
+  let nextRetryAt = 0;
   let bundlePreviewOpen = false;
   let lastRerender = null;
   let lastApi = null;
   const testResults = {};
 
   function reloadConfig() {
-    if (!lastApi || typeof lastApi.send !== "function" || loading) {
+    if (!lastApi || typeof lastApi.send !== "function") {
+      return;
+    }
+    if (loading) {
+      reloadQueued = true;
       return;
     }
     loading = true;
+    reloadQueued = false;
+    let succeeded = false;
     void fetchFleetConfig(lastApi)
       .then((res) => {
         if (res?.ok && res.body) {
           config = res.body;
           loaded = true;
+          nextRetryAt = 0;
+          succeeded = true;
         }
       })
       .catch(() => null)
       .finally(() => {
         loading = false;
+        if (!succeeded) {
+          nextRetryAt = Date.now() + CONFIG_RETRY_COOLDOWN_MS;
+        }
+        if (reloadQueued) {
+          reloadQueued = false;
+          reloadConfig();
+          return;
+        }
         lastRerender?.();
       });
   }
@@ -286,7 +306,8 @@ export function createFleetView() {
   function render(ctx) {
     lastApi = ctx.api;
     lastRerender = ctx.onRerender;
-    if (!loaded && !loading && typeof ctx.api?.send === "function") {
+    const canAutoLoad = !loaded && !loading && Date.now() >= nextRetryAt;
+    if (canAutoLoad && typeof ctx.api?.send === "function") {
       reloadConfig();
     }
     return renderFleetRoot(ctx, {
