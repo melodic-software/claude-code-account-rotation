@@ -468,4 +468,38 @@ public sealed class PeerSyncEndToEndTests
         fleetPeer["online"]!.GetValue<bool>().ShouldBeFalse();
         fleetPeer["liveSides"]!.AsArray().ShouldAllBe(static s => !s!["online"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task PeerPullableAccountEnablesCanSwitchHereAndClearsSetupBannerUntilPeerGoesOffline()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse("alpha@example.com").Value;
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha, "Alpha", null, null, Paused: false, Notes: null)),
+            Token);
+        await mesh.Desktop.ParkedProfileAsync(alpha.Value, "refresh-alpha-parked", Token);
+
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateClient();
+        JsonObject? onlineDash = await laptopClient.GetFromJsonAsync<JsonObject>("/api/dashboard", Token);
+        onlineDash!["setup"].ShouldBeNull();
+        JsonObject card = onlineDash["accounts"]!.AsArray()
+            .Select(static node => node!.AsObject())
+            .Single(a => a["email"]!.GetValue<string>() == alpha.Value);
+        card["hasCredentials"]!.GetValue<bool>().ShouldBeFalse();
+        card["peerPullAvailableFrom"]!.GetValue<string>().ShouldBe("Desktop");
+        card["canSwitchHere"]!.GetValue<bool>().ShouldBeTrue();
+
+        mesh.Disconnected = true;
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeFalse();
+
+        JsonObject? offlineDash = await laptopClient.GetFromJsonAsync<JsonObject>("/api/dashboard", Token);
+        JsonObject offlineCard = offlineDash!["accounts"]!.AsArray()
+            .Select(static node => node!.AsObject())
+            .Single(a => a["email"]!.GetValue<string>() == alpha.Value);
+        offlineCard["peerPullAvailableFrom"].ShouldBeNull();
+        offlineCard["canSwitchHere"]!.GetValue<bool>().ShouldBeFalse();
+    }
 }

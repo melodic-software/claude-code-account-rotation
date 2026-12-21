@@ -162,6 +162,8 @@ function buildLocalSwitchButton(account, dashboard, name, api) {
     btn.title = "Switching is off";
   } else if (!account.canSwitchHere) {
     btn.title = "Unavailable on this machine";
+  } else if (!account.hasCredentials && account.peerPullAvailableFrom) {
+    btn.title = `Pull spare login from ${account.peerPullAvailableFrom} and switch Win`;
   }
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -208,6 +210,8 @@ function buildPeerSwitchButton(options) {
     btn.title = "Switching is off";
   } else if (refused) {
     btn.title = `Unavailable on ${sideLabel(side.side)}`;
+  } else if (!account.hasCredentials && account.peerPullAvailableFrom) {
+    btn.title = `Pull spare login from ${account.peerPullAvailableFrom} and switch ${sideLabel(side.side)}`;
   }
   btn.addEventListener("click", (event) => {
     event.stopPropagation();

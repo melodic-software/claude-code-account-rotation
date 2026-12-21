@@ -307,6 +307,9 @@ export function loginOffered(account, at) {
   if (account.heldAway || account.liveOn) {
     return false;
   }
+  if (!account.hasCredentials && account.peerPullAvailableFrom && !account.loginPaused) {
+    return false;
+  }
   return !account.hasCredentials || Boolean(account.loginPaused) || loginSoon(account, at);
 }
 
@@ -324,7 +327,7 @@ export function stateChip(account, at) {
     return null;
   }
   if (!account.hasCredentials) {
-    return "needs login";
+    return account.peerPullAvailableFrom ? "ready" : "needs login";
   }
   if (loginExpired(account, at)) {
     return "login expired";
@@ -464,6 +467,9 @@ export function credentialBlocked(account, at) {
   }
   if (account.isLive || account.heldAway) {
     return false;
+  }
+  if (!account.hasCredentials && account.peerPullAvailableFrom) {
+    return account.refresh?.state === "stranded";
   }
   return (
     (typeof account.hasCredentials === "boolean" && !account.hasCredentials) ||

@@ -59,7 +59,9 @@ internal sealed partial class DashboardAssembler
         AccountCardView card,
         AccountEmail email,
         IReadOnlyList<WslSideState> localSides,
-        FleetDashboardSnapshot fleet)
+        FleetDashboardSnapshot fleet,
+        bool cliLoggedOut,
+        bool slotsEnabled)
     {
         List<AccountHolderView> holders = [];
         string localNativeSide = PeerV2ImportHandler.LocalSideName.Value;
@@ -134,12 +136,33 @@ internal sealed partial class DashboardAssembler
             }
         }
 
+        bool canPullForSwitch = pullAvailableFrom is not null
+            && !cliLoggedOut
+            && card.Roster is not null
+            && !card.HeldAway
+            && card.CliLoggedOut is null
+            && !card.LoginDead
+            && !card.LoginPaused
+            && (!card.HasCredentials || card.ParkedSessionCount == 0)
+            && !string.Equals(card.Slot, "in-transit", StringComparison.Ordinal);
+
+        bool canSwitchHere = card.CanSwitchHere || (canPullForSwitch && !card.IsLive);
+        IReadOnlyList<string>? offeredTo = canPullForSwitch && slotsEnabled
+            ? [.. (card.OfferedTo ?? [])
+                .Concat(localSides
+                    .Where(side => side.Online && side.LiveAccount != email)
+                    .Select(static side => side.Side.Value))
+                .Distinct(StringComparer.OrdinalIgnoreCase)]
+            : card.OfferedTo;
+
         return card with
         {
+            CanSwitchHere = canSwitchHere,
+            OfferedTo = offeredTo,
             Holders = holders,
             PeerLoggedInMachines = peerLoggedIn,
             PeerStoredSecrets = peerStoredSecrets,
-            PeerPullAvailableFrom = pullAvailableFrom,
+            PeerPullAvailableFrom = canPullForSwitch ? pullAvailableFrom : null,
         };
     }
 
