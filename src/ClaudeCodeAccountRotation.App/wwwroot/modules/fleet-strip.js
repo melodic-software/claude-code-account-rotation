@@ -481,6 +481,7 @@ export function renderFleetStrip(options) {
   host.dataset.machineCount = String(groups.length);
   host.dataset.layout = isCarousel ? "carousel" : "grid";
   host.setAttribute("data-lane-count", String(totalLanes));
+  host.setAttribute("data-chip-count", String(totalChips));
   host.setAttribute("data-layout", isCarousel ? "carousel" : "grid");
 
   const chipCtx = {

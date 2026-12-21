@@ -89,13 +89,15 @@ function normalizeHolder(holder, dashboard) {
   const fallbackLabel = isLocal
     ? localMachineLabel(dashboard)
     : peerLabelForMachine(machineId, dashboard);
-  return {
+  const normalized = {
     machineId,
     machineLabel: String(holder.machineLabel || fallbackLabel || "This machine"),
     side: String(holder.side || localNativeSideName(dashboard)),
     isLocal,
     online: Boolean(holder.online ?? true),
   };
+  normalized.online = isOnlineHolder(normalized, dashboard);
+  return normalized;
 }
 
 function fallbackHolders(account, dashboard) {
@@ -336,9 +338,7 @@ function resolveTwoCharPrefix(letters, used) {
   return head + letters.slice(1, 2).toLowerCase();
 }
 
-function uniqueMachinePrefix(machine, allMachines) {
-  const target = cleanMachineLetters(machine);
-  const first = target.charAt(0).toUpperCase();
+function collectUniqueMachineNames(machine, allMachines) {
   const uniqueNames = [];
   const seen = new Set();
   for (const raw of [machine, ...(Array.isArray(allMachines) ? allMachines : [])]) {
@@ -349,31 +349,38 @@ function uniqueMachinePrefix(machine, allMachines) {
       uniqueNames.push(name);
     }
   }
-  const sameFirst = uniqueNames.filter(
+  return uniqueNames;
+}
+
+function twoCharPrefixOf(name) {
+  const letters = cleanMachineLetters(name);
+  return letters.charAt(0).toUpperCase() + letters.slice(1, 2).toLowerCase();
+}
+
+function uniqueMachinePrefix(machine, allMachines) {
+  const target = cleanMachineLetters(machine);
+  const first = target.charAt(0).toUpperCase();
+  const sameFirst = collectUniqueMachineNames(machine, allMachines).filter(
     (name) => cleanMachineLetters(name).charAt(0).toUpperCase() === first,
   );
   if (sameFirst.length <= 1) {
     return first;
   }
-  const two = first + target.slice(1, 2).toLowerCase();
-  const sameTwo = sameFirst.filter((name) => {
-    const letters = cleanMachineLetters(name);
-    return letters.charAt(0).toUpperCase() + letters.slice(1, 2).toLowerCase() === two;
-  });
+  const two = twoCharPrefixOf(machine);
+  const sameTwo = sameFirst.filter((name) => twoCharPrefixOf(name) === two);
   if (sameTwo.length <= 1) {
     return two;
   }
+  const used = new Set(sameFirst.map((name) => twoCharPrefixOf(name).toLowerCase()));
+  used.delete(two.toLowerCase());
+  const needle = String(machine || "")
+    .trim()
+    .toLowerCase();
   const sorted = sameTwo.slice().sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-  const used = new Set();
   for (const name of sorted) {
     const code = resolveTwoCharPrefix(cleanMachineLetters(name), used);
     used.add(code.toLowerCase());
-    if (
-      name.toLowerCase() ===
-      String(machine || "")
-        .trim()
-        .toLowerCase()
-    ) {
+    if (name.toLowerCase() === needle) {
       return code;
     }
   }
@@ -543,10 +550,24 @@ export function buildFleetMachineGroups(dashboard, sides) {
   return [localGroup, ...remoteGroups];
 }
 
+export function isLoggedInOnPeer(account, machineId, machineLabel) {
+  const idLower = String(machineId || "")
+    .trim()
+    .toLowerCase();
+  const labelLower = String(machineLabel || "")
+    .trim()
+    .toLowerCase();
+  return (account?.peerLoggedInMachines || []).some((entry) => {
+    const value = String(entry || "")
+      .trim()
+      .toLowerCase();
+    return Boolean(value) && (value === idLower || (Boolean(labelLower) && value === labelLower));
+  });
+}
+
 export function bestRemoteCandidate(options) {
   const { peer, side, accounts, dashboard, sides, at } = options;
   const mId = peerMachineId(peer);
-  const peerLabelLower = String(peer?.label || "").toLowerCase();
   const eligible = (accounts || []).filter(
     (account) =>
       !sameEmail(account.email, side.liveAccount) &&
@@ -561,9 +582,7 @@ export function bestRemoteCandidate(options) {
       if (target) {
         return target.state === "local" && target.canSwitch;
       }
-      return (account.peerLoggedInMachines || []).some(
-        (machine) => String(machine || "").toLowerCase() === peerLabelLower,
-      );
+      return isLoggedInOnPeer(account, mId, peer?.label);
     },
     at,
   );

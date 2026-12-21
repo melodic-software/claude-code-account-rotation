@@ -15,7 +15,9 @@ import {
   compactAgo,
   findRemoteTargetForSide,
   isActiveOnAnyLane,
+  isLoggedInOnPeer,
   localMachineLabel,
+  peerMachineId,
   sameEmail,
   shortSideLabel,
   shortVersion,
@@ -476,9 +478,7 @@ function scoreRemoteCandidate(account, ctx) {
     return 0;
   }
   const liveAnywhere = isActiveOnAnyLane(account, ctx.dashboard, ctx.sides);
-  const onPeer = (account.peerLoggedInMachines || []).some(
-    (label) => String(label || "").toLowerCase() === ctx.peerLower,
-  );
+  const onPeer = isLoggedInOnPeer(account, ctx.peerId, ctx.peerLabel);
   const hasParked = Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
   if (liveAnywhere) {
     return hasParked || onPeer ? 4 : 5;
@@ -489,7 +489,8 @@ function scoreRemoteCandidate(account, ctx) {
 function rankRemoteCandidates(candidates, preferredEmail, peer, dashboard, sides) {
   const ctx = {
     preferredEmail,
-    peerLower: String(peer.label || "").toLowerCase(),
+    peerId: peerMachineId(peer),
+    peerLabel: peer.label || "",
     dashboard,
     sides,
   };
@@ -782,7 +783,7 @@ function buildPairedPeerRow(options) {
 function livePeerMap(dashboard) {
   const map = new Map();
   for (const peer of dashboard?.remotePeers || []) {
-    const key = String(peer.machineId || peer.machine || "").toLowerCase();
+    const key = peerMachineId(peer).toLowerCase();
     if (key) {
       map.set(key, peer);
     }
@@ -810,11 +811,11 @@ function normalizePeersFromSources(config, dashboard) {
   const liveById = livePeerMap(dashboard);
   if (Array.isArray(config?.remotePeers)) {
     return config.remotePeers.map((peer) =>
-      mergeLivePeer(peer, liveById.get(String(peer.machine || "").toLowerCase())),
+      mergeLivePeer(peer, liveById.get(peerMachineId(peer).toLowerCase())),
     );
   }
   return (dashboard?.remotePeers || []).map((peer) => ({
-    machine: peer.machineId,
+    machine: peerMachineId(peer),
     label: peer.label,
     scope: peer.scope || ((peer.canRemoteSwitch ?? true) ? "fullOperator" : "readOnlyTelemetry"),
     paused: Boolean(peer.paused),

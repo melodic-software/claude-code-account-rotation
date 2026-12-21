@@ -283,6 +283,8 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
       api,
       onInspect: () => {},
     });
+    assert.equal(unsynced.getAttribute("data-lane-count"), "1");
+    assert.equal(unsynced.getAttribute("data-chip-count"), "2");
     const emptyChip = unsynced.findAll((n) => n.dataset.emptyPeer === "true")[0];
     assert.ok(emptyChip, "peer with empty sides renders empty-peer status chip");
     assert.match(emptyChip.collectText(), /No lanes reported yet/);
@@ -353,6 +355,32 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
     assert.equal(gridWide.dataset.matrixScroll, "true");
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-hint").length, 1);
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-wrap").length, 1);
+
+    const twoMachineFourLane = renderLedgerGrid({
+      items: [{ account: needsSignIn, hidden: false }],
+      dashboard: makeDash([needsSignIn], [makePeer(1, ["windows", "wsl"])]),
+      sides: [{ side: "wsl", online: true, liveAccount: null }],
+      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
+      api,
+      onStateChange: () => {},
+      onInspect: () => {},
+    });
+    assert.equal(twoMachineFourLane.dataset.matrixScroll, undefined);
+    assert.equal(twoMachineFourLane.getAttribute("data-seg-cols"), "4");
+
+    const fourSingleLaneMachines = renderLedgerGrid({
+      items: [{ account: needsSignIn, hidden: false }],
+      dashboard: makeDash(
+        [needsSignIn],
+        [makePeer(1, ["linux"]), makePeer(2, ["macos"]), makePeer(3, ["windows"])],
+      ),
+      sides: [],
+      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
+      api,
+      onStateChange: () => {},
+      onInspect: () => {},
+    });
+    assert.equal(fourSingleLaneMachines.dataset.matrixScroll, "true");
 
     const manySidesDash = makeDash([needsSignIn], [makePeer(1, [], { online: false })]);
     const drawerLanes = buildDrawerFleetLanes({
@@ -504,21 +532,27 @@ test("filters hide redundant This machine chip, upgrade to select at 4+ peers, p
 
 test("dynamic labels, unique compact prefixes, pluralization, and offline/paused holder truthfulness hold across domain and UI", async () => {
   const {
+    accountHolders,
+    bestRemoteCandidate,
     compactHolderLabel,
     fleetSyncSummary,
+    formatHolderLabel,
     isActiveOnAnyLane,
     isOnlineHolder,
     localMachineLabel,
     localNativeSideName,
     shortSideLabel,
   } = await loadMod("fleet-domain.js");
-  const { isBurnNow, loginOffered, matchesLocation } = await loadMod("domain.js");
+  const { fleetSummary, isBurnNow, loginOffered, matchesLocation, sentence } =
+    await loadMod("domain.js");
+  const { arrange, filterCounts, needsAttention } = await loadMod("roles.js");
   const { liveHoldersMap, smartFillAssignments } = await loadMod("assign-logic.js");
   const { buildQuickActionsSection } = await loadMod("drawer-forms.js");
 
   assert.equal(localMachineLabel({}), "This machine");
   assert.equal(localNativeSideName({}), "local");
   assert.equal(shortSideLabel(""), "Local");
+  assert.equal(shortSideLabel("wsl-   "), "WSL-");
   assert.equal(shortSideLabel("wsl-ubuntu"), "Ubu");
   assert.equal(shortSideLabel("wsl-debian"), "Deb");
   assert.equal(shortSideLabel("linux-arch"), "Arc");
@@ -530,6 +564,16 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
   const d2 = compactHolderLabel({ machineLabel: "DevBox", side: "windows" }, ["Desktop", "DevBox"]);
   assert.equal(d1, "De:Win");
   assert.equal(d2, "Dv:Win");
+
+  const threeWay = ["Desktop", "Destro", "DsBox"];
+  const threeCodes = threeWay.map((machineLabel) =>
+    compactHolderLabel({ machineLabel, side: "windows" }, threeWay),
+  );
+  assert.equal(
+    new Set(threeCodes).size,
+    3,
+    `expected unique prefixes, got ${threeCodes.join(",")}`,
+  );
 
   const s1 = compactHolderLabel({ machineLabel: "Studio", side: "macos" }, ["Studio", "Server"]);
   const s2 = compactHolderLabel({ machineLabel: "Server", side: "linux" }, ["Studio", "Server"]);
@@ -607,6 +651,52 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
 
   assert.equal(loginOffered(onlineHeld, NOW, dash), false);
   assert.equal(loginOffered(offlineHeld, NOW, dash), true);
+
+  assert.equal(needsAttention(onlineHeld, NOW, dash.accounts, dash), false);
+  assert.equal(needsAttention(offlineHeld, NOW, dash.accounts, dash), true);
+  assert.equal(filterCounts(dash.accounts, NOW, dash).attention, 1);
+  const attentionRows = arrange(
+    dash.accounts,
+    { sort: "burn", group: false, statusFilter: "attention" },
+    NOW,
+    dash,
+  ).filter((item) => item.account && !item.hidden);
+  assert.deepEqual(
+    attentionRows.map((item) => item.account.email),
+    ["offline-held@example.com"],
+  );
+  assert.equal(fleetSummary(dash.accounts, NOW, dash).usable, 2);
+  assert.equal(sentence(offlineHeld, NOW, dash).text, "Needs login");
+  assert.equal(sentence(onlineHeld, NOW, dash).text, "Usable now");
+
+  const normalizedOfflineHolders = accountHolders(offlineHeld, dash);
+  assert.equal(normalizedOfflineHolders[0].online, false);
+  assert.match(formatHolderLabel(normalizedOfflineHolders[0]), /\(offline\)$/);
+
+  const sideOnlyPeer = makePeer(4, ["macos"], {
+    online: true,
+    paused: false,
+    sides: [{ side: "macos", online: true, liveAccount: "side-only@example.com" }],
+  });
+  const sideOnlyAcct = makeAccount("side-only@example.com", { holders: [] });
+  const sideOnlyDash = makeDash([sideOnlyAcct], [sideOnlyPeer]);
+  assert.equal(matchesLocation(sideOnlyAcct, "live", sideOnlyDash), true);
+  assert.equal(matchesLocation(sideOnlyAcct, "parked", sideOnlyDash), false);
+
+  const idMatchedAcct = makeAccount("id-match@example.com", {
+    hasCredentials: false,
+    parkedSessionCount: 0,
+    peerLoggedInMachines: ["peer-1"],
+  });
+  const pickedByMachineId = bestRemoteCandidate({
+    peer: onlinePeer,
+    side: { side: "macos", online: true, liveAccount: null },
+    accounts: [idMatchedAcct],
+    dashboard: makeDash([idMatchedAcct], [onlinePeer]),
+    sides: [],
+    at: NOW,
+  });
+  assert.equal(pickedByMachineId?.email, "id-match@example.com");
 
   assert.equal(isBurnNow(pausedHeld, NOW, [], dash), true);
   assert.equal(isBurnNow({ ...onlineHeld, hasCredentials: true }, NOW, [], dash), false);
@@ -698,11 +788,15 @@ test("SSOT contracts, dead-code removal, zero hardcoding, zero boolean equality,
   assert.equal(viewsCss.includes(".row-mobile-chevron"), false);
   assert.ok(viewsCss.includes("@container stage (max-width: 940px)"));
   assert.ok(viewsCss.includes('.ledger-shell[data-matrix-scroll="true"]'));
+  assert.ok(viewsCss.includes("minmax(200px, 260px)"));
+  assert.ok(viewsCss.includes("align-self: stretch"));
+  assert.ok(viewsCss.includes(".ledger-row.is-next .cell-slot"));
 
   const fleetCss = fs.readFileSync(path.join(WWWROOT, "modules/fleet-peers.css"), "utf8");
   assert.equal(fleetCss.includes(".fleet-rail-remote"), false);
   assert.ok(fleetCss.includes("@container stage (max-width: 860px)"));
   assert.ok(fleetCss.includes("@container stage (max-width: 560px)"));
+  assert.ok(fleetCss.includes('[data-chip-count="1"]'));
   assert.ok(fleetCss.includes("max-inline-size: 460px"));
   assert.ok(fleetCss.includes('[data-lanes="1"]'));
 
@@ -710,6 +804,7 @@ test("SSOT contracts, dead-code removal, zero hardcoding, zero boolean equality,
   assert.equal(drawerCss.includes(".fleet-rail"), false);
   assert.equal(drawerCss.includes(".row-mobile-chevron"), false);
   assert.ok(drawerCss.includes(".drawer-lane-seg-wrap"));
+  assert.ok(drawerCss.includes("inset-block-start: var(--sticky-nav-h, 0px)"));
 
   const changelog = fs.readFileSync(path.join(REPO, "CHANGELOG.md"), "utf8");
   assert.ok(changelog.includes("## [3.11.0] - 2026-12-21"));

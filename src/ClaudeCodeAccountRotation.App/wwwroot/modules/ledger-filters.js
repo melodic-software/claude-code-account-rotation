@@ -211,6 +211,7 @@ export function buildArrangedItems(accounts, state, at, dashboard) {
     accounts,
     { order: state.sort, group: state.group, show: state.statusFilter },
     at,
+    dashboard,
   );
   const items = [];
   let currentGroup = null;

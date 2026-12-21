@@ -5,6 +5,7 @@ import {
   buildFleetMachineGroups,
   findRemoteTargetForSide,
   hasPeerPullForLocalSwitch,
+  isLoggedInOnPeer,
   sameEmail,
   shortSideLabel,
 } from "./fleet-domain.js";
@@ -212,10 +213,7 @@ function fallbackRemoteTarget(account, lane, dashboard) {
       reason: `${lane.machineLabel} is read-only`,
     };
   }
-  const peerLower = String(lane.machineLabel || "").toLowerCase();
-  const onPeer = (account.peerLoggedInMachines || []).some(
-    (label) => String(label || "").toLowerCase() === peerLower,
-  );
+  const onPeer = isLoggedInOnPeer(account, lane.machineId, lane.machineLabel);
   if (onPeer) {
     return {
       state: "local",

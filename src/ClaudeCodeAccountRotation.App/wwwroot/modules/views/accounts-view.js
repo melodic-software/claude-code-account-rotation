@@ -43,7 +43,7 @@ export function createAccountsView() {
     } = ctx;
     const accounts = dashboard.accounts || [];
     const at = new Date(dashboard.capturedAt).getTime();
-    const counts = filterCounts(accounts, at);
+    const counts = filterCounts(accounts, at, dashboard);
 
     const root = el("div", "view-accounts");
 

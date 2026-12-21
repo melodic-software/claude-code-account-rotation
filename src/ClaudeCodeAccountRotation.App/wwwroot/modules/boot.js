@@ -268,6 +268,9 @@ export function startApp(runtime) {
   let connectionError = "";
 
   function pruneStaleMachineFilter(nextDashboard) {
+    if (!nextDashboard) {
+      return;
+    }
     const current = store.getState().machineFilter;
     const effective = resolveEffectiveMachineFilter(current, nextDashboard);
     if (effective !== current) {
@@ -358,7 +361,11 @@ export function startApp(runtime) {
       renderAll(true);
     }
     if (dashboard && (patch.sort || patch.statusFilter || patch.group !== undefined)) {
-      const counts = filterCounts(dashboard.accounts, new Date(dashboard.capturedAt).getTime());
+      const counts = filterCounts(
+        dashboard.accounts,
+        new Date(dashboard.capturedAt).getTime(),
+        dashboard,
+      );
       const shown = counts[st.statusFilter] ?? dashboard.accounts.length;
       announce(viewAnnouncement(st, shown, dashboard.accounts.length));
     }
@@ -423,7 +430,7 @@ export function startApp(runtime) {
       return {};
     }
     const at = new Date(dashboard.capturedAt).getTime();
-    const counts = filterCounts(dashboard.accounts || [], at);
+    const counts = filterCounts(dashboard.accounts || [], at, dashboard);
     const remotePeerIssues = dashboard.syncPaused
       ? 0
       : (dashboard.remotePeers || []).filter(

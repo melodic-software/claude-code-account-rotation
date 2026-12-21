@@ -66,11 +66,13 @@ export function shortSideLabel(name) {
   const prefixed = SIDE_PREFIX_PATTERN.exec(clean);
   if (prefixed) {
     const stem = prefixed[1].trim();
-    const stemKnown = SHORT_SIDE_LABELS[stem.toLowerCase()];
-    if (stemKnown) {
-      return stemKnown;
+    if (stem) {
+      const stemKnown = SHORT_SIDE_LABELS[stem.toLowerCase()];
+      if (stemKnown) {
+        return stemKnown;
+      }
+      return stem.charAt(0).toUpperCase() + stem.slice(1, 3).toLowerCase();
     }
-    return stem.charAt(0).toUpperCase() + stem.slice(1, 3).toLowerCase();
   }
   if (clean.length <= 4) {
     return clean.toUpperCase();

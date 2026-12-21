@@ -77,7 +77,7 @@ export function usageAge(account, from) {
   return oldest;
 }
 
-export function unknownWindow(account) {
+function unknownWindow(account) {
   const windows = [
     ["session", "5-hour"],
     ["weekly_all", "7-day"],
@@ -152,7 +152,7 @@ export function switchPrompts(accounts, sides, at) {
   return prompts;
 }
 
-export function unverifiedLine(account, accounts, at) {
+function unverifiedLine(account, accounts, at) {
   const age = usageAge(account, at);
   const gap = unknownWindow(account);
   const detail = gap
@@ -651,8 +651,8 @@ export function modelLabel(accounts) {
   return labels.length === 1 ? labels[0] : "Model weekly";
 }
 
-export function fleetSummary(accounts, at) {
-  const usable = accounts.filter((account) => usableNow(account, at));
+export function fleetSummary(accounts, at, dashboard) {
+  const usable = accounts.filter((account) => usableNow(account, at, dashboard));
   let left = null;
   for (const account of usable) {
     const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
@@ -859,8 +859,16 @@ export function matchesLocation(account, locationFilter, dashboard) {
   if (!locationFilter || locationFilter === "all") {
     return true;
   }
+  const emailLower = String(account.email || "").toLowerCase();
+  const hasOnlineStructuredHolder = (account.holders || []).some((holder) =>
+    isOnlineHolder(holder, dashboard),
+  );
   const isActive = Boolean(
-    account.isLive || account.liveOn || account.heldAway || hasRemoteHolder(account, dashboard),
+    account.isLive ||
+      account.liveOn ||
+      account.heldAway ||
+      hasOnlineStructuredHolder ||
+      isHeldByOnlineRemotePeer(emailLower, dashboard),
   );
   if (locationFilter === "live") {
     return isActive;

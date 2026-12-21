@@ -24,7 +24,7 @@ import { alertLines, alertRole, bestSpareActions, filterCounts, roleTitle } from
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
-  const summary = fleetSummary(accounts, at);
+  const summary = fleetSummary(accounts, at, dashboard);
   const strip = el("div", "summary-strip");
   const figures = el("div", "fleet-summary");
 
@@ -137,7 +137,7 @@ function buildAlertsRibbon(dashboard, api) {
 function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
-  const counts = filterCounts(accounts, at);
+  const counts = filterCounts(accounts, at, dashboard);
 
   const bar = el("div", "view-toolbar");
   const searchWrap = el("label", "search-box");

@@ -358,7 +358,7 @@ function buildTelemetrySection(account, dashboard, at, profiles) {
   const sec = el("section", "drawer-section");
   sec.appendChild(el("h3", "section-label", "Usage and status"));
 
-  const say = sentence(account, at);
+  const say = sentence(account, at, dashboard);
   sec.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
   if (account.cliLoggedOut) {
     sec.appendChild(el("p", "cli-logout", account.cliLoggedOut));

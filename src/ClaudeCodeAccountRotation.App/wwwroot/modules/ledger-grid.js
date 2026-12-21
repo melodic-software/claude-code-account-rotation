@@ -706,7 +706,7 @@ export function renderLedgerGrid(options) {
     (group) => group.lanes.length > 0,
   );
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
-  const matrixScroll = totalLanes >= 5;
+  const matrixScroll = totalLanes >= 5 || groups.length >= 3;
 
   const wrapper = el("div", `ledger-shell${show5h ? "" : " no-5h"}`);
   wrapper.dataset.segCols = String(totalLanes);
