@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [3.9.2] - 2026-12-21
+
+### Fixed
+
+- **One-click peer-pull switching and ready state on paired peers:** Enabled `CanSwitchHere` and
+  `OfferedTo` in `DashboardAssembler` for roster accounts backed by an online peer's pullable
+  parked login (`PeerPullAvailableFrom`), cleared the first-run setup banner when pullable peer
+  accounts exist, and treated peer-pullable accounts as ready in `domain.js` / `ledger-grid.js` so
+  a freshly synced peer shows accurate ready counts and active `[Win | WSL]` switch buttons with
+  peer-pull tooltips instead of false `"Needs login"` warnings.
+
 ## [3.9.1] - 2026-12-21
 
 ### Fixed

@@ -266,7 +266,9 @@ internal sealed partial class DashboardAssembler(
                 },
                 arranged.Standing.Email,
                 sides,
-                fleet))];
+                fleet,
+                cliLoggedOut,
+                slots.Enabled))];
 
         if (liveEmail is null && livePair is not null)
         {
@@ -372,7 +374,7 @@ internal sealed partial class DashboardAssembler(
         OAuthAccountBlock? liveAccount,
         CancellationToken cancellationToken)
     {
-        if (cards.Exists(static card => card.Roster is { Paused: false } && (card.IsLive || card.HasCredentials)))
+        if (cards.Exists(static card => card.Roster is { Paused: false } && (card.IsLive || card.HasCredentials || card.PeerPullAvailableFrom is not null)))
         {
             return null;
         }
