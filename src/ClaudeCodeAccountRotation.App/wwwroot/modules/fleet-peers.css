@@ -168,10 +168,13 @@
     border-radius: var(--radius-sm);
   }
   .lane-action-btn {
+    display: block;
     block-size: 24px;
     min-block-size: 24px;
     padding: 0 8px;
-    font: 500 11.5px / 1 var(--sans);
+    font: 500 11.5px / 22px var(--sans);
+    text-align: center;
+    white-space: nowrap;
     max-inline-size: 100%;
     overflow: hidden;
     text-overflow: ellipsis;

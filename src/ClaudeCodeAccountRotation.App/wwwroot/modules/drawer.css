@@ -249,6 +249,10 @@
       gap: 8px;
       inline-size: 100%;
     }
+    .primary-nav .nav-brand {
+      flex: none;
+    }
+    .primary-nav .brand-text,
     .primary-nav .brand-sub,
     .nav-tools .btn > span,
     .nav-tools .settings-label {
