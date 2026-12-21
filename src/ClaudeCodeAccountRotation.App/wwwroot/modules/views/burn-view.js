@@ -13,7 +13,7 @@ import {
   uniqueName,
 } from "../domain.js";
 import { accountHolders, machineFilterLabel, matchesMachineFilter } from "../fleet-domain.js";
-import { renderFleetRail } from "../fleet-rail.js";
+import { renderFleetStrip } from "../fleet-strip.js";
 import { icon } from "../icons.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import {
@@ -289,7 +289,7 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   search.type = "search";
   search.dataset.focusKey = "burn-search";
   search.setAttribute("data-focus-key", "burn-search");
-  search.placeholder = "Search accounts, emails, or roles (press /)";
+  search.placeholder = "Search accounts, emails, or roles (/)";
   search.setAttribute("aria-label", "Search accounts");
   search.value = state.search || "";
   search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
@@ -462,13 +462,11 @@ export function renderBurnView(ctx) {
     ctx;
   const root = el("div", "view-burn");
 
-  const header = el("div", "view-header");
+  const header = el("div", "view-header burn-header");
   const titleWrap = el("div", "view-titles");
   titleWrap.appendChild(el("h1", "view-title", "Burn queue"));
-  titleWrap.appendChild(
-    el("p", "view-subtitle", "Active machine slots and next accounts ranked by reset urgency."),
-  );
   header.appendChild(titleWrap);
+  header.appendChild(buildFleetSummaryBar(dashboard));
   root.appendChild(header);
 
   if (dashboard.setup) {
@@ -480,7 +478,7 @@ export function renderBurnView(ctx) {
     root.appendChild(setupBar);
   }
 
-  root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
+  root.appendChild(renderFleetStrip({ dashboard, sides, state, api, onInspect }));
 
   const alertsRibbon = buildAlertsRibbon(dashboard, api);
   if (alertsRibbon) {
@@ -491,7 +489,6 @@ export function renderBurnView(ctx) {
     root.appendChild(noticesRibbon);
   }
 
-  root.appendChild(buildFleetSummaryBar(dashboard));
   root.appendChild(buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen));
   const activePills = buildActiveFilterPills(state, onStateChange, dashboard);
   if (activePills) {

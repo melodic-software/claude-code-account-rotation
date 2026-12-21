@@ -2,7 +2,6 @@ import { actionButton, el } from "../dom.js";
 import { localStamps, passState, sideLabel, unbroken } from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
 import { shortVersion } from "../fleet-domain.js";
-import { renderFleetRail } from "../fleet-rail.js";
 import { icon } from "../icons.js";
 import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
@@ -67,40 +66,6 @@ function buildServiceCard(dashboard, remoteControl, api) {
   }
   serviceCard.appendChild(kv);
   return serviceCard;
-}
-
-function buildAutoRotationCard(autoRot) {
-  if (!autoRot) {
-    return null;
-  }
-  const card = el("section", "surface-card auto-rotation-card");
-  card.appendChild(el("h2", "card-title", "API key auto-rotation"));
-  const kv = el("dl", "kv-list");
-  kv.appendChild(el("dt", null, "Status"));
-  const statusText = autoRot.enabled
-    ? autoRot.inProgress
-      ? "Checking now"
-      : `Enabled (every ${autoRot.pollIntervalMinutes} min)`
-    : "Off";
-  kv.appendChild(el("dd", autoRot.enabled ? "say ok" : "muted", statusText));
-  if (autoRot.lastCheckedAt) {
-    kv.appendChild(el("dt", null, "Last checked"));
-    kv.appendChild(el("dd", "mono", new Date(autoRot.lastCheckedAt).toLocaleString()));
-  }
-  if (autoRot.lastSummary) {
-    kv.appendChild(el("dt", null, "Last result"));
-    kv.appendChild(el("dd", null, autoRot.lastSummary));
-  }
-  if (autoRot.lastError) {
-    kv.appendChild(el("dt", null, "Last error"));
-    kv.appendChild(el("dd", "say crit", autoRot.lastError));
-  }
-  if (autoRot.disabledOrganizations?.length) {
-    kv.appendChild(el("dt", null, "Paused orgs"));
-    kv.appendChild(el("dd", "say warn", autoRot.disabledOrganizations.join(", ")));
-  }
-  card.appendChild(kv);
-  return card;
 }
 
 function buildPeerRow(side, api) {
@@ -189,12 +154,11 @@ function buildFleetAlertsCard(dashboard, api) {
 }
 
 function renderFleetRoot(ctx, peerState) {
-  const { dashboard, sides, state, api, onInspect, remoteControl } = ctx;
+  const { dashboard, sides, api, remoteControl } = ctx;
   const at = new Date(dashboard.capturedAt).getTime();
   const root = el("div", "view-fleet");
 
   root.appendChild(buildFleetHeader());
-  root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
 
   const manageGrid = el("div", "fleet-manage-grid");
   manageGrid.appendChild(
@@ -211,6 +175,7 @@ function renderFleetRoot(ctx, peerState) {
     buildPairedMachinesCard({
       config: peerState.config,
       dashboard,
+      sides,
       api,
       at,
       testResults: peerState.testResults,
@@ -223,10 +188,6 @@ function renderFleetRoot(ctx, peerState) {
   const healthGrid = el("div", "fleet-health-grid");
   healthGrid.appendChild(buildServiceCard(dashboard, remoteControl, api));
   healthGrid.appendChild(buildPeersCard(sides, api));
-  const autoRotCard = buildAutoRotationCard(dashboard.apiKeyAutoRotation);
-  if (autoRotCard) {
-    healthGrid.appendChild(autoRotCard);
-  }
   root.appendChild(healthGrid);
 
   const alertsCard = buildFleetAlertsCard(dashboard, api);

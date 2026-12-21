@@ -303,8 +303,12 @@ export function loginLine(account, at) {
   return parts.length ? parts.join(" \u00b7 ") : null;
 }
 
+function hasRemoteHolder(account) {
+  return (account.holders || []).some((holder) => !holder.isLocal);
+}
+
 export function loginOffered(account, at) {
-  if (account.heldAway || account.liveOn) {
+  if (account.heldAway || account.liveOn || hasRemoteHolder(account)) {
     return false;
   }
   if (!account.hasCredentials && account.peerPullAvailableFrom && !account.loginPaused) {
@@ -327,6 +331,9 @@ export function stateChip(account, at) {
     return null;
   }
   if (!account.hasCredentials) {
+    if (hasRemoteHolder(account)) {
+      return null;
+    }
     return account.peerPullAvailableFrom ? "ready" : "needs login";
   }
   if (loginExpired(account, at)) {
@@ -468,7 +475,7 @@ export function credentialBlocked(account, at) {
   if (account.isLive || account.heldAway) {
     return false;
   }
-  if (!account.hasCredentials && account.peerPullAvailableFrom) {
+  if (!account.hasCredentials && (account.peerPullAvailableFrom || hasRemoteHolder(account))) {
     return account.refresh?.state === "stranded";
   }
   return (
@@ -804,7 +811,17 @@ export function isBurnNow(account, at, sides) {
   if (!usableNow(account, at)) {
     return false;
   }
-  if (Array.isArray(sides) && isActiveOnEveryTarget(account, sides)) {
+  const hasHolders = (account.holders?.length ?? 0) > 0;
+  const hasActiveHolders = (account.activeHolders?.length ?? 0) > 0;
+  const emailLower = String(account.email || "").toLowerCase();
+  const liveOnSide =
+    Boolean(account.liveOn) ||
+    (Array.isArray(sides) &&
+      sides.some(
+        (side) =>
+          side.online && Boolean(side.liveAccount) && side.liveAccount.toLowerCase() === emailLower,
+      ));
+  if (account.isLive || hasHolders || hasActiveHolders || liveOnSide) {
     return false;
   }
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");

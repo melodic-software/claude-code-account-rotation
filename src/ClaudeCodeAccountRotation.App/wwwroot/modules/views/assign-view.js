@@ -406,12 +406,12 @@ export function createAssignView() {
   }
 
   function buildToolbar(options) {
-    const { accounts, roles, liveHolders, onRerender } = options;
+    const { accounts, roles, liveHolders, state, onRerender } = options;
     const bar = el("div", "assign-toolbar surface-card");
     const fillGroup = el("div", "assign-fill-group");
     fillGroup.appendChild(el("span", "assign-fill-label", "Fill every row with"));
     const seed = createAccountSelect(accounts, liveHolders, null, "Account for every row");
-    seed.value = seedValue(accounts, seeded);
+    seed.value = seedValue(accounts, seeded, liveHolders, state?.assignGuard);
     seed.addEventListener("change", () => {
       seeded = seed.value;
     });
@@ -541,7 +541,7 @@ export function createAssignView() {
   function buildWorkspace(options) {
     const { accounts, roles, liveHolders, state, api, onRerender } = options;
     const form = el("form", "assign-workspace");
-    form.appendChild(buildToolbar({ accounts, roles, liveHolders, onRerender }));
+    form.appendChild(buildToolbar({ accounts, roles, liveHolders, state, onRerender }));
 
     let views = {};
     const tableBuilt = buildAssignTable({
@@ -683,7 +683,7 @@ export function createAssignView() {
     const catalog = dashboard.laneCatalog;
     const roles = assignTargets(accounts, api.getLastRoleCheck(), catalog);
     pruneEdits(roles);
-    const liveHolders = liveHoldersMap(accounts, sides);
+    const liveHolders = liveHoldersMap(accounts, sides, dashboard);
 
     const root = el("div", "view-assign");
     const checkCard = buildRoleCheckAndKillSwitches(api, onRerender);
@@ -700,7 +700,13 @@ export function createAssignView() {
         onSmartFill: () => {
           const prevChoices = new Map(choicesByKey);
           const prevSends = new Map(sendsByKey);
-          const nextChoices = smartFillAssignments(accounts, roles, sides, state.assignGuard);
+          const nextChoices = smartFillAssignments(
+            accounts,
+            roles,
+            sides,
+            state.assignGuard,
+            dashboard,
+          );
           const nextSends = roles.map((role) => (role.keyed ? "both" : "token"));
           choicesByKey.clear();
           sendsByKey.clear();

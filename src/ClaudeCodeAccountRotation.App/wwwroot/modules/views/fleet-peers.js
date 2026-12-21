@@ -1,5 +1,5 @@
 import { actionButton, confirmAction, el, labeled } from "../dom.js";
-import { uniqueName } from "../domain.js";
+import { headroom, uniqueName } from "../domain.js";
 import {
   deleteRemotePeer,
   pairRemotePeer,
@@ -10,8 +10,17 @@ import {
   syncAllPeers,
   testRemotePeer,
 } from "../fleet-api.js";
-import { compactAgo, formatSideShort, shortVersion } from "../fleet-domain.js";
+import {
+  compactAgo,
+  findRemoteTargetForSide,
+  formatSideShort,
+  isActiveOnAnyLane,
+  sameEmail,
+  shortVersion,
+} from "../fleet-domain.js";
+import { bestRemoteCandidate } from "../fleet-strip.js";
 import { icon } from "../icons.js";
+import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
 import { refused } from "../roles.js";
 
 const SCOPE_CHOICES = [
@@ -268,7 +277,38 @@ async function copyPairingBundle(bundleText, api, onShowFallback) {
   api.showToast?.("Clipboard unavailable; copy the pairing bundle shown below.", "warn");
 }
 
-function buildToggleRow(title, caption, checked, disabled, onChange) {
+function buildAutoRotationDetails(autoRot) {
+  if (!autoRot) {
+    return null;
+  }
+  const box = el("div", "auto-rotation-details");
+  const statusText = autoRot.enabled
+    ? autoRot.inProgress
+      ? "Checking now"
+      : `Enabled (every ${autoRot.pollIntervalMinutes} min)`
+    : "Off";
+  box.appendChild(el("span", autoRot.enabled ? "say ok" : "muted", statusText));
+  if (autoRot.lastSummary) {
+    box.appendChild(el("span", "muted", autoRot.lastSummary));
+  }
+  if (autoRot.lastCheckedAt) {
+    box.appendChild(
+      el("span", "mono muted", `Checked ${new Date(autoRot.lastCheckedAt).toLocaleString()}`),
+    );
+  }
+  if (autoRot.lastError) {
+    box.appendChild(el("span", "say crit", autoRot.lastError));
+  }
+  if (autoRot.disabledOrganizations?.length) {
+    box.appendChild(
+      el("span", "say warn", `Paused orgs: ${autoRot.disabledOrganizations.join(", ")}`),
+    );
+  }
+  return box;
+}
+
+function buildToggleRow(options) {
+  const { title, caption, checked, disabled, onChange, detailsNode } = options;
   const row = el("label", "fleet-toggle-row");
   const box = el("input");
   box.type = "checkbox";
@@ -279,6 +319,9 @@ function buildToggleRow(title, caption, checked, disabled, onChange) {
   const copy = el("div", "fleet-toggle-copy");
   copy.appendChild(el("span", "fleet-toggle-title", title));
   copy.appendChild(el("span", "fleet-toggle-caption", caption));
+  if (detailsNode) {
+    copy.appendChild(detailsNode);
+  }
   row.appendChild(copy);
   return row;
 }
@@ -336,12 +379,12 @@ export function buildThisMachineCard(options) {
   );
   const toggles = el("div", "fleet-toggles");
   toggles.appendChild(
-    buildToggleRow(
-      "Work isolated",
-      "Pause peer sync and incoming remote switches; operate fully locally",
-      syncPaused,
-      api.isBusy(),
-      (nextPaused) => {
+    buildToggleRow({
+      title: "Work isolated",
+      caption: "Pause peer sync and incoming remote switches; operate fully locally",
+      checked: syncPaused,
+      disabled: api.isBusy(),
+      onChange: (nextPaused) => {
         void patchFleetMachine(api, { syncPaused: nextPaused }, (res) => {
           api.showToast?.(
             res.ok
@@ -356,15 +399,15 @@ export function buildThisMachineCard(options) {
           }
         });
       },
-    ),
+    }),
   );
   toggles.appendChild(
-    buildToggleRow(
-      "API key auto-rotation",
-      "Automatically rotate exhausted CI API keys on this machine",
-      autoRotEnabled,
-      api.isBusy(),
-      (nextEnabled) => {
+    buildToggleRow({
+      title: "API key auto-rotation",
+      caption: "Automatically rotate exhausted CI API keys on this machine",
+      checked: autoRotEnabled,
+      disabled: api.isBusy(),
+      onChange: (nextEnabled) => {
         void patchFleetMachine(api, { apiKeyAutoRotationEnabled: nextEnabled }, (res) => {
           api.showToast?.(
             res.ok
@@ -379,7 +422,8 @@ export function buildThisMachineCard(options) {
           }
         });
       },
-    ),
+      detailsNode: buildAutoRotationDetails(dashboard?.apiKeyAutoRotation),
+    }),
   );
   card.appendChild(toggles);
 
@@ -426,36 +470,63 @@ function peerStatusText(peer, at) {
   return seen ? `Offline \u00b7 last seen ${seen}` : "Offline \u00b7 not synced yet";
 }
 
-function buildRemoteSideControls(options) {
-  const { peer, side, accounts, syncPaused, api, onConfigChanged } = options;
-  const row = el("div", "remote-side-line");
-  const info = el("div", "remote-side-info");
-  const sideOnline = Boolean(peer.online && !peer.paused && side.online);
-  info.appendChild(el("span", `dot ${sideOnline ? "ok" : "warn"}`));
-  info.appendChild(el("strong", null, formatSideShort(side.side)));
-  const liveText = side.liveAccount || (sideOnline ? "Holding nothing" : "Offline");
-  info.appendChild(el("span", "muted", liveText));
-  row.appendChild(info);
-
-  const canSwitch = sideOnline && peer.scope === "fullOperator" && !syncPaused;
-  const candidates = (accounts || []).filter(
-    (acct) => acct.email !== side.liveAccount && !acct.roster?.paused,
-  );
-  if (!canSwitch || !candidates.length) {
-    return row;
+function scoreRemoteCandidate(account, ctx) {
+  if (ctx.preferredEmail && account.email === ctx.preferredEmail) {
+    return 0;
   }
+  const liveAnywhere = isActiveOnAnyLane(account, ctx.dashboard, ctx.sides);
+  const onPeer = (account.peerLoggedInMachines || []).some(
+    (label) => String(label || "").toLowerCase() === ctx.peerLower,
+  );
+  const hasParked = Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
+  if (liveAnywhere) {
+    return hasParked || onPeer ? 4 : 5;
+  }
+  return onPeer ? 1 : hasParked ? 2 : 3;
+}
 
-  const ctrl = el("div", "remote-side-switch");
+function rankRemoteCandidates(candidates, preferredEmail, peer, dashboard, sides) {
+  const ctx = {
+    preferredEmail,
+    peerLower: String(peer.label || "").toLowerCase(),
+    dashboard,
+    sides,
+  };
+  return candidates.slice().sort((a, b) => {
+    const diff = scoreRemoteCandidate(a, ctx) - scoreRemoteCandidate(b, ctx);
+    return diff === 0 ? (headroom(b) ?? -1) - (headroom(a) ?? -1) : diff;
+  });
+}
+
+function appendRemoteSwitchControls(ctrl, options) {
+  const { peer, side, rawCandidates, accounts, dashboard, sides, at, api, onConfigChanged } =
+    options;
+  const preferred = bestRemoteCandidate({
+    peer: { ...peer, machineId: peer.machine },
+    side,
+    accounts,
+    dashboard,
+    sides,
+    at,
+  });
+  const ranked = rankRemoteCandidates(
+    rawCandidates,
+    preferred?.email || null,
+    peer,
+    dashboard,
+    sides,
+  );
   const select = el("select", "remote-side-select");
   select.setAttribute(
     "aria-label",
     `Switch target for ${peer.label} ${formatSideShort(side.side)}`,
   );
-  for (const candidate of candidates) {
+  for (const candidate of ranked) {
     const opt = el("option", null, uniqueName(candidate, accounts));
     opt.value = candidate.email;
     select.appendChild(opt);
   }
+  select.value = preferred?.email || ranked[0].email;
   const swBtn = actionButton("Switch", "btn secondary sm", () => {
     const targetEmail = select.value;
     void switchRemotePeerSide(api, peer.machine, side.side, targetEmail, (res) => {
@@ -473,6 +544,79 @@ function buildRemoteSideControls(options) {
   swBtn.disabled = api.isBusy();
   ctrl.appendChild(select);
   ctrl.appendChild(swBtn);
+}
+
+function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
+  const acct = (accounts || []).find((candidate) => sameEmail(candidate.email, side.liveAccount));
+  const holdingName = acct ? uniqueName(acct, accounts) : side.liveAccount;
+  const relBtn = actionButton("Release", "btn quiet sm", () => {
+    void confirmAndReleaseRemoteSide({
+      machineId: peer.machine,
+      machineLabel: peer.label || peer.machine,
+      side: side.side,
+      accountName: holdingName,
+      api,
+      onDone: (res) => {
+        if (res.ok) {
+          onConfigChanged?.();
+        }
+      },
+    });
+  });
+  relBtn.disabled = api.isBusy();
+  relBtn.setAttribute("aria-label", `Release ${peer.label} ${formatSideShort(side.side)}`);
+  return relBtn;
+}
+
+function canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused) {
+  if (!side.liveAccount || syncPaused) {
+    return false;
+  }
+  const liveAcct = (accounts || []).find((candidate) =>
+    sameEmail(candidate.email, side.liveAccount),
+  );
+  const target = liveAcct ? findRemoteTargetForSide(liveAcct, peer.machine, side.side) : null;
+  return target ? Boolean(target.canRelease) : Boolean(canOperate && side.canRelease);
+}
+
+function buildRemoteSideControls(options) {
+  const { peer, side, accounts, dashboard, sides, syncPaused, at, api, onConfigChanged } = options;
+  const row = el("div", "remote-side-line");
+  const info = el("div", "remote-side-info");
+  const sideOnline = Boolean(peer.online && !peer.paused && side.online);
+  const dotCls = sideOnline ? (side.liveAccount ? "ok" : "idle") : "offline";
+  info.appendChild(el("span", `dot ${dotCls}`));
+  info.appendChild(el("strong", null, formatSideShort(side.side)));
+  const liveText = side.liveAccount || (sideOnline ? "Holding nothing" : "Offline");
+  info.appendChild(el("span", "muted", liveText));
+  row.appendChild(info);
+
+  const canOperate = sideOnline && peer.scope === "fullOperator" && !syncPaused;
+  const rawCandidates = (accounts || []).filter(
+    (acct) => !sameEmail(acct.email, side.liveAccount) && !acct.roster?.paused,
+  );
+  const canRelease = canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused);
+  if (!canOperate || (!rawCandidates.length && !canRelease)) {
+    return row;
+  }
+
+  const ctrl = el("div", "remote-side-switch");
+  if (rawCandidates.length) {
+    appendRemoteSwitchControls(ctrl, {
+      peer,
+      side,
+      rawCandidates,
+      accounts,
+      dashboard,
+      sides,
+      at,
+      api,
+      onConfigChanged,
+    });
+  }
+  if (canRelease) {
+    ctrl.appendChild(buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged));
+  }
   row.appendChild(ctrl);
   return row;
 }
@@ -506,8 +650,18 @@ function buildScopeSelector(peer, api, onConfigChanged) {
 }
 
 function buildPairedPeerRow(options) {
-  const { peer, accounts, syncPaused, at, api, testOutcome, onTestResult, onConfigChanged } =
-    options;
+  const {
+    peer,
+    accounts,
+    dashboard,
+    sides,
+    syncPaused,
+    at,
+    api,
+    testOutcome,
+    onTestResult,
+    onConfigChanged,
+  } = options;
   const li = el("li", "remote-peer-row");
   const head = el("div", "remote-peer-head");
 
@@ -609,7 +763,17 @@ function buildPairedPeerRow(options) {
     const sidesList = el("div", "remote-sides-list");
     for (const side of liveSides) {
       sidesList.appendChild(
-        buildRemoteSideControls({ peer, side, accounts, syncPaused, api, onConfigChanged }),
+        buildRemoteSideControls({
+          peer,
+          side,
+          accounts,
+          dashboard,
+          sides,
+          syncPaused,
+          at,
+          api,
+          onConfigChanged,
+        }),
       );
     }
     li.appendChild(sidesList);
@@ -667,7 +831,7 @@ function normalizePeersFromSources(config, dashboard) {
 }
 
 export function buildPairedMachinesCard(options) {
-  const { config, dashboard, api, at, testResults, onTestResult, onConfigChanged } = options;
+  const { config, dashboard, sides, api, at, testResults, onTestResult, onConfigChanged } = options;
   const syncPaused = Boolean(config ? config.syncPaused : dashboard?.syncPaused);
   const peers = normalizePeersFromSources(config, dashboard);
 
@@ -723,6 +887,8 @@ export function buildPairedMachinesCard(options) {
       buildPairedPeerRow({
         peer,
         accounts: dashboard?.accounts || [],
+        dashboard,
+        sides: sides || [],
         syncPaused,
         at,
         api,

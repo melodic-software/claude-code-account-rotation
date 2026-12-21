@@ -9,25 +9,29 @@ export function shortVersion(version) {
   return match ? `${match[1]}+${match[2].slice(0, 7)}` : text;
 }
 
+const NATIVE_SIDE_NAMES = new Set(["windows", "win", "macos", "mac", "darwin", "linux", "local"]);
+
+export { shortSideLabel };
+
+export function localNativeSideName(dashboard) {
+  const raw = String(dashboard?.localSide || "").trim();
+  return raw || "windows";
+}
+
+export function localNativeSideLabel(dashboard) {
+  return shortSideLabel(localNativeSideName(dashboard));
+}
+
+export function isNativeSideName(side) {
+  return NATIVE_SIDE_NAMES.has(
+    String(side || "")
+      .trim()
+      .toLowerCase(),
+  );
+}
+
 export function formatSideShort(side) {
-  const clean = String(side || "").trim();
-  if (!clean) {
-    return "Win";
-  }
-  const lower = clean.toLowerCase();
-  if (lower === "windows" || lower === "win") {
-    return "Win";
-  }
-  if (lower === "wsl") {
-    return "WSL";
-  }
-  if (lower === "macos" || lower === "mac") {
-    return "Mac";
-  }
-  if (lower === "linux") {
-    return "Linux";
-  }
-  return shortSideLabel(clean);
+  return shortSideLabel(side);
 }
 
 export function compactAgo(instant, at) {
@@ -84,7 +88,7 @@ function normalizeHolder(holder, dashboard) {
   return {
     machineId,
     machineLabel: String(holder.machineLabel || fallbackLabel || "Desktop"),
-    side: String(holder.side || "windows"),
+    side: String(holder.side || localNativeSideName(dashboard)),
     isLocal,
     online: Boolean(holder.online ?? true),
   };
@@ -93,6 +97,7 @@ function normalizeHolder(holder, dashboard) {
 function fallbackHolders(account, dashboard) {
   const localId = dashboard?.machineId || "local";
   const localLabel = dashboard?.machineLabel || "Desktop";
+  const nativeSide = localNativeSideName(dashboard);
   const activeNames = Array.isArray(account?.activeHolders) ? account.activeHolders : [];
   if (activeNames.length > 0 && !account?.cliLoggedOut) {
     return activeNames.map((side) => ({
@@ -108,7 +113,7 @@ function fallbackHolders(account, dashboard) {
       {
         machineId: localId,
         machineLabel: localLabel,
-        side: "windows",
+        side: nativeSide,
         isLocal: true,
         online: true,
       },
@@ -270,6 +275,68 @@ export function fleetSyncSummary(dashboard, at) {
     label: `Synced with ${who}${rel ? ` \u00b7 ${rel}` : ""}`,
     title: "Bidirectional peer sync is active",
   };
+}
+
+export function sameEmail(left, right) {
+  if (!left || !right) {
+    return false;
+  }
+  return String(left).trim().toLowerCase() === String(right).trim().toLowerCase();
+}
+
+export function hasPeerPullForLocalSwitch(account) {
+  return Boolean(
+    account?.peerPullAvailableFrom &&
+      (!account.hasCredentials || Number(account.parkedSessionCount || 0) === 0),
+  );
+}
+
+export function findRemoteTargetForSide(account, machineId, sideName) {
+  const list = Array.isArray(account?.remoteTargets) ? account.remoteTargets : null;
+  if (!list) {
+    return null;
+  }
+  const mId = String(machineId || "").toLowerCase();
+  const sName = String(sideName || "").toLowerCase();
+  return (
+    list.find(
+      (item) =>
+        String(item.machineId || "").toLowerCase() === mId &&
+        String(item.side || "").toLowerCase() === sName,
+    ) || null
+  );
+}
+
+export function compactHolderLabel(holder) {
+  const machine = String(holder?.machineLabel || "Desktop").trim();
+  const prefix = machine ? machine.charAt(0).toUpperCase() : "D";
+  const side = formatSideShort(holder?.side);
+  return `${prefix}:${side}`;
+}
+
+export function isActiveOnAnyLane(account, dashboard, sides) {
+  if (!account) {
+    return false;
+  }
+  if (account.isLive && !account.cliLoggedOut) {
+    return true;
+  }
+  if ((account.holders?.length ?? 0) > 0 || (account.activeHolders?.length ?? 0) > 0) {
+    return true;
+  }
+  if (account.liveOn) {
+    return true;
+  }
+  const email = account.email;
+  if ((sides || []).some((side) => side.online && sameEmail(side.liveAccount, email))) {
+    return true;
+  }
+  for (const peer of dashboard?.remotePeers || []) {
+    if ((peer.sides || []).some((side) => sameEmail(side.liveAccount, email))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function machineFilterLabel(machineFilter, dashboard) {

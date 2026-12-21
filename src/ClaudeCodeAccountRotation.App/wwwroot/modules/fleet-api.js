@@ -159,3 +159,10 @@ export function switchRemotePeerSide(api, machine, side, email, onDone) {
   const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/switch`;
   return api.mutate(path, "POST", { email }, onDone);
 }
+
+export function releaseRemotePeerSide(api, machine, side, onDone) {
+  const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/release`;
+  return api.mutate(path, "POST", null, onDone);
+}
+
+export { releaseRemotePeerSide as releaseRemoteSide };

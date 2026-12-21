@@ -41,11 +41,26 @@ export function sideLabel(name) {
   return name.length <= 3 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+const SHORT_SIDE_LABELS = {
+  windows: "Win",
+  win: "Win",
+  wsl: "WSL",
+  macos: "Mac",
+  mac: "Mac",
+  darwin: "Mac",
+  linux: "Linux",
+  local: "Local",
+};
+
 export function shortSideLabel(name) {
-  if (!name) {
+  const clean = String(name || "").trim();
+  if (!clean) {
     return "Win";
   }
-  const clean = String(name).trim();
+  const known = SHORT_SIDE_LABELS[clean.toLowerCase()];
+  if (known) {
+    return known;
+  }
   if (clean.length <= 4) {
     return clean.toUpperCase();
   }

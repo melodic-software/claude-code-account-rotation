@@ -76,7 +76,7 @@ export function createAccountsView() {
     search.type = "search";
     search.dataset.focusKey = "accounts-search";
     search.setAttribute("data-focus-key", "accounts-search");
-    search.placeholder = "Search directory by name, email, or note (press /)";
+    search.placeholder = "Search accounts, emails, or notes (/)";
     search.setAttribute("aria-label", "Search accounts directory");
     search.value = state.search || "";
     search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));

@@ -392,7 +392,7 @@ test("isBurnNow excludes accounts already active on every online target", () => 
   assert.equal(isBurnNow(activeBoth, NOW, sides), false);
 
   const onlyWin = makeAccount("winonly@example.com", { isLive: true });
-  assert.equal(isBurnNow(onlyWin, NOW, sides), true);
+  assert.equal(isBurnNow(onlyWin, NOW, sides), false);
 
   const noSidesLive = makeAccount("solo@example.com", { isLive: true });
   assert.equal(isBurnNow(noSidesLive, NOW, []), false);

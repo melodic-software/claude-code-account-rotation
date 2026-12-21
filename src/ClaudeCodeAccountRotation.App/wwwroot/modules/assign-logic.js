@@ -1,4 +1,5 @@
 import { headroom, shortSideLabel } from "./domain.js";
+import { formatSideShort, localNativeSideLabel } from "./fleet-domain.js";
 
 export const SEND_CHOICES = [
   { value: "both", label: "Token + key" },
@@ -198,9 +199,37 @@ export function jobSummary(job) {
   };
 }
 
-export function seedValue(accounts, last) {
-  const emails = (accounts || []).map((account) => account.email);
-  return emails.includes(last) ? last : emails[0] || "";
+export function seedValue(accounts, last, liveHolders, guard) {
+  const list = accounts || [];
+  const emails = list.map((account) => account.email);
+  if (emails.includes(last)) {
+    return last;
+  }
+  if (guard && liveHolders) {
+    const nonLive = list.filter((account) => !liveHolders[account.email]);
+    const usable = nonLive
+      .filter(
+        (account) =>
+          !account.roster?.paused &&
+          !account.roster?.apiCreditExhausted &&
+          account.standing === "usable",
+      )
+      .sort((a, b) => {
+        const ciDiff =
+          Number(Boolean(b.roster?.ciTokenStoredOn)) - Number(Boolean(a.roster?.ciTokenStoredOn));
+        if (ciDiff !== 0) {
+          return ciDiff;
+        }
+        return (headroom(b) ?? -1) - (headroom(a) ?? -1);
+      });
+    if (usable.length) {
+      return usable[0].email;
+    }
+    if (nonLive.length) {
+      return nonLive[0].email;
+    }
+  }
+  return emails[0] || "";
 }
 
 export function applyState(rows) {
@@ -422,28 +451,76 @@ export async function toggleKillSwitch(toggle, ask, post) {
   return post("/api/kill-switches", "POST", toggle.body);
 }
 
-export function liveHoldersMap(accounts, sides) {
-  const holders = {};
-  for (const account of accounts || []) {
-    if (account.isLive && !account.cliLoggedOut) {
-      holders[account.email] = holders[account.email] || [];
-      holders[account.email].push("Win");
-    }
+function addHolderTag(holders, email, tag) {
+  if (!email || !tag) {
+    return;
   }
-  for (const side of sides || []) {
-    if (side.online && side.liveAccount) {
-      holders[side.liveAccount] = holders[side.liveAccount] || [];
-      const tag = shortSideLabel(side.side);
-      if (!holders[side.liveAccount].includes(tag)) {
-        holders[side.liveAccount].push(tag);
+  holders[email] = holders[email] || [];
+  if (!holders[email].includes(tag)) {
+    holders[email].push(tag);
+  }
+}
+
+function normalizeActiveHolderTag(raw) {
+  const text = String(raw || "").trim();
+  if (!text) {
+    return "";
+  }
+  return text.includes("\u00b7") ? text : formatSideShort(text);
+}
+
+function recordAccountHolders(holders, account, nativeLabel) {
+  if (account.isLive && !account.cliLoggedOut) {
+    addHolderTag(holders, account.email, nativeLabel);
+  }
+  const structured = Array.isArray(account.holders) ? account.holders : [];
+  if (structured.length > 0) {
+    for (const holder of structured) {
+      const sideText = formatSideShort(holder.side);
+      const tag = holder.isLocal
+        ? sideText
+        : `${holder.machineLabel || holder.machineId} \u00b7 ${sideText}`;
+      addHolderTag(holders, account.email, tag);
+    }
+    return;
+  }
+  for (const raw of account.activeHolders || []) {
+    addHolderTag(holders, account.email, normalizeActiveHolderTag(raw));
+  }
+}
+
+function recordRemotePeerHolders(holders, remotePeers) {
+  for (const peer of remotePeers || []) {
+    const peerLabel = peer.label || peer.machineId;
+    for (const side of peer.sides || []) {
+      if (side.liveAccount) {
+        addHolderTag(
+          holders,
+          side.liveAccount,
+          `${peerLabel} \u00b7 ${formatSideShort(side.side)}`,
+        );
       }
     }
   }
+}
+
+export function liveHoldersMap(accounts, sides, dashboard) {
+  const holders = {};
+  const nativeLabel = localNativeSideLabel(dashboard);
+  for (const account of accounts || []) {
+    recordAccountHolders(holders, account, nativeLabel);
+  }
+  for (const side of sides || []) {
+    if (side.online && side.liveAccount) {
+      addHolderTag(holders, side.liveAccount, shortSideLabel(side.side));
+    }
+  }
+  recordRemotePeerHolders(holders, dashboard?.remotePeers);
   return holders;
 }
 
-export function smartFillAssignments(accounts, roles, sides, guard) {
-  const holders = liveHoldersMap(accounts, sides);
+export function smartFillAssignments(accounts, roles, sides, guard, dashboard) {
+  const holders = liveHoldersMap(accounts, sides, dashboard);
   function eligible(account, role) {
     const roster = account.roster || {};
     if (!roster.ciTokenStoredOn) {

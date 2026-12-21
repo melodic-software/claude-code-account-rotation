@@ -6,7 +6,7 @@ const VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
 const VIEW_DENSITIES = ["compact", "detailed"];
 const VIEW_THEMES = ["system", "light", "dark"];
 const VIEW_SHELLS = ["sidebar", "topbar"];
-const VIEW_PAGE_SIZES = [5, 8, 13, "all"];
+const VIEW_PAGE_SIZES = [5, 8, 13, 15, 25, "all"];
 const VIEW_LOCATIONS = ["all", "live", "parked", "ci"];
 const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
 const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
@@ -45,7 +45,7 @@ function parsePageSize(value) {
     return "all";
   }
   const numeric = Number(value);
-  return VIEW_PAGE_SIZES.includes(numeric) ? numeric : 8;
+  return VIEW_PAGE_SIZES.includes(numeric) ? numeric : "all";
 }
 
 function parsePage(value) {
@@ -85,7 +85,7 @@ export const DEFAULT_VIEW_V2 = Object.freeze({
   shell: "sidebar",
   theme: "system",
   page: 1,
-  pageSize: 8,
+  pageSize: "all",
   sort: "burn",
   statusFilter: "all",
   locationFilter: "all",

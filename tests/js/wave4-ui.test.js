@@ -130,7 +130,7 @@ test("ccar.view.v2 validates all fields, rejects unknown values, and drops forei
     },
   );
   assert.equal(parseViewV2(JSON.stringify({ pageSize: "all" })).pageSize, "all");
-  assert.equal(parseViewV2(JSON.stringify({ pageSize: 99 })).pageSize, 8);
+  assert.equal(parseViewV2(JSON.stringify({ pageSize: 99 })).pageSize, "all");
   assert.equal(parseViewV2(JSON.stringify({ page: 0 })).page, 1);
   assert.equal(parseViewV2(JSON.stringify({ shell: "floating" })).shell, "sidebar");
 });
@@ -168,7 +168,7 @@ test("readViewV2 migrates legacy ccar.view.v1 preferences when v2 is absent and 
 
   const direct = migrateV1ToV2(JSON.stringify({ order: "name", density: "compact" }));
   assert.equal(direct.sort, "name");
-  assert.equal(direct.pageSize, 8);
+  assert.equal(direct.pageSize, "all");
 });
 
 test("createStore notifies subscribers and persists view keys while keeping ephemeral search unpersisted", () => {
@@ -368,6 +368,8 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "fleet-api.js",
     "fleet-domain.js",
     "fleet-rail.js",
+    "fleet-strip.js",
+    "matrix-cells.js",
     "ledger-grid.js",
     "drawer-secrets.js",
     "inspector-drawer.js",
