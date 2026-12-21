@@ -141,6 +141,7 @@ internal static class PeerV2Endpoints
         peer.MapPost("/import", static async (
             HttpContext http,
             PeerV2ImportHandler handler,
+            PeerRegistry localPeers,
             CancellationToken cancellationToken) =>
         {
             PeerV2Protocol.PeerV2ImportRequestBody? body =
@@ -163,7 +164,7 @@ internal static class PeerV2Endpoints
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }
@@ -178,6 +179,7 @@ internal static class PeerV2Endpoints
         peer.MapPost("/import/commit", static async (
             HttpContext http,
             PeerV2ImportHandler handler,
+            PeerRegistry localPeers,
             CancellationToken cancellationToken) =>
         {
             PeerV2Protocol.PeerV2CommitBody? body =
@@ -189,7 +191,7 @@ internal static class PeerV2Endpoints
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }
@@ -208,6 +210,7 @@ internal static class PeerV2Endpoints
         peer.MapPost("/import/abort", static async (
             HttpContext http,
             PeerV2ImportHandler handler,
+            PeerRegistry localPeers,
             CancellationToken cancellationToken) =>
         {
             PeerV2Protocol.PeerV2CommitBody? body =
@@ -219,7 +222,7 @@ internal static class PeerV2Endpoints
 
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }
@@ -240,11 +243,12 @@ internal static class PeerV2Endpoints
             string? side,
             string? fingerprint,
             PeerV2ImportHandler handler,
+            PeerRegistry localPeers,
             CancellationToken cancellationToken) =>
         {
             var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(side);
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }
@@ -277,8 +281,17 @@ internal static class PeerV2Endpoints
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
     }
 
-    private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide) =>
-        caller.Peer.Policy.Sides.Contains(targetSide);
+    private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide, PeerRegistry localPeers)
+    {
+        bool IsHostedLocally(SideName side) => side == PeerV2ImportHandler.LocalSideName || localPeers.For(side) is not null;
+        if (caller.Peer.Policy.IsInboundSideAuthorized(targetSide, IsHostedLocally))
+        {
+            return true;
+        }
+
+        return targetSide == PeerV2ImportHandler.LocalSideName
+            && caller.Peer.Policy.IsInboundSideAuthorized(new SideName("local"), IsHostedLocally);
+    }
 
     private static IResult ForbiddenSide(SideName targetSide) =>
         Results.Json(
@@ -473,7 +486,7 @@ internal static class PeerV2Endpoints
             }
 
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(PeerSyncJson.Text(body, "side"));
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }
@@ -575,7 +588,7 @@ internal static class PeerV2Endpoints
             }
 
             SideName targetSide = new(sideText);
-            if (!IsSideAuthorized(caller, targetSide))
+            if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
                 return ForbiddenSide(targetSide);
             }

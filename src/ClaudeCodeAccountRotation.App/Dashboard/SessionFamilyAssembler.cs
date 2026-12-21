@@ -106,7 +106,7 @@ internal sealed class SessionFamilyAssembler(
                 : detail.EffectiveState;
             string? label = state switch
             {
-                SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(SideName.Windows),
+                SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName),
                 SlotState.HeldElsewhere when detail.Snapshot?.Record is HolderRecord record && formatHolder is not null => formatHolder(record),
                 SlotState.HeldElsewhere when detail.HeldBy is SideName heldSide => SessionFamilyStore.HolderDisplayLabel(heldSide),
                 _ => null,

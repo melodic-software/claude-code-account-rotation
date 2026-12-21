@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -57,7 +58,7 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     public ConcurrentQueue<(MachineId From, MachineId To, string Operation, byte[] Payload)> SentRequests { get; } = new();
 
-    public static SideName LocalSide => OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
+    public static SideName LocalSide => PeerV2ImportHandler.LocalSideName;
 
     public static InProcessPeerMesh Create(
         PeerScope desktopSeesLaptopScope = PeerScope.FullOperator,
@@ -67,9 +68,10 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         TimeSpan? syncTimeoutOverride = null,
         Action<IServiceCollection>? desktopOverrides = null,
         Action<IServiceCollection>? laptopOverrides = null,
-        AppFactory? laptopFactory = null)
+        AppFactory? laptopFactory = null,
+        AppFactory? desktopFactory = null)
     {
-        AppFactory desktop = new();
+        AppFactory desktop = desktopFactory ?? new AppFactory();
         AppFactory laptop = laptopFactory ?? new AppFactory();
         PeerKeyMaterial desktopKeys = PeerKeyStore.LoadOrCreate(desktop.AppData).Value;
         PeerKeyMaterial laptopKeys = PeerKeyStore.LoadOrCreate(laptop.AppData).Value;

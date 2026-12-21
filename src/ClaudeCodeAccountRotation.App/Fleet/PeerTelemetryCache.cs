@@ -1,7 +1,7 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 
@@ -23,7 +23,10 @@ internal sealed record PeerSideTelemetry(
             || string.Equals(side, "linux", StringComparison.OrdinalIgnoreCase)
             || string.Equals(side, "local", StringComparison.OrdinalIgnoreCase));
 
-    internal bool EffectiveCanRelease => CanRelease ?? !IsNativeSideName(Side);
+    internal static bool ResolveCanRelease(string side, bool? explicitCanRelease) =>
+        explicitCanRelease ?? !IsNativeSideName(side);
+
+    internal bool EffectiveCanRelease => ResolveCanRelease(Side, CanRelease);
 }
 
 /// <summary>Boolean presence of OS-keychain secrets held on a remote peer (zero secret values).</summary>
@@ -102,7 +105,7 @@ internal sealed class PeerTelemetryCache : IDisposable
     public async Task<Result<Unit, string>> UpsertAsync(PeerTelemetrySnapshot snapshot, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        JsonObject serialized = ToJson(snapshot);
+        JsonObject serialized = PeerSyncJson.CachedTelemetryToJson(snapshot);
         if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(serialized))
         {
             return Result<Unit, string>.Failure("peer telemetry snapshot contains forbidden credential material and cannot be cached");
@@ -181,7 +184,7 @@ internal sealed class PeerTelemetryCache : IDisposable
             List<PeerTelemetrySnapshot> loaded = [];
             foreach (JsonNode? item in peersArray)
             {
-                if (FromJson(item) is PeerTelemetrySnapshot parsed)
+                if (PeerSyncJson.CachedTelemetryFromJson(item) is PeerTelemetrySnapshot parsed)
                 {
                     loaded.Add(parsed);
                 }
@@ -212,204 +215,10 @@ internal sealed class PeerTelemetryCache : IDisposable
         JsonArray peers = [];
         foreach (PeerTelemetrySnapshot snapshot in current)
         {
-            peers.Add(ToJson(snapshot));
+            peers.Add(PeerSyncJson.CachedTelemetryToJson(snapshot));
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         await AtomicJsonFile.WriteAsync(_path, new JsonObject { ["peers"] = peers }, cancellationToken);
     }
-
-    private static JsonObject ToJson(PeerTelemetrySnapshot snapshot)
-    {
-        JsonArray sides = [];
-        foreach (PeerSideTelemetry side in snapshot.Sides ?? [])
-        {
-            sides.Add(new JsonObject
-            {
-                ["side"] = side.Side,
-                ["online"] = side.Online,
-                ["liveAccount"] = side.LiveAccount,
-                ["appVersion"] = side.AppVersion,
-                ["detail"] = side.Detail,
-                ["canRelease"] = side.EffectiveCanRelease,
-            });
-        }
-
-        JsonArray loggedIn = [];
-        foreach (string email in snapshot.LoggedInAccounts ?? [])
-        {
-            loggedIn.Add(email);
-        }
-
-        JsonArray parkedPullable = [];
-        foreach (string email in snapshot.ParkedPullableAccounts ?? [])
-        {
-            parkedPullable.Add(email);
-        }
-
-        JsonArray storedSecrets = [];
-        foreach (PeerStoredSecretSummary secret in snapshot.StoredSecretAccounts ?? [])
-        {
-            storedSecrets.Add(new JsonObject
-            {
-                ["email"] = secret.Email,
-                ["hasConsoleApiKey"] = secret.HasConsoleApiKey,
-                ["hasAdminKey"] = secret.HasAdminKey,
-                ["hasCiToken"] = secret.HasCiToken,
-            });
-        }
-
-        JsonObject? autoRotation = snapshot.ApiKeyAutoRotation is PeerApiKeyAutoRotationSummary summary
-            ? new JsonObject
-            {
-                ["enabled"] = summary.Enabled,
-                ["pollIntervalMinutes"] = summary.PollIntervalMinutes,
-                ["lastRunAt"] = FormatInstant(summary.LastRunAt),
-            }
-            : null;
-
-        return new JsonObject
-        {
-            ["machineId"] = snapshot.MachineId.Value,
-            ["label"] = snapshot.Label,
-            ["online"] = snapshot.Online,
-            ["lastSeenAt"] = FormatInstant(snapshot.LastSeenAt),
-            ["lastSyncedAt"] = FormatInstant(snapshot.LastSyncedAt),
-            ["lastSyncError"] = snapshot.LastSyncError,
-            ["appVersion"] = snapshot.AppVersion,
-            ["sides"] = sides,
-            ["loggedInAccounts"] = loggedIn,
-            ["parkedPullableAccounts"] = parkedPullable,
-            ["storedSecretAccounts"] = storedSecrets,
-            ["apiKeyAutoRotation"] = autoRotation,
-        };
-    }
-
-    private static PeerTelemetrySnapshot? FromJson(JsonNode? node)
-    {
-        if (node is not JsonObject obj)
-        {
-            return null;
-        }
-
-        string? machineIdText = Text(obj, "machineId");
-        if (machineIdText is null)
-        {
-            return null;
-        }
-
-        Result<MachineId, string> machineId = MachineId.Parse(machineIdText);
-        if (machineId.IsFailure)
-        {
-            return null;
-        }
-
-        string label = Text(obj, "label") ?? machineId.Value.Value;
-        bool online = Bool(obj, "online");
-        DateTimeOffset? lastSeenAt = ParseInstant(Text(obj, "lastSeenAt"));
-        DateTimeOffset? lastSyncedAt = ParseInstant(Text(obj, "lastSyncedAt"));
-        string? lastSyncError = Text(obj, "lastSyncError");
-        string? appVersion = Text(obj, "appVersion");
-
-        List<PeerSideTelemetry> sides = [];
-        if (obj["sides"] is JsonArray sidesArray)
-        {
-            foreach (JsonNode? sideNode in sidesArray)
-            {
-                if (sideNode is JsonObject sideObj && Text(sideObj, "side") is string sideName)
-                {
-                    sides.Add(new PeerSideTelemetry(
-                        sideName,
-                        Bool(sideObj, "online"),
-                        Text(sideObj, "liveAccount"),
-                        Text(sideObj, "appVersion"),
-                        Text(sideObj, "detail"),
-                        NullableBool(sideObj, "canRelease") ?? !PeerSideTelemetry.IsNativeSideName(sideName)));
-                }
-            }
-        }
-
-        List<string> loggedIn = [];
-        if (obj["loggedInAccounts"] is JsonArray loggedInArray)
-        {
-            foreach (JsonNode? accountNode in loggedInArray)
-            {
-                if (accountNode is JsonValue value && value.TryGetValue(out string? email) && !string.IsNullOrWhiteSpace(email))
-                {
-                    loggedIn.Add(email.Trim());
-                }
-            }
-        }
-
-        List<string> parkedPullable = [];
-        if (obj["parkedPullableAccounts"] is JsonArray parkedArray)
-        {
-            foreach (JsonNode? accountNode in parkedArray)
-            {
-                if (accountNode is JsonValue value && value.TryGetValue(out string? email) && !string.IsNullOrWhiteSpace(email))
-                {
-                    parkedPullable.Add(email.Trim());
-                }
-            }
-        }
-
-        List<PeerStoredSecretSummary> storedSecrets = [];
-        if (obj["storedSecretAccounts"] is JsonArray secretsArray)
-        {
-            foreach (JsonNode? secretNode in secretsArray)
-            {
-                if (secretNode is JsonObject secretObj && Text(secretObj, "email") is string email)
-                {
-                    storedSecrets.Add(new PeerStoredSecretSummary(
-                        email,
-                        Bool(secretObj, "hasConsoleApiKey"),
-                        Bool(secretObj, "hasAdminKey"),
-                        Bool(secretObj, "hasCiToken")));
-                }
-            }
-        }
-
-        PeerApiKeyAutoRotationSummary? autoRotation = null;
-        if (obj["apiKeyAutoRotation"] is JsonObject rotObj)
-        {
-            int pollMinutes = rotObj["pollIntervalMinutes"] is JsonValue pollVal && pollVal.TryGetValue(out int minutes)
-                ? minutes
-                : 0;
-            autoRotation = new PeerApiKeyAutoRotationSummary(
-                Bool(rotObj, "enabled"),
-                pollMinutes,
-                ParseInstant(Text(rotObj, "lastRunAt")));
-        }
-
-        return new PeerTelemetrySnapshot(
-            machineId.Value,
-            label,
-            online,
-            lastSeenAt,
-            lastSyncedAt,
-            lastSyncError,
-            appVersion,
-            sides,
-            loggedIn,
-            storedSecrets,
-            autoRotation,
-            parkedPullable);
-    }
-
-    private static string? FormatInstant(DateTimeOffset? value) =>
-        value?.ToString("O", CultureInfo.InvariantCulture);
-
-    private static DateTimeOffset? ParseInstant(string? value) =>
-        value is not null && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
-            ? parsed
-            : null;
-
-    private static string? Text(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
-
-    private static bool Bool(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) && parsed;
-
-    private static bool? NullableBool(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 }

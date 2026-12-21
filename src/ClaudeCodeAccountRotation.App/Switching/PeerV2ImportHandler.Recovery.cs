@@ -52,7 +52,7 @@ internal sealed partial class PeerV2ImportHandler
         try
         {
             using IDisposable permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
-            if (pending.Side != LocalSideName)
+            if (ResolveTargetSide(pending.Side.Value) != LocalSideName)
             {
                 return await RecoverChildPendingCommitLockedAsync(pending);
             }

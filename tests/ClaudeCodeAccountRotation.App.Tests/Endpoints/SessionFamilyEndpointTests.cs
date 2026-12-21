@@ -93,12 +93,13 @@ public sealed class SessionFamilyEndpointTests
         card["sessionFamilyCount"]!.GetValue<int>().ShouldBe(2);
         card["parkedSessionCount"]!.GetValue<int>().ShouldBe(1);
         card["isMultiActive"]!.GetValue<bool>().ShouldBeFalse();
-        card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Win"]);
+        string localSideLabel = SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName);
+        card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe([localSideLabel]);
         JsonArray families = card["sessionFamilies"]!.AsArray();
         families.Count.ShouldBe(2);
         families[0]!["id"]!.GetValue<string>().ShouldBe("default");
         families[0]!["state"]!.GetValue<string>().ShouldBe("active");
-        families[0]!["heldBy"]!.GetValue<string>().ShouldBe(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
+        families[0]!["heldBy"]!.GetValue<string>().ShouldBe(localSideLabel);
         families[1]!["id"]!.GetValue<string>().ShouldBe("s2");
         families[1]!["state"]!.GetValue<string>().ShouldBe("parked");
     }
@@ -170,7 +171,8 @@ public sealed class SessionFamilyEndpointTests
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
         JsonObject card = Card(dashboard, Alice);
         card["isMultiActive"]!.GetValue<bool>().ShouldBeTrue();
-        card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Win", "WSL"]);
+        card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>())
+            .ShouldBe([SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName), "WSL"]);
     }
 
     [Fact]

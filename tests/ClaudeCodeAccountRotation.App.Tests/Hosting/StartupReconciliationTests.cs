@@ -80,7 +80,7 @@ public sealed class StartupReconciliationTests
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync("c@example.com", "refresh-c", TestContext.Current.CancellationToken);
 
-        SideName localSide = OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
+        SideName localSide = PeerV2ImportHandler.LocalSideName;
         PeerV2PendingPatchStore store = new(factory.AppData);
         await store.WriteAsync(
             new PeerV2PendingPatch(

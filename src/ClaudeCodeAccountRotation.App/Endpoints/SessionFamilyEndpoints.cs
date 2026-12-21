@@ -219,7 +219,25 @@ internal static class SessionFamilyEndpoints
         string accountFolder = profiles.FolderPathFor(target);
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilyStore.ReadSlotsAsync(
             target, accountFolder, hold, slots, cancellationToken);
-        SessionFamilySummary summary = MultiSessionPolicy.Summarize([.. familySlots.Select(static slot => slot.ToCoreSlot())]);
-        return [.. summary.ActiveHolders.Select(SessionFamilyStore.HolderDisplayLabel)];
+        List<string> labels = [];
+        if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldHere))
+        {
+            labels.Add(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
+        }
+
+        foreach (SideName heldSide in familySlots
+            .Where(static slot => slot.EffectiveState == SlotState.HeldElsewhere && slot.HeldBy is not null)
+            .Select(static slot => slot.HeldBy!.Value)
+            .Distinct()
+            .OrderBy(static side => side.Value, StringComparer.Ordinal))
+        {
+            string label = SessionFamilyStore.HolderDisplayLabel(heldSide);
+            if (!labels.Contains(label, StringComparer.OrdinalIgnoreCase))
+            {
+                labels.Add(label);
+            }
+        }
+
+        return labels;
     }
 }

@@ -14,16 +14,13 @@ internal sealed partial class DashboardAssembler
     private FleetDashboardSnapshot ReadFleetDashboardSnapshot()
     {
         string localMachineId = (fleetRuntimeConfig?.Machine ?? configuration?.Machine ?? MachineConfiguration.Default).Id.Value;
-        string fallbackLabel = string.IsNullOrWhiteSpace(configuration?.Machine?.Label)
-            ? "Desktop"
-            : configuration.Machine.Label;
         string localMachineLabel = fleetRuntimeConfig is not null
             ? fleetRuntimeConfig.DashboardMachineLabel
-            : fallbackLabel;
+            : FleetRuntimeConfig.ResolveDisplayLabel(configuration?.Machine?.Label);
         bool syncPaused = fleetRuntimeConfig?.SyncPaused ?? configuration?.Machine?.SyncPaused ?? false;
 
         List<RemotePeerDashboardView> remotePeers = [];
-        List<(RemotePeerConfiguration Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
+        List<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
 
         if (remotePeerRegistry is not null)
         {
@@ -41,7 +38,7 @@ internal sealed partial class DashboardAssembler
             {
                 bool drift = !string.IsNullOrWhiteSpace(telemetry.AppVersion)
                     && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
-                remotePeers.Add(new RemotePeerDashboardView(
+                RemotePeerDashboardView view = new(
                     telemetry.MachineId.Value,
                     telemetry.Label,
                     telemetry.Online,
@@ -56,7 +53,9 @@ internal sealed partial class DashboardAssembler
                         telemetry.Online && side.Online,
                         side.LiveAccount,
                         side.Detail,
-                        side.EffectiveCanRelease))]));
+                        side.EffectiveCanRelease))]);
+                peerEntries.Add((null, telemetry, view));
+                remotePeers.Add(view);
             }
         }
 
@@ -103,44 +102,53 @@ internal sealed partial class DashboardAssembler
         List<string> peerStoredSecrets = [];
         string? pullAvailableFrom = null;
 
-        foreach ((RemotePeerConfiguration peer, PeerTelemetrySnapshot? telemetry, _) in fleet.PeerEntries)
+        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, _) in fleet.PeerEntries)
         {
             if (telemetry is null)
             {
                 continue;
             }
 
+            MachineId peerMachine = peer?.Machine ?? telemetry.MachineId;
+            string peerLabel = peer?.Label ?? telemetry.Label;
+            bool peerPaused = peer?.Paused == true;
+
             foreach (PeerSideTelemetry side in telemetry.Sides.Where(side =>
                 !string.IsNullOrWhiteSpace(side.LiveAccount)
                 && string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase)))
             {
+                bool remoteOnline = telemetry.Online && !peerPaused && side.Online;
                 holders.Add(new AccountHolderView(
-                    peer.Machine.Value,
-                    peer.Label,
+                    peerMachine.Value,
+                    peerLabel,
                     side.Side,
                     IsLocal: false,
-                    Online: telemetry.Online && side.Online));
+                    Online: remoteOnline));
 
-                string remoteHolderLabel = FormatRemoteHolderDisplayLabel(peer.Label, new SideName(side.Side));
-                if (!activeHolders.Contains(remoteHolderLabel, StringComparer.OrdinalIgnoreCase))
+                if (remoteOnline)
                 {
-                    activeHolders.Add(remoteHolderLabel);
+                    string remoteHolderLabel = FormatRemoteHolderDisplayLabel(peerLabel, new SideName(side.Side));
+                    if (!activeHolders.Contains(remoteHolderLabel, StringComparer.OrdinalIgnoreCase))
+                    {
+                        activeHolders.Add(remoteHolderLabel);
+                    }
                 }
             }
 
             if (telemetry.LoggedInAccounts.Any(account => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)))
             {
-                peerLoggedIn.Add(peer.Label);
+                peerLoggedIn.Add(peerLabel);
             }
 
             if (telemetry.StoredSecretAccounts.Any(secret =>
                 string.Equals(secret.Email, email.Value, StringComparison.OrdinalIgnoreCase)
                 && (secret.HasConsoleApiKey || secret.HasAdminKey || secret.HasCiToken)))
             {
-                peerStoredSecrets.Add(peer.Label);
+                peerStoredSecrets.Add(peerLabel);
             }
 
             if (pullAvailableFrom is null
+                && peer is not null
                 && !fleet.SyncPaused
                 && !peer.Paused
                 && telemetry.Online
@@ -148,7 +156,7 @@ internal sealed partial class DashboardAssembler
                 && telemetry.ParkedPullableAccounts is not null
                 && telemetry.ParkedPullableAccounts.Any(account => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)))
             {
-                pullAvailableFrom = peer.Label;
+                pullAvailableFrom = peerLabel;
             }
         }
 
@@ -178,7 +186,7 @@ internal sealed partial class DashboardAssembler
             CanSwitchHere = canSwitchHere,
             OfferedTo = offeredTo,
             ActiveHolders = activeHolders,
-            IsMultiActive = card.IsMultiActive || holders.Count >= 2 || activeHolders.Count >= 2,
+            IsMultiActive = holders.Count(static h => h.Online) >= 2 || activeHolders.Count >= 2,
             Holders = holders,
             PeerLoggedInMachines = peerLoggedIn,
             PeerStoredSecrets = peerStoredSecrets,
@@ -195,8 +203,13 @@ internal sealed partial class DashboardAssembler
         bool hasUsableParkedFamily)
     {
         List<RemoteSwitchTargetView> targets = [];
-        foreach ((RemotePeerConfiguration peer, PeerTelemetrySnapshot? telemetry, RemotePeerDashboardView peerView) in fleet.PeerEntries)
+        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, RemotePeerDashboardView peerView) in fleet.PeerEntries)
         {
+            if (peer is null)
+            {
+                continue;
+            }
+
             bool peerOnline = telemetry?.Online == true;
             bool parkedOnPeer = peer.Policy.Scope == PeerScope.FullOperator
                 && telemetry?.ParkedPullableAccounts?.Any(account =>
@@ -207,7 +220,9 @@ internal sealed partial class DashboardAssembler
                 bool isActiveOnSide = !string.IsNullOrWhiteSpace(side.LiveAccount)
                     && string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase);
                 bool sideOnline = peerOnline && side.Online;
-                bool sideAuthorized = peer.Policy.Sides.Contains(new SideName(side.Side));
+                bool sideAuthorized = peer.Policy.IsOutboundSideAuthorized(
+                    new SideName(side.Side),
+                    telemetry?.Sides.Select(static reported => reported.Side));
                 bool peerWritable = peerOnline
                     && sideOnline
                     && !fleet.SyncPaused
@@ -394,7 +409,7 @@ internal sealed partial class DashboardAssembler
             return ResolveRemoteHolder(record, fleet).Label;
         }
 
-        return slot?.Record?.Side.Value ?? holder?.Side.Value ?? SideName.Wsl.Value;
+        return slot?.Record?.Side.Value ?? holder?.Side.Value ?? PeerV2ImportHandler.LocalSideName.Value;
     }
 
     /// <summary>
@@ -433,19 +448,19 @@ internal sealed partial class DashboardAssembler
         bool drift = !string.IsNullOrWhiteSpace(telemetry?.AppVersion)
             && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
 
-        List<RemotePeerSideView> sides = telemetry is not null
+        List<RemotePeerSideView> sides = telemetry is { Sides.Count: > 0 }
             ? [.. telemetry.Sides.Select(side => new RemotePeerSideView(
                 side.Side,
                 telemetry.Online && side.Online,
                 side.LiveAccount,
                 side.Detail,
                 side.EffectiveCanRelease))]
-            : [.. peer.Policy.Sides.Select(static side => new RemotePeerSideView(
+            : [.. peer.Policy.Sides.Select(side => new RemotePeerSideView(
                 side.Value,
                 Online: false,
                 LiveAccount: null,
-                Detail: "not synced yet",
-                CanRelease: !PeerSideTelemetry.IsNativeSideName(side.Value)))];
+                Detail: telemetry?.LastSyncError ?? "not synced yet",
+                CanRelease: PeerSideTelemetry.ResolveCanRelease(side.Value, explicitCanRelease: null)))];
 
         return new RemotePeerDashboardView(
             peer.Machine.Value,
@@ -466,5 +481,5 @@ internal sealed partial class DashboardAssembler
         string LocalMachineLabel,
         bool SyncPaused,
         IReadOnlyList<RemotePeerDashboardView> RemotePeers,
-        IReadOnlyList<(RemotePeerConfiguration Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries);
+        IReadOnlyList<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries);
 }
