@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.1] - 2026-12-21
+
+### Fixed
+
+- **Adaptive matrix scroll hint accuracy:** Hides the `"Scroll right -> to reach all peers"`
+  helper caption automatically when a 3+ machine ledger fits cleanly inside the current viewport
+  without horizontal overflow, and updates live on viewport resize.
+- **Automated PR review/merge OIDC broker wiring:** Passes `LANES_BROKER_URL` and
+  `LANES_BROKER_AUDIENCE` through `on-pull-request-review.yml` so unattended `Merge Pull Request`
+  mints scoped `melodic-automation-lanes` tokens instead of falling back to read-only
+  `GITHUB_TOKEN`.
+
 ## [3.11.0] - 2026-12-21
 
 ### Added
