@@ -98,7 +98,10 @@ test("ccar.view.v2 validates all fields, rejects unknown values, and drops forei
         sort: "left",
         statusFilter: "attention",
         locationFilter: "ci",
+        machineFilter: "laptop-01",
         showHolder: false,
+        showRemoteHolders: false,
+        showRemotePeersInRail: false,
         showRoles: false,
         showPaceTick: false,
         assignGuard: false,
@@ -115,7 +118,10 @@ test("ccar.view.v2 validates all fields, rejects unknown values, and drops forei
       sort: "left",
       statusFilter: "attention",
       locationFilter: "ci",
+      machineFilter: "laptop-01",
       showHolder: false,
+      showRemoteHolders: false,
+      showRemotePeersInRail: false,
       showRoles: false,
       showPaceTick: false,
       assignGuard: false,
@@ -359,6 +365,8 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "assign-logic.js",
     "roles.js",
     "dom.js",
+    "fleet-api.js",
+    "fleet-domain.js",
     "fleet-rail.js",
     "ledger-grid.js",
     "drawer-secrets.js",
@@ -366,6 +374,7 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "boot.js",
     "views/burn-view.js",
     "views/assign-view.js",
+    "views/fleet-peers.js",
     "views/fleet-view.js",
     "views/accounts-view.js",
   ];
@@ -1691,7 +1700,7 @@ test("open edit accordion preserves unsaved notes across non-forced dashboard po
   }
 });
 
-test("accounts view ignores Burn-only locationFilter so live and parked accounts both appear", async () => {
+test("accounts view honors locationFilter and exposes filter controls with Burn parity", async () => {
   const { fakeDocument } = createFakeDom();
   const prevDoc = globalThis.document;
   globalThis.document = fakeDocument;
@@ -1718,8 +1727,10 @@ test("accounts view ignores Burn-only locationFilter so live and parked accounts
       onRerender: () => {},
     });
     const text = dom.collectText();
-    assert.match(text, /Live One/);
+    assert.doesNotMatch(text, /Live One/);
     assert.match(text, /Parked One/);
+    assert.match(text, /Location: Parked/);
+    assert.match(text, /Machine and readiness/);
   } finally {
     globalThis.document = prevDoc;
   }

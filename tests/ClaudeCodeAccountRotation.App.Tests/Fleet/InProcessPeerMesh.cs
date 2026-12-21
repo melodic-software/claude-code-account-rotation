@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
@@ -121,6 +122,10 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Disconnected = true;
+        await StopPeerWorkersAsync(Desktop);
+        await StopPeerWorkersAsync(Laptop);
+
         List<HttpClient> clients;
         lock (_clientsLock)
         {
@@ -137,6 +142,17 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         await Laptop.DisposeAsync();
         _desktopKeys.Dispose();
         _laptopKeys.Dispose();
+    }
+
+    private static async Task StopPeerWorkersAsync(AppFactory factory)
+    {
+        foreach (IHostedService service in factory.Services.GetServices<IHostedService>())
+        {
+            if (service is PeerSyncWorker worker)
+            {
+                await worker.StopAsync(CancellationToken.None);
+            }
+        }
     }
 
     private MeshControllingTransport CreateTransport(

@@ -56,7 +56,8 @@ internal sealed record RemotePeerDashboardView(
     string? LastSyncError,
     string? Version,
     bool VersionDrift,
-    IReadOnlyList<RemotePeerSideView> Sides);
+    IReadOnlyList<RemotePeerSideView> Sides,
+    bool CanRemoteSwitch = false);
 
 /// <summary>One machine/side currently holding an account active across the fleet.</summary>
 internal sealed record AccountHolderView(

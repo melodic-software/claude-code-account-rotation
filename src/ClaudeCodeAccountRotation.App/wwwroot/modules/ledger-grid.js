@@ -13,7 +13,6 @@ import {
   loginOffered,
   loginSoon,
   meterTone,
-  multiActiveBadge,
   paginateItems,
   percentText,
   reading,
@@ -32,6 +31,7 @@ import {
   unbroken,
   uniqueName,
 } from "./domain.js";
+import { accountHolders, formatHolderLabel, sharedHoldersTooltip } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { ciRoleBadges, ciSummary, meterTicks, rowNotices } from "./roles.js";
 
@@ -248,6 +248,26 @@ function computeRowTone(account, say, alerted, at) {
   return tone;
 }
 
+function appendHolderBadges(badgeRow, account, dashboard, state) {
+  if (!(state.showHolder ?? true)) {
+    return;
+  }
+  const allHolders = accountHolders(account, dashboard);
+  const visible =
+    (state.showRemoteHolders ?? true) ? allHolders : allHolders.filter((holder) => holder.isLocal);
+  const sharedTip = sharedHoldersTooltip(allHolders);
+  for (const holder of visible) {
+    const baseCls = holder.isLocal
+      ? "badge live"
+      : `badge holder-remote${holder.online ? "" : " offline"}`;
+    const cls = sharedTip ? `${baseCls} shared` : baseCls;
+    const pill = badgeRow.appendChild(el("span", cls, formatHolderLabel(holder)));
+    if (sharedTip) {
+      pill.title = sharedTip;
+    }
+  }
+}
+
 function buildRowBadges(options) {
   const { account, accounts, dashboard, at, state, isNext, burnNow } = options;
   const badgeRow = el("span", "account-badges");
@@ -257,12 +277,12 @@ function buildRowBadges(options) {
   if (burnNow && !isNext) {
     badgeRow.appendChild(el("span", "badge burn-now", "Burn now"));
   }
-  const multi = multiActiveBadge(account);
-  if (multi) {
-    const pill = badgeRow.appendChild(el("span", "badge multi-active", multi.text));
-    pill.title = multi.title;
-  } else if (state.showHolder) {
-    appendHolderBadge(badgeRow, account, dashboard);
+  appendHolderBadges(badgeRow, account, dashboard, state);
+  if (!account.hasCredentials && account.peerPullAvailableFrom) {
+    const pullPill = badgeRow.appendChild(
+      el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
+    );
+    pullPill.title = `Clicking Win or WSL pulls a spare parked login from ${account.peerPullAvailableFrom}`;
   }
   const chip = stateChip(account, at);
   if (chip && !["live", "ready", "paused"].includes(chip)) {
@@ -281,26 +301,6 @@ function buildRowBadges(options) {
     }
   }
   return badgeRow;
-}
-
-function formatHolderChip(chip, hostLabel) {
-  const host = hostLabel || "Desktop";
-  const match = /^in use by ([^(\s]+)(\s*\([^)]+\))?$/i.exec(chip.trim());
-  if (!match) {
-    return chip;
-  }
-  const side =
-    match[1].toLowerCase() === "wsl" ? "WSL" : match[1].charAt(0).toUpperCase() + match[1].slice(1);
-  return `${host} \u00b7 ${side}${match[2] || ""}`;
-}
-
-function appendHolderBadge(badgeRow, account, dashboard) {
-  const host = dashboard?.machineLabel || "Desktop";
-  if (account.isLive && !account.cliLoggedOut) {
-    badgeRow.appendChild(el("span", "badge live", `${host} \u00b7 Win`));
-  } else if (account.chip && account.chip !== "parked") {
-    badgeRow.appendChild(el("span", "badge live", formatHolderChip(account.chip, host)));
-  }
 }
 
 function resolveRowSubline(account, brief, notices, alerted, at) {
@@ -641,6 +641,7 @@ function buildLedgerBody(ctx) {
           onStateChange({
             statusFilter: "all",
             locationFilter: "all",
+            machineFilter: "all",
             search: "",
             page: 1,
           }),

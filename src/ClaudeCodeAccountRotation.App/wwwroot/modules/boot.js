@@ -7,6 +7,7 @@ import {
   uniqueName,
   viewAnnouncement,
 } from "./domain.js";
+import { fleetSyncSummary } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
 import { apiKeyCheckToast, filterCounts, keptKeyToast, refused } from "./roles.js";
@@ -14,7 +15,7 @@ import { createStore } from "./store.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";
 import { renderBurnView } from "./views/burn-view.js";
-import { renderFleetView } from "./views/fleet-view.js";
+import { createFleetView } from "./views/fleet-view.js";
 
 const NAV_TABS = [
   { id: "burn", label: "Burn queue", shortLabel: "Burn", iconName: "flame", shortcut: "1" },
@@ -221,7 +222,12 @@ function formatPassCaption(dashboard) {
 }
 
 export function startApp(runtime) {
-  for (const href of ["/modules/views.css", "/modules/drawer.css", "/modules/overlays.css"]) {
+  for (const href of [
+    "/modules/views.css",
+    "/modules/drawer.css",
+    "/modules/overlays.css",
+    "/modules/fleet-peers.css",
+  ]) {
     if (!document.querySelector(`link[href="${href}"]`)) {
       const sheet = document.createElement("link");
       sheet.rel = "stylesheet";
@@ -238,6 +244,7 @@ export function startApp(runtime) {
   syncTabHash(store.getState().tab);
 
   const assignView = createAssignView();
+  const fleetView = createFleetView();
   const accountsView = createAccountsView();
 
   const shellRoot = document.getElementById("app-shell");
@@ -396,10 +403,16 @@ export function startApp(runtime) {
     }
     const at = new Date(dashboard.capturedAt).getTime();
     const counts = filterCounts(dashboard.accounts || [], at);
+    const remotePeerIssues = dashboard.syncPaused
+      ? 0
+      : (dashboard.remotePeers || []).filter(
+          (peer) => !peer.paused && (!peer.online || peer.versionDrift),
+        ).length;
     const fleetIssues =
       (dashboard.alerts || []).length +
       (dashboard.warnings || []).length +
-      (sides || []).filter((side) => !side.online || side.versionDrift).length;
+      (sides || []).filter((side) => !side.online || side.versionDrift).length +
+      remotePeerIssues;
     return {
       burn: counts.attention || 0,
       fleet: fleetIssues,
@@ -419,6 +432,22 @@ export function startApp(runtime) {
     }
     brand.appendChild(brandText);
     navHost.appendChild(brand);
+
+    const syncInfo = dashboard
+      ? fleetSyncSummary(dashboard, new Date(dashboard.capturedAt).getTime())
+      : null;
+    if (syncInfo) {
+      const syncPill = el("button", `nav-sync-pill ${syncInfo.tone}`);
+      syncPill.type = "button";
+      syncPill.title = syncInfo.title;
+      syncPill.setAttribute("aria-label", `${syncInfo.label}. Open Fleet settings`);
+      syncPill.appendChild(
+        el("span", `dot ${syncInfo.tone === "muted" ? "paused" : syncInfo.tone}`),
+      );
+      syncPill.appendChild(el("span", "nav-sync-label", syncInfo.label));
+      syncPill.addEventListener("click", () => onStateChange({ tab: "fleet" }));
+      navHost.appendChild(syncPill);
+    }
 
     const links = el("div", "nav-links");
     links.setAttribute("role", "navigation");
@@ -526,7 +555,7 @@ export function startApp(runtime) {
     if (state.tab === "assign") {
       content = assignView.render(ctx);
     } else if (state.tab === "fleet") {
-      content = renderFleetView(ctx);
+      content = fleetView.render(ctx);
     } else if (state.tab === "accounts") {
       content = accountsView.render(ctx);
     } else {

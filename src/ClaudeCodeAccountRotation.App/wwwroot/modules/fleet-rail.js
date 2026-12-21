@@ -28,8 +28,10 @@ import {
   unverified,
   unverifiedLine,
 } from "./domain.js";
+import { switchRemotePeerSide } from "./fleet-api.js";
+import { compactAgo, formatSideShort, shortVersion } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { ciTag, meterTicks } from "./roles.js";
+import { ciTag, meterTicks, refused } from "./roles.js";
 
 function buildTrackSummary(limit, at, ticks, showPaceTick) {
   const parts = [`${limit.label}: ${reading(limit)}`];
@@ -306,9 +308,11 @@ function buildSideHeader(ctx, say, active) {
 }
 
 const expandedSideMeters = new Set();
+let remoteRailExpanded = true;
 
 export function resetExpandedSideMeters() {
   expandedSideMeters.clear();
+  remoteRailExpanded = true;
 }
 
 function applyExpandedState(toggle, wrap, labelSpan, expanded, labels) {
@@ -420,6 +424,180 @@ function buildSideCard(ctx) {
   return card;
 }
 
+function remoteSyncText(peer, sideOnline, at) {
+  if (peer.paused) {
+    return "Paused";
+  }
+  if (peer.online && sideOnline) {
+    const rel = compactAgo(peer.lastSyncedAt || peer.lastSeenAt, at);
+    return rel ? `Synced ${rel}` : "Online";
+  }
+  const seen = compactAgo(peer.lastSeenAt, at);
+  return seen ? `Offline \u00b7 last seen ${seen}` : "Offline \u00b7 not synced yet";
+}
+
+function bestRemoteCandidate(peer, side, accounts, at) {
+  const peerLabelLower = String(peer.label || "").toLowerCase();
+  const eligible = (accounts || []).filter(
+    (account) =>
+      account.email !== side.liveAccount &&
+      !account.roster?.paused &&
+      account.standing === "usable",
+  );
+  const peerReady = recommended(
+    eligible,
+    (account) =>
+      (account.peerLoggedInMachines || []).some(
+        (machine) => String(machine || "").toLowerCase() === peerLabelLower,
+      ),
+    at,
+  );
+  if (peerReady) {
+    return peerReady;
+  }
+  return recommended(
+    eligible,
+    (account) => Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0),
+    at,
+  );
+}
+
+function buildRemotePeerFoot(options) {
+  const { peer, side, sideOnline, title, accounts, dashboard, at, api } = options;
+  const foot = el("div", "remote-peer-foot");
+  foot.appendChild(el("span", "remote-peer-sync", remoteSyncText(peer, sideOnline, at)));
+
+  const canRemoteSwitch =
+    Boolean(peer.canRemoteSwitch ?? true) && !dashboard.syncPaused && !peer.paused && sideOnline;
+  if (!canRemoteSwitch) {
+    return foot;
+  }
+  const candidate = bestRemoteCandidate(peer, side, accounts, at);
+  if (!candidate) {
+    return foot;
+  }
+  const targetName = uniqueName(candidate, accounts);
+  const swBtn = actionButton(`Switch to ${targetName}`, "btn secondary sm", () =>
+    switchRemotePeerSide(api, peer.machineId, side.side, candidate.email, (res) => {
+      api.showToast?.(
+        res.ok ? `Switched ${title} to ${targetName}` : refused(res.body),
+        res.ok ? "ok" : "error",
+      );
+    }),
+  );
+  swBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
+  foot.appendChild(swBtn);
+  return foot;
+}
+
+function remoteBeaconClass(sideOnline, account, peer) {
+  if (sideOnline && account) {
+    return "beacon live";
+  }
+  return `beacon ${peer.paused ? "paused" : "warn"}`;
+}
+
+function buildRemotePeerCard(options) {
+  const { peer, side, account, accounts, dashboard, at, api, onInspect } = options;
+  const sideOnline = Boolean(peer.online && !peer.paused && side.online);
+  const title = `${peer.label || peer.machineId} \u00b7 ${formatSideShort(side.side)}`;
+  const card = el("section", `side-card remote-peer-card${sideOnline ? "" : " offline"}`);
+  card.setAttribute("aria-label", title);
+
+  const head = el("div", "side-head");
+  const who = el("div", "side-who");
+  const where = el("div", "side-where");
+  const beacon = el("span", remoteBeaconClass(sideOnline, account, peer));
+  beacon.setAttribute("aria-hidden", "true");
+  where.appendChild(beacon);
+  where.appendChild(el("span", "side-machine", title));
+  if (peer.versionDrift) {
+    const drift = where.appendChild(
+      el("span", "badge drift", `Version ${shortVersion(peer.version) || "drift"}`),
+    );
+    drift.title = peer.version || "Version drift";
+  }
+  who.appendChild(where);
+  for (const node of buildSideIdentity({
+    side: { ...side, online: sideOnline },
+    account,
+    accounts,
+    onInspect,
+  })) {
+    who.appendChild(node);
+  }
+  head.appendChild(who);
+
+  const room = account ? headroom(account) : null;
+  if (room !== null) {
+    const figure = el("div", "side-headroom");
+    figure.appendChild(el("span", `n ${tier(100 - room)}`, `${room}%`));
+    figure.appendChild(el("span", "n-sub", "left"));
+    head.appendChild(figure);
+  }
+  card.appendChild(head);
+  card.appendChild(
+    buildRemotePeerFoot({ peer, side, sideOnline, title, accounts, dashboard, at, api }),
+  );
+  return card;
+}
+
+function buildRemotePeersSection(options) {
+  const { dashboard, accounts, at, api, onInspect } = options;
+  const peers = dashboard.remotePeers || [];
+  if (!peers.length) {
+    return null;
+  }
+  const section = el("section", "fleet-rail-remote");
+  section.setAttribute("aria-label", "Paired remote machines");
+
+  const onlineCount = peers.filter((peer) => peer.online && !peer.paused).length;
+  const toggle = el("button", "remote-rail-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-controls", "remote-rail-grid");
+  toggle.setAttribute("aria-expanded", String(remoteRailExpanded));
+  toggle.appendChild(
+    el("span", null, `Paired machines \u00b7 ${onlineCount}/${peers.length} online`),
+  );
+  toggle.appendChild(icon("chevronDown", { size: 13, className: "toggle-chevron" }));
+
+  const grid = el("div", "remote-rail-grid");
+  grid.id = "remote-rail-grid";
+  grid.dataset.collapsed = remoteRailExpanded ? "false" : "true";
+  grid.setAttribute("data-collapsed", remoteRailExpanded ? "false" : "true");
+
+  const findAccount = (email) => accounts.find((candidate) => candidate.email === email) || null;
+  for (const peer of peers) {
+    const peerSides = peer.sides?.length ? peer.sides : [{ side: "windows", online: false }];
+    for (const side of peerSides) {
+      grid.appendChild(
+        buildRemotePeerCard({
+          peer,
+          side,
+          account: side.liveAccount ? findAccount(side.liveAccount) : null,
+          accounts,
+          dashboard,
+          at,
+          api,
+          onInspect,
+        }),
+      );
+    }
+  }
+
+  toggle.addEventListener("click", () => {
+    remoteRailExpanded = !remoteRailExpanded;
+    toggle.setAttribute("aria-expanded", String(remoteRailExpanded));
+    const collapsedStr = remoteRailExpanded ? "false" : "true";
+    grid.dataset.collapsed = collapsedStr;
+    grid.setAttribute("data-collapsed", collapsedStr);
+  });
+
+  section.appendChild(toggle);
+  section.appendChild(grid);
+  return section;
+}
+
 export function renderFleetRail(options) {
   const { dashboard, sides, state, api, onInspect } = options;
   const host = el("div", "fleet-rail");
@@ -460,6 +638,19 @@ export function renderFleetRail(options) {
         onInspect,
       }),
     );
+  }
+
+  if ((state?.showRemotePeersInRail ?? true) && (dashboard.remotePeers || []).length > 0) {
+    const remoteSection = buildRemotePeersSection({
+      dashboard,
+      accounts,
+      at,
+      api,
+      onInspect,
+    });
+    if (remoteSection) {
+      host.appendChild(remoteSection);
+    }
   }
 
   return host;

@@ -164,7 +164,8 @@ internal sealed partial class DashboardAssembler
             telemetry?.LastSyncError,
             telemetry?.AppVersion,
             drift,
-            sides);
+            sides,
+            CanRemoteSwitch: peer.Policy.Scope == PeerScope.FullOperator);
     }
 
     private sealed record FleetDashboardSnapshot(
