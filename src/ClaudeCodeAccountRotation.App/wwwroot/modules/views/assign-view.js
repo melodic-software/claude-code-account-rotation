@@ -1,5 +1,12 @@
-import { actionButton, checkLimitStops, costQuestions, el, labeled } from "../dom.js";
-import { uniqueName } from "../domain.js";
+import {
+  actionButton,
+  checkLimitStops,
+  confirmAction,
+  costQuestions,
+  el,
+  labeled,
+} from "../dom.js";
+import { pluralize, uniqueName } from "../domain.js";
 import { icon } from "../icons.js";
 import {
   applyState,
@@ -156,7 +163,7 @@ function collectAssignLimitSources(rows, accounts) {
 }
 
 function buildAssignHeader(options) {
-  const { roles, state, onStateChange, onSmartFill } = options;
+  const { roles, state, onStateChange, onSmartFill, onJumpKillSwitches } = options;
   const header = el("div", "view-header");
   const titles = el("div", "view-titles");
   titles.appendChild(el("h1", "view-title", "Assign roles"));
@@ -164,7 +171,7 @@ function buildAssignHeader(options) {
     .map((role) => role.where)
     .filter((where, index, all) => all.indexOf(where) === index);
   const sub = roles.length
-    ? `${places.length === 1 ? `${places[0]} \u00b7 ` : ""}${roles.length} roles. Only changed rows are sent.`
+    ? `${places.length === 1 ? `${places[0]} \u00b7 ` : ""}${pluralize(roles.length, "role")}. Only changed rows are sent.`
     : "Manage CI role assignments, check GitHub secrets, and toggle kill switches.";
   titles.appendChild(el("p", "view-subtitle", sub));
   header.appendChild(titles);
@@ -187,6 +194,13 @@ function buildAssignHeader(options) {
     smartBtn.title = "Fill roles with eligible CI accounts with highest headroom";
     smartBtn.addEventListener("click", onSmartFill);
     headerActions.appendChild(smartBtn);
+
+    const ksJump = el("button", "btn quiet sm");
+    ksJump.type = "button";
+    ksJump.appendChild(icon("shield", { size: 14 }));
+    ksJump.appendChild(el("span", null, "Kill switches"));
+    ksJump.addEventListener("click", onJumpKillSwitches);
+    headerActions.appendChild(ksJump);
   }
   header.appendChild(headerActions);
   return header;
@@ -277,9 +291,16 @@ function buildAssignRow(options) {
 async function handleKillSwitchToggle(row, item, toggleBtn, api) {
   toggleBtn.disabled = true;
   try {
+    const ask = api.confirm || confirmAction;
     const res = await toggleKillSwitch(
       row.toggle,
-      (question) => window.confirm(question),
+      (question) =>
+        ask({
+          title: `${row.toggle.label} ${row.toggle.body.name}?`,
+          body: question,
+          confirmLabel: row.toggle.label,
+          tone: row.toggle.label === "Stop" ? "danger" : "primary",
+        }),
       (path, method, body) => api.send(path, method, body),
     );
     if (!res) {
@@ -299,8 +320,8 @@ async function handleKillSwitchToggle(row, item, toggleBtn, api) {
 }
 
 function buildKillSwitchItem(row, api) {
-  const item = el("li", `check-row ${row.kind === "ok" ? "muted" : `say ${row.kind}`}`);
-  item.appendChild(el("span", "check-text", row.text));
+  const item = el("li", `role-check-row ${row.kind === "ok" ? "muted" : `say ${row.kind}`}`);
+  item.appendChild(el("span", "check-text mono", row.text));
   if (row.toggle) {
     const toggleBtn = actionButton(row.toggle.label, "btn secondary sm", () =>
       handleKillSwitchToggle(row, item, toggleBtn, api),
@@ -316,7 +337,7 @@ function renderCheckResults(resultsList, last, api) {
     return;
   }
   for (const line of roleCheckLines(last)) {
-    const li = el("li", `check-row ${line.kind === "ok" ? "muted" : `say ${line.kind}`}`);
+    const li = el("li", `role-check-row ${line.kind === "ok" ? "muted" : `say ${line.kind}`}`);
     const span = li.appendChild(el("span", "check-text", line.text));
     if (line.title) {
       span.title = line.title;
@@ -659,23 +680,62 @@ export function createAssignView() {
     const liveHolders = liveHoldersMap(accounts, sides);
 
     const root = el("div", "view-assign");
+    const checkCard = buildRoleCheckAndKillSwitches(api, onRerender);
     root.appendChild(
       buildAssignHeader({
         roles,
         state,
         onStateChange,
+        onJumpKillSwitches: () => {
+          checkCard.scrollIntoView?.({ behavior: "smooth", block: "start" });
+          const orgField = checkCard.querySelector?.('[data-focus-key="assign-org"]');
+          orgField?.focus?.();
+        },
         onSmartFill: () => {
+          const prevChoices = new Map(choicesByKey);
+          const prevSends = new Map(sendsByKey);
+          const nextChoices = smartFillAssignments(accounts, roles, sides, state.assignGuard);
+          const nextSends = roles.map((role) => (role.keyed ? "both" : "token"));
           choicesByKey.clear();
           sendsByKey.clear();
-          storeEdits(
-            roles,
-            smartFillAssignments(accounts, roles, sides, state.assignGuard),
-            roles.map((role) => (role.keyed ? "both" : "token")),
+          storeEdits(roles, nextChoices, nextSends);
+          const filled = nextChoices.filter(Boolean).length;
+          api.showToast(
+            filled
+              ? `Smart fill matched ${pluralize(filled, "role")} of ${roles.length}.`
+              : "No eligible CI accounts available for Smart fill.",
+            filled ? "ok" : "warn",
+            {
+              actionLabel: "Undo",
+              onAction: () => {
+                choicesByKey.clear();
+                for (const [k, v] of prevChoices) {
+                  choicesByKey.set(k, v);
+                }
+                sendsByKey.clear();
+                for (const [k, v] of prevSends) {
+                  sendsByKey.set(k, v);
+                }
+                onRerender();
+              },
+            },
           );
           onRerender();
         },
       }),
     );
+
+    const lastCheck = api.getLastRoleCheck();
+    if (roles.length && lastCheck?.killSwitches?.length) {
+      const quickKs = el("section", "surface-card");
+      quickKs.appendChild(el("h2", "card-title", "Kill switches"));
+      const ksList = el("ul", "check-results");
+      for (const ks of killSwitchRows(lastCheck)) {
+        ksList.appendChild(buildKillSwitchItem(ks, api));
+      }
+      quickKs.appendChild(ksList);
+      root.appendChild(quickKs);
+    }
 
     const notice = catalogNotice(catalog, Date.now());
     if (notice) {
@@ -692,7 +752,7 @@ export function createAssignView() {
       root.appendChild(empty);
     }
 
-    root.appendChild(buildRoleCheckAndKillSwitches(api, onRerender));
+    root.appendChild(checkCard);
     return root;
   }
 

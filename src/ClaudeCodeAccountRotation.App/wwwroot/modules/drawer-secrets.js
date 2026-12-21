@@ -1,5 +1,6 @@
 import {
   actionButton,
+  appendTextWithCode,
   checkLimitStops,
   costQuestions,
   el,
@@ -51,7 +52,7 @@ export function buildLoginCodePanel(email, session, api, onDone) {
   const title = session.sessionFamily
     ? `Adding session ${session.sessionFamily} for ${email}`
     : `Signing ${email} in`;
-  panel.appendChild(el("h4", "subpanel-title", title));
+  panel.appendChild(el("h3", "subpanel-title", title));
 
   const link = el("a", "drawer-link", "Open the sign-in page");
   link.href = session.signInUrl;
@@ -80,7 +81,7 @@ export function buildLoginCodePanel(email, session, api, onDone) {
   const code = el("input");
   code.type = "text";
   code.autocomplete = "off";
-  code.placeholder = "paste the code here";
+  code.placeholder = "Paste the code here";
   labeled(form, "Sign-in code", code);
 
   const actions = el("div", "form-actions");
@@ -186,7 +187,7 @@ function buildInlineRoleCheck(api, onReload) {
   return box;
 }
 
-function resolveGenerateCiPayload(options) {
+async function resolveGenerateCiPayload(options) {
   const { roles, boxes, prefix, where, cost, account, dashboard, api } = options;
   const keyedPicked = roles.some((role, index) => boxes[index].checked && role.keyed);
   const picked = roles.filter((_, index) => boxes[index].checked).map((role) => role.item);
@@ -200,7 +201,12 @@ function resolveGenerateCiPayload(options) {
     return { cancelled: false, error: created.error };
   }
   if (created) {
-    if (!window.confirm(created.confirm)) {
+    const ok = await api.confirm({
+      title: "Create organization role?",
+      body: created.confirm,
+      confirmLabel: "Create role",
+    });
+    if (!ok) {
       return { cancelled: true, error: null };
     }
     picked.push(created.item);
@@ -253,7 +259,7 @@ function mountCiTokenCodeStage(options) {
   const codeInput = el("input");
   codeInput.type = "text";
   codeInput.autocomplete = "off";
-  codeInput.placeholder = "paste the code here";
+  codeInput.placeholder = "Paste the code here";
   labeled(codeForm, "Sign-in code", codeInput);
   const actions = el("div", "form-actions");
   const submitBtn = el("button", "btn primary sm", "Submit code");
@@ -295,7 +301,7 @@ function mountCiTokenCodeStage(options) {
 export function buildGenerateCiTokenPanel(ctx) {
   const { account, dashboard, api, activeSession, onSessionStarted, onClose, onRerender } = ctx;
   const panel = el("section", "drawer-subpanel");
-  panel.appendChild(el("h4", "subpanel-title", `Generate CI token for ${account.email}`));
+  panel.appendChild(el("h3", "subpanel-title", `Generate CI token for ${account.email}`));
 
   const roster = account.roster;
   const profileLabel =
@@ -304,7 +310,9 @@ export function buildGenerateCiTokenPanel(ctx) {
       : null;
   const words = ciPanelWords(roster, profileLabel);
   panel.appendChild(el("p", "subpanel-copy", words.intro));
-  panel.appendChild(el("p", "muted subpanel-copy", words.detail));
+  const detailPara = el("p", "muted subpanel-copy");
+  appendTextWithCode(detailPara, words.detail, ["claude setup-token"]);
+  panel.appendChild(detailPara);
 
   const catalog = dashboard.laneCatalog;
   const cataloged = Boolean(catalog?.roles?.length);
@@ -424,9 +432,9 @@ export function buildGenerateCiTokenPanel(ctx) {
     }
   }
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const resolved = resolveGenerateCiPayload({
+    const resolved = await resolveGenerateCiPayload({
       roles,
       boxes,
       prefix,
@@ -476,14 +484,14 @@ export function buildGenerateCiTokenPanel(ctx) {
 
 export function buildStoreCiTokenPanel(account, api, onClose) {
   const panel = el("section", "drawer-subpanel");
-  panel.appendChild(el("h4", "subpanel-title", `Store CI token for ${account.email}`));
-  panel.appendChild(
-    el(
-      "p",
-      "muted subpanel-copy",
-      "Paste a token from claude setup-token for this account. It is kept only in this machine's OS store and never shown again.",
-    ),
+  panel.appendChild(el("h3", "subpanel-title", `Store CI token for ${account.email}`));
+  const copy = el("p", "muted subpanel-copy");
+  appendTextWithCode(
+    copy,
+    "Paste a token from claude setup-token for this account. It is kept only in this machine's OS store and never shown again.",
+    ["claude setup-token"],
   );
+  panel.appendChild(copy);
   const form = el("form", "roster-form");
   const field = el("input");
   field.type = "password";
@@ -505,19 +513,24 @@ export function buildStoreCiTokenPanel(account, api, onClose) {
       status.textContent = "Paste the token first.";
       return;
     }
-    await api.mutate(
-      `/api/accounts/${encodeURIComponent(account.email)}/ci-token-value`,
-      "PUT",
-      body,
-      (result) => {
-        if (!result.ok) {
-          status.textContent = refused(result.body);
-          return;
-        }
-        onClose();
-        api.showToast(`CI token stored for ${account.email} in ${result.body.storedIn}.`, "ok");
-      },
-    );
+    save.disabled = true;
+    try {
+      await api.mutate(
+        `/api/accounts/${encodeURIComponent(account.email)}/ci-token-value`,
+        "PUT",
+        body,
+        (result) => {
+          if (!result.ok) {
+            status.textContent = refused(result.body);
+            return;
+          }
+          onClose();
+          api.showToast(`CI token stored for ${account.email} in ${result.body.storedIn}.`, "ok");
+        },
+      );
+    } finally {
+      save.disabled = false;
+    }
   });
   panel.appendChild(form);
   panel.appendChild(status);
@@ -618,16 +631,16 @@ export function buildApiKeyPanel(ctx) {
   const roster = account.roster || {};
   const stored = !admin && Boolean(roster.consoleApiKeySetOn);
   const panel = el("section", "drawer-subpanel");
-  panel.appendChild(el("h4", "subpanel-title", `${key.title} for ${account.email}`));
-  panel.appendChild(
-    el(
-      "p",
-      "muted subpanel-copy",
-      admin
-        ? "Used only when you click Check API key. Kept only in this machine's OS store and never shown again."
-        : `Name the key ${CONSOLE_KEY_NAME} in Console. Kept only in this machine's OS store and never shown again.`,
-    ),
+  panel.appendChild(el("h3", "subpanel-title", `${key.title} for ${account.email}`));
+  const keyCopy = el("p", "muted subpanel-copy");
+  appendTextWithCode(
+    keyCopy,
+    admin
+      ? "Used only when you click Check API key. Kept only in this machine's OS store and never shown again."
+      : `Name the key ${CONSOLE_KEY_NAME} in Console. Kept only in this machine's OS store and never shown again.`,
+    admin ? [] : [CONSOLE_KEY_NAME],
   );
+  panel.appendChild(keyCopy);
 
   const catalog = dashboard.laneCatalog;
   const notice = catalogNotice(catalog, Date.now());
@@ -752,7 +765,7 @@ export function buildApiKeyPanel(ctx) {
 export function buildQuickAssignPanel(ctx) {
   const { account, dashboard, api, onClose, onRerender } = ctx;
   const panel = el("section", "drawer-subpanel");
-  panel.appendChild(el("h4", "subpanel-title", `Assign ${account.email} to a role`));
+  panel.appendChild(el("h3", "subpanel-title", `Assign ${account.email} to a role`));
 
   const catalog = dashboard.laneCatalog;
   const notice = catalogNotice(catalog, Date.now());

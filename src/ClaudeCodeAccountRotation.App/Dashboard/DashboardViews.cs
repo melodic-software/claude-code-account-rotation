@@ -31,7 +31,9 @@ internal sealed record DashboardView(
     IReadOnlyList<decimal> AlertThresholds,
     IReadOnlyList<string> TokenOnlyRolePrefixes,
     LaneCatalogView LaneCatalog,
-    ApiKeyAutoRotationView? ApiKeyAutoRotation = null);
+    ApiKeyAutoRotationView? ApiKeyAutoRotation = null,
+    string? MachineLabel = null,
+    string? Version = null);
 
 /// <summary>Opt-in CI Console API key auto-rotation status as the page reads it.</summary>
 internal sealed record ApiKeyAutoRotationView(

@@ -4,7 +4,6 @@ import {
   asOf,
   barWidth,
   cellReading,
-  displayName,
   elapsedWeekPercent,
   headroom,
   meterTone,
@@ -32,6 +31,24 @@ import {
 import { icon } from "./icons.js";
 import { ciTag, meterTicks } from "./roles.js";
 
+function buildTrackSummary(limit, at, ticks, showPaceTick) {
+  const parts = [`${limit.label}: ${reading(limit)}`];
+  const reset = resetLine(limit, at);
+  if (reset) {
+    parts.push(reset);
+  }
+  if (showPaceTick && limit.kind === "weekly_all") {
+    const pace = elapsedWeekPercent(limit.resetsAt, at);
+    if (pace !== null) {
+      parts.push(`elapsed week pace ${percentText(pace)}`);
+    }
+  }
+  if ((ticks || []).length) {
+    parts.push(`CI alert at ${ticks.map(percentText).join(", ")}`);
+  }
+  return parts.join(" \u00b7 ");
+}
+
 function renderMeter(limit, at, ticks, showPaceTick) {
   const box = el("div", "meter");
   const line = el("div", "meter-line");
@@ -46,8 +63,22 @@ function renderMeter(limit, at, ticks, showPaceTick) {
   box.appendChild(line);
 
   const track = el("div", "bar");
+  const summary = buildTrackSummary(limit, at, ticks, showPaceTick);
+  track.title = summary;
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-label", summary);
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  if (limit.known && !limit.windowReset && limit.percent !== null) {
+    track.setAttribute("aria-valuenow", String(Math.round(limit.percent)));
+  }
+
+  const width = barWidth(limit);
   const fill = el("i", meterTone(limit));
-  fill.style.width = `${barWidth(limit)}%`;
+  fill.style.width = `${width}%`;
+  if (width > 0) {
+    fill.dataset.nonzero = "";
+  }
   track.appendChild(fill);
 
   if (showPaceTick && limit.kind === "weekly_all") {
@@ -55,14 +86,12 @@ function renderMeter(limit, at, ticks, showPaceTick) {
     if (pace !== null) {
       const marker = el("b", "pace-tick");
       marker.style.left = `${pace}%`;
-      marker.title = `Elapsed week pace ${percentText(pace)}`;
       track.appendChild(marker);
     }
   }
   for (const percent of ticks || []) {
     const tick = el("b", "tick");
     tick.style.left = `${percent}%`;
-    tick.title = `CI role alert threshold ${percentText(percent)}`;
     track.appendChild(tick);
   }
   box.appendChild(track);
@@ -156,7 +185,7 @@ function buildOnlinePeerActions(go, ctx) {
   const { side, account, dashboard, accounts, at, api, wording, urgent } = ctx;
   if (account?.roster && account.loggedOutOn === side.side) {
     go.appendChild(
-      actionButton(`Log in again on ${sideLabel(side.side)}`, "btn secondary lg fix", () =>
+      actionButton(`Sign in again on ${sideLabel(side.side)}`, "btn secondary lg fix", () =>
         api.loginFromSide(side.side, account.email),
       ),
     );
@@ -208,7 +237,7 @@ function buildCardActions(ctx) {
 }
 
 function buildSideIdentity(ctx) {
-  const { side, account, onInspect } = ctx;
+  const { side, account, accounts, onInspect } = ctx;
   const frag = [];
   if (!account) {
     const emptyText =
@@ -216,10 +245,11 @@ function buildSideIdentity(ctx) {
     frag.push(el("h3", "side-empty", emptyText));
     return frag;
   }
+  const label = uniqueName(account, accounts || [account]);
   const nameBtn = el("button", "side-account-btn");
   nameBtn.type = "button";
-  nameBtn.title = `Inspect ${displayName(account)}`;
-  nameBtn.appendChild(el("span", "side-account-name", displayName(account)));
+  nameBtn.title = `Inspect ${label}`;
+  nameBtn.appendChild(el("span", "side-account-name", label));
   nameBtn.appendChild(icon("chevronRight", { size: 14, className: "side-chevron" }));
   nameBtn.addEventListener("click", () => onInspect(account.email));
   frag.push(nameBtn);
@@ -282,12 +312,34 @@ function appendAccountTelemetry(card, ctx, say) {
     card.appendChild(el("p", "cli-logout", account.cliLoggedOut));
   }
   const meters = el("div", "side-meters");
-  for (const limit of account.usage.limits) {
-    if (limit.known || limit.kind === "session" || limit.kind === "weekly_all") {
+  const shownLimits = account.usage.limits.filter(
+    (limit) => limit.known || limit.kind === "session" || limit.kind === "weekly_all",
+  );
+  const primary =
+    shownLimits.find((limit) => limit.kind === "weekly_all") || shownLimits[0] || null;
+  const secondary = shownLimits.filter((limit) => limit !== primary);
+  if (primary) {
+    const ticks =
+      primary.kind === "weekly_all" ? meterTicks(account, dashboard.alertThresholds) : [];
+    meters.appendChild(renderMeter(primary, at, ticks, showPaceTick));
+  }
+  if (secondary.length) {
+    const more = el("details", "side-meters-more");
+    more.appendChild(
+      el(
+        "summary",
+        null,
+        secondary.length === 1 ? "Show 1 more window" : `Show ${secondary.length} more windows`,
+      ),
+    );
+    const secondaryWrap = el("div", "side-meters-secondary");
+    for (const limit of secondary) {
       const ticks =
         limit.kind === "weekly_all" ? meterTicks(account, dashboard.alertThresholds) : [];
-      meters.appendChild(renderMeter(limit, at, ticks, showPaceTick));
+      secondaryWrap.appendChild(renderMeter(limit, at, ticks, showPaceTick));
     }
+    more.appendChild(secondaryWrap);
+    meters.appendChild(more);
   }
   card.appendChild(meters);
   for (const limit of account.usage.limits) {

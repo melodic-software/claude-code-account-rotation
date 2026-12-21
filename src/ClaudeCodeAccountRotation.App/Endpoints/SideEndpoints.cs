@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -114,11 +115,25 @@ internal static class SideEndpoints
 
         mutations.MapPost("/machines/{machine}/sides/{side}/switch", HandleRemoteMachineSwitchAsync);
 
-        routes.MapGet("/api/sides", static async (WslSwitch coordinator, CancellationToken cancellationToken) =>
+        routes.MapGet("/api/sides", static async (
+            WslSwitch coordinator,
+            ClaudeCodeAccountRotationConfiguration configuration,
+            CancellationToken cancellationToken) =>
         {
             _ = await coordinator.ReconcileAsync(cancellationToken);
+            string machineLabel = string.IsNullOrWhiteSpace(configuration.Machine?.Label)
+                ? "Desktop"
+                : configuration.Machine.Label;
             return Results.Ok((await coordinator.ReadSidesAsync(cancellationToken))
-                .Select(static state => new SideLineView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.CanStart, state.VersionDrift))
+                .Select(state => new SideLineView(
+                    state.Side.Value,
+                    state.Online,
+                    state.LiveAccount?.Value,
+                    state.Detail,
+                    state.CanStart,
+                    state.VersionDrift,
+                    machineLabel,
+                    state.Version))
                 .ToList());
         });
 
@@ -272,5 +287,13 @@ internal static class SideEndpoints
 
     internal sealed record SideStateView(string Side, bool Online, string? LiveAccount, string Detail, string? VersionDrift = null);
 
-    internal sealed record SideLineView(string Side, bool Online, string? LiveAccount, string Detail, bool CanStart, string? VersionDrift = null);
+    internal sealed record SideLineView(
+        string Side,
+        bool Online,
+        string? LiveAccount,
+        string Detail,
+        bool CanStart,
+        string? VersionDrift = null,
+        string? MachineLabel = null,
+        string? Version = null);
 }

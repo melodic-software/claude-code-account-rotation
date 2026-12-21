@@ -1,7 +1,7 @@
-using System.Globalization;
 using System.Text;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -47,7 +47,8 @@ internal sealed partial class DashboardAssembler(
     LaneCatalogStore laneCatalog,
     ILogger<DashboardAssembler> logger,
     ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null,
-    SubscriptionTierPolicy? tierPolicy = null)
+    SubscriptionTierPolicy? tierPolicy = null,
+    ClaudeCodeAccountRotationConfiguration? configuration = null)
 {
     private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
@@ -314,6 +315,10 @@ internal sealed partial class DashboardAssembler(
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
             quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
+        string machineLabel = string.IsNullOrWhiteSpace(configuration?.Machine?.Label)
+            ? "Desktop"
+            : configuration.Machine.Label;
+
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
             cards,
@@ -321,7 +326,7 @@ internal sealed partial class DashboardAssembler(
             await SetupSentenceAsync(cards, liveAccount, cancellationToken),
             warnings,
             capturedAt,
-            Pass(capturedAt),
+            Pass(capturedAt, cards),
             [.. (alerts?.Alerts ?? []).Select(alert => new AlertView(
                 alert.Account.Value,
                 Wire(alert.Level),
@@ -333,7 +338,9 @@ internal sealed partial class DashboardAssembler(
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
             LaneCatalogView.Of(laneCatalog),
-            autoRotationView);
+            autoRotationView,
+            machineLabel,
+            AppComposition.Version);
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
@@ -490,7 +497,7 @@ internal sealed partial class DashboardAssembler(
             : null;
         IReadOnlyList<AccountEmail> sharedProfileWith = roster.SharedBrowserProfileWith(email);
         string? browserProfileWarning = sharedProfileWith.Count > 0
-            ? "Shares browser profile with " + string.Join(", ", sharedProfileWith.Select(static other => other.Value)) + "; change one in Edit."
+            ? "Shares browser profile with " + string.Join(", ", sharedProfileWith.Select(static other => other.Value)) + "; change one in Edit roster settings and notes."
             : null;
         string? cliLoggedOutText;
         if (isLive)
@@ -871,20 +878,6 @@ internal sealed partial class DashboardAssembler(
     internal static RefreshStateView Refresh(RefreshOutcome? outcome) => outcome is null
         ? RefreshStateView.Idle
         : new RefreshStateView(Kebab(outcome.Kind), outcome.Message, outcome.RetryAt);
-
-    /// <summary>The pass as a whole: running or not, the lockout that is still standing, and what the last one came to.</summary>
-    private RefreshView Pass(DateTimeOffset capturedAt)
-    {
-        DateTimeOffset? lockedUntil = quota.LockedUntil(capturedAt);
-        List<string> counts = [.. (quota.LastPassSummary ?? new Dictionary<RefreshOutcomeKind, int>())
-            .Where(static count => count.Value > 0)
-            .OrderBy(static count => count.Key)
-            .Select(static count => count.Value.ToString(CultureInfo.InvariantCulture) + " " + Kebab(count.Key).Replace('-', ' '))];
-        return new RefreshView(
-            quota.InProgress,
-            lockedUntil,
-            counts.Count == 0 ? null : "last pass: " + string.Join(", ", counts));
-    }
 
     /// <summary>
     /// An outcome kind as the wire spells it: <c>SessionWillRefresh</c> becomes

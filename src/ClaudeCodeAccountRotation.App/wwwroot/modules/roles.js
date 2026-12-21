@@ -341,7 +341,7 @@ export function ciPanelWords(roster, profile) {
     intro:
       "Pick the roles, then Start sign-in opens Anthropic's sign-in in this account's browser profile; paste the code it shows here.",
     detail:
-      "The tool runs `claude setup-token` once and sets each role's token secret from it, and each role's key secret from this account's stored Console key. Neither is shown here or written to disk. A role with a key half needs the Console key stored first (Set API key).",
+      "The tool runs claude setup-token once and sets each role's token secret from it, and each role's key secret from this account's stored Console key. Neither is shown here or written to disk. A role with a key half needs the Console key stored first (Set API key).",
     start: browser
       ? `Start sign-in (opens ${browserLine(browser, profile)})`
       : "Start sign-in (no browser mapped: you will get a link)",

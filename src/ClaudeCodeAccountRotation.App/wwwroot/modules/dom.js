@@ -1,4 +1,4 @@
-import { extraUsageStatus } from "./domain.js";
+import { capitalizeBrowser, extraUsageStatus } from "./domain.js";
 import { limitStopGate } from "./roles.js";
 
 const BROWSERS = ["", "chrome", "edge", "brave"];
@@ -29,11 +29,220 @@ export function wrappableEmail(address) {
 }
 
 export function labeled(container, text, field) {
+  if (field?.type === "checkbox") {
+    const row = el("label", "check-row");
+    row.appendChild(field);
+    row.appendChild(el("span", null, text));
+    container.appendChild(row);
+    return row;
+  }
   const row = el("label", "field");
   row.appendChild(el("span", null, text));
   row.appendChild(field);
   container.appendChild(row);
   return row;
+}
+
+export function appendTextWithCode(parent, text, phrases) {
+  const list = (phrases || []).filter(Boolean);
+  if (!list.length) {
+    parent.appendChild(document.createTextNode(text));
+    return;
+  }
+  const escaped = list.map((item) => item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(${escaped.join("|")})`, "g");
+  const parts = String(text).split(pattern);
+  for (const part of parts) {
+    if (!part) {
+      continue;
+    }
+    if (list.includes(part)) {
+      parent.appendChild(el("code", null, part));
+    } else {
+      parent.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+let confirmSeq = 0;
+
+export function confirmAction(options) {
+  const opts = typeof options === "string" ? { title: "Confirm action", body: options } : options;
+  const title = opts?.title || "Confirm action";
+  const body = opts?.body || "";
+  const confirmLabel = opts?.confirmLabel || "Confirm";
+  const cancelLabel = opts?.cancelLabel || "Cancel";
+  const tone = opts?.tone || "primary";
+
+  const dialog = document.createElement("dialog");
+  if (typeof dialog.showModal !== "function") {
+    const text = body ? `${title}\n\n${body}` : title;
+    const ok =
+      typeof window !== "undefined" && typeof window.confirm === "function"
+        ? Boolean(window.confirm(text))
+        : false;
+    return Promise.resolve(ok);
+  }
+
+  confirmSeq += 1;
+  const titleId = `confirm-title-${confirmSeq}`;
+  const bodyId = `confirm-body-${confirmSeq}`;
+  const opener = document.activeElement;
+
+  dialog.className = "confirm-dialog";
+  dialog.setAttribute("aria-labelledby", titleId);
+  if (body) {
+    dialog.setAttribute("aria-describedby", bodyId);
+  }
+
+  const form = el("form", "confirm-dialog-form");
+  form.method = "dialog";
+  const heading = el("h2", "confirm-dialog-title", title);
+  heading.id = titleId;
+  form.appendChild(heading);
+
+  if (body) {
+    const bodyBox = el("div", "confirm-dialog-body");
+    bodyBox.id = bodyId;
+    for (const para of String(body).split(/\n\n+/)) {
+      if (para.trim()) {
+        bodyBox.appendChild(el("p", null, para));
+      }
+    }
+    form.appendChild(bodyBox);
+  }
+
+  const actions = el("div", "confirm-dialog-actions");
+  const cancelBtn = el("button", "btn quiet sm", cancelLabel);
+  cancelBtn.type = "button";
+  const confirmBtn = el(
+    "button",
+    `btn ${tone === "danger" ? "danger-solid" : "primary"} sm`,
+    confirmLabel,
+  );
+  confirmBtn.type = "submit";
+  actions.appendChild(cancelBtn);
+  actions.appendChild(confirmBtn);
+  form.appendChild(actions);
+  dialog.appendChild(form);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    function finish(confirmed) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      dialog.remove();
+      if (opener && typeof opener.focus === "function") {
+        try {
+          opener.focus({ preventScroll: true });
+        } catch {
+          opener.focus();
+        }
+      }
+      resolve(confirmed);
+    }
+
+    cancelBtn.addEventListener("click", () => {
+      dialog.close("cancel");
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      dialog.close("confirm");
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) {
+        dialog.close("cancel");
+      }
+    });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      dialog.close("cancel");
+    });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") {
+        return;
+      }
+      const focusable = [cancelBtn, confirmBtn];
+      const idx = focusable.indexOf(document.activeElement);
+      if (event.shiftKey && idx <= 0) {
+        event.preventDefault();
+        focusable[focusable.length - 1].focus();
+      } else if (!event.shiftKey && idx === focusable.length - 1) {
+        event.preventDefault();
+        focusable[0].focus();
+      }
+    });
+    dialog.addEventListener("close", () => {
+      finish(dialog.returnValue === "confirm");
+    });
+
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    (tone === "danger" ? cancelBtn : confirmBtn).focus();
+  });
+}
+
+const MAX_TOASTS = 4;
+
+export function pushToast(host, text, kind, options) {
+  if (!host) {
+    return;
+  }
+  const item = el("div", `toast-item${kind ? ` ${kind}` : ""}`);
+  item.setAttribute("role", kind === "error" ? "alert" : "status");
+  item.appendChild(el("span", "toast-text", text));
+
+  const actions = el("div", "toast-actions");
+  const duration = options?.duration || (kind === "error" || options?.onAction ? 8000 : 6000);
+  let timer = null;
+  let dismissed = false;
+
+  function dismiss() {
+    if (dismissed) {
+      return;
+    }
+    dismissed = true;
+    clearTimeout(timer);
+    item.remove();
+    if (!host.children.length) {
+      host.hidden = true;
+    }
+  }
+
+  function armTimer() {
+    clearTimeout(timer);
+    timer = setTimeout(dismiss, duration);
+  }
+
+  if (options?.actionLabel && typeof options?.onAction === "function") {
+    const actionBtn = actionButton(options.actionLabel, "toast-action-btn", () => {
+      options.onAction();
+      dismiss();
+    });
+    actions.appendChild(actionBtn);
+  }
+
+  const closeBtn = actionButton("\u00d7", "toast-dismiss", dismiss);
+  closeBtn.setAttribute("aria-label", "Dismiss notification");
+  actions.appendChild(closeBtn);
+  item.appendChild(actions);
+
+  item.addEventListener("mouseenter", () => clearTimeout(timer));
+  item.addEventListener("mouseleave", armTimer);
+  item.addEventListener("focusin", () => clearTimeout(timer));
+  item.addEventListener("focusout", armTimer);
+
+  host.appendChild(item);
+  while (host.children.length > MAX_TOASTS) {
+    host.firstChild?.remove();
+  }
+  if (typeof Element === "undefined" || !(host instanceof Element)) {
+    host.textContent = text;
+  }
+  host.hidden = false;
+  armTimer();
 }
 
 export function actionButton(label, className, onClick) {
@@ -66,7 +275,7 @@ export function profileSelect(profileCatalog) {
   profileCatalog.forEach((found, index) => {
     if (!groups[found.browser]) {
       groups[found.browser] = el("optgroup");
-      groups[found.browser].label = found.browser;
+      groups[found.browser].label = capitalizeBrowser(found.browser);
       select.appendChild(groups[found.browser]);
     }
     const label = `${found.name}${found.email ? ` <${found.email}>` : ""} (${found.directory})`;
@@ -92,7 +301,7 @@ export function accountFields(container, entry, profileCatalog) {
 
   const browser = el("select");
   for (const name of BROWSERS) {
-    const option = el("option", null, name === "" ? "No browser mapped" : name);
+    const option = el("option", null, name === "" ? "No browser mapped" : capitalizeBrowser(name));
     option.value = name;
     browser.appendChild(option);
   }
@@ -170,7 +379,7 @@ export function costQuestions(form, account) {
   box.appendChild(el("span", "cost-gate-title", "Billing safety check (API key)"));
   const autoBox = el("input");
   autoBox.type = "checkbox";
-  autoBox.checked = true;
+  autoBox.checked = Boolean(account?.roster?.costSettingsConfirmedOn);
   labeled(box, "Auto-reload is off in Console Billing", autoBox);
   const confirmedOn = account?.roster?.costSettingsConfirmedOn;
   if (confirmedOn) {

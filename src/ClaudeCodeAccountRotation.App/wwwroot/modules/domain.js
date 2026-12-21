@@ -3,11 +3,13 @@ import {
   asOf,
   barWidth,
   browserLine,
+  capitalizeBrowser,
   cellReading,
   compactNotice,
   countdown,
   displayName,
   HERE,
+  historyEntryParts,
   historyLines,
   historyReadLines,
   LOGIN_WARN_SECONDS,
@@ -17,6 +19,7 @@ import {
   oldCredentialLine,
   oldCredentialQuestion,
   percentText,
+  pluralize,
   reading,
   relative,
   renameLabel,
@@ -41,11 +44,13 @@ export {
   asOf,
   barWidth,
   browserLine,
+  capitalizeBrowser,
   cellReading,
   compactNotice,
   countdown,
   displayName,
   HERE,
+  historyEntryParts,
   historyLines,
   historyReadLines,
   LOGIN_WARN_SECONDS,
@@ -55,6 +60,7 @@ export {
   oldCredentialLine,
   oldCredentialQuestion,
   percentText,
+  pluralize,
   reading,
   relative,
   renameLabel,
@@ -82,7 +88,6 @@ const REFRESH_ERRORS = [
   "read-failed",
   "login-dead",
   "rate-limited",
-  "budget-refused",
 ];
 
 export function switchBlocked(account, dashboard, isBusy) {
@@ -516,6 +521,15 @@ export function creditsLine(credits) {
   return credits.spendLimitReached ? `${text}; spend limit reached` : text;
 }
 
+export function creditsValue(credits) {
+  const reason =
+    credits.disabledReason && credits.disabledReason !== "disabled_by_user"
+      ? ` (${String(credits.disabledReason).replace(/_/g, " ")})`
+      : "";
+  const text = credits.enabled ? "On" : `Off${reason}`;
+  return credits.spendLimitReached ? `${text}; spend limit reached` : text;
+}
+
 export function extraUsageStatus(account) {
   const credits = account?.usage?.credits;
   if (typeof credits?.enabled === "boolean") {
@@ -771,8 +785,20 @@ export function elapsedWeekPercent(resetsAt, at) {
   return Math.max(2, Math.min(98, Math.round(elapsed)));
 }
 
-export function isBurnNow(account, at) {
+export function isActiveOnEveryTarget(account, sides) {
+  const liveHere = Boolean(account?.isLive && !account?.cliLoggedOut);
+  if (!liveHere) {
+    return false;
+  }
+  const onlineSides = (sides || []).filter((side) => side.online);
+  return onlineSides.every((side) => side.liveAccount === account.email);
+}
+
+export function isBurnNow(account, at, sides) {
   if (!usableNow(account, at)) {
+    return false;
+  }
+  if (Array.isArray(sides) && isActiveOnEveryTarget(account, sides)) {
     return false;
   }
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
@@ -857,8 +883,20 @@ export function matchesSearch(account, query) {
   return haystack.includes(needle);
 }
 
+export function isCooldownBudgetSkip(account) {
+  return (
+    account?.refresh?.state === "budget-refused" &&
+    typeof account?.refresh?.message === "string" &&
+    account.refresh.message.startsWith("read ")
+  );
+}
+
 export function isRefreshError(account) {
-  return REFRESH_ERRORS.includes(account.refresh?.state);
+  const state = account.refresh?.state;
+  if (state === "budget-refused") {
+    return !isCooldownBudgetSkip(account);
+  }
+  return REFRESH_ERRORS.includes(state);
 }
 
 export function viewShowList() {

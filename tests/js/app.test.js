@@ -4148,12 +4148,12 @@ test("Assign roles groups keyed roles before token-only ones, naming the place o
   assert.deepStrictEqual(
     assignGroups([role("org octo", false), role("org octo", true), role("org octo", true)]),
     [
-      { title: "Token and key", indexes: [1, 2] },
+      { title: "Token + key", indexes: [1, 2] },
       { title: "Token only", indexes: [0] },
     ],
   );
   assert.deepStrictEqual(assignGroups([role("org octo", true), role("octo/lane", false)]), [
-    { title: "org octo · Token and key", indexes: [0] },
+    { title: "org octo · Token + key", indexes: [0] },
     { title: "octo/lane · Token only", indexes: [1] },
   ]);
   assert.deepStrictEqual(assignGroups([]), []);

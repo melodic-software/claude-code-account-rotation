@@ -11,7 +11,10 @@
   const RESTART =
     "Start it again with claude-code-account-rotation --open, or on Windows from the Start-menu shortcut.";
 
+  applySavedThemeSync();
+
   let instanceToken = readInstanceToken();
+  let tokenAttempted = false;
   let busy = false;
   let polling = null;
   let retryTimer = null;
@@ -20,10 +23,33 @@
   let lastSides = [];
   let lastRoleCheck = null;
   let profileCatalog = [];
-  let toastTimer = null;
   let hooks = null;
 
   const toast = document.getElementById("toast");
+
+  function applySavedThemeSync() {
+    try {
+      const storage = window.localStorage;
+      if (!storage) {
+        return;
+      }
+      const raw = storage.getItem("ccar.view.v2") || storage.getItem("ccar.view.v1");
+      if (!raw) {
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && (parsed.theme === "light" || parsed.theme === "dark")) {
+        document.documentElement.setAttribute("data-theme", parsed.theme);
+      }
+    } catch {
+      return;
+    }
+  }
+
+  function setBusy(next) {
+    busy = Boolean(next);
+    hooks?.onBusyChange?.(busy);
+  }
 
   function readInstanceToken() {
     const meta = document.querySelector('meta[name="ccar-instance-token"]');
@@ -48,21 +74,76 @@
     return headers;
   }
 
-  function showToast(text, kind) {
+  function refused(body) {
+    if (hooks?.refused) {
+      return hooks.refused(body);
+    }
+    return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
+  }
+
+  function keptKeyToast(done, result) {
+    if (hooks?.keptKeyToast) {
+      return hooks.keptKeyToast(done, result);
+    }
+    if (!result.ok) {
+      return { text: refused(result.body), kind: "error" };
+    }
+    const warning = result.body?.warning;
+    return warning ? { text: `${done}. ${warning}`, kind: "warn" } : { text: done, kind: "ok" };
+  }
+
+  function switchedToast(body) {
+    if (hooks?.switchedToast) {
+      return hooks.switchedToast(body);
+    }
+    return { text: `Switched to ${body.now}`, kind: "ok" };
+  }
+
+  function remoteControlQuestion(remoteControl, name) {
+    if (hooks?.remoteControlQuestion) {
+      return hooks.remoteControlQuestion(remoteControl, name);
+    }
+    if (!remoteControl || remoteControl.running === null || remoteControl.running === undefined) {
+      return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
+    }
+    if (!remoteControl.running) {
+      return null;
+    }
+    return `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
+  }
+
+  function askConfirm(options) {
+    if (hooks?.confirmAction) {
+      return hooks.confirmAction(options);
+    }
+    const text =
+      typeof options === "string"
+        ? options
+        : [options?.title, options?.body].filter(Boolean).join("\n\n");
+    const ok =
+      typeof window !== "undefined" && typeof window.confirm === "function"
+        ? Boolean(window.confirm(text))
+        : false;
+    return Promise.resolve(ok);
+  }
+
+  function showToast(text, kind, options) {
     if (!toast) {
       return;
     }
-    toast.textContent = text;
-    toast.className = `toast ${kind || ""}`;
+    if (hooks?.pushToast) {
+      hooks.pushToast(toast, text, kind, options);
+      return;
+    }
+    const item = document.createElement("div");
+    item.className = `toast-item${kind ? ` ${kind}` : ""}`;
+    item.setAttribute("role", kind === "error" ? "alert" : "status");
+    item.textContent = text;
+    toast.replaceChildren(item);
+    if (typeof Element === "undefined" || !(toast instanceof Element)) {
+      toast.textContent = text;
+    }
     toast.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toast.hidden = true;
-    }, 6000);
-  }
-
-  function refused(body) {
-    return `Refused: ${body.message || body.error || body.refusal || "unknown reason"}`;
   }
 
   function accountPath(email, suffix) {
@@ -73,12 +154,16 @@
     return `/api/sides/${encodeURIComponent(side)}${suffix}`;
   }
 
-  function loseToken() {
+  function loseToken(rejected) {
     instanceToken = "";
-    showTokenForm();
+    showTokenForm(
+      rejected
+        ? "That token was rejected. Copy the current token from instance.url (line 2) or reopen with --open."
+        : "",
+    );
   }
 
-  function showTokenForm() {
+  function showTokenForm(errorText) {
     const shell = document.getElementById("app-shell");
     if (shell) {
       shell.hidden = true;
@@ -93,7 +178,8 @@
       form.appendChild(title);
       const copy = document.createElement("p");
       copy.className = "muted";
-      copy.textContent = "Paste the instance token to open the dashboard.";
+      copy.textContent =
+        "Paste the instance token from instance.url (line 2) to open the dashboard.";
       form.appendChild(copy);
 
       const label = document.createElement("label");
@@ -101,6 +187,7 @@
       const span = document.createElement("span");
       span.textContent = "Instance token";
       const input = document.createElement("input");
+      input.id = "instance-token-input";
       input.type = "text";
       input.autocomplete = "off";
       input.spellcheck = false;
@@ -108,6 +195,13 @@
       label.appendChild(span);
       label.appendChild(input);
       form.appendChild(label);
+
+      const errorEl = document.createElement("p");
+      errorEl.id = "instance-token-error";
+      errorEl.className = "field-error";
+      errorEl.setAttribute("role", "alert");
+      errorEl.hidden = true;
+      form.appendChild(errorEl);
 
       const button = document.createElement("button");
       button.type = "submit";
@@ -120,21 +214,62 @@
         const value = input.value.trim();
         input.value = "";
         if (!value) {
+          errorEl.textContent = "Paste the instance token from instance.url before continuing.";
+          errorEl.hidden = false;
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute("aria-describedby", errorEl.id);
           return;
         }
+        errorEl.hidden = true;
+        errorEl.textContent = "";
+        input.removeAttribute("aria-invalid");
+        tokenAttempted = true;
         instanceToken = value;
         form.hidden = true;
         void bootstrap();
       });
       document.body.insertBefore(form, document.body.firstChild);
     }
+    const errNode = document.getElementById("instance-token-error");
+    const inputNode = document.getElementById("instance-token-input");
+    if (errNode) {
+      if (errorText) {
+        errNode.textContent = errorText;
+        errNode.hidden = false;
+        inputNode?.setAttribute("aria-invalid", "true");
+        inputNode?.setAttribute("aria-describedby", errNode.id);
+      } else {
+        errNode.textContent = "";
+        errNode.hidden = true;
+        inputNode?.removeAttribute("aria-invalid");
+      }
+    }
     form.hidden = false;
   }
 
-  function send(path, method, body) {
+  async function readResponsePayload(response) {
+    if (typeof response.text === "function") {
+      const raw = await response.text();
+      if (!raw) {
+        return {};
+      }
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return { error: raw.slice(0, 200) || `HTTP ${response.status}` };
+      }
+    }
+    try {
+      return await response.json();
+    } catch {
+      return { error: `HTTP ${response.status}` };
+    }
+  }
+
+  async function send(path, method, body) {
     if (!instanceToken) {
       showTokenForm();
-      return Promise.resolve({ ok: false, body: { error: "unauthorized" } });
+      return { ok: false, body: { error: "unauthorized" } };
     }
     const options = {
       method,
@@ -147,16 +282,16 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    return fetch(path, options).then((response) => {
-      if (response.status === 401) {
-        loseToken();
-      }
-      return response.json().then((payload) => ({ ok: response.ok, body: payload }));
-    });
+    const response = await fetch(path, options);
+    if (response.status === 401) {
+      loseToken(tokenAttempted);
+    }
+    const payload = await readResponsePayload(response);
+    return { ok: response.ok, status: response.status, body: payload };
   }
 
   function mutate(path, method, body, onDone) {
-    busy = true;
+    setBusy(true);
     return send(path, method, body)
       .then((result) => {
         if (onDone) {
@@ -171,48 +306,9 @@
         showToast(`Request failed: ${error}`, "error");
       })
       .then(() => {
-        busy = false;
+        setBusy(false);
         return refresh(true);
       });
-  }
-
-  function remoteControlQuestion(remoteControl, name) {
-    if (!remoteControl || remoteControl.running === null || remoteControl.running === undefined) {
-      return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
-    }
-    if (!remoteControl.running) {
-      return null;
-    }
-    return `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
-  }
-
-  function switchedToast(body) {
-    let text = `Switched to ${body.now}`;
-    if (body.parkedAs) {
-      text += `; parked ${body.parkedAs}`;
-    }
-    if (body.identityMismatchWarning) {
-      text += `. The CLI reports ${body.cliEmail}; check /status`;
-    }
-    if (body.cliError) {
-      text += `. The CLI did not confirm the login: ${body.cliError}; check /status`;
-    }
-    if (body.remoteControlRestarted) {
-      text += ". Remote Control restarted.";
-    }
-    if (body.remoteControlWarning) {
-      text += `. ${body.remoteControlWarning}`;
-    }
-    const warned = body.identityMismatchWarning || body.cliError || body.remoteControlWarning;
-    return { text, kind: warned ? "warn" : "ok" };
-  }
-
-  function keptKeyToast(done, result) {
-    if (!result.ok) {
-      return { text: refused(result.body), kind: "error" };
-    }
-    const warning = result.body?.warning;
-    return warning ? { text: `${done}. ${warning}`, kind: "warn" } : { text: done, kind: "ok" };
   }
 
   function switchTo(email, displayLabel) {
@@ -223,32 +319,42 @@
       (account && hooks?.formatUniqueName
         ? hooks.formatUniqueName(account, accounts)
         : account?.roster?.alias || email);
-    busy = true;
+    setBusy(true);
     return send("/api/remote-control", "GET")
       .then(
         (res) => remoteControlQuestion(res.ok ? res.body : null, name),
         () => remoteControlQuestion(null, name),
       )
-      .then((question) => {
-        if (question && !window.confirm(question)) {
-          busy = false;
-          return null;
+      .then(async (question) => {
+        if (question) {
+          const ok = await askConfirm({
+            title: `Switch to ${name}?`,
+            body: question,
+            confirmLabel: "Switch",
+          });
+          if (!ok) {
+            setBusy(false);
+            return null;
+          }
         }
-        return mutate(accountPath(email, "/switch"), "POST", null, (result) => {
+        return mutate(accountPath(email, "/switch"), "POST", null, async (result) => {
           if (!result.ok) {
-            if (
-              result.body?.needsAdditionalSession &&
-              window.confirm(
-                `${result.body.message}\n\nStart an additional session login for ${email} now?`,
-              )
-            ) {
-              return startSessionLogin(email);
+            if (result.body?.needsAdditionalSession) {
+              const addSession = await askConfirm({
+                title: "Add another session login?",
+                body: `${result.body.message}\n\nStart an additional session login for ${email} now?`,
+                confirmLabel: "Add session login",
+              });
+              if (addSession) {
+                return startSessionLogin(email);
+              }
             }
             showToast(refused(result.body), "error");
             return null;
           }
           const msg = switchedToast(result.body);
           showToast(msg.text, msg.kind);
+          return null;
         });
       });
   }
@@ -261,15 +367,17 @@
       sidePath(side, `/accounts/${encodeURIComponent(email)}/switch`),
       "POST",
       null,
-      (res) => {
+      async (res) => {
         if (!res.ok) {
-          if (
-            res.body?.needsAdditionalSession &&
-            window.confirm(
-              `${res.body.message}\n\nStart an additional session login for ${email} now?`,
-            )
-          ) {
-            return startSessionLogin(email);
+          if (res.body?.needsAdditionalSession) {
+            const addSession = await askConfirm({
+              title: "Add another session login?",
+              body: `${res.body.message}\n\nStart an additional session login for ${email} now?`,
+              confirmLabel: "Add session login",
+            });
+            if (addSession) {
+              return startSessionLogin(email);
+            }
           }
           showToast(refused(res.body), "error");
           return null;
@@ -279,39 +387,51 @@
           text += `; parked ${res.body.parkedAs}`;
         }
         if (res.body.loggedOut) {
-          text += `; its CLI had logged out of ${res.body.loggedOut}, which needs a login`;
+          text += `; its CLI had logged out of ${res.body.loggedOut}, which needs sign-in`;
         }
         showToast(text, "ok");
+        return null;
       },
     );
   }
 
-  function releaseSide(side, holding) {
-    const confirmMsg = `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and either side can take it.`;
-    if (!window.confirm(confirmMsg)) {
-      return Promise.resolve();
+  async function releaseSide(side, holding) {
+    const ok = await askConfirm({
+      title: `Release ${holding} from ${side}?`,
+      body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and either side can take it.`,
+      confirmLabel: "Release",
+    });
+    if (!ok) {
+      return;
     }
-    return mutate(sidePath(side, "/release"), "POST", null, (result) => {
+    return mutate(sidePath(side, "/release"), "POST", null, async (result) => {
       if (!result.ok) {
-        const foreignMsg = `${result.body.message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`;
-        if (result.body.refusal === "ForeignFamily" && window.confirm(foreignMsg)) {
-          return mutate(
-            `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
-            "POST",
-            null,
-            (retry) => {
-              const msg = retry.ok
-                ? `The ${retry.body.side} side holds nothing; a superseded family was quarantined at ${retry.body.quarantinedAt}`
-                : refused(retry.body);
-              showToast(msg, retry.ok ? "warn" : "error");
-            },
-          );
+        if (result.body.refusal === "ForeignFamily") {
+          const quarantine = await askConfirm({
+            title: "Quarantine superseded session?",
+            body: `${result.body.message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
+            confirmLabel: "Quarantine and release",
+            tone: "danger",
+          });
+          if (quarantine) {
+            return mutate(
+              `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
+              "POST",
+              null,
+              (retry) => {
+                const msg = retry.ok
+                  ? `The ${retry.body.side} side holds nothing; a superseded family was quarantined at ${retry.body.quarantinedAt}`
+                  : refused(retry.body);
+                showToast(msg, retry.ok ? "warn" : "error");
+              },
+            );
+          }
         }
         showToast(refused(result.body), "error");
         return null;
       }
       const msg = result.body.loggedOut
-        ? `The ${result.body.side} side holds nothing; its CLI had logged out of ${result.body.loggedOut}, which needs a login`
+        ? `The ${result.body.side} side holds nothing; its CLI had logged out of ${result.body.loggedOut}, which needs sign-in`
         : `The ${result.body.side} side holds nothing; ${result.body.parkedAs || holding} is parked here`;
       showToast(msg, "ok");
       return null;
@@ -323,37 +443,46 @@
   }
 
   function startLogin(email, onSession) {
-    busy = true;
+    setBusy(true);
     const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
     return send(accountPath(email, "/login"), "POST", null)
-      .then((result) => {
+      .then(async (result) => {
         if (result.ok) {
           handle(result.body);
           return null;
         }
-        const supersedeQuestion = `${result.body.message}\n\nLog in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
-        if (result.body.refusal === "HeldByOtherSide" && window.confirm(supersedeQuestion)) {
-          return send(`${accountPath(email, "/login")}?supersede=true`, "POST", null).then(
-            (forced) => {
-              if (forced.ok) {
-                handle(forced.body);
-              } else {
-                showToast(refused(forced.body), "error");
-              }
-            },
-          );
+        if (result.body.refusal === "HeldByOtherSide") {
+          const supersede = await askConfirm({
+            title: `Sign in to ${email} here anyway?`,
+            body: `${result.body.message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`,
+            confirmLabel: "Sign in anyway",
+            tone: "danger",
+          });
+          if (supersede) {
+            const forced = await send(
+              `${accountPath(email, "/login")}?supersede=true`,
+              "POST",
+              null,
+            );
+            if (forced.ok) {
+              handle(forced.body);
+            } else {
+              showToast(refused(forced.body), "error");
+            }
+            return null;
+          }
         }
         showToast(refused(result.body), "error");
         return null;
       })
       .catch((error) => showToast(`Request failed: ${error}`, "error"))
       .then(() => {
-        busy = false;
+        setBusy(false);
       });
   }
 
   function startSessionLogin(email, onSession) {
-    busy = true;
+    setBusy(true);
     const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
     return send(accountPath(email, "/sessions/login"), "POST", null)
       .then((result) => {
@@ -366,14 +495,19 @@
       })
       .catch((error) => showToast(`Request failed: ${error}`, "error"))
       .then(() => {
-        busy = false;
+        setBusy(false);
       });
   }
 
-  function removeSessionFamily(email, familyId) {
-    const question = `Remove idle session ${familyId} for ${email}?`;
-    if (!window.confirm(question)) {
-      return Promise.resolve();
+  async function removeSessionFamily(email, familyId) {
+    const ok = await askConfirm({
+      title: `Remove session ${familyId}?`,
+      body: `Remove idle session ${familyId} for ${email}?`,
+      confirmLabel: "Remove session",
+      tone: "danger",
+    });
+    if (!ok) {
+      return;
     }
     return mutate(
       accountPath(email, `/sessions/${encodeURIComponent(familyId)}`),
@@ -398,68 +532,93 @@
     }).then(() => (released ? startLogin(email, onSession) : null));
   }
 
-  function handleRemoveAccountResult(email, result) {
+  async function handleRemoveAccountResult(email, result) {
     if (result.ok) {
       const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
       showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
       return null;
     }
     const refusal = result.body.refusal;
-    if (
-      refusal === "LogoutFailed" &&
-      window.confirm(`${result.body.message}\n\nDelete the folder anyway, without logging out?`)
-    ) {
-      return send(`${accountPath(email)}?logout=false`, "DELETE", null).then((forced) => {
+    if (refusal === "LogoutFailed") {
+      const forceDelete = await askConfirm({
+        title: "Delete profile folder anyway?",
+        body: `${result.body.message}\n\nDelete the folder anyway, without logging out?`,
+        confirmLabel: "Delete folder",
+        tone: "danger",
+      });
+      if (forceDelete) {
+        const forced = await send(`${accountPath(email)}?logout=false`, "DELETE", null);
         showToast(
           forced.ok ? `${email} removed. ${forced.body.warning}` : refused(forced.body),
           forced.ok ? "warn" : "error",
         );
-      });
+        return null;
+      }
     }
-    if (
-      refusal === "StoredKeyKept" &&
-      window.confirm(
-        `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
-      )
-    ) {
-      return send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null).then((forced) => {
+    if (refusal === "StoredKeyKept") {
+      const keepKey = await askConfirm({
+        title: "Remove account and keep stored key?",
+        body: `${result.body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+        confirmLabel: "Remove account",
+        tone: "danger",
+      });
+      if (keepKey) {
+        const forced = await send(`${accountPath(email)}?keepStoredKey=true`, "DELETE", null);
         const msg = keptKeyToast(`${email} removed`, forced);
         showToast(msg.text, msg.kind);
-      });
+        return null;
+      }
     }
     showToast(refused(result.body), "error");
     return null;
   }
 
-  function removeAccount(email) {
-    const question = `Remove ${email}? The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.`;
-    if (!window.confirm(question)) {
-      return Promise.resolve();
+  async function removeAccount(email) {
+    const ok = await askConfirm({
+      title: `Remove ${email}?`,
+      body: "The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.",
+      confirmLabel: "Remove account",
+      tone: "danger",
+    });
+    if (!ok) {
+      return;
     }
     return mutate(accountPath(email), "DELETE", null, (result) =>
       handleRemoveAccountResult(email, result),
     );
   }
 
-  function clearApiKey(email, admin) {
+  async function clearApiKey(email, admin) {
     const path = admin ? "/admin-key" : "/api-key";
     const title = admin ? "Admin key" : "Console API key";
     const label = admin ? "Admin key" : "API key";
-    if (!window.confirm(`Delete ${email}'s ${title} from this machine's OS store?`)) {
-      return Promise.resolve();
+    const ok = await askConfirm({
+      title: `Delete ${title}?`,
+      body: `Delete ${email}'s ${title} from this machine's OS store?`,
+      confirmLabel: `Delete ${label}`,
+      tone: "danger",
+    });
+    if (!ok) {
+      return;
     }
-    return mutate(accountPath(email, path), "DELETE", null, (result) => {
-      if (
-        !result.ok &&
-        result.body.refusal === "StoredKeyKept" &&
-        window.confirm(`${result.body.message}\n\nForget it here and leave it in the OS store?`)
-      ) {
-        return send(`${accountPath(email, path)}?keepStoredKey=true`, "DELETE", null).then(
-          (forced) => {
-            const msg = keptKeyToast(`${label} forgotten here for ${email}`, forced);
-            showToast(msg.text, msg.kind);
-          },
-        );
+    return mutate(accountPath(email, path), "DELETE", null, async (result) => {
+      if (!result.ok && result.body.refusal === "StoredKeyKept") {
+        const forget = await askConfirm({
+          title: `Forget ${label} here?`,
+          body: `${result.body.message}\n\nForget it here and leave it in the OS store?`,
+          confirmLabel: `Forget ${label}`,
+          tone: "danger",
+        });
+        if (forget) {
+          const forced = await send(
+            `${accountPath(email, path)}?keepStoredKey=true`,
+            "DELETE",
+            null,
+          );
+          const msg = keptKeyToast(`${label} forgotten here for ${email}`, forced);
+          showToast(msg.text, msg.kind);
+          return null;
+        }
       }
       showToast(
         result.ok ? `${label} deleted for ${email}` : refused(result.body),
@@ -469,10 +628,15 @@
     });
   }
 
-  function clearCiTokenValue(email) {
-    const question = `Delete ${email}'s CI token from this machine's OS store? Secrets it was sent to keep it.`;
-    if (!window.confirm(question)) {
-      return Promise.resolve();
+  async function clearCiTokenValue(email) {
+    const ok = await askConfirm({
+      title: "Delete stored CI token?",
+      body: `Delete ${email}'s CI token from this machine's OS store? Secrets it was sent to keep it.`,
+      confirmLabel: "Delete CI token",
+      tone: "danger",
+    });
+    if (!ok) {
+      return;
     }
     return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, (result) => {
       showToast(
@@ -482,17 +646,19 @@
     });
   }
 
-  function stopService() {
+  async function stopService() {
     const names = lastSides.map((side) => side.side);
     const also = names.length ? ` and its ${names.join(", ")} side` : "";
-    if (
-      !window.confirm(
-        `Stop claude-code-account-rotation${also}?\n\nThe page cannot restart the tool. ${RESTART}`,
-      )
-    ) {
+    const ok = await askConfirm({
+      title: `Stop Account rotation${also}?`,
+      body: `The page cannot restart the tool. ${RESTART}`,
+      confirmLabel: "Stop service",
+      tone: "danger",
+    });
+    if (!ok) {
       return;
     }
-    busy = true;
+    setBusy(true);
     send("/api/stop", "POST", null)
       .then((result) => {
         if (!result.ok) {
@@ -504,7 +670,7 @@
       })
       .catch((error) => showToast(`Request failed: ${error}`, "error"))
       .then(() => {
-        busy = false;
+        setBusy(false);
       });
   }
 
@@ -552,33 +718,38 @@
   async function fetchJson(path) {
     const response = await fetch(path, { headers: withBearer({ Accept: "application/json" }) });
     if (response.status === 401) {
-      loseToken();
+      loseToken(tokenAttempted);
       return { ok: false, unauthorized: true };
     }
     if (!response.ok) {
       return { ok: false, unauthorized: false, status: response.status };
     }
-    return { ok: true, unauthorized: false, data: await response.json() };
+    return { ok: true, unauthorized: false, data: await readResponsePayload(response) };
   }
 
-  async function refresh() {
+  async function refresh(force = false) {
     if (!instanceToken) {
       return;
     }
     try {
       const dash = await fetchJson("/api/dashboard");
-      if (dash.unauthorized || !dash.ok) {
+      if (dash.unauthorized) {
         return;
       }
+      if (!dash.ok) {
+        hooks?.onConnectionState?.(false, `HTTP ${dash.status || "error"}`);
+        return;
+      }
+      hooks?.onConnectionState?.(true, "");
       lastDashboard = dash.data;
       const sidesRes = await fetchJson("/api/sides");
       if (sidesRes.unauthorized) {
         return;
       }
       lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
-      hooks?.onDashboard(lastDashboard, lastSides);
+      hooks?.onDashboard(lastDashboard, lastSides, undefined, Boolean(force));
     } catch (error) {
-      showToast(`Dashboard unavailable: ${error}`, "error");
+      hooks?.onConnectionState?.(false, String(error?.message || error));
     }
   }
 
@@ -588,20 +759,12 @@
       showToast(toastMsg.text, toastMsg.kind);
       return;
     }
-    if (!res.ok) {
-      showToast(refused(res.body), "error");
-      return;
-    }
-    const v = res.body;
-    const msg =
-      v.outcome === "found"
-        ? `The Console API key${v.name ? ` "${v.name}"` : ""} is ${v.flag || v.status}.`
-        : `Cannot tell which listed key is this account's Console API key: ${v.reason}.`;
-    showToast(msg, v.outcome === "found" && !v.flag ? "ok" : "warn");
+    showToast(res.ok ? "API key checked" : refused(res.body), res.ok ? "ok" : "error");
   }
 
   const api = {
     isBusy: () => busy,
+    confirm: askConfirm,
     send,
     mutate,
     showToast,
@@ -726,10 +889,18 @@
       return;
     }
     polling = setInterval(() => {
-      void refresh();
+      if (document.hidden) {
+        return;
+      }
+      void refresh(false);
     }, POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && booted) {
+        void refresh(false);
+      }
+    });
     send("/api/refresh", "POST", null).then(
-      () => refresh(),
+      () => refresh(false),
       () => null,
     );
   }
@@ -786,6 +957,7 @@
         scheduleBootstrapRetry(loaded.error);
         return;
       }
+      tokenAttempted = false;
       clearTimeout(retryTimer);
       retryTimer = null;
       lastDashboard = loaded.dashboard;
@@ -794,7 +966,8 @@
 
       revealAppShell();
       if (booted) {
-        hooks?.onDashboard(lastDashboard, lastSides, loaded.remoteControl);
+        hooks?.onConnectionState?.(true, "");
+        hooks?.onDashboard(lastDashboard, lastSides, loaded.remoteControl, true);
       } else {
         const boot = await import("/modules/boot.js");
         boot.startApp({

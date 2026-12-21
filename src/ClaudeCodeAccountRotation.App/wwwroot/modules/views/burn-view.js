@@ -3,6 +3,7 @@ import {
   ago,
   figuresAsOf,
   fleetSummary,
+  localStamps,
   matchesLocation,
   matchesSearch,
   multiActiveBadge,
@@ -145,7 +146,7 @@ function activeFilterCount(state) {
   return count;
 }
 
-function buildToolbar(dashboard, state, onStateChange) {
+function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const counts = filterCounts(accounts, at);
@@ -157,7 +158,7 @@ function buildToolbar(dashboard, state, onStateChange) {
   search.type = "search";
   search.dataset.focusKey = "burn-search";
   search.setAttribute("data-focus-key", "burn-search");
-  search.placeholder = "Search accounts, emails, or roles";
+  search.placeholder = "Search accounts, emails, or roles (press /)";
   search.setAttribute("aria-label", "Search accounts");
   search.value = state.search || "";
   search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
@@ -188,6 +189,7 @@ function buildToolbar(dashboard, state, onStateChange) {
   controls.appendChild(sortLabel);
 
   const flyout = el("details", "filter-flyout");
+  flyout.open = Boolean(filterFlyoutOpen);
   const summary = el("summary", "btn secondary sm");
   summary.appendChild(icon("filter", { size: 14 }));
   summary.appendChild(el("span", null, "Filters"));
@@ -305,8 +307,94 @@ export function buildArrangedItems(accounts, state, at) {
   return items;
 }
 
+function buildActiveFilterPills(state, onStateChange) {
+  const statusNames = {
+    usable: "Status: Usable",
+    attention: "Status: Needs attention",
+    spent: "Status: Spent",
+    paused: "Status: Paused",
+  };
+  const locationNames = {
+    live: "Location: Active now",
+    parked: "Location: Parked",
+    ci: "Location: CI enabled",
+  };
+  const pills = [];
+  if (state.statusFilter !== "all") {
+    pills.push({
+      label: statusNames[state.statusFilter] || state.statusFilter,
+      onClear: () => onStateChange({ statusFilter: "all", page: 1 }),
+    });
+  }
+  if (state.locationFilter !== "all") {
+    pills.push({
+      label: locationNames[state.locationFilter] || state.locationFilter,
+      onClear: () => onStateChange({ locationFilter: "all", page: 1 }),
+    });
+  }
+  if (state.search?.trim()) {
+    pills.push({
+      label: `Search: "${state.search.trim()}"`,
+      onClear: () => onStateChange({ search: "", page: 1 }),
+    });
+  }
+  if (!state.group) {
+    pills.push({
+      label: "Ungrouped",
+      onClear: () => onStateChange({ group: true }),
+    });
+  }
+  if (!pills.length) {
+    return null;
+  }
+  const bar = el("div", "active-filters");
+  bar.setAttribute("aria-label", "Active filters");
+  for (const item of pills) {
+    const btn = el("button", "active-filter-pill");
+    btn.type = "button";
+    btn.appendChild(el("span", null, item.label));
+    btn.appendChild(icon("x", { size: 12 }));
+    btn.setAttribute("aria-label", `Remove filter ${item.label}`);
+    btn.addEventListener("click", item.onClear);
+    bar.appendChild(btn);
+  }
+  bar.appendChild(
+    actionButton("Reset all", "btn quiet sm", () =>
+      onStateChange({
+        statusFilter: "all",
+        locationFilter: "all",
+        search: "",
+        group: true,
+        page: 1,
+      }),
+    ),
+  );
+  return bar;
+}
+
+function buildBurnNoticesRibbon(dashboard) {
+  if (!dashboard.warnings?.length) {
+    return null;
+  }
+  const box = el("section", "alerts-ribbon");
+  box.setAttribute("aria-label", "Service notices");
+  const head = el("div", "ribbon-head");
+  head.appendChild(icon("info", { size: 15, className: "glyph warn" }));
+  head.appendChild(el("span", "ribbon-title", `Notices \u00b7 ${dashboard.warnings.length}`));
+  box.appendChild(head);
+  const list = el("ul", "ribbon-list");
+  for (const warning of dashboard.warnings) {
+    const item = el("li", "alert-item");
+    item.appendChild(el("p", "alert-text", unbroken(localStamps(warning))));
+    list.appendChild(item);
+  }
+  box.appendChild(list);
+  return box;
+}
+
 export function renderBurnView(ctx) {
-  const { dashboard, sides, state, api, onStateChange, onInspect } = ctx;
+  const { dashboard, sides, state, api, onStateChange, onInspect, onAddAccount, filterFlyoutOpen } =
+    ctx;
   const root = el("div", "view-burn");
 
   const header = el("div", "view-header");
@@ -318,15 +406,32 @@ export function renderBurnView(ctx) {
   header.appendChild(titleWrap);
   root.appendChild(header);
 
+  if (dashboard.setup) {
+    const setupBar = el("div", "setup-banner");
+    setupBar.appendChild(el("span", null, dashboard.setup));
+    if (onAddAccount && dashboard.setup.includes("Add an account")) {
+      setupBar.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
+    }
+    root.appendChild(setupBar);
+  }
+
   root.appendChild(renderFleetRail({ dashboard, sides, state, api, onInspect }));
 
   const alertsRibbon = buildAlertsRibbon(dashboard, api);
   if (alertsRibbon) {
     root.appendChild(alertsRibbon);
   }
+  const noticesRibbon = buildBurnNoticesRibbon(dashboard);
+  if (noticesRibbon) {
+    root.appendChild(noticesRibbon);
+  }
 
   root.appendChild(buildFleetSummaryBar(dashboard));
-  root.appendChild(buildToolbar(dashboard, state, onStateChange));
+  root.appendChild(buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen));
+  const activePills = buildActiveFilterPills(state, onStateChange);
+  if (activePills) {
+    root.appendChild(activePills);
+  }
 
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
@@ -341,6 +446,7 @@ export function renderBurnView(ctx) {
       api,
       onStateChange,
       onInspect,
+      onAddAccount,
     }),
   );
 
