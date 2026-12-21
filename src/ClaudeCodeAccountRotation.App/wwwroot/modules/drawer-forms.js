@@ -4,6 +4,8 @@ import {
   accountHolders,
   formatHolderLabel,
   hasPeerPullForLocalSwitch,
+  isOnlineHolder,
+  localMachineLabel,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
 import { buildDrawerFleetLanes } from "./matrix-cells.js";
@@ -95,7 +97,8 @@ function toggleApiCreditExhausted(account, api) {
   );
 }
 
-function buildLoginQuickButton(account, at, api, onLoginSession) {
+function buildLoginQuickButton(options) {
+  const { account, dashboard, at, api, onLoginSession } = options;
   const roster = account.roster;
   if (!roster) {
     return null;
@@ -110,11 +113,13 @@ function buildLoginQuickButton(account, at, api, onLoginSession) {
         ),
     );
   }
-  const heldRemotely = (account.holders || []).some((holder) => !holder.isLocal);
+  const heldRemotely = (account.holders || []).some(
+    (holder) => !holder.isLocal && isOnlineHolder(holder, dashboard),
+  );
   if (account.isLive || account.heldAway || account.liveOn || heldRemotely) {
     return null;
   }
-  if (loginOffered(account, at)) {
+  if (loginOffered(account, at, dashboard)) {
     return actionButton(
       account.hasCredentials ? "Sign in again" : "Sign in",
       "btn secondary sm fix",
@@ -166,7 +171,7 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
       actionButton("Adopt onto roster", "btn primary sm", () => api.adopt(account.email)),
     );
   }
-  const loginBtn = buildLoginQuickButton(account, at, api, onLoginSession);
+  const loginBtn = buildLoginQuickButton({ account, dashboard, at, api, onLoginSession });
   if (loginBtn) {
     quickBtns.appendChild(loginBtn);
   }
@@ -342,7 +347,7 @@ function buildOffRosterBox(account, api) {
 
 export function buildAcrossFleetSection(account, dashboard, api) {
   const holders = accountHolders(account, dashboard);
-  const localLabel = dashboard?.machineLabel || "Desktop";
+  const localLabel = localMachineLabel(dashboard);
   const peerLogins = Array.isArray(account.peerLoggedInMachines)
     ? account.peerLoggedInMachines
     : [];

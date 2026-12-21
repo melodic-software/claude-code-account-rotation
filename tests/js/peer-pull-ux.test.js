@@ -128,10 +128,18 @@ test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullabl
   const dashboard = {
     capturedAt: new Date(NOW).toISOString(),
     machineLabel: "Laptop",
+    localSide: "windows",
     accounts: [pullable],
     alerts: [],
     alertThresholds: [],
-    remotePeers: [{ machineId: "desktop-01", label: "Desktop", online: true }],
+    remotePeers: [
+      {
+        machineId: "desktop-01",
+        label: "Desktop",
+        online: true,
+        sides: [{ side: "windows", online: true, liveAccount: null }],
+      },
+    ],
   };
   const sides = [{ side: "wsl", online: true, liveAccount: null }];
   const api = {

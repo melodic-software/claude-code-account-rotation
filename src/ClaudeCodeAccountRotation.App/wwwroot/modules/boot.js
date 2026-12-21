@@ -10,6 +10,7 @@ import {
 import { fleetSyncSummary } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
+import { resolveEffectiveMachineFilter } from "./ledger-filters.js";
 import { apiKeyCheckToast, filterCounts, keptKeyToast, refused } from "./roles.js";
 import { createStore } from "./store.js";
 import { createAccountsView } from "./views/accounts-view.js";
@@ -173,6 +174,45 @@ function isEditableControl(element) {
   );
 }
 
+const PRESERVED_SCROLL_SELECTORS = [".ledger-scroll-wrap", ".fleet-strip-track"];
+
+function captureScrollState(container) {
+  if (!container || typeof container.querySelector !== "function") {
+    return null;
+  }
+  const saved = [];
+  for (const selector of PRESERVED_SCROLL_SELECTORS) {
+    const node = container.querySelector(selector);
+    if (!node) {
+      continue;
+    }
+    const left = Number(node.scrollLeft || 0);
+    const top = Number(node.scrollTop || 0);
+    if (left > 0 || top > 0) {
+      saved.push({ selector, left, top });
+    }
+  }
+  return saved.length ? saved : null;
+}
+
+function restoreScrollState(container, saved) {
+  if (!saved || !container || typeof container.querySelector !== "function") {
+    return;
+  }
+  for (const entry of saved) {
+    const node = container.querySelector(entry.selector);
+    if (!node) {
+      continue;
+    }
+    if (entry.left > 0) {
+      node.scrollLeft = entry.left;
+    }
+    if (entry.top > 0) {
+      node.scrollTop = entry.top;
+    }
+  }
+}
+
 function captureFocusState(container) {
   const activeEl = document.activeElement;
   if (!activeEl || !container.contains(activeEl)) {
@@ -265,6 +305,20 @@ export function startApp(runtime) {
   let drawerMode = null;
   let drawerFocusLanes = false;
   let connectionError = "";
+  let renderedTab = null;
+
+  function pruneStaleMachineFilter(nextDashboard) {
+    if (!nextDashboard || !Array.isArray(nextDashboard.remotePeers)) {
+      return;
+    }
+    const current = store.getState().machineFilter;
+    const effective = resolveEffectiveMachineFilter(current, nextDashboard);
+    if (effective !== current) {
+      store.setState({ machineFilter: effective });
+    }
+  }
+
+  pruneStaleMachineFilter(dashboard);
 
   api.setHooks({
     confirmAction,
@@ -292,6 +346,7 @@ export function startApp(runtime) {
     },
     onDashboard(nextDashboard, nextSides, nextRemote, force = false) {
       dashboard = nextDashboard;
+      pruneStaleMachineFilter(nextDashboard);
       if (nextSides !== undefined) {
         sides = nextSides;
       }
@@ -346,7 +401,11 @@ export function startApp(runtime) {
       renderAll(true);
     }
     if (dashboard && (patch.sort || patch.statusFilter || patch.group !== undefined)) {
-      const counts = filterCounts(dashboard.accounts, new Date(dashboard.capturedAt).getTime());
+      const counts = filterCounts(
+        dashboard.accounts,
+        new Date(dashboard.capturedAt).getTime(),
+        dashboard,
+      );
       const shown = counts[st.statusFilter] ?? dashboard.accounts.length;
       announce(viewAnnouncement(st, shown, dashboard.accounts.length));
     }
@@ -411,7 +470,7 @@ export function startApp(runtime) {
       return {};
     }
     const at = new Date(dashboard.capturedAt).getTime();
-    const counts = filterCounts(dashboard.accounts || [], at);
+    const counts = filterCounts(dashboard.accounts || [], at, dashboard);
     const remotePeerIssues = dashboard.syncPaused
       ? 0
       : (dashboard.remotePeers || []).filter(
@@ -548,9 +607,9 @@ export function startApp(runtime) {
     if (isTypingInView) {
       return;
     }
-    const savedFocus = captureFocusState(viewRoot);
-
     const state = store.getState();
+    const savedFocus = captureFocusState(viewRoot);
+    const savedScroll = renderedTab === state.tab ? captureScrollState(viewRoot) : null;
     const ctx = {
       dashboard,
       sides,
@@ -564,17 +623,16 @@ export function startApp(runtime) {
       filterFlyoutOpen: filterWasOpen,
     };
 
-    let content;
-    if (state.tab === "assign") {
-      content = assignView.render(ctx);
-    } else if (state.tab === "fleet") {
-      content = fleetView.render(ctx);
-    } else if (state.tab === "accounts") {
-      content = accountsView.render(ctx);
-    } else {
-      content = renderBurnView(ctx);
-    }
-    viewRoot.replaceChildren(content);
+    const renderers = {
+      assign: assignView.render,
+      fleet: fleetView.render,
+      accounts: accountsView.render,
+      burn: renderBurnView,
+    };
+    const renderTab = renderers[state.tab] || renderBurnView;
+    viewRoot.replaceChildren(renderTab(ctx));
+    renderedTab = state.tab;
+    restoreScrollState(viewRoot, savedScroll);
     restoreFocusState(viewRoot, savedFocus);
   }
 

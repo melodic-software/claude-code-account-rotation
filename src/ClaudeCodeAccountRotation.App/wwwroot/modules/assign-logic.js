@@ -1,5 +1,10 @@
-import { headroom, shortSideLabel } from "./domain.js";
-import { formatSideShort, localNativeSideLabel } from "./fleet-domain.js";
+import { headroom } from "./domain.js";
+import {
+  isOnlineHolder,
+  localNativeSideLabel,
+  peerMachineId,
+  shortSideLabel,
+} from "./fleet-domain.js";
 
 export const SEND_CHOICES = [
   { value: "both", label: "Token + key" },
@@ -466,17 +471,20 @@ function normalizeActiveHolderTag(raw) {
   if (!text) {
     return "";
   }
-  return text.includes("\u00b7") ? text : formatSideShort(text);
+  return text.includes("\u00b7") ? text : shortSideLabel(text);
 }
 
-function recordAccountHolders(holders, account, nativeLabel) {
+function recordAccountHolders(holders, account, nativeLabel, dashboard) {
   if (account.isLive && !account.cliLoggedOut) {
     addHolderTag(holders, account.email, nativeLabel);
   }
   const structured = Array.isArray(account.holders) ? account.holders : [];
   if (structured.length > 0) {
     for (const holder of structured) {
-      const sideText = formatSideShort(holder.side);
+      if (!isOnlineHolder(holder, dashboard)) {
+        continue;
+      }
+      const sideText = shortSideLabel(holder.side);
       const tag = holder.isLocal
         ? sideText
         : `${holder.machineLabel || holder.machineId} \u00b7 ${sideText}`;
@@ -491,14 +499,13 @@ function recordAccountHolders(holders, account, nativeLabel) {
 
 function recordRemotePeerHolders(holders, remotePeers) {
   for (const peer of remotePeers || []) {
-    const peerLabel = peer.label || peer.machineId;
+    if (!peer.online || peer.paused) {
+      continue;
+    }
+    const peerLabel = peer.label || peerMachineId(peer);
     for (const side of peer.sides || []) {
-      if (side.liveAccount) {
-        addHolderTag(
-          holders,
-          side.liveAccount,
-          `${peerLabel} \u00b7 ${formatSideShort(side.side)}`,
-        );
+      if (side.online && side.liveAccount) {
+        addHolderTag(holders, side.liveAccount, `${peerLabel} \u00b7 ${shortSideLabel(side.side)}`);
       }
     }
   }
@@ -508,7 +515,7 @@ export function liveHoldersMap(accounts, sides, dashboard) {
   const holders = {};
   const nativeLabel = localNativeSideLabel(dashboard);
   for (const account of accounts || []) {
-    recordAccountHolders(holders, account, nativeLabel);
+    recordAccountHolders(holders, account, nativeLabel, dashboard);
   }
   for (const side of sides || []) {
     if (side.online && side.liveAccount) {

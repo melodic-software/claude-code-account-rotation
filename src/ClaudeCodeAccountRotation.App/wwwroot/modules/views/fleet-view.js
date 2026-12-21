@@ -289,14 +289,3 @@ export function createFleetView() {
 
   return { render, reloadConfig };
 }
-
-export function renderFleetView(ctx) {
-  return renderFleetRoot(ctx, {
-    config: null,
-    bundlePreviewOpen: false,
-    testResults: {},
-    reloadConfig: () => {},
-    setBundlePreviewOpen: () => {},
-    setTestResult: () => {},
-  });
-}

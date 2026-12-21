@@ -123,6 +123,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .drawer-lane-seg-wrap {
+    max-inline-size: 100%;
+    overflow-x: auto;
+  }
+  .drawer-lane-empty {
+    font: var(--text-xs);
+  }
   .sessions-head {
     display: flex;
     align-items: center;
@@ -292,14 +299,6 @@
       inset-block-end: auto;
       inset-block-start: calc(100% + 6px);
     }
-    .ledger-grid,
-    .ledger-shell.no-5h .ledger-grid {
-      grid-template-columns: 34px minmax(150px, 1.5fr) 8.5rem 5rem auto;
-    }
-    .ledger-head .col-5h,
-    .ledger-row .cell-5h {
-      display: none;
-    }
   }
 
   @media (max-width: 760px) {
@@ -354,47 +353,8 @@
     .main-stage {
       padding: var(--space-3) 12px calc(76px + env(safe-area-inset-bottom));
     }
-    .fleet-rail {
-      gap: var(--space-2);
-      margin-block-end: var(--space-3);
-    }
-    .side-card {
-      padding: var(--space-3);
-      gap: 6px;
-    }
-    .side-headroom .n {
-      font: 500 22px / 26px var(--sans);
-    }
-    .side-meters {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 6px;
-    }
-    .side-meters-toggle {
-      display: inline-flex;
-      align-items: center;
-      justify-content: flex-start;
-      gap: 5px;
-      padding: 2px 0;
-      border: 0;
-      background: transparent;
-      font: 500 12px / 16px var(--sans);
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .side-meters-toggle .toggle-chevron {
-      transition: transform var(--dur-short) var(--ease-out);
-    }
-    .side-meters-toggle[aria-expanded="true"] .toggle-chevron {
-      transform: rotate(180deg);
-    }
-    .side-meters-secondary[data-collapsed="true"] {
-      display: none;
-    }
-    .side-meters-secondary[data-collapsed="false"] {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-      gap: 6px var(--space-3);
-      margin-block-start: 2px;
+    .mobile-only-toggle {
+      display: flex;
     }
     .bottom-tabs {
       position: fixed;
@@ -423,6 +383,9 @@
       inset-inline-end: 12%;
       margin: 0;
     }
+    .ledger-scroll-hint {
+      display: none;
+    }
     .ledger-grid,
     .ledger-shell.no-5h .ledger-grid {
       column-gap: 8px;
@@ -436,6 +399,50 @@
     .ledger-row .cell-account {
       min-inline-size: 0;
       overflow: hidden;
+    }
+    .ledger-shell[data-matrix-scroll="true"] .ledger-scroll-wrap,
+    .ledger-shell[data-seg-cols="4"] .ledger-scroll-wrap {
+      overflow: visible;
+      max-block-size: none;
+    }
+    .ledger-shell[data-matrix-scroll="true"] .ledger-grid,
+    .ledger-shell[data-seg-cols="4"] .ledger-grid,
+    .ledger-shell[data-matrix-scroll="true"].no-5h .ledger-grid,
+    .ledger-shell[data-seg-cols="4"].no-5h .ledger-grid {
+      min-inline-size: 0;
+      column-gap: 8px;
+      grid-template-columns: 28px minmax(0, 1fr) 44px auto;
+    }
+    .ledger-shell[data-matrix-scroll="true"] .ledger-head,
+    .ledger-shell[data-seg-cols="4"] .ledger-head {
+      inset-block-start: var(--sticky-nav-h, 0px);
+      padding-block: 6px;
+    }
+    .ledger-shell[data-matrix-scroll="true"] .ledger-row,
+    .ledger-shell[data-seg-cols="4"] .ledger-row {
+      padding-block: 9px;
+    }
+    .ledger-shell[data-matrix-scroll="true"] .ledger-head > *,
+    .ledger-shell[data-matrix-scroll="true"] .ledger-row > *,
+    .ledger-shell[data-seg-cols="4"] .ledger-head > *,
+    .ledger-shell[data-seg-cols="4"] .ledger-row > * {
+      padding-block: 0;
+      padding-inline: 0;
+    }
+    .ledger-shell[data-matrix-scroll="true"] :is(.col-slot, .cell-slot, .col-acct, .cell-account),
+    .ledger-shell[data-seg-cols="4"] :is(.col-slot, .cell-slot, .col-acct, .cell-account),
+    .ledger-shell[data-matrix-scroll="true"]
+      :is(.ledger-row.is-burn-now, .ledger-row.is-selected, .ledger-row:hover)
+      :is(.cell-slot, .cell-account),
+    .ledger-shell[data-matrix-scroll="true"] .ledger-row.is-next .cell-slot {
+      position: static;
+      box-shadow: none;
+      background: transparent;
+    }
+    .ledger-shell[data-matrix-scroll="true"] :is(.col-slot, .cell-slot),
+    .ledger-shell[data-seg-cols="4"] :is(.col-slot, .cell-slot) {
+      padding-inline-start: 8px;
+      inline-size: 28px;
     }
     .ledger-row .account-name-row {
       max-inline-size: 100%;
@@ -470,9 +477,6 @@
       block-size: 28px;
       padding: 0 9px;
       font-size: 12px;
-    }
-    .row-mobile-chevron {
-      display: none;
     }
     .ledger-head .col-5h,
     .ledger-head .col-act,
@@ -551,6 +555,11 @@
     .pager-pill,
     .seg-choice {
       min-block-size: 40px;
+    }
+    .btn.row-inline-fix {
+      min-block-size: 32px;
+      block-size: auto;
+      padding: 4px 8px;
     }
     .btn.icon-btn {
       min-inline-size: 40px;

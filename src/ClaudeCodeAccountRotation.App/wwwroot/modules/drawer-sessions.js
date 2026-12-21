@@ -1,8 +1,6 @@
 import { actionButton, el } from "./dom.js";
-import { multiActiveBadge } from "./domain.js";
+import { MAX_SESSION_FAMILIES, multiActiveBadge } from "./domain.js";
 import { icon } from "./icons.js";
-
-const MAX_SESSION_FAMILIES = 8;
 
 function sessionStateMeta(family) {
   if (family.state === "active") {

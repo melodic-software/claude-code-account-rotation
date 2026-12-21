@@ -289,17 +289,12 @@ test("store.js validates machineFilter, showRemoteHolders, and showRemotePeersIn
   assert.equal(DEFAULT_VIEW_V2.showRemoteHolders, true);
   assert.equal(DEFAULT_VIEW_V2.showRemotePeersInRail, true);
 
-  for (const valid of [
-    "all",
-    "local",
-    "ready-here",
-    "needs-login-here",
-    "desktop-01",
-    "mac_pro.2",
-  ]) {
+  const okIds = ["all", "local", "ready-here", "needs-login-here", "desktop-01", "mac_pro-2"];
+  for (const valid of okIds) {
     assert.equal(parseViewV2(JSON.stringify({ machineFilter: valid })).machineFilter, valid);
   }
-  for (const invalid of ["", "../etc", "bad space", "a".repeat(70), 42, null]) {
+  const badIds = ["", "../etc", "bad space", "mac_pro.2", "-lead", "a".repeat(70), 42, null];
+  for (const invalid of badIds) {
     assert.equal(parseViewV2(JSON.stringify({ machineFilter: invalid })).machineFilter, "all");
   }
   assert.equal(parseViewV2(JSON.stringify({ showRemoteHolders: false })).showRemoteHolders, false);
@@ -539,10 +534,9 @@ test("ledger-grid renders machine-qualified holder pills, peer-pull badge, and r
   });
 });
 
-test("fleet-rail renders collapsible remote peer cards with one-click remote switch", async () => {
+test("fleet-strip renders remote peer chips with one-click remote switch and respects showRemotePeersInRail", async () => {
   await withFakeDom(async () => {
-    const { renderFleetRail, resetExpandedSideMeters } = await loadMod("fleet-rail.js");
-    resetExpandedSideMeters();
+    const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const alpha = makeAccount("alpha@example.com", { isLive: true });
     const beta = makeAccount("beta@example.com", { peerLoggedInMachines: ["Desktop"] });
     const dashboard = makeDashboard([alpha, beta]);
@@ -557,35 +551,36 @@ test("fleet-rail renders collapsible remote peer cards with one-click remote swi
       showToast: () => {},
     };
 
-    const rail = renderFleetRail({
+    const strip = renderFleetStrip({
       dashboard,
       sides: [],
       state: { showPaceTick: false, showRemotePeersInRail: true },
       api,
       onInspect: () => {},
     });
-    const remoteCards = rail.findAll((n) => n.className.includes("remote-peer-card"));
-    assert.equal(remoteCards.length, 2);
-    assert.match(remoteCards[0].collectText(), /Desktop · Win/);
-    assert.match(remoteCards[0].collectText(), /Synced 12s ago/);
+    const remoteChips = strip.findAll((n) => n.className.includes("lane-chip remote"));
+    assert.equal(remoteChips.length, 2);
+    assert.match(remoteChips[0].collectText(), /Desktop · Win/);
+    assert.match(remoteChips[1].collectText(), /Desktop · WSL/);
+    assert.match(remoteChips[1].collectText(), /Synced 12s ago/);
 
-    const swBtn = remoteCards[0].findAll(
+    const swBtn = remoteChips[1].findAll(
       (n) => n.tagName === "BUTTON" && n.textContent.startsWith("Switch to "),
     )[0];
     assert.ok(swBtn);
     swBtn.click();
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "/api/machines/desktop-01/sides/windows/switch");
+    assert.equal(calls[0].url, "/api/machines/desktop-01/sides/wsl/switch");
     assert.equal(calls[0].body.email, "beta@example.com");
 
-    const hiddenRail = renderFleetRail({
+    const hiddenStrip = renderFleetStrip({
       dashboard,
       sides: [],
       state: { showPaceTick: false, showRemotePeersInRail: false },
       api,
       onInspect: () => {},
     });
-    assert.equal(hiddenRail.findAll((n) => n.className.includes("remote-peer-card")).length, 0);
+    assert.equal(hiddenStrip.findAll((n) => n.className.includes("lane-chip remote")).length, 0);
   });
 });
 
@@ -972,17 +967,16 @@ test("fleet-view avoids retry loop on failed config fetch and merges live dashbo
   });
 });
 
-test("fleet-rail hides remote switch when canRemoteSwitch is false or syncPaused is true", async () => {
+test("fleet-strip hides remote switch when canRemoteSwitch is false or syncPaused is true", async () => {
   await withFakeDom(async () => {
-    const { renderFleetRail, resetExpandedSideMeters } = await loadMod("fleet-rail.js");
-    resetExpandedSideMeters();
+    const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const accounts = [
       makeAccount("alpha@example.com", { isLive: true }),
       makeAccount("beta@example.com", { peerLoggedInMachines: ["Desktop"] }),
     ];
     const basePeer = makeDashboard([]).remotePeers[0];
     const switchCount = (overrides) =>
-      renderFleetRail({
+      renderFleetStrip({
         dashboard: makeDashboard(accounts, overrides),
         sides: [],
         state: { showPaceTick: false, showRemotePeersInRail: true },

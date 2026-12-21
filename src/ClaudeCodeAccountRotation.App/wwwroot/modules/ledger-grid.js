@@ -30,20 +30,18 @@ import {
 } from "./domain.js";
 import {
   accountHolders,
+  buildFleetMachineGroups,
   compactHolderLabel,
   formatHolderLabel,
   hasPeerPullForLocalSwitch,
+  isOnlineHolder,
+  localMachineLabel,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import {
-  buildMachineLaneGroups,
-  buildMatrixHeaderGroups,
-  buildMatrixRowGroups,
-} from "./matrix-cells.js";
+import { buildMatrixHeaderGroups, buildMatrixRowGroups } from "./matrix-cells.js";
 import { ciRoleBadges, ciSummary, meterTicks, rowNotices } from "./roles.js";
-
-const PAGE_SIZES = ["all", 8, 15, 25];
+import { VIEW_PAGE_SIZES } from "./store.js";
 
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
@@ -129,15 +127,30 @@ function buildBurnBar(limit, at, ticks, showPaceTick) {
   return track;
 }
 
-function computeRowTone(account, say, alerted, at) {
+function computeRowTone(account, say, alerted, at, dashboard) {
   let tone = say.kind === "ok" && loginSoon(account, at) ? "warn" : say.kind;
   if (tone === "ok" && alerted) {
     tone = alerted.level === "critical" ? "crit" : "warn";
   }
-  if (account.standing === "usable" && credentialBlocked(account, at) && tone === "ok") {
+  if (account.standing === "usable" && credentialBlocked(account, at, dashboard) && tone === "ok") {
     tone = "warn";
   }
   return tone;
+}
+
+function collectMachineNames(dashboard, holders) {
+  const names = [localMachineLabel(dashboard)];
+  for (const peer of dashboard?.remotePeers || []) {
+    if (peer.label) {
+      names.push(peer.label);
+    }
+  }
+  for (const holder of holders || []) {
+    if (holder.machineLabel) {
+      names.push(holder.machineLabel);
+    }
+  }
+  return names;
 }
 
 function appendMobileHolderBadges(badgeRow, account, dashboard, state) {
@@ -150,6 +163,7 @@ function appendMobileHolderBadges(badgeRow, account, dashboard, state) {
   if (!visible.length) {
     return;
   }
+  const machineNames = collectMachineNames(dashboard, allHolders);
   const sharedTip = sharedHoldersTooltip(allHolders);
   const mobileWrap = el("span", "mobile-holder-badges");
   for (const holder of visible) {
@@ -157,13 +171,13 @@ function appendMobileHolderBadges(badgeRow, account, dashboard, state) {
       ? "badge live mobile-holder"
       : `badge holder-remote mobile-holder${holder.online ? "" : " offline"}`;
     const cls = sharedTip ? `${baseCls} shared` : baseCls;
-    const pill = mobileWrap.appendChild(el("span", cls, compactHolderLabel(holder)));
+    const pill = mobileWrap.appendChild(el("span", cls, compactHolderLabel(holder, machineNames)));
     pill.title = sharedTip || formatHolderLabel(holder);
   }
   badgeRow.appendChild(mobileWrap);
 }
 
-function appendStatusBadges(badgeRow, account, at) {
+function appendStatusBadges(badgeRow, account, at, dashboard) {
   if (hasPeerPullForLocalSwitch(account)) {
     const pullPill = badgeRow.appendChild(
       el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
@@ -173,7 +187,7 @@ function appendStatusBadges(badgeRow, account, at) {
   if (account.roster?.paused) {
     badgeRow.appendChild(el("span", "badge paused", "Paused"));
   }
-  const chip = stateChip(account, at);
+  const chip = stateChip(account, at, dashboard);
   if (chip && !["live", "ready", "paused"].includes(chip)) {
     const label = chip.charAt(0).toUpperCase() + chip.slice(1);
     badgeRow.appendChild(el("span", `badge ${chip.replace(/ /g, "-")}`, label));
@@ -183,8 +197,42 @@ function appendStatusBadges(badgeRow, account, at) {
   }
 }
 
+function appendRowFixAction(badgeRow, account, at, api, dashboard) {
+  const roster = account.roster;
+  if (roster && !account.isLive && loginOffered(account, at, dashboard)) {
+    badgeRow.appendChild(
+      actionButton(
+        account.hasCredentials ? "Sign in again" : "Sign in",
+        "btn secondary fix row-inline-fix",
+        (event) => {
+          event.stopPropagation();
+          api.startLogin(account.email);
+        },
+      ),
+    );
+    return;
+  }
+  if (roster && account.loggedOutOn) {
+    badgeRow.appendChild(
+      actionButton("Sign in again", "btn secondary fix row-inline-fix", (event) => {
+        event.stopPropagation();
+        api.loginFromSide(account.loggedOutOn, account.email);
+      }),
+    );
+    return;
+  }
+  if (!roster && account.isLive) {
+    badgeRow.appendChild(
+      actionButton("Adopt", "btn secondary row-inline-fix", (event) => {
+        event.stopPropagation();
+        api.adopt(account.email);
+      }),
+    );
+  }
+}
+
 function buildRowBadges(options) {
-  const { account, accounts, dashboard, at, state, isNext, burnNow } = options;
+  const { account, accounts, dashboard, at, state, api, isNext, burnNow } = options;
   const badgeRow = el("span", "account-badges");
   if (isNext) {
     badgeRow.appendChild(el("span", "badge next", "Next up"));
@@ -193,16 +241,18 @@ function buildRowBadges(options) {
     badgeRow.appendChild(el("span", "badge burn-now", "Burn now"));
   }
   const allHolders = accountHolders(account, dashboard);
+  const onlineHolders = allHolders.filter((holder) => isOnlineHolder(holder, dashboard));
   const multi = multiActiveBadge(account);
-  if (multi || allHolders.length >= 2) {
-    const count = Math.max(2, allHolders.length);
+  if (multi || onlineHolders.length >= 2) {
+    const count = Math.max(2, onlineHolders.length);
     const pill = badgeRow.appendChild(
       el("span", "badge multi-active", multi ? multi.text : `${count}x active`),
     );
-    pill.title = multi?.title || sharedHoldersTooltip(allHolders);
+    pill.title = multi?.title || sharedHoldersTooltip(onlineHolders);
   }
   appendMobileHolderBadges(badgeRow, account, dashboard, state);
-  appendStatusBadges(badgeRow, account, at);
+  appendStatusBadges(badgeRow, account, at, dashboard);
+  appendRowFixAction(badgeRow, account, at, api, dashboard);
   if (state.showRoles) {
     const ciBadges = ciRoleBadges(account.roster, at, accounts, account.email);
     const ciChip = ciSummary(account.roster, ciBadges);
@@ -299,50 +349,14 @@ function buildResetCell(options) {
   });
   assignBtn.setAttribute("aria-label", `Assign lanes for ${label}`);
   resetCellEl.appendChild(assignBtn);
-  resetCellEl.appendChild(icon("chevronRight", { size: 14, className: "row-mobile-chevron" }));
   return resetCellEl;
 }
 
-function appendRowFixAction(actCell, account, at, api) {
-  const roster = account.roster;
-  if (roster && !account.isLive && loginOffered(account, at)) {
-    actCell.appendChild(
-      actionButton(
-        account.hasCredentials ? "Sign in again" : "Sign in",
-        "btn secondary sm fix",
-        (event) => {
-          event.stopPropagation();
-          api.startLogin(account.email);
-        },
-      ),
-    );
-    return;
-  }
-  if (roster && account.loggedOutOn) {
-    actCell.appendChild(
-      actionButton("Sign in again", "btn secondary sm fix", (event) => {
-        event.stopPropagation();
-        api.loginFromSide(account.loggedOutOn, account.email);
-      }),
-    );
-    return;
-  }
-  if (!roster && account.isLive) {
-    actCell.appendChild(
-      actionButton("Adopt", "btn secondary sm", (event) => {
-        event.stopPropagation();
-        api.adopt(account.email);
-      }),
-    );
-  }
-}
-
 function buildRowActionsCell(ctx) {
-  const { item, groups, dashboard, accounts, at, api, onInspect } = ctx;
+  const { item, groups, dashboard, accounts, api, onInspect } = ctx;
   const account = item.account;
   const actCell = el("div", "cell cell-actions");
   actCell.setAttribute("role", "cell");
-  appendRowFixAction(actCell, account, at, api);
   actCell.appendChild(
     buildMatrixRowGroups({
       account,
@@ -368,18 +382,18 @@ function buildRowActionsCell(ctx) {
 }
 
 function buildAccountRow(ctx) {
-  const { item, dashboard, sides, accounts, at, state, nextEmail, show5h, onInspect } = ctx;
+  const { item, dashboard, sides, accounts, at, state, api, nextEmail, show5h, onInspect } = ctx;
   const account = item.account;
   const paused = Boolean(account.roster?.paused);
-  const say = sentence(account, at);
-  const brief = rowStatus(account, at);
-  const burnNow = isBurnNow(account, at, sides);
+  const say = sentence(account, at, dashboard);
+  const brief = rowStatus(account, at, dashboard);
+  const burnNow = isBurnNow(account, at, sides, dashboard);
   const isNext = account.email === nextEmail;
   const notices = rowNotices(account, dashboard, at, accounts).filter(
     (text) => text !== brief.text && text !== say.text,
   );
   const alerted = (dashboard.alerts || []).find((alert) => alert.account === account.email);
-  const tone = computeRowTone(account, say, alerted, at);
+  const tone = computeRowTone(account, say, alerted, at, dashboard);
   const hasAttention =
     tone === "crit" ||
     tone === "warn" ||
@@ -425,6 +439,7 @@ function buildAccountRow(ctx) {
     dashboard,
     at,
     state,
+    api,
     isNext,
     burnNow,
   });
@@ -470,7 +485,7 @@ function buildPager(paged, state, onStateChange) {
   sizeWrap.setAttribute("role", "group");
   sizeWrap.setAttribute("aria-label", "Rows per page");
   sizeWrap.appendChild(el("span", "pager-label", "Rows"));
-  for (const size of PAGE_SIZES) {
+  for (const size of VIEW_PAGE_SIZES) {
     const label = size === "all" ? "All" : String(size);
     const active = state.pageSize === size;
     const btn = actionButton(label, `pager-pill${active ? " active" : ""}`, () =>
@@ -687,12 +702,23 @@ export function renderLedgerGrid(options) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const show5h = fiveHourShown(accounts);
-  const groups = buildMachineLaneGroups(dashboard, sides);
+  const groups = buildFleetMachineGroups(dashboard, sides).filter(
+    (group) => group.lanes.length > 0,
+  );
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
+  const matrixScroll = totalLanes >= 5 || groups.length >= 3;
 
   const wrapper = el("div", `ledger-shell${show5h ? "" : " no-5h"}`);
   wrapper.dataset.segCols = String(totalLanes);
   wrapper.dataset.machineGroups = String(groups.length);
+  wrapper.setAttribute("data-seg-cols", String(totalLanes));
+  if (matrixScroll) {
+    wrapper.dataset.matrixScroll = "true";
+    wrapper.setAttribute("data-matrix-scroll", "true");
+    const hint = el("div", "ledger-scroll-hint", "Scroll right \u2192 to reach all peers");
+    hint.setAttribute("aria-hidden", "true");
+    wrapper.appendChild(hint);
+  }
 
   const visibleAccounts = (items || []).filter((item) => item.account && !item.hidden);
   const paged = paginateItems(visibleAccounts, state.page, state.pageSize);
@@ -718,7 +744,9 @@ export function renderLedgerGrid(options) {
     }),
   );
 
-  wrapper.appendChild(table);
+  const scrollWrap = el("div", "ledger-scroll-wrap");
+  scrollWrap.appendChild(table);
+  wrapper.appendChild(scrollWrap);
   const legend = buildPaceLegend(state, dashboard, accounts);
   if (legend) {
     wrapper.appendChild(legend);

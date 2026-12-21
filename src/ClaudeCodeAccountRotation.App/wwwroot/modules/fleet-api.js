@@ -1,4 +1,5 @@
-const MACHINE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+import { MACHINE_ID_PATTERN } from "./store.js";
+
 const FORBIDDEN_SECRET_KEYS = new Set([
   "signingpkcs8",
   "encryptionpkcs8",
@@ -164,5 +165,3 @@ export function releaseRemotePeerSide(api, machine, side, onDone) {
   const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/release`;
   return api.mutate(path, "POST", null, onDone);
 }
-
-export { releaseRemotePeerSide as releaseRemoteSide };

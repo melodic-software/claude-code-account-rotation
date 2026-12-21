@@ -1,7 +1,12 @@
+import { isOnlineHolder, recommended } from "./domain.js";
 import { shortSideLabel } from "./format.js";
+import { MACHINE_ID_PATTERN } from "./store.js";
 
 const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
 const CHIP_HOLDER_PATTERN = /^in use by ([^(\s]+)(?:\s*\((offline)\))?$/i;
+const NATIVE_SIDE_NAMES = new Set(["windows", "win", "macos", "mac", "darwin", "linux", "local"]);
+
+export { isOnlineHolder, MACHINE_ID_PATTERN, shortSideLabel };
 
 export function shortVersion(version) {
   const text = String(version || "").trim();
@@ -9,13 +14,18 @@ export function shortVersion(version) {
   return match ? `${match[1]}+${match[2].slice(0, 7)}` : text;
 }
 
-const NATIVE_SIDE_NAMES = new Set(["windows", "win", "macos", "mac", "darwin", "linux", "local"]);
+export function localMachineLabel(dashboard) {
+  const label = String(dashboard?.machineLabel || "").trim();
+  return label || "This machine";
+}
 
-export { shortSideLabel };
+export function peerMachineId(peer) {
+  return String(peer?.machineId || peer?.machine || "").trim();
+}
 
 export function localNativeSideName(dashboard) {
   const raw = String(dashboard?.localSide || "").trim();
-  return raw || "windows";
+  return raw || "local";
 }
 
 export function localNativeSideLabel(dashboard) {
@@ -28,10 +38,6 @@ export function isNativeSideName(side) {
       .trim()
       .toLowerCase(),
   );
-}
-
-export function formatSideShort(side) {
-  return shortSideLabel(side);
 }
 
 export function compactAgo(instant, at) {
@@ -65,15 +71,13 @@ export function peerLabelForMachine(machineId, dashboard) {
     .trim()
     .toLowerCase();
   if (!needle) {
-    return dashboard?.machineLabel || "Desktop";
+    return localMachineLabel(dashboard);
   }
   if (dashboard?.machineId && String(dashboard.machineId).toLowerCase() === needle) {
     return dashboard.machineLabel || dashboard.machineId;
   }
   const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
-  const match = peers.find(
-    (peer) => String(peer.machineId || peer.machine || "").toLowerCase() === needle,
-  );
+  const match = peers.find((peer) => peerMachineId(peer).toLowerCase() === needle);
   return match?.label || machineId;
 }
 
@@ -83,20 +87,22 @@ function normalizeHolder(holder, dashboard) {
   );
   const isLocal = Boolean(holder.isLocal);
   const fallbackLabel = isLocal
-    ? dashboard?.machineLabel || "Desktop"
+    ? localMachineLabel(dashboard)
     : peerLabelForMachine(machineId, dashboard);
-  return {
+  const normalized = {
     machineId,
-    machineLabel: String(holder.machineLabel || fallbackLabel || "Desktop"),
+    machineLabel: String(holder.machineLabel || fallbackLabel || "This machine"),
     side: String(holder.side || localNativeSideName(dashboard)),
     isLocal,
     online: Boolean(holder.online ?? true),
   };
+  normalized.online = isOnlineHolder(normalized, dashboard);
+  return normalized;
 }
 
 function fallbackHolders(account, dashboard) {
   const localId = dashboard?.machineId || "local";
-  const localLabel = dashboard?.machineLabel || "Desktop";
+  const localLabel = localMachineLabel(dashboard);
   const nativeSide = localNativeSideName(dashboard);
   const activeNames = Array.isArray(account?.activeHolders) ? account.activeHolders : [];
   if (activeNames.length > 0 && !account?.cliLoggedOut) {
@@ -147,8 +153,8 @@ export function accountHolders(account, dashboard) {
 }
 
 export function formatHolderLabel(holder) {
-  const machine = holder?.machineLabel || "Desktop";
-  const side = formatSideShort(holder?.side);
+  const machine = String(holder?.machineLabel || "").trim() || "This machine";
+  const side = shortSideLabel(holder?.side);
   const offlineSuffix = (holder?.online ?? true) ? "" : " (offline)";
   return `${machine} \u00b7 ${side}${offlineSuffix}`;
 }
@@ -261,10 +267,11 @@ export function fleetSyncSummary(dashboard, at) {
     };
   }
   if (offlinePeers.length > 0) {
+    const onlineNoun = onlinePeers.length === 1 ? "peer" : "peers";
     return {
       tone: "warn",
       label: `${onlinePeers.length}/${activePeers.length} peers synced \u00b7 ${offlinePeers[0].label} offline`,
-      title: `${onlinePeers.length} peer online, ${offlinePeers.length} offline`,
+      title: `${onlinePeers.length} ${onlineNoun} online, ${offlinePeers.length} offline`,
     };
   }
   const latest = newestSyncStamp(onlinePeers);
@@ -307,36 +314,292 @@ export function findRemoteTargetForSide(account, machineId, sideName) {
   );
 }
 
-export function compactHolderLabel(holder) {
-  const machine = String(holder?.machineLabel || "Desktop").trim();
-  const prefix = machine ? machine.charAt(0).toUpperCase() : "D";
-  const side = formatSideShort(holder?.side);
+function cleanMachineLetters(label) {
+  const cleaned = String(label || "")
+    .trim()
+    .replace(/[^a-z0-9]/gi, "");
+  return cleaned || "M";
+}
+
+function resolveTwoCharPrefix(letters, used) {
+  const head = letters.charAt(0).toUpperCase();
+  for (let i = 1; i < letters.length; i += 1) {
+    const code = head + letters.charAt(i).toLowerCase();
+    if (!used.has(code.toLowerCase())) {
+      return code;
+    }
+  }
+  for (let len = 3; len <= letters.length; len += 1) {
+    const code = head + letters.slice(1, len).toLowerCase();
+    if (!used.has(code.toLowerCase())) {
+      return code;
+    }
+  }
+  return head + letters.slice(1, 2).toLowerCase();
+}
+
+function collectUniqueMachineNames(machine, allMachines) {
+  const uniqueNames = [];
+  const seen = new Set();
+  for (const raw of [machine, ...(Array.isArray(allMachines) ? allMachines : [])]) {
+    const name = String(raw || "").trim();
+    const key = name.toLowerCase();
+    if (name && !seen.has(key)) {
+      seen.add(key);
+      uniqueNames.push(name);
+    }
+  }
+  return uniqueNames;
+}
+
+function twoCharPrefixOf(name) {
+  const letters = cleanMachineLetters(name);
+  return letters.charAt(0).toUpperCase() + letters.slice(1, 2).toLowerCase();
+}
+
+function uniqueMachinePrefix(machine, allMachines) {
+  const target = cleanMachineLetters(machine);
+  const first = target.charAt(0).toUpperCase();
+  const sameFirst = collectUniqueMachineNames(machine, allMachines).filter(
+    (name) => cleanMachineLetters(name).charAt(0).toUpperCase() === first,
+  );
+  if (sameFirst.length <= 1) {
+    return first;
+  }
+  const two = twoCharPrefixOf(machine);
+  const sameTwo = sameFirst.filter((name) => twoCharPrefixOf(name) === two);
+  if (sameTwo.length <= 1) {
+    return two;
+  }
+  const used = new Set(sameFirst.map((name) => twoCharPrefixOf(name).toLowerCase()));
+  used.delete(two.toLowerCase());
+  const needle = String(machine || "")
+    .trim()
+    .toLowerCase();
+  const sorted = sameTwo.slice().sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  for (const name of sorted) {
+    const code = resolveTwoCharPrefix(cleanMachineLetters(name), used);
+    used.add(code.toLowerCase());
+    if (name.toLowerCase() === needle) {
+      return code;
+    }
+  }
+  return two;
+}
+
+export function compactHolderLabel(holder, allMachines) {
+  const machine = String(holder?.machineLabel || "").trim() || "This machine";
+  const prefix = uniqueMachinePrefix(machine, allMachines);
+  const side = shortSideLabel(holder?.side);
   return `${prefix}:${side}`;
+}
+
+function hasActiveAccountHolder(account, dashboard) {
+  const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
+  if (structuredHolders.length > 0) {
+    return structuredHolders.some((holder) => isOnlineHolder(holder, dashboard));
+  }
+  return (account.activeHolders?.length ?? 0) > 0;
+}
+
+function isLiveOnOnlineRemotePeer(email, dashboard) {
+  for (const peer of dashboard?.remotePeers || []) {
+    if (!peer.online || peer.paused) {
+      continue;
+    }
+    if ((peer.sides || []).some((side) => side.online && sameEmail(side.liveAccount, email))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isActiveOnAnyLane(account, dashboard, sides) {
   if (!account) {
     return false;
   }
-  if (account.isLive && !account.cliLoggedOut) {
+  if ((account.isLive && !account.cliLoggedOut) || account.liveOn) {
     return true;
   }
-  if ((account.holders?.length ?? 0) > 0 || (account.activeHolders?.length ?? 0) > 0) {
-    return true;
-  }
-  if (account.liveOn) {
+  if (hasActiveAccountHolder(account, dashboard)) {
     return true;
   }
   const email = account.email;
-  if ((sides || []).some((side) => side.online && sameEmail(side.liveAccount, email))) {
-    return true;
+  const localSideLive = (sides || []).some(
+    (side) => side.online && sameEmail(side.liveAccount, email),
+  );
+  return localSideLive || isLiveOnOnlineRemotePeer(email, dashboard);
+}
+
+function canReleaseRemoteLane(peer, side, accounts, canControl) {
+  if (!side.liveAccount) {
+    return false;
   }
-  for (const peer of dashboard?.remotePeers || []) {
-    if ((peer.sides || []).some((side) => sameEmail(side.liveAccount, email))) {
-      return true;
-    }
+  const liveAcct = accounts.find((candidate) => sameEmail(candidate.email, side.liveAccount));
+  const target = liveAcct
+    ? findRemoteTargetForSide(liveAcct, peerMachineId(peer), side.side)
+    : null;
+  return target ? Boolean(target.canRelease) : Boolean(canControl && side.canRelease);
+}
+
+function buildLocalGroup(dashboard, sides) {
+  const accounts = dashboard?.accounts || [];
+  const liveHere = accounts.find((account) => account.isLive) || null;
+  const localId = dashboard?.machineId || "local";
+  const localLabel = localMachineLabel(dashboard);
+  const nativeSide = localNativeSideName(dashboard);
+  const lanes = [
+    {
+      isLocal: true,
+      isNative: true,
+      machineId: localId,
+      machineLabel: localLabel,
+      side: nativeSide,
+      label: shortSideLabel(nativeSide),
+      online: true,
+      paused: false,
+      liveAccount: liveHere?.email || null,
+      canRelease: false,
+      canSwitch: true,
+      canStart: false,
+      versionDrift: null,
+      peer: null,
+      sideObj: null,
+    },
+  ];
+  for (const side of sides || []) {
+    const driftText =
+      typeof side.versionDrift === "string"
+        ? side.versionDrift
+        : `Version ${shortVersion(side.version) || "drift"}`;
+    lanes.push({
+      isLocal: true,
+      isNative: false,
+      machineId: localId,
+      machineLabel: localLabel,
+      side: side.side,
+      label: shortSideLabel(side.side),
+      online: Boolean(side.online),
+      paused: false,
+      liveAccount: side.liveAccount || null,
+      canRelease: Boolean(side.online && side.liveAccount),
+      canSwitch: Boolean(side.online),
+      canStart: Boolean(side.canStart),
+      versionDrift: side.versionDrift ? driftText : null,
+      peer: null,
+      sideObj: side,
+    });
   }
-  return false;
+  return {
+    machineId: localId,
+    machineLabel: localLabel,
+    isLocal: true,
+    online: true,
+    paused: false,
+    peer: null,
+    lanes,
+  };
+}
+
+function buildRemoteGroup(peer, dashboard, accounts) {
+  const mId = peerMachineId(peer);
+  const peerLabel = peer.label || mId;
+  const drift = peer.versionDrift ? shortVersion(peer.version) || "drift" : null;
+  const rawSides = Array.isArray(peer.sides) ? peer.sides : [];
+  const lanes = rawSides.map((side) => {
+    const online = Boolean(peer.online && !peer.paused && side.online);
+    const canControl = Boolean(
+      (peer.canRemoteSwitch ?? true) && !dashboard?.syncPaused && !peer.paused && online,
+    );
+    return {
+      isLocal: false,
+      isNative: isNativeSideName(side.side),
+      machineId: mId,
+      machineLabel: peerLabel,
+      side: side.side,
+      label: shortSideLabel(side.side),
+      online,
+      paused: Boolean(peer.paused),
+      liveAccount: side.liveAccount || null,
+      canRelease: canReleaseRemoteLane(peer, side, accounts, canControl),
+      canSwitch: canControl,
+      canStart: false,
+      versionDrift: drift,
+      peer,
+      sideObj: side,
+    };
+  });
+  return {
+    machineId: mId,
+    machineLabel: peerLabel,
+    isLocal: false,
+    online: Boolean(peer.online && !peer.paused),
+    paused: Boolean(peer.paused),
+    versionDrift: drift,
+    peer,
+    lanes,
+  };
+}
+
+export function buildFleetMachineGroups(dashboard, sides) {
+  const accounts = dashboard?.accounts || [];
+  const localGroup = buildLocalGroup(dashboard, sides);
+  const remoteGroups = (dashboard?.remotePeers || []).map((peer) =>
+    buildRemoteGroup(peer, dashboard, accounts),
+  );
+  return [localGroup, ...remoteGroups];
+}
+
+export function isLoggedInOnPeer(account, machineId, machineLabel) {
+  const idLower = String(machineId || "")
+    .trim()
+    .toLowerCase();
+  const labelLower = String(machineLabel || "")
+    .trim()
+    .toLowerCase();
+  return (account?.peerLoggedInMachines || []).some((entry) => {
+    const value = String(entry || "")
+      .trim()
+      .toLowerCase();
+    return Boolean(value) && (value === idLower || (Boolean(labelLower) && value === labelLower));
+  });
+}
+
+export function bestRemoteCandidate(options) {
+  const { peer, side, accounts, dashboard, sides, at } = options;
+  const mId = peerMachineId(peer);
+  const eligible = (accounts || []).filter(
+    (account) =>
+      !sameEmail(account.email, side.liveAccount) &&
+      !account.roster?.paused &&
+      account.standing === "usable" &&
+      !isActiveOnAnyLane(account, dashboard, sides),
+  );
+  const peerReady = recommended(
+    eligible,
+    (account) => {
+      const target = findRemoteTargetForSide(account, mId, side.side);
+      if (target) {
+        return target.state === "local" && target.canSwitch;
+      }
+      return isLoggedInOnPeer(account, mId, peer?.label);
+    },
+    at,
+  );
+  if (peerReady) {
+    return peerReady;
+  }
+  return recommended(
+    eligible,
+    (account) => {
+      const target = findRemoteTargetForSide(account, mId, side.side);
+      if (target) {
+        return target.state === "handoff" && target.canSwitch;
+      }
+      return Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
+    },
+    at,
+  );
 }
 
 export function machineFilterLabel(machineFilter, dashboard) {

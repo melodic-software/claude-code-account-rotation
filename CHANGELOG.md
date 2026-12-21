@@ -4,6 +4,59 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.0] - 2026-12-21
+
+### Added
+
+- **Cross-OS fleet decoupling & bidirectional ACLs (Wave 1):**
+  - Replaced Windows-centric side assumptions with OS-specific native side names (`windows`,
+    `macos`, `linux`, `local`), split bidirectional peer trust scopes cleanly so incoming and
+    outgoing remote capabilities are enforced independently, unified local machine label SSOT
+    across backend configuration and dashboard payloads, ensured offline/paused peer telemetry
+    does not pollute active holders, and parallelized multi-peer sync execution.
+- **N-machine / M-side adaptive UI scaling (Wave 2):**
+  - Upgraded `.fleet-strip` to scale from 1 to 10+ machines via `@container stage` breakpoints:
+    standalone `1M/1L` caps chip width at `460px`, `2-4` lanes preserve the compact 1-row grid,
+    and `5+` lanes render machine-grouped `.lane-machine-group` containers inside a horizontal
+    snap-scroll strip with an `"N machines · M lanes"` header bar and accessible left/right
+    scroll controls.
+  - Added CSS-spec-safe adaptive sticky-account matrix scrolling (`data-matrix-scroll="true"`)
+    for `5+` lanes using `.ledger-scroll-wrap` (`overflow: auto; max-block-size: min(74dvh, 760px)`),
+    sticky header row (`z-index: 6`), sticky Status + Account columns (`z-index: 4`, top-left
+    corner `z-index: 9`), and a scroll hint bar while keeping `<= 4` lanes viewport-sticky.
+  - Upgraded machine filters to hide the redundant `"This machine"` chip when standalone,
+    auto-upgrade to a `<select>` dropdown at `5+` total machines (`4+` paired peers), and
+    auto-prune stale `machineFilter` values when a paired peer is removed.
+
+### Changed
+
+- **Inline fix pills, zero frontend hardcoding, and SOLID/SSOT cleanup:**
+  - Moved row-level `Sign in`, `Sign in again`, and `Adopt` actions out of `.cell-actions` into
+    `.account-badges` as compact inline action pills, reclaiming `+105px` of horizontal matrix
+    budget across all viewports and eliminating `1280px` / `1200px` / `768px` 2M/4L clipping.
+  - Eliminated all hardcoded `"Desktop"` literals and fabricated `{ side: "windows" }` peer
+    fallbacks, fixed `shortSideLabel` for multi-distro sides (`wsl-ubuntu` -> `Ubu`, `wsl-debian`
+    -> `Deb`, `linux-arch` -> `Arc`), and upgraded `compactHolderLabel` to compute minimal unique
+    machine prefixes (`De:Win` vs `Dv:Win`, `St:Mac` vs `Se:Lin`).
+  - Consolidated `localMachineLabel`, `buildFleetMachineGroups`, `bestRemoteCandidate`, and
+    `isOnlineHolder` in `fleet-domain.js`, extracted neutral `ledger-filters.js` to break
+    view-to-view coupling between `accounts-view.js` and `burn-view.js`, unified `VIEW_PAGE_SIZES`
+    (migrating retired `5` -> `8` and `13` -> `"all"`), `MAX_SESSION_FAMILIES`, `MACHINE_ID_PATTERN`
+    (aligned with C# `MachineId.Parse`), and `releaseRemotePeerSide`, and deleted dead Wave-1
+    `fleet-rail.js`, `renderFleetView`, and unused rail/chevron CSS (~900 lines removed).
+
+### Fixed
+
+- **Offline/paused remote-holder truthfulness & narrow-viewport polish:**
+  - Stopped offline or paused remote peer holders from blocking Smart Fill, suppressing
+    `Burn now`, hiding login actions, or misclassifying accounts in `Active now` vs `Parked`
+    location filters.
+  - Widened single-lane matrix headers and switches (`data-lanes="1"`, `84px` min) to prevent
+    machine-name truncation, added horizontal scroll wrapping to `.drawer-lane-row` switches for
+    `5+` sides on `320px` sheets, hid desktop-irrelevant mobile holder checkboxes above `760px`,
+    renamed `"Show remote peers in rail"` to `"Show remote peers in strip"`, and fixed plural
+    peer/side copy.
+
 ## [3.10.0] - 2026-12-21
 
 ### Added

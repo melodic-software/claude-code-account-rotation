@@ -704,9 +704,9 @@ export function keyRoleChoices(accounts, catalog, email) {
   return choices;
 }
 
-export function needsAttention(account, at, accounts) {
+export function needsAttention(account, at, accounts, dashboard) {
   const age = usageAge(account, at);
-  const chip = stateChip(account, at);
+  const chip = stateChip(account, at, dashboard);
   const near = account.standing === "usable" ? nearestLimit(account.usage.limits) : null;
   const badChip = ["error", "needs login", "login expired", "login paused"].includes(chip);
   const hasFlag = Boolean(
@@ -726,7 +726,7 @@ export function needsAttention(account, at, accounts) {
   );
 }
 
-export function shows(account, show, at, accounts) {
+export function shows(account, show, at, accounts, dashboard) {
   if (show === "usable") {
     return account.standing === "usable";
   }
@@ -737,15 +737,17 @@ export function shows(account, show, at, accounts) {
     return account.standing === "paused" || Boolean(account.roster?.paused);
   }
   if (show === "attention") {
-    return needsAttention(account, at, accounts);
+    return needsAttention(account, at, accounts, dashboard);
   }
   return true;
 }
 
-export function filterCounts(accounts, at) {
+export function filterCounts(accounts, at, dashboard) {
   const counts = {};
   for (const show of viewShowList()) {
-    counts[show] = accounts.filter((account) => shows(account, show, at, accounts)).length;
+    counts[show] = accounts.filter((account) =>
+      shows(account, show, at, accounts, dashboard),
+    ).length;
   }
   return counts;
 }
@@ -792,7 +794,7 @@ function compareRank(left, right) {
   return left < right ? -1 : 1;
 }
 
-export function arrange(accounts, view, at) {
+export function arrange(accounts, view, at, dashboard) {
   const order = view.order || view.sort || "burn";
   const show = view.show || view.statusFilter || "all";
   const group = !(typeof view.group === "boolean" && !view.group);
@@ -804,7 +806,7 @@ export function arrange(accounts, view, at) {
     }
     const resetAt = orderResetAt(account, order);
     const rank = orderRank(account, order, resetAt);
-    const hidden = !shows(account, show, at, accounts);
+    const hidden = !shows(account, show, at, accounts, dashboard);
     if (!hidden) {
       runs[runs.length - 1].count += 1;
     }
