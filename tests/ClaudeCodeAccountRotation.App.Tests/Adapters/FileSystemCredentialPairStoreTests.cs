@@ -263,8 +263,9 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
 
     public static bool OnWindows => OperatingSystem.IsWindows();
 
-    public static bool OnLinuxX64 =>
-        OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64;
+    public static bool OnLinux64 =>
+        OperatingSystem.IsLinux()
+        && RuntimeInformation.OSArchitecture is Architecture.X64 or Architecture.Arm64;
 
     [Fact]
     public void WindowsDriveRootsMatchIgnoringCase()
@@ -354,7 +355,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         CopiesOf("refresh-a").ShouldBe(1);
     }
 
-    [Fact(SkipUnless = nameof(OnLinuxX64), Skip = "stat is implemented for linux-x64")]
+    [Fact(SkipUnless = nameof(OnLinux64), Skip = "stat is implemented for linux-x64 and linux-arm64")]
     public void StatDeviceIdsPutProcAndTheTempDirectoryOnDifferentVolumes()
     {
         long? proc = SameVolume.DeviceId("/proc");
@@ -407,7 +408,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         File.Exists(Path.Combine(outside, CredentialFiles.FileName)).ShouldBeFalse();
     }
 
-    [Fact(SkipUnless = nameof(OnLinuxX64), Skip = "stat is implemented for linux-x64")]
+    [Fact(SkipUnless = nameof(OnLinux64), Skip = "stat is implemented for linux-x64 and linux-arm64")]
     public void ASymlinkOntoAnotherVolumeIsNotOneVolume()
     {
         string link = Path.Combine(_root, "to-proc");
@@ -416,7 +417,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         SameVolume.OnOneVolume(link, _root, SameVolume.DeviceId).ShouldBeFalse();
     }
 
-    [Fact(SkipUnless = nameof(OnLinuxX64), Skip = "stat is implemented for linux-x64")]
+    [Fact(SkipUnless = nameof(OnLinux64), Skip = "stat is implemented for linux-x64 and linux-arm64")]
     public void APathThatDoesNotExistYetTakesItsAncestorsDeviceId()
     {
         string missing = Path.Combine(_root, "not-created", "pair");

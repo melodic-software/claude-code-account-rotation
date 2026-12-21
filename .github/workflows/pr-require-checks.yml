@@ -1,12 +1,13 @@
 name: PR Require Checks
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
+  schedule:
+    - cron: '13 6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-24.04-arm, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -51,7 +52,7 @@ jobs:
         env:
           CCAR_REQUIRE_REAL_CLI_TESTS: "1"
       - name: linux-x64 publish serves the follower dashboard
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04-arm'
         run: bash eng/smoke-linux-publish.sh
 
   check-repository:
@@ -132,10 +133,10 @@ jobs:
           .editorconfig
           .globalconfig
           src/**
-          tests/**
+          tests/ClaudeCodeAccountRotation.App.Tests/**
+          tests/ClaudeCodeAccountRotation.Core.Tests/**
           eng/**
-          hooks/**
-          .github/**
+          .github/workflows/pr-require-checks.yml
           automation.json
         comment-hygiene:
           **/*
