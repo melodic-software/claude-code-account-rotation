@@ -273,7 +273,14 @@ internal sealed partial class ParkedFamilyHandoffService
             return new HandoffEndpointResult(400, new JsonObject { ["error"] = "invalid handoffId" });
         }
 
-        bool accepted = body["accepted"] is not JsonValue accVal || !accVal.TryGetValue(out bool parsedAcc) || parsedAcc;
+        if (!body.TryGetPropertyValue("accepted", out JsonNode? acceptedNode)
+            || acceptedNode is not JsonValue acceptedValue
+            || acceptedValue.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return new HandoffEndpointResult(400, new JsonObject { ["error"] = "accepted must be a boolean" });
+        }
+
+        bool accepted = acceptedValue.GetValue<bool>();
         IDisposable? permit = null;
         try
         {
@@ -287,23 +294,35 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             string stagingDir = HandoffDirectory(handoffId!);
+            string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
             string metadataPath = Path.Combine(stagingDir, "handoff.json");
-            if (!File.Exists(metadataPath))
-            {
-                await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
-                lock (_retiredLock)
-                {
-                    if (_retiredReceipts.TryGetValue(handoffId!, out (MachineId Requester, DateTimeOffset RetiredAt) receipt))
-                    {
-                        if (receipt.Requester != caller.Peer.Machine)
-                        {
-                            return new HandoffEndpointResult(403, new JsonObject { ["error"] = "handoff belongs to another peer" });
-                        }
 
-                        return new HandoffEndpointResult(200, new JsonObject { ["retired"] = true, ["alreadyRetired"] = true });
-                    }
+            Result<Unit, string> loadedReceipts = await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
+            if (loadedReceipts.IsFailure)
+            {
+                return new HandoffEndpointResult(500, new JsonObject { ["error"] = loadedReceipts.Error });
+            }
+
+            if (TryGetRetiredReceipt(handoffId!, out (MachineId Requester, DateTimeOffset RetiredAt) receipt))
+            {
+                if (receipt.Requester != caller.Peer.Machine)
+                {
+                    return new HandoffEndpointResult(403, new JsonObject { ["error"] = "handoff belongs to another peer" });
                 }
 
+                if (Directory.Exists(stagingDir))
+                {
+                    TryDeleteFile(stagedCredPath);
+                    TryDeleteDirectory(stagingDir);
+                }
+
+                return accepted
+                    ? new HandoffEndpointResult(200, new JsonObject { ["retired"] = true, ["alreadyRetired"] = true })
+                    : new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff was already retired", ["retired"] = true });
+            }
+
+            if (!File.Exists(metadataPath))
+            {
                 return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed", ["reclaimed"] = true });
             }
 
@@ -330,6 +349,14 @@ internal sealed partial class ParkedFamilyHandoffService
                 return new HandoffEndpointResult(200, new JsonObject { ["reclaimed"] = true });
             }
 
+            DateTimeOffset now = _clock.GetUtcNow();
+            Result<Unit, string> savedReceipt = await SaveRetiredReceiptAsync(handoffId!, caller.Peer.Machine, now, CancellationToken.None);
+            if (savedReceipt.IsFailure)
+            {
+                return new HandoffEndpointResult(500, new JsonObject { ["error"] = savedReceipt.Error });
+            }
+
+            TryDeleteFile(stagedCredPath);
             TryDeleteDirectory(stagingDir);
             if (SessionFamilyId.Parse(familyText) is { IsSuccess: true } family
                 && !family.Value.IsDefault
@@ -337,16 +364,6 @@ internal sealed partial class ParkedFamilyHandoffService
             {
                 _ = _sessionFamilies.DeleteIdleFamily(_profiles.FolderPathFor(account.Value), family.Value);
             }
-
-            DateTimeOffset now = _clock.GetUtcNow();
-            await EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken.None);
-            lock (_retiredLock)
-            {
-                _retiredReceipts[handoffId!] = (caller.Peer.Machine, now);
-                PruneRetiredReceiptsLocked(now);
-            }
-
-            await PersistRetiredReceiptsUnguardedAsync(CancellationToken.None);
 
             _syncTrigger.NotifyLocalMutation();
             LogParkedFamilyRetired(emailText, caller.Peer.Machine.Value, handoffId!);
@@ -452,14 +469,34 @@ internal sealed partial class ParkedFamilyHandoffService
         string? handoffId = body is null ? null : PeerSyncJson.Text(body, "handoffId");
         string? fingerprintText = body is null ? null : PeerSyncJson.Text(body, "fingerprint");
         string? expectedSha256 = body is null ? null : PeerSyncJson.Text(body, "payloadSha256");
-        PeerV2Protocol.SealedPayloadWire? sealedWire = body?["sealedCredentials"] is JsonNode sealedNode
-            ? sealedNode.Deserialize<PeerV2Protocol.SealedPayloadWire>(PeerV2Protocol.JsonOptions)
-            : null;
+        PeerV2Protocol.SealedPayloadWire? sealedWire = null;
+        if (body?["sealedCredentials"] is JsonNode sealedNode)
+        {
+            try
+            {
+                sealedWire = sealedNode.Deserialize<PeerV2Protocol.SealedPayloadWire>(PeerV2Protocol.JsonOptions);
+            }
+            catch (JsonException exception)
+            {
+                if (IsValidHandoffId(handoffId))
+                {
+                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText ?? string.Empty, accepted: false, CancellationToken.None);
+                }
+
+                return Result<ParkedFamilyPullResult, string>.Failure("invalid sealed credentials payload: " + exception.Message);
+            }
+        }
+
         if (!IsValidHandoffId(handoffId)
             || string.IsNullOrWhiteSpace(fingerprintText)
             || string.IsNullOrWhiteSpace(expectedSha256)
             || PeerV2Protocol.FromWire(sealedWire) is not { IsSuccess: true } sealedPayload)
         {
+            if (IsValidHandoffId(handoffId))
+            {
+                await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText ?? string.Empty, accepted: false, CancellationToken.None);
+            }
+
             return Result<ParkedFamilyPullResult, string>.Failure("pull response is missing required fields");
         }
 
@@ -484,10 +521,19 @@ internal sealed partial class ParkedFamilyHandoffService
                     return Result<ParkedFamilyPullResult, string>.Failure("pulled credential SHA-256 verification failed");
                 }
 
-                CredentialPair? parsedPair = JsonNode.Parse(plaintext) is JsonObject credObj
-                    && CredentialPair.FromJson(credObj) is { IsSuccess: true } validPair
-                    ? validPair.Value
-                    : null;
+                CredentialPair? parsedPair;
+                try
+                {
+                    parsedPair = JsonNode.Parse(plaintext) is JsonObject credObj
+                        && CredentialPair.FromJson(credObj) is { IsSuccess: true } validPair
+                        ? validPair.Value
+                        : null;
+                }
+                catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentOutOfRangeException)
+                {
+                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText, accepted: false, CancellationToken.None);
+                    return Result<ParkedFamilyPullResult, string>.Failure("pulled credential payload is not valid JSON: " + exception.Message);
+                }
                 RefreshTokenFingerprint expectedFp = new(fingerprintText.Trim());
                 if (parsedPair is null || parsedPair.Fingerprint != expectedFp)
                 {
@@ -523,7 +569,7 @@ internal sealed partial class ParkedFamilyHandoffService
                         email.Value,
                         expectedFp.Sha256Hex,
                         stagedPath: staged.Value,
-                        slotPath: null,
+                        confirmed: false,
                         CancellationToken.None);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -542,7 +588,14 @@ internal sealed partial class ParkedFamilyHandoffService
                     cancellationToken);
                 if (ackStatus.IsSuccess && ackStatus.Value is >= 200 and < 300)
                 {
-                    Result<(SessionFamilyId FamilyId, string SlotPath), string> promoted = await PromoteStagedFamilyAsync(
+                    await TryMarkPendingAckConfirmedAsync(
+                        handoffId!,
+                        peer.Machine,
+                        email.Value,
+                        expectedFp.Sha256Hex,
+                        staged.Value);
+
+                    Result<SessionFamilyId, string> promoted = await PromoteStagedFamilyAsync(
                         email,
                         RequesterStagingDirectory(handoffId!),
                         expectedFp,
@@ -554,9 +607,9 @@ internal sealed partial class ParkedFamilyHandoffService
 
                     DeletePendingAck(handoffId!);
                     _syncTrigger.NotifyLocalMutation();
-                    LogParkedFamilyInstalled(email.Value, promoted.Value.FamilyId.Value, peer.Machine.Value, handoffId!);
+                    LogParkedFamilyInstalled(email.Value, promoted.Value.Value, peer.Machine.Value, handoffId!);
                     return Result<ParkedFamilyPullResult, string>.Success(
-                        new ParkedFamilyPullResult(peer.Machine, peer.Label, promoted.Value.FamilyId, handoffId!));
+                        new ParkedFamilyPullResult(peer.Machine, peer.Label, promoted.Value, handoffId!));
                 }
 
                 if (ackStatus.IsSuccess && IsTerminalAckRejection(ackStatus.Value))
@@ -655,7 +708,7 @@ internal sealed partial class ParkedFamilyHandoffService
         }
     }
 
-    private async Task<Result<(SessionFamilyId FamilyId, string SlotPath), string>> PromoteStagedFamilyAsync(
+    private async Task<Result<SessionFamilyId, string>> PromoteStagedFamilyAsync(
         AccountEmail email,
         string stagingDir,
         RefreshTokenFingerprint fingerprint,
@@ -671,20 +724,20 @@ internal sealed partial class ParkedFamilyHandoffService
             }
             catch (TimeoutException)
             {
-                return Result<(SessionFamilyId, string), string>.Failure("another credential mutation is in progress");
+                return Result<SessionFamilyId, string>.Failure("another credential mutation is in progress");
             }
 
             CredentialPair? stagedPair = await StagedImportCredentialPairStore.ReadFreshAsync(stagedCredPath, cancellationToken);
             if (stagedPair is null || stagedPair.Fingerprint != fingerprint)
             {
-                return Result<(SessionFamilyId, string), string>.Failure("quarantined pulled credential is missing or fingerprint mismatched");
+                return Result<SessionFamilyId, string>.Failure("quarantined pulled credential is missing or fingerprint mismatched");
             }
 
             CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
             HashSet<RefreshTokenFingerprint> known = await _sessionFamilies.CollectKnownFingerprintsAsync(email, livePair, _pairs, cancellationToken);
             if (known.Contains(fingerprint))
             {
-                return Result<(SessionFamilyId, string), string>.Failure("this machine already holds a credential pair with that refresh-token lineage");
+                return Result<SessionFamilyId, string>.Failure("this machine already holds a credential pair with that refresh-token lineage");
             }
 
             ParkedProfile ensured = await _profiles.EnsureFolderAsync(email, cancellationToken);
@@ -723,11 +776,11 @@ internal sealed partial class ParkedFamilyHandoffService
             Result<string, string> moved = await MoveFileSameVolumeAsync(stagedCredPath, destinationPath, "pulled family " + targetFamily.Value, CancellationToken.None);
             if (moved.IsFailure)
             {
-                return Result<(SessionFamilyId, string), string>.Failure(moved.Error);
+                return Result<SessionFamilyId, string>.Failure(moved.Error);
             }
 
             TryDeleteDirectory(stagingDir);
-            return Result<(SessionFamilyId, string), string>.Success((targetFamily, targetSlotPath));
+            return Result<SessionFamilyId, string>.Success(targetFamily);
         }
         finally
         {
@@ -847,8 +900,14 @@ internal sealed partial class ParkedFamilyHandoffService
     [LoggerMessage(Level = LogLevel.Warning, Message = "Deferred handoff ack for {Account} from peer {Machine} (handoff {HandoffId}): {Reason}; pulled copy remains quarantined")]
     private partial void LogHandoffAckDeferred(string account, string machine, string handoffId, string reason);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist confirmed handoff ack for {Account} from peer {Machine} (handoff {HandoffId}): {Reason}")]
+    private partial void LogHandoffAckConfirmPersistFailed(string account, string machine, string handoffId, string reason);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Preserving staged handoff directory {StagingDir} because credential could not be reclaimed to {SourceSlotPath}: {Reason}")]
     private partial void LogStagedReclaimPreserved(string stagingDir, string sourceSlotPath, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipping staged handoff reclaim because retired handoff receipts could not be loaded: {Reason}")]
+    private partial void LogRetiredReceiptsReadFailed(string reason);
 
     private sealed record StagedPullCandidate(
         string AccountFolder,

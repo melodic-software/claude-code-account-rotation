@@ -53,18 +53,17 @@ internal static partial class RoleEndpoints
             FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
         {
-            IResult? delegated = await delegation.TryDelegateRoleCheckAsync(body, services.RosterFile, services.Reader, cancellationToken);
+            IResult? delegated = await delegation.TryDelegateRoleCheckAsync(body, services.Reader, cancellationToken);
             return delegated ?? await CheckRolesAsync(body, services, cancellationToken);
         });
 
         mutations.MapPost("/kill-switches", static async (
             JsonObject? body,
             [AsParameters] KillSwitchServices services,
-            RosterFile rosterFile,
             FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
         {
-            IResult? delegated = await delegation.TryDelegateKillSwitchAsync(body, rosterFile, services.Reader, services.Writer, cancellationToken);
+            IResult? delegated = await delegation.TryDelegateKillSwitchAsync(body, services.Reader, services.Writer, cancellationToken);
             return delegated ?? await SetKillSwitchAsync(body, services, cancellationToken);
         });
     }

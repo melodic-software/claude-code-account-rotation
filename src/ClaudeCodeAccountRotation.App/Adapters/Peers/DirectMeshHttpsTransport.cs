@@ -62,7 +62,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
 
     public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
 
-    internal TimeSpan SyncTimeoutOverride { get; init; } = SyncProbeTimeout;
+    internal TimeSpan? SyncTimeoutOverride { get; init; }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HTTP client factory or caller owns the handler and disposes it when the client lifetime ends.")]
     internal static SocketsHttpHandler CreatePrimaryHandler(ReadOnlyMemory<byte> expectedSigningSpki)
@@ -176,10 +176,11 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         }
 
         bool isSyncOrProbe = IsSyncOrProbePath(pathAndQuery);
+        TimeSpan syncTimeout = SyncTimeoutOverride ?? RemotePeerHttpClientPool.SyncProbeTimeout;
         using CancellationTokenSource? timeoutCts = isSyncOrProbe
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
             : null;
-        timeoutCts?.CancelAfter(SyncTimeoutOverride);
+        timeoutCts?.CancelAfter(syncTimeout);
         CancellationToken effectiveToken = timeoutCts?.Token ?? cancellationToken;
 
         try
@@ -195,10 +196,10 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return Result<PeerTransportResponse, string>.Success(
                 new PeerTransportResponse((int)response.StatusCode, responseBytes));
         }
-        catch (OperationCanceledException) when (timeoutCts is not null && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
         {
             return Result<PeerTransportResponse, string>.Failure(
-                "peer transport timed out after " + SyncTimeoutOverride.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s");
+                "peer transport timed out after " + syncTimeout.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

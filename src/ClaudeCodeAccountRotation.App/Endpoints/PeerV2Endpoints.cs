@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
@@ -59,9 +60,17 @@ internal static class PeerV2Endpoints
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReportTelemetry));
 
         peer.MapGet("/telemetry", static async (
+            HttpContext http,
+            FleetRuntimeConfig runtimeConfig,
             PeerSyncService syncService,
             CancellationToken cancellationToken) =>
         {
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
+            {
+                return pausedRefusal;
+            }
+
             PeerTelemetrySnapshot telemetry = await syncService.BuildLocalTelemetryAsync(cancellationToken);
             JsonObject wire = PeerSyncJson.TelemetryToJson(telemetry);
             return PeerPayloadSanitizer.ContainsForbiddenSecretKey(wire)
@@ -388,6 +397,13 @@ internal static class PeerV2Endpoints
             [AsParameters] RoleEndpoints.RoleCheckServices services,
             CancellationToken cancellationToken) =>
         {
+            if (services.Reader is UnavailableGhApiReader)
+            {
+                return Results.Json(
+                    new { error = "gh CLI is unavailable on this peer" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return await RoleEndpoints.CheckRolesAsync(body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
@@ -397,6 +413,13 @@ internal static class PeerV2Endpoints
             [AsParameters] RoleEndpoints.KillSwitchServices services,
             CancellationToken cancellationToken) =>
         {
+            if (services.Reader is UnavailableGhApiReader || services.Writer is UnavailableGhVariableWriter)
+            {
+                return Results.Json(
+                    new { error = "gh CLI is unavailable on this peer" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return await RoleEndpoints.SetKillSwitchAsync(body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
@@ -431,6 +454,12 @@ internal static class PeerV2Endpoints
             PeerSyncTrigger syncTrigger,
             CancellationToken cancellationToken) =>
         {
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
+            {
+                return pausedRefusal;
+            }
+
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             if (body is null)
             {
@@ -443,7 +472,6 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = parsedEmail.Error });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(PeerSyncJson.Text(body, "side"));
             if (!IsSideAuthorized(caller, targetSide))
             {
@@ -518,6 +546,25 @@ internal static class PeerV2Endpoints
                 mode = "local",
             });
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+    }
+
+    private static IResult? RefusalIfPaused(FleetRuntimeConfig runtimeConfig, AuthenticatedPeerContext caller)
+    {
+        if (runtimeConfig.SyncPaused)
+        {
+            return Results.Json(
+                new { error = "sync is paused on this machine", syncPaused = true },
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (caller.Peer.Paused)
+        {
+            return Results.Json(
+                new { error = "sync is paused for peer " + caller.Peer.Machine.Value, paused = true },
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        return null;
     }
 
     private static IResult RemoteSwitchRefusal(SwitchRefusal refusal)

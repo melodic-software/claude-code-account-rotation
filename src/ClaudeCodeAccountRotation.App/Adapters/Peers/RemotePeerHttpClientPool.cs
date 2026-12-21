@@ -7,8 +7,9 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
 /// <summary>
 /// Hot-reloadable cache of pinned-SPKI <see cref="HttpClient"/> instances per
-/// configured remote peer, keeping separate clients for short 4-second
-/// sync/telemetry probes and longer control-plane / hand-off operations.
+/// configured remote peer, keeping separate clients for sync/telemetry probes
+/// (whose timeout is governed by <see cref="DirectMeshHttpsTransport"/>'s
+/// linked CTS) and longer control-plane / hand-off operations.
 /// Fails closed if a peer is missing, removed, or has an unparsable SPKI pin.
 /// </summary>
 internal sealed class RemotePeerHttpClientPool : IDisposable
@@ -98,7 +99,7 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             active = new PeerClientPair(
                 pinned,
                 CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), DefaultOperationTimeout),
-                CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), SyncProbeTimeout));
+                CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), Timeout.InfiniteTimeSpan));
             _clients[peer.Machine] = active;
         }
 
