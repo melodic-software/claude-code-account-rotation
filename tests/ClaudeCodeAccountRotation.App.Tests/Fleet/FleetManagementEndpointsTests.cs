@@ -1,12 +1,21 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
@@ -110,8 +119,18 @@ public sealed class FleetManagementEndpointsTests
             .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "lap-01", baseUrl = "https://0.0.0.0:48215", pinnedPublicKey = validSpki }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "lap-01", baseUrl = "https://[::ffff:127.0.0.1]:48215", pinnedPublicKey = validSpki }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "lap-01", baseUrl = "https://[::ffff:0.0.0.0]:48215", pinnedPublicKey = validSpki }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "lap-01", baseUrl = "https://user:pass@100.64.0.2:48215", pinnedPublicKey = validSpki }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "desktop-01", baseUrl = "https://100.64.0.2:48215", pinnedPublicKey = validSpki }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        string selfSpki = factory.Services.GetRequiredService<PeerKeyMaterial>().PublicBundle.ToPinnedString();
+        (await client.PostAsJsonAsync("/api/fleet/peers", new { machine = "lap-self-key", baseUrl = "https://100.64.0.2:48215", pinnedPublicKey = selfSpki }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         HttpResponseMessage added = await client.PostAsJsonAsync(
@@ -130,6 +149,11 @@ public sealed class FleetManagementEndpointsTests
         (await client.PostAsJsonAsync(
             "/api/fleet/peers",
             new { machine = "laptop-02", baseUrl = "https://100.64.0.3:48215", pinnedPublicKey = validSpki, paused = true },
+            Token)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        (await client.PostAsJsonAsync(
+            "/api/fleet/peers",
+            new { machine = "laptop-03", baseUrl = "https://100.64.0.4:48215", pinnedPublicKey = validSpki, paused = true },
             Token)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
         RemotePeerRegistry registry = factory.Services.GetRequiredService<RemotePeerRegistry>();
@@ -226,5 +250,79 @@ public sealed class FleetManagementEndpointsTests
         CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
             Path.Combine(mesh.Laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);
         laptopLive!.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-gamma-desk").Fingerprint);
+    }
+
+    [Fact]
+    public async Task RemotePeerHttpClientPoolEnforcesLiveKestrelSpkiPinningAndHotReloadsOnlyOnKeyChange()
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        using var wrongKeys = PeerKeyMaterial.Generate();
+        DateTimeOffset now = TimeProvider.System.GetUtcNow();
+        using X509Certificate2 serverCert = serverKeys.CreateSelfSignedTlsCertificate(IPAddress.Loopback, null, now);
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(kestrel =>
+            kestrel.Listen(IPAddress.Loopback, 0, listenOptions => listenOptions.UseHttps(serverCert)));
+        await using WebApplication app = builder.Build();
+        app.MapGet("/api/peer/v2/telemetry", static () => Results.Json(new { appVersion = "1.0.0-test" }));
+        await app.StartAsync(Token);
+        try
+        {
+            string boundHttps = app.Services
+                .GetRequiredService<IServer>()
+                .Features
+                .Get<IServerAddressesFeature>()!
+                .Addresses
+                .Single(static address => address.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+            Uri baseUri = new(boundHttps.TrimEnd('/') + "/");
+
+            MachineId peerId = MachineId.Parse("live-tls-peer").Value;
+            RemotePeerRegistry registry = new([]);
+            using RemotePeerHttpClientPool pool = new(registry);
+            EcdsaEcdhPeerCrypto crypto = new(callerKeys, registry);
+            DirectMeshHttpsTransport transport = new(
+                crypto,
+                (machine, useProbeTimeout) => pool.GetClient(machine, useProbeTimeout),
+                registry,
+                TimeProvider.System);
+
+            RemotePeerConfiguration matchedPeer = new(
+                peerId,
+                "Live TLS Peer",
+                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, serverKeys.PublicBundle.ToPinnedString()),
+                new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
+            registry.Upsert(matchedPeer).ShouldBeTrue();
+
+            HttpClient probeBeforeRename = pool.GetClient(peerId, useSyncProbeTimeout: true);
+            probeBeforeRename.Timeout.ShouldBe(TimeSpan.FromSeconds(4));
+
+            Core.Result<PeerTransportResponse, string> ok = await transport.SendAsync(
+                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),
+                Token);
+            ok.IsSuccess.ShouldBeTrue(ok.IsFailure ? ok.Error : null);
+            ok.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
+
+            registry.Upsert(matchedPeer with { Label = "Renamed Peer", Paused = true }).ShouldBeTrue();
+            HttpClient probeAfterRename = pool.GetClient(peerId, useSyncProbeTimeout: true);
+            ReferenceEquals(probeBeforeRename, probeAfterRename).ShouldBeTrue();
+
+            RemotePeerConfiguration wrongKeyPeer = matchedPeer with
+            {
+                Endpoint = matchedPeer.Endpoint with { PinnedPublicKey = wrongKeys.PublicBundle.ToPinnedString() },
+            };
+            registry.Upsert(wrongKeyPeer).ShouldBeTrue();
+            HttpClient probeAfterKeyRotate = pool.GetClient(peerId, useSyncProbeTimeout: true);
+            ReferenceEquals(probeBeforeRename, probeAfterKeyRotate).ShouldBeFalse();
+
+            Core.Result<PeerTransportResponse, string> rejected = await transport.SendAsync(
+                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),
+                Token);
+            rejected.IsFailure.ShouldBeTrue();
+        }
+        finally
+        {
+            await app.StopAsync(Token);
+        }
     }
 }

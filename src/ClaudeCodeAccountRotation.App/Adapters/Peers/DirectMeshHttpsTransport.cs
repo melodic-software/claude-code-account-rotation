@@ -195,6 +195,10 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return Result<PeerTransportResponse, string>.Failure(
                 "peer transport timed out after " + SyncTimeoutOverride.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + "s");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             return Result<PeerTransportResponse, string>.Failure("peer transport error: " + exception.Message);

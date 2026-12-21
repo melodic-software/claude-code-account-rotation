@@ -61,14 +61,16 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithSecrets([(email, wantToken, wantKey)]);
-        if (targetPeer is null)
+        string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
+        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithSecrets([(email, wantToken, wantKey)]))
         {
-            return null;
+            if (await ForwardAndSyncAsync(targetPeer.Machine, operation, body, trackAssignJob: false, cancellationToken) is IResult forwarded)
+            {
+                return forwarded;
+            }
         }
 
-        string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
-        return await ForwardAndSyncAsync(targetPeer.Machine, operation, body, trackAssignJob: false, cancellationToken);
+        return null;
     }
 
     public async Task<IResult?> TryDelegateBatchAssignAsync(
@@ -110,13 +112,15 @@ internal sealed class FleetCiDelegationService(
             }
         }
 
-        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithSecrets(rows);
-        if (targetPeer is null)
+        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithSecrets(rows))
         {
-            return null;
+            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken) is IResult forwarded)
+            {
+                return forwarded;
+            }
         }
 
-        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken);
+        return null;
     }
 
     public async Task<IResult?> TryGetDelegatedAssignJobAsync(string jobId, CancellationToken cancellationToken)
@@ -164,13 +168,15 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithAnyStoredSecret();
-        if (targetPeer is null)
+        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithAnyStoredSecret())
         {
-            return null;
+            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
+            {
+                return forwarded;
+            }
         }
 
-        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken);
+        return null;
     }
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
@@ -193,13 +199,15 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithAnyStoredSecret();
-        if (targetPeer is null)
+        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithAnyStoredSecret())
         {
-            return null;
+            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
+            {
+                return forwarded;
+            }
         }
 
-        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken);
+        return null;
     }
 
     private async Task<IResult?> ForwardAndSyncAsync(
@@ -226,6 +234,7 @@ internal sealed class FleetCiDelegationService(
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
+        string? acceptedJobId = null;
         if (trackAssignJob
             && response.Value.StatusCode == StatusCodes.Status202Accepted
             && parsed is JsonObject acceptedObj
@@ -233,11 +242,17 @@ internal sealed class FleetCiDelegationService(
         {
             PruneOldJobs();
             _delegatedJobs[jobId] = (peerMachine, clock.GetUtcNow());
+            acceptedJobId = jobId;
         }
 
         if (response.Value.StatusCode is >= 200 and < 300)
         {
             await SyncPeerBestEffortAsync(peerMachine, cancellationToken);
+        }
+
+        if (acceptedJobId is not null)
+        {
+            return Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
         }
 
         return BuildForwardedResult(response.Value.StatusCode, parsed);
@@ -261,9 +276,10 @@ internal sealed class FleetCiDelegationService(
         }
     }
 
-    private RemotePeerConfiguration? FindOnlinePeerWithSecrets(
+    private List<RemotePeerConfiguration> FindOnlinePeersWithSecrets(
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows)
     {
+        List<RemotePeerConfiguration> matches = [];
         foreach (RemotePeerConfiguration peer in peers.All)
         {
             if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
@@ -293,15 +309,16 @@ internal sealed class FleetCiDelegationService(
 
             if (coversAll)
             {
-                return peer;
+                matches.Add(peer);
             }
         }
 
-        return null;
+        return matches;
     }
 
-    private RemotePeerConfiguration? FindOnlinePeerWithAnyStoredSecret()
+    private List<RemotePeerConfiguration> FindOnlinePeersWithAnyStoredSecret()
     {
+        List<RemotePeerConfiguration> matches = [];
         foreach (RemotePeerConfiguration peer in peers.All)
         {
             if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
@@ -312,11 +329,11 @@ internal sealed class FleetCiDelegationService(
             PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
             if (snapshot is { Online: true } && snapshot.StoredSecretAccounts is { Count: > 0 })
             {
-                return peer;
+                matches.Add(peer);
             }
         }
 
-        return null;
+        return matches;
     }
 
     private static async Task<bool> LocalHasSecretsForRowAsync(

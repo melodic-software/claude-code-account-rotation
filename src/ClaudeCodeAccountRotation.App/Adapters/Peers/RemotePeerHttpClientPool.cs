@@ -123,7 +123,53 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
         _fallbackProbe.Dispose();
     }
 
-    private void OnRegistryChanged(MachineId? machine) => Invalidate(machine);
+    private void OnRegistryChanged(MachineId? machine)
+    {
+        List<PeerClientPair> toDispose = [];
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (machine is MachineId specific)
+            {
+                RemotePeerConfiguration? current = _registry.ForMachine(specific);
+                if (_clients.TryGetValue(specific, out PeerClientPair? existing)
+                    && (current is null
+                        || !string.Equals(existing.PinnedPublicKey, current.Endpoint.PinnedPublicKey, StringComparison.Ordinal)))
+                {
+                    _clients.Remove(specific);
+                    toDispose.Add(existing);
+                }
+            }
+            else
+            {
+                List<MachineId> stale = [];
+                foreach ((MachineId id, PeerClientPair existing) in _clients)
+                {
+                    RemotePeerConfiguration? current = _registry.ForMachine(id);
+                    if (current is null
+                        || !string.Equals(existing.PinnedPublicKey, current.Endpoint.PinnedPublicKey, StringComparison.Ordinal))
+                    {
+                        stale.Add(id);
+                        toDispose.Add(existing);
+                    }
+                }
+
+                foreach (MachineId id in stale)
+                {
+                    _clients.Remove(id);
+                }
+            }
+        }
+
+        foreach (PeerClientPair pair in toDispose)
+        {
+            pair.Dispose();
+        }
+    }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "HttpClient takes ownership of the SocketsHttpHandler via disposeHandler: true.")]
     private static HttpClient CreateClient(SocketsHttpHandler handler, TimeSpan timeout) =>

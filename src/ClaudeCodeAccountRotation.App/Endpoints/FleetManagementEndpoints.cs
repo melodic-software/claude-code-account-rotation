@@ -115,6 +115,7 @@ internal static class FleetManagementEndpoints
     private static async Task<IResult> HandleAddPeerAsync(
         JsonObject? body,
         FleetRuntimeConfig runtimeConfig,
+        PeerKeyMaterial peerKeys,
         RemotePeerRegistry peers,
         PeerTelemetryCache telemetryCache,
         PeerSyncService syncService,
@@ -153,22 +154,28 @@ internal static class FleetManagementEndpoints
             }
         }
 
-        Result<RemotePeerConfiguration, (int StatusCode, string Error)> parsed = ParseAndValidateNewPeer(bundle, runtimeConfig.Machine.Id, peers);
-        if (parsed.IsFailure)
+        Result<RemotePeerConfiguration, (int StatusCode, string Error)> mutated = await runtimeConfig.MutateRemotePeersAsync(
+            () =>
+            {
+                Result<RemotePeerConfiguration, (int StatusCode, string Error)> parsed =
+                    ParseAndValidateNewPeer(bundle, runtimeConfig.Machine.Id, peerKeys.PublicBundle.KeyId, peers);
+                if (parsed.IsFailure)
+                {
+                    return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, RemotePeerConfiguration), (int, string)>.Failure(parsed.Error);
+                }
+
+                RemotePeerConfiguration candidate = parsed.Value;
+                List<RemotePeerConfiguration> nextPeers = [.. peers.All, candidate];
+                return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, RemotePeerConfiguration), (int, string)>.Success(
+                    (nextPeers, () => peers.Upsert(candidate), candidate));
+            },
+            cancellationToken);
+        if (mutated.IsFailure)
         {
-            return Results.Json(new { error = parsed.Error.Error }, statusCode: parsed.Error.StatusCode);
+            return Results.Json(new { error = mutated.Error.Error }, statusCode: mutated.Error.StatusCode);
         }
 
-        RemotePeerConfiguration newPeer = parsed.Value;
-        List<RemotePeerConfiguration> nextPeers = [.. peers.All, newPeer];
-        Result<Unit, string> persisted = await runtimeConfig.SaveRemotePeersAsync(nextPeers, cancellationToken);
-        if (persisted.IsFailure)
-        {
-            return Results.Json(new { error = persisted.Error }, statusCode: StatusCodes.Status500InternalServerError);
-        }
-
-        peers.Upsert(newPeer);
-
+        RemotePeerConfiguration newPeer = mutated.Value;
         PeerSyncOutcome? initialSync = null;
         if (!newPeer.Paused && !runtimeConfig.SyncPaused)
         {
@@ -201,13 +208,7 @@ internal static class FleetManagementEndpoints
             return Results.BadRequest(new { error = parsedId.Error });
         }
 
-        RemotePeerConfiguration? existing = peers.ForMachine(parsedId.Value);
-        if (existing is null)
-        {
-            return Results.NotFound(new { error = "unknown remote peer '" + parsedId.Value.Value + "'" });
-        }
-
-        string label = existing.Label;
+        string? nextLabel = null;
         if (body.TryGetPropertyValue("label", out JsonNode? labelNode))
         {
             if (labelNode is not JsonValue labelVal || !labelVal.TryGetValue(out string? labelText) || string.IsNullOrWhiteSpace(labelText))
@@ -215,10 +216,10 @@ internal static class FleetManagementEndpoints
                 return Results.BadRequest(new { error = "label must be a non-empty string" });
             }
 
-            label = labelText.Trim();
+            nextLabel = labelText.Trim();
         }
 
-        bool paused = existing.Paused;
+        bool? nextPaused = null;
         if (body.TryGetPropertyValue("paused", out JsonNode? pausedNode))
         {
             if (pausedNode is not JsonValue pausedVal || !pausedVal.TryGetValue(out bool parsedPaused))
@@ -226,28 +227,45 @@ internal static class FleetManagementEndpoints
                 return Results.BadRequest(new { error = "paused must be a boolean" });
             }
 
-            paused = parsedPaused;
+            nextPaused = parsedPaused;
         }
 
-        RemotePeerConfiguration updatedPeer = existing with { Label = label, Paused = paused };
-        List<RemotePeerConfiguration> nextPeers =
-        [
-            .. peers.All.Select(peer => peer.Machine == updatedPeer.Machine ? updatedPeer : peer),
-        ];
+        Result<(RemotePeerConfiguration Previous, RemotePeerConfiguration Updated), (int StatusCode, string Error)> mutated =
+            await runtimeConfig.MutateRemotePeersAsync(
+                () =>
+                {
+                    RemotePeerConfiguration? existing = peers.ForMachine(parsedId.Value);
+                    if (existing is null)
+                    {
+                        return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, (RemotePeerConfiguration, RemotePeerConfiguration)), (int, string)>.Failure(
+                            (StatusCodes.Status404NotFound, "unknown remote peer '" + parsedId.Value.Value + "'"));
+                    }
 
-        Result<Unit, string> persisted = await runtimeConfig.SaveRemotePeersAsync(nextPeers, cancellationToken);
-        if (persisted.IsFailure)
+                    RemotePeerConfiguration updatedPeer = existing with
+                    {
+                        Label = nextLabel ?? existing.Label,
+                        Paused = nextPaused ?? existing.Paused,
+                    };
+                    List<RemotePeerConfiguration> nextPeers =
+                    [
+                        .. peers.All.Select(peer => peer.Machine == updatedPeer.Machine ? updatedPeer : peer),
+                    ];
+                    return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, (RemotePeerConfiguration, RemotePeerConfiguration)), (int, string)>.Success(
+                        (nextPeers, () => peers.Upsert(updatedPeer), (existing, updatedPeer)));
+                },
+                cancellationToken);
+        if (mutated.IsFailure)
         {
-            return Results.Json(new { error = persisted.Error }, statusCode: StatusCodes.Status500InternalServerError);
+            return Results.Json(new { error = mutated.Error.Error }, statusCode: mutated.Error.StatusCode);
         }
 
-        peers.Upsert(updatedPeer);
-        if (existing.Paused && !updatedPeer.Paused && !runtimeConfig.SyncPaused)
+        (RemotePeerConfiguration previous, RemotePeerConfiguration updated) = mutated.Value;
+        if (previous.Paused && !updated.Paused && !runtimeConfig.SyncPaused)
         {
             syncTrigger.NotifyLocalMutation();
         }
 
-        return Results.Ok(BuildPeerView(updatedPeer, telemetryCache.TryGet(updatedPeer.Machine)));
+        return Results.Ok(BuildPeerView(updated, telemetryCache.TryGet(updated.Machine)));
     }
 
     private static async Task<IResult> HandleDeletePeerAsync(
@@ -264,19 +282,25 @@ internal static class FleetManagementEndpoints
             return Results.BadRequest(new { error = parsedId.Error });
         }
 
-        if (peers.ForMachine(parsedId.Value) is null)
+        Result<Unit, (int StatusCode, string Error)> mutated = await runtimeConfig.MutateRemotePeersAsync(
+            () =>
+            {
+                if (peers.ForMachine(parsedId.Value) is null)
+                {
+                    return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, Unit), (int, string)>.Failure(
+                        (StatusCodes.Status404NotFound, "unknown remote peer '" + parsedId.Value.Value + "'"));
+                }
+
+                List<RemotePeerConfiguration> remaining = [.. peers.All.Where(peer => peer.Machine != parsedId.Value)];
+                return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, Unit), (int, string)>.Success(
+                    (remaining, () => peers.Remove(parsedId.Value), Unit.Value));
+            },
+            cancellationToken);
+        if (mutated.IsFailure)
         {
-            return Results.NotFound(new { error = "unknown remote peer '" + parsedId.Value.Value + "'" });
+            return Results.Json(new { error = mutated.Error.Error }, statusCode: mutated.Error.StatusCode);
         }
 
-        List<RemotePeerConfiguration> remaining = [.. peers.All.Where(peer => peer.Machine != parsedId.Value)];
-        Result<Unit, string> persisted = await runtimeConfig.SaveRemotePeersAsync(remaining, cancellationToken);
-        if (persisted.IsFailure)
-        {
-            return Results.Json(new { error = persisted.Error }, statusCode: StatusCodes.Status500InternalServerError);
-        }
-
-        peers.Remove(parsedId.Value);
         await telemetryCache.RemoveAsync(parsedId.Value, cancellationToken);
         await cursorStore.RemoveAsync(parsedId.Value, cancellationToken);
         return Results.Ok(new { removed = true, machine = parsedId.Value.Value });
@@ -325,6 +349,7 @@ internal static class FleetManagementEndpoints
     private static Result<RemotePeerConfiguration, (int StatusCode, string Error)> ParseAndValidateNewPeer(
         JsonObject bundle,
         MachineId localMachine,
+        string localKeyId,
         RemotePeerRegistry existingPeers)
     {
         string? machineText = PeerSyncJson.Text(bundle, "machine");
@@ -375,6 +400,18 @@ internal static class FleetManagementEndpoints
         if (parsedKey.IsFailure)
         {
             return Fail(StatusCodes.Status400BadRequest, parsedKey.Error);
+        }
+
+        if (string.Equals(parsedKey.Value.KeyId, localKeyId, StringComparison.Ordinal))
+        {
+            return Fail(StatusCodes.Status400BadRequest, "cannot pair a peer using this machine's own public key");
+        }
+
+        if (existingPeers.ForKeyId(parsedKey.Value.KeyId) is RemotePeerConfiguration keyOwner)
+        {
+            return Fail(
+                StatusCodes.Status409Conflict,
+                "pinnedPublicKey is already paired with remote peer '" + keyOwner.Machine.Value + "'");
         }
 
         string label = machine.Value.Value;
@@ -496,7 +533,7 @@ internal static class FleetManagementEndpoints
             telemetry?.LastSyncError,
             telemetry?.AppVersion,
             drift,
-            [.. (telemetry?.Sides ?? []).Select(static s => new FleetPeerSideView(s.Side, s.Online, s.LiveAccount, s.Detail))],
+            [.. (telemetry?.Sides ?? []).Select(s => new FleetPeerSideView(s.Side, telemetry!.Online && s.Online, s.LiveAccount, s.Detail))],
             telemetry?.ApiKeyAutoRotation);
     }
 
@@ -535,16 +572,18 @@ internal static class FleetManagementEndpoints
 
         if (IPAddress.TryParse(host, out IPAddress? ip))
         {
-            return IPAddress.IsLoopback(ip)
-                || ip.Equals(IPAddress.Any)
-                || ip.Equals(IPAddress.IPv6Any);
+            IPAddress normalized = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+            return IPAddress.IsLoopback(normalized)
+                || normalized.Equals(IPAddress.Any)
+                || normalized.Equals(IPAddress.IPv6Any);
         }
 
         return false;
     }
 
     private static bool IsRootOriginUri(Uri uri) =>
-        (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
+        string.IsNullOrEmpty(uri.UserInfo)
+        && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
         && string.IsNullOrEmpty(uri.Query)
         && string.IsNullOrEmpty(uri.Fragment);
 

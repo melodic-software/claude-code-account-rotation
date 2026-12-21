@@ -59,10 +59,11 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         bool laptopPaused = false,
         TimeSpan? syncTimeoutOverride = null,
         Action<IServiceCollection>? desktopOverrides = null,
-        Action<IServiceCollection>? laptopOverrides = null)
+        Action<IServiceCollection>? laptopOverrides = null,
+        AppFactory? laptopFactory = null)
     {
         AppFactory desktop = new();
-        AppFactory laptop = new();
+        AppFactory laptop = laptopFactory ?? new AppFactory();
         PeerKeyMaterial desktopKeys = PeerKeyStore.LoadOrCreate(desktop.AppData).Value;
         PeerKeyMaterial laptopKeys = PeerKeyStore.LoadOrCreate(laptop.AppData).Value;
         InProcessPeerMesh mesh = new(desktop, laptop, desktopKeys, laptopKeys);

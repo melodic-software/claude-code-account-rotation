@@ -48,7 +48,7 @@ internal sealed partial class DashboardAssembler
                     telemetry.LastSyncError,
                     telemetry.AppVersion,
                     drift,
-                    [.. telemetry.Sides.Select(static side => new RemotePeerSideView(side.Side, side.Online, side.LiveAccount, side.Detail))]));
+                    [.. telemetry.Sides.Select(side => new RemotePeerSideView(side.Side, telemetry.Online && side.Online, side.LiveAccount, side.Detail))]));
             }
         }
 
@@ -151,7 +151,7 @@ internal sealed partial class DashboardAssembler
             && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
 
         List<RemotePeerSideView> sides = telemetry is not null
-            ? [.. telemetry.Sides.Select(static side => new RemotePeerSideView(side.Side, side.Online, side.LiveAccount, side.Detail))]
+            ? [.. telemetry.Sides.Select(side => new RemotePeerSideView(side.Side, telemetry.Online && side.Online, side.LiveAccount, side.Detail))]
             : [.. peer.Policy.Sides.Select(static side => new RemotePeerSideView(side.Value, Online: false, LiveAccount: null, Detail: "not synced yet"))];
 
         return new RemotePeerDashboardView(

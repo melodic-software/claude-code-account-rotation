@@ -226,6 +226,45 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
+    /// <summary>
+    /// Serializes a read-validate-persist-apply mutation against <c>config.json</c>
+    /// and the live <see cref="Security.RemotePeerRegistry"/> under the same gate so
+    /// concurrent add/patch/delete peer requests can never overwrite each other.
+    /// </summary>
+    public async Task<Result<TResult, (int StatusCode, string Error)>> MutateRemotePeersAsync<TResult>(
+        Func<Result<(IReadOnlyList<RemotePeerConfiguration> NextPeers, Action ApplyInMemory, TResult Output), (int StatusCode, string Error)>> plan,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        await _fileGate.WaitAsync(cancellationToken);
+        try
+        {
+            Result<(IReadOnlyList<RemotePeerConfiguration> NextPeers, Action ApplyInMemory, TResult Output), (int StatusCode, string Error)> planned = plan();
+            if (planned.IsFailure)
+            {
+                return Result<TResult, (int StatusCode, string Error)>.Failure(planned.Error);
+            }
+
+            Result<Unit, string> persisted = await PatchConfigFileUnguardedAsync(
+                root =>
+                {
+                    root["remotePeers"] = FleetConfigurationParser.ToJson(planned.Value.NextPeers);
+                },
+                cancellationToken);
+            if (persisted.IsFailure)
+            {
+                return Result<TResult, (int StatusCode, string Error)>.Failure((500, persisted.Error));
+            }
+
+            planned.Value.ApplyInMemory();
+            return Result<TResult, (int StatusCode, string Error)>.Success(planned.Value.Output);
+        }
+        finally
+        {
+            _fileGate.Release();
+        }
+    }
+
     public void Dispose() => _fileGate.Dispose();
 
     private async Task<Result<Unit, string>> PatchConfigFileUnguardedAsync(

@@ -2,12 +2,23 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Endpoints;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
@@ -246,5 +257,156 @@ public sealed class ParkedFamilyHandoffTests
 
         pullResp.IsSuccess.ShouldBeTrue();
         pullResp.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task WslSideSwitchTransparentlyPullsSpareParkedFamilyFromRemotePeerWhenLocalHoldsOnlyOneFamily()
+    {
+        await using FollowerAppFactory wslFollower = new();
+        SideEndpointTests.PeerLink peerLink = new();
+        HttpClient toFollower = wslFollower.CreateDefaultClient(peerLink);
+        AppFactory laptopWithWsl = new(sharedStore: true, profilesRoot: wslFollower.Roots.Store, peerStorePath: wslFollower.Roots.Store);
+
+        await using var mesh = InProcessPeerMesh.Create(
+            laptopFactory: laptopWithWsl,
+            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
+                new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toFollower), null, wslFollower.Roots.Store)]))));
+
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await wslFollower.Roots.WriteLiveAsync(AlphaEmail, "refresh-alpha-wsl", Token);
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-beta-lap-win", Token);
+        await mesh.Laptop.WriteStateFileAsync(BetaEmail, Token);
+
+        string desktopBetaFolder = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-desk-spare", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage switched = await laptopClient.PostAsync(
+            new Uri("/api/sides/wsl/accounts/" + Uri.EscapeDataString(BetaEmail) + "/switch", UriKind.Relative),
+            content: null,
+            Token);
+
+        string body = await switched.Content.ReadAsStringAsync(Token);
+        switched.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+        var view = JsonNode.Parse(body) as JsonObject;
+        view!["now"]!.GetValue<string>().ShouldBe(BetaEmail);
+
+        (await FollowerRoots.FingerprintOfAsync(wslFollower.Roots.LivePath, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-desk-spare").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(mesh.Laptop.LiveDirectory, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-lap-win").Fingerprint);
+        File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ReplayedAckAfterSourceReclaimRollsBackRequesterInstalledCopyToPreventTokenDuplication()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        string desktopBetaFolder = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-reclaim-dup", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        bool dropAck = true;
+        mesh.DropOperation = (_, op) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack" && dropAck)
+            {
+                dropAck = false;
+                return true;
+            }
+
+            return false;
+        };
+
+        Core.Result<ParkedFamilyPullResult, string> pulled =
+            await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+
+        string laptopBetaCred = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
+        File.Exists(laptopBetaCred).ShouldBeTrue();
+
+        mesh.AdvanceClocks(ParkedFamilyHandoffService.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        reclaimed.ShouldBe(1);
+        File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+
+        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+        File.Exists(laptopBetaCred).ShouldBeFalse();
+        (await CredentialFiles.FingerprintAsync(desktopBetaFolder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-reclaim-dup").Fingerprint);
+    }
+
+    [Fact]
+    public async Task RetiredReceiptSurvivesSourceRestartSoReplayedAckReturnsIdempotentAlreadyRetired()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-restart", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(beta)),
+            Token);
+
+        ParkedFamilyHandoffService desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        var caller = new AuthenticatedPeerContext(
+            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().ForMachine(InProcessPeerMesh.LaptopId)!,
+            "test-key");
+
+        HandoffEndpointResult pulled = await desktopHandoff.HandlePullRequestAsync(
+            caller,
+            new JsonObject { ["email"] = BetaEmail },
+            Token);
+        pulled.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        string handoffId = pulled.Body["handoffId"]!.GetValue<string>();
+
+        HandoffEndpointResult firstAck = await desktopHandoff.HandlePullAckAsync(
+            caller,
+            new JsonObject { ["handoffId"] = handoffId, ["accepted"] = true },
+            Token);
+        firstAck.StatusCode.ShouldBe(StatusCodes.Status200OK);
+
+        ParkedFamilyHandoffService restartedDesktopHandoff = new(
+            mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
+            mesh.Desktop.Services.GetRequiredService<IPeerCrypto>(),
+            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
+            mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>(),
+            mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>(),
+            mesh.Desktop.Services.GetRequiredService<PeerSyncTrigger>(),
+            mesh.Desktop.Services.GetRequiredService<SessionFamilyStore>(),
+            mesh.Desktop.Services.GetRequiredService<ProfileFolderStore>(),
+            mesh.Desktop.Services.GetRequiredService<ClaudeStateFile>(),
+            mesh.Desktop.Services.GetRequiredService<ICredentialPairStore>(),
+            mesh.Desktop.Services.GetRequiredService<SharedStoreSlots>(),
+            mesh.Desktop.Services.GetRequiredService<QuotaState>(),
+            mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>(),
+            mesh.Desktop.Services.GetRequiredService<SwitchOptions>(),
+            mesh.Desktop.Services.GetRequiredService<PeerRegistry>(),
+            mesh.Desktop.Clock,
+            NullLogger<ParkedFamilyHandoffService>.Instance);
+
+        HandoffEndpointResult replayedAfterRestart = await restartedDesktopHandoff.HandlePullAckAsync(
+            caller,
+            new JsonObject { ["handoffId"] = handoffId, ["accepted"] = true },
+            Token);
+        replayedAfterRestart.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        replayedAfterRestart.Body["alreadyRetired"]!.GetValue<bool>().ShouldBeTrue();
     }
 }

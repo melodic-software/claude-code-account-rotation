@@ -15,7 +15,8 @@ internal sealed partial class PeerSyncWorker(
     PeerSyncTrigger trigger,
     FleetRuntimeConfig runtimeConfig,
     PeerSyncDelay delay,
-    ILogger<PeerSyncWorker> logger) : BackgroundService
+    ILogger<PeerSyncWorker> logger,
+    ParkedFamilyHandoffService? handoffService = null) : BackgroundService
 {
     public static readonly TimeSpan Cadence = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan DebounceWindow = TimeSpan.FromMilliseconds(250);
@@ -51,6 +52,10 @@ internal sealed partial class PeerSyncWorker(
             try
             {
                 _ = await syncService.SyncAllActivePeersAsync(stoppingToken);
+                if (handoffService is not null)
+                {
+                    _ = await handoffService.ReconcileAsync(stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

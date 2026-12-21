@@ -353,4 +353,92 @@ public sealed class PeerSyncEndToEndTests
         converged.ShouldNotBeNull();
         converged.Notes.ShouldBe("pushed by worker");
     }
+
+    [Fact]
+    public async Task PageZeroWithSmallRemainingBudgetDefersLaneHistoryToPageOneWithoutDroppingEntries()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        RosterFile desktopRoster = mesh.Desktop.Services.GetRequiredService<RosterFile>();
+        DateTimeOffset now = mesh.Desktop.Clock.GetUtcNow();
+        await desktopRoster.UpdateAsync(
+            r => r.With(new RosterEntry(AccountEmail.Parse(AlphaEmail).Value, "Alpha", null, null, Paused: false, Notes: new string('n', 800))),
+            Token);
+
+        List<LaneHistoryEntry> entries = [];
+        for (int i = 0; i < 6; i++)
+        {
+            var role = new CiRole($"DEFER{i:D2}", CiSecretScope.Organization, "acme-org");
+            entries.Add(new LaneHistoryEntry(now.AddSeconds(i), role, LaneHistoryEntry.TokenHalf, $"user{i}@example.com", null, LaneVia.Assign));
+        }
+
+        await desktopRoster.History.AppendAsync(entries, Token);
+
+        using PeerSyncService desktopSync = new(
+            mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
+            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
+            mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>(),
+            desktopRoster,
+            mesh.Desktop.Services.GetRequiredService<QuotaState>(),
+            mesh.Desktop.Services.GetRequiredService<UsageSnapshotCache>(),
+            mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>(),
+            mesh.Desktop.Services.GetRequiredService<PeerSyncCursorStore>(),
+            mesh.Desktop.Services.GetRequiredService<PeerLocalTelemetrySources>(),
+            mesh.Desktop.Clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
+        {
+            MaxSyncPayloadBytesOverride = 3500,
+        };
+
+        PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
+        outcome.Synced.ShouldBeTrue(outcome.Error);
+        outcome.PagesExchanged.ShouldBeGreaterThanOrEqualTo(2);
+
+        IReadOnlyList<LaneHistoryEntry> laptopHistory = await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token);
+        laptopHistory.Count.ShouldBe(6);
+    }
+
+    [Fact]
+    public async Task CallerCancellationPropagatesWithoutFalselyMarkingOnlinePeerOffline()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
+        mesh.Laptop.Services.GetRequiredService<PeerTelemetryCache>().TryGet(InProcessPeerMesh.DesktopId)!.Online.ShouldBeTrue();
+
+        mesh.SimulatedDelay = TimeSpan.FromSeconds(5);
+        using var callerCts = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        callerCts.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, callerCts.Token));
+
+        PeerTelemetrySnapshot? cached = mesh.Laptop.Services.GetRequiredService<PeerTelemetryCache>().TryGet(InProcessPeerMesh.DesktopId);
+        cached.ShouldNotBeNull();
+        cached.Online.ShouldBeTrue();
+        cached.LastSyncError.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task OfflinePeerSidesReportOnlineFalseInDashboardAndFleetConfig()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
+
+        mesh.Disconnected = true;
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeFalse();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateClient();
+        JsonObject? dash = await laptopClient.GetFromJsonAsync<JsonObject>("/api/dashboard", Token);
+        JsonObject remotePeer = dash!["remotePeers"]!.AsArray()[0]!.AsObject();
+        remotePeer["online"]!.GetValue<bool>().ShouldBeFalse();
+        remotePeer["sides"]!.AsArray().ShouldNotBeEmpty();
+        remotePeer["sides"]!.AsArray().ShouldAllBe(static s => !s!["online"]!.GetValue<bool>());
+
+        JsonObject? fleetConfig = await laptopClient.GetFromJsonAsync<JsonObject>("/api/fleet/config", Token);
+        JsonObject fleetPeer = fleetConfig!["remotePeers"]!.AsArray()[0]!.AsObject();
+        fleetPeer["online"]!.GetValue<bool>().ShouldBeFalse();
+        fleetPeer["liveSides"]!.AsArray().ShouldAllBe(static s => !s!["online"]!.GetValue<bool>());
+    }
 }

@@ -423,6 +423,7 @@ internal static class PeerV2Endpoints
             HttpContext http,
             FleetRuntimeConfig runtimeConfig,
             LiveDirectorySwitch liveSwitch,
+            RemoteControlRestartLock restartLock,
             WslSwitch wslSwitch,
             PeerRegistry localPeers,
             QuotaRefreshWorker worker,
@@ -459,7 +460,21 @@ internal static class PeerV2Endpoints
             string machineId = runtimeConfig.Machine.Id.Value;
             if (targetSide == PeerV2ImportHandler.LocalSideName)
             {
-                Result<SwitchOutcome, SwitchRefusal> localOutcome = await liveSwitch.SwitchToAsync(parsedEmail.Value, cancellationToken);
+                if (!restartLock.TryEnter())
+                {
+                    return RemoteSwitchRefusal(SwitchRefusal.MutationInProgress);
+                }
+
+                Result<SwitchOutcome, SwitchRefusal> localOutcome;
+                try
+                {
+                    localOutcome = await liveSwitch.SwitchToAsync(parsedEmail.Value, cancellationToken);
+                }
+                finally
+                {
+                    restartLock.Release();
+                }
+
                 if (localOutcome.IsFailure)
                 {
                     return RemoteSwitchRefusal(localOutcome.Error);
@@ -508,7 +523,9 @@ internal static class PeerV2Endpoints
     private static IResult RemoteSwitchRefusal(SwitchRefusal refusal)
     {
         var view = SwitchRefusalView.Of(refusal);
-        bool needsCredentials = refusal is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily;
+        bool needsCredentials = refusal is SwitchRefusal.TargetHasNoCredentials
+            or SwitchRefusal.NoFreeSessionFamily
+            or SwitchRefusal.HeldByOtherSide;
         return Results.Json(
             new
             {

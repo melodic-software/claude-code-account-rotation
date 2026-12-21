@@ -47,6 +47,7 @@ internal sealed partial class PeerSyncService : IDisposable
     internal const int MaxSyncPayloadBytes = 224 * 1024;
     private const int MaxPagesPerSyncPass = 32;
     private const int PayloadHeaderHeadroomBytes = 1024;
+    private const int MinPageZeroLaneBudgetBytes = 4096;
 
     private readonly IPeerTransport _transport;
     private readonly RemotePeerRegistry _peers;
@@ -100,6 +101,8 @@ internal sealed partial class PeerSyncService : IDisposable
 
     internal int MaxLaneHistoryBatchBytes { get; init; } = MaxSyncPayloadBytes;
 
+    internal int MaxSyncPayloadBytesOverride { get; init; } = MaxSyncPayloadBytes;
+
     public async Task<PeerTelemetrySnapshot> BuildLocalTelemetryAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock.GetUtcNow();
@@ -132,6 +135,7 @@ internal sealed partial class PeerSyncService : IDisposable
         ];
 
         HashSet<AccountEmail> childLiveAccounts = [];
+        HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
         foreach (Peer child in _localSources.LocalPeers.All)
         {
             using var childCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -144,6 +148,11 @@ internal sealed partial class PeerSyncService : IDisposable
                     if (childView.Value.LiveAccount is AccountEmail childLive)
                     {
                         childLiveAccounts.Add(childLive);
+                    }
+
+                    if (childView.Value.LiveFingerprint is RefreshTokenFingerprint childFp)
+                    {
+                        childLiveFingerprints.Add(childFp);
                     }
 
                     sides.Add(new PeerSideTelemetry(
@@ -215,11 +224,13 @@ internal sealed partial class PeerSyncService : IDisposable
                     && slot.HasCredentials
                     && slot.HeldBy is null
                     && !slot.Returning
-                    && !_localSources.SessionFamilies.HasTransitFile(slot.SlotPath))
+                    && !_localSources.SessionFamilies.HasTransitFile(slot.SlotPath)
+                    && await HolderRecordFile.ReadAsync(slot.SlotPath, cancellationToken) is null)
                 {
                     CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, cancellationToken);
                     if (pair is not null
                         && livePair?.Fingerprint != pair.Fingerprint
+                        && !childLiveFingerprints.Contains(pair.Fingerprint)
                         && !_quota.IsLoginDead(email, pair.Fingerprint, now))
                     {
                         parkedPullable.Add(email.Value);
@@ -593,11 +604,33 @@ internal sealed partial class PeerSyncService : IDisposable
             payload["wantLaneHistoryAfterKey"] = wantAfterKey;
         }
 
+        int effectiveCap = Math.Min(MaxSyncPayloadBytesOverride, MaxSyncPayloadBytes);
         int baseBytes = Encoding.UTF8.GetByteCount(payload.ToJsonString()) + PayloadHeaderHeadroomBytes;
-        int laneBudget = Math.Max(0, Math.Min(MaxLaneHistoryBatchBytes, MaxSyncPayloadBytes - baseBytes));
-        LaneHistoryBatch batch = laneBudget >= 256
-            ? await _rosterFile.History.ReadSinceAsync(outboundSince, laneBudget, cancellationToken, outboundAfterKey)
-            : new LaneHistoryBatch([], outboundSince, HasMore: false, EstimatedBytes: 0, outboundAfterKey);
+        int remainingPageBytes = Math.Max(0, effectiveCap - baseBytes);
+        int laneBudget = Math.Min(MaxLaneHistoryBatchBytes, remainingPageBytes);
+        LaneHistoryBatch batch;
+        if (!laneHistoryOnly && remainingPageBytes < MinPageZeroLaneBudgetBytes)
+        {
+            LaneHistoryBatch peek = await _rosterFile.History.ReadSinceAsync(
+                outboundSince,
+                MinPageZeroLaneBudgetBytes,
+                cancellationToken,
+                outboundAfterKey);
+            batch = new LaneHistoryBatch(
+                [],
+                outboundSince,
+                HasMore: peek.Entries.Count > 0 || peek.HasMore,
+                EstimatedBytes: 0,
+                outboundAfterKey);
+        }
+        else if (laneBudget >= 256)
+        {
+            batch = await _rosterFile.History.ReadSinceAsync(outboundSince, laneBudget, cancellationToken, outboundAfterKey);
+        }
+        else
+        {
+            batch = new LaneHistoryBatch([], outboundSince, HasMore: false, EstimatedBytes: 0, outboundAfterKey);
+        }
 
         JsonArray historyArray = [];
         foreach (LaneHistoryEntry entry in batch.Entries)

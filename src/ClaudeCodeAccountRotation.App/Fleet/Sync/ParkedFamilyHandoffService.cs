@@ -37,6 +37,7 @@ internal sealed partial class ParkedFamilyHandoffService
 {
     public const string HandoffTransitDirectoryName = "handoff";
     public const string PendingAcksDirectoryName = "pending-handoff-acks";
+    public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
 
     private readonly IPeerTransport _transport;
@@ -58,6 +59,7 @@ internal sealed partial class ParkedFamilyHandoffService
     private readonly ILogger<ParkedFamilyHandoffService> _logger;
     private readonly Lock _retiredLock = new();
     private readonly Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> _retiredReceipts = new(StringComparer.Ordinal);
+    private bool _retiredReceiptsLoaded;
 
     public ParkedFamilyHandoffService(
         IPeerTransport transport,
@@ -271,6 +273,7 @@ internal sealed partial class ParkedFamilyHandoffService
             string metadataPath = Path.Combine(stagingDir, "handoff.json");
             if (!File.Exists(metadataPath))
             {
+                await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
                 lock (_retiredLock)
                 {
                     if (_retiredReceipts.TryGetValue(handoffId!, out (MachineId Requester, DateTimeOffset RetiredAt) receipt))
@@ -284,7 +287,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     }
                 }
 
-                return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed" });
+                return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed", ["reclaimed"] = true });
             }
 
             JsonObject? meta = await ReadJsonObjectAsync(metadataPath, cancellationToken);
@@ -319,11 +322,14 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             DateTimeOffset now = _clock.GetUtcNow();
+            await EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken.None);
             lock (_retiredLock)
             {
                 _retiredReceipts[handoffId!] = (caller.Peer.Machine, now);
                 PruneRetiredReceiptsLocked(now);
             }
+
+            await PersistRetiredReceiptsUnguardedAsync(CancellationToken.None);
 
             _syncTrigger.NotifyLocalMutation();
             LogParkedFamilyRetired(emailText, caller.Peer.Machine.Value, handoffId!);
@@ -469,7 +475,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 return Result<ParkedFamilyPullResult, string>.Failure("pulled credential fingerprint verification failed");
             }
 
-            await WritePendingAckAsync(handoffId!, peer.Machine, email.Value, expectedFp.Sha256Hex, CancellationToken.None);
+            await WritePendingAckAsync(handoffId!, peer.Machine, email.Value, expectedFp.Sha256Hex, slotPath: null, CancellationToken.None);
             Result<(SessionFamilyId FamilyId, string SlotPath), string> installed = await InstallPulledFamilyAsync(
                 email,
                 plaintext,
@@ -482,6 +488,8 @@ internal sealed partial class ParkedFamilyHandoffService
                 await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, expectedFp.Sha256Hex, accepted: false, CancellationToken.None);
                 return Result<ParkedFamilyPullResult, string>.Failure(installed.Error);
             }
+
+            await WritePendingAckAsync(handoffId!, peer.Machine, email.Value, expectedFp.Sha256Hex, installed.Value.SlotPath, CancellationToken.None);
 
             Result<int, string> ackStatus = await SendAckAsync(peer.Machine, handoffId!, email.Value, expectedFp.Sha256Hex, accepted: true, cancellationToken);
             if (ackStatus.IsSuccess && ackStatus.Value is >= 200 and < 300)

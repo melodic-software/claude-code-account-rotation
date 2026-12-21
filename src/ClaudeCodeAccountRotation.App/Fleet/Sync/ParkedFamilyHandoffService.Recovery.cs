@@ -124,8 +124,15 @@ internal sealed partial class ParkedFamilyHandoffService
                 continue;
             }
 
+            string? slotPath = PeerSyncJson.Text(ack, "slotPath");
             Result<int, string> sent = await SendAckAsync(sourceMachine.Value, handoffId, email, fingerprint, accepted: true, cancellationToken);
-            if (sent.IsSuccess && (sent.Value is >= 200 and < 300 || sent.Value is 404 or 409))
+            if (sent.IsSuccess && sent.Value == 409)
+            {
+                await RollbackInstalledAccountAsync(email, slotPath, new RefreshTokenFingerprint(fingerprint), cancellationToken);
+                StagedImportCredentialPairStore.DeleteIfPresent(file);
+                replayed++;
+            }
+            else if (sent.IsSuccess && (sent.Value is >= 200 and < 300 || sent.Value == 404))
             {
                 StagedImportCredentialPairStore.DeleteIfPresent(file);
                 replayed++;
@@ -170,19 +177,31 @@ internal sealed partial class ParkedFamilyHandoffService
         _ = await SendAckAsync(sourceMachine, handoffId, email, fingerprint, accepted, cancellationToken);
     }
 
-    private async Task WritePendingAckAsync(string handoffId, MachineId sourceMachine, string email, string fingerprint, CancellationToken cancellationToken)
+    private async Task WritePendingAckAsync(
+        string handoffId,
+        MachineId sourceMachine,
+        string email,
+        string fingerprint,
+        string? slotPath,
+        CancellationToken cancellationToken)
     {
         string dir = PendingAcksRootDirectory();
         Directory.CreateDirectory(dir);
+        JsonObject payload = new()
+        {
+            ["handoffId"] = handoffId,
+            ["sourceMachine"] = sourceMachine.Value,
+            ["email"] = email,
+            ["fingerprint"] = fingerprint,
+        };
+        if (!string.IsNullOrWhiteSpace(slotPath))
+        {
+            payload["slotPath"] = slotPath;
+        }
+
         await AtomicJsonFile.WriteAsync(
             Path.Combine(dir, handoffId + ".json"),
-            new JsonObject
-            {
-                ["handoffId"] = handoffId,
-                ["sourceMachine"] = sourceMachine.Value,
-                ["email"] = email,
-                ["fingerprint"] = fingerprint,
-            },
+            payload,
             cancellationToken);
     }
 
@@ -196,6 +215,96 @@ internal sealed partial class ParkedFamilyHandoffService
 
     private string PendingAcksRootDirectory() =>
         Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", PendingAcksDirectoryName);
+
+    private string RetiredReceiptsPath() =>
+        Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", RetiredReceiptsFileName);
+
+    private async Task RollbackInstalledAccountAsync(
+        string emailText,
+        string? recordedSlotPath,
+        RefreshTokenFingerprint expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(recordedSlotPath))
+        {
+            await RollbackInstalledSlotAsync(recordedSlotPath, expectedFingerprint, cancellationToken);
+            return;
+        }
+
+        if (AccountEmail.Parse(emailText) is not { IsSuccess: true } email)
+        {
+            return;
+        }
+
+        string accountFolder = _profiles.FolderPathFor(email.Value);
+        if (!Directory.Exists(accountFolder))
+        {
+            return;
+        }
+
+        foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
+        {
+            await RollbackInstalledSlotAsync(slotPath, expectedFingerprint, cancellationToken);
+        }
+    }
+
+    private async Task EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken cancellationToken)
+    {
+        lock (_retiredLock)
+        {
+            if (_retiredReceiptsLoaded)
+            {
+                return;
+            }
+        }
+
+        JsonObject? root = await ReadJsonObjectAsync(RetiredReceiptsPath(), cancellationToken);
+        DateTimeOffset now = _clock.GetUtcNow();
+        lock (_retiredLock)
+        {
+            if (_retiredReceiptsLoaded)
+            {
+                return;
+            }
+
+            if (root?["receipts"] is JsonObject receipts)
+            {
+                foreach ((string handoffId, JsonNode? node) in receipts)
+                {
+                    if (node is JsonObject item
+                        && PeerSyncJson.Text(item, "requester") is string requesterText
+                        && MachineId.Parse(requesterText) is { IsSuccess: true } requester
+                        && PeerSyncJson.ParseInstant(PeerSyncJson.Text(item, "retiredAt")) is DateTimeOffset retiredAt)
+                    {
+                        _retiredReceipts[handoffId] = (requester.Value, retiredAt);
+                    }
+                }
+            }
+
+            PruneRetiredReceiptsLocked(now);
+            _retiredReceiptsLoaded = true;
+        }
+    }
+
+    private async Task PersistRetiredReceiptsUnguardedAsync(CancellationToken cancellationToken)
+    {
+        JsonObject receipts = [];
+        lock (_retiredLock)
+        {
+            foreach ((string handoffId, (MachineId requester, DateTimeOffset retiredAt)) in _retiredReceipts.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+            {
+                receipts[handoffId] = new JsonObject
+                {
+                    ["requester"] = requester.Value,
+                    ["retiredAt"] = PeerSyncJson.FormatInstant(retiredAt),
+                };
+            }
+        }
+
+        string path = RetiredReceiptsPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await AtomicJsonFile.WriteAsync(path, new JsonObject { ["receipts"] = receipts }, cancellationToken);
+    }
 
     private static SessionFamilyId ChooseTargetFamily(IReadOnlyList<SessionFamilySlotDetail> existingSlots)
     {
@@ -321,7 +430,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
     private void PruneRetiredReceiptsLocked(DateTimeOffset now)
     {
-        DateTimeOffset cutoff = now - TimeSpan.FromHours(1);
+        DateTimeOffset cutoff = now - TimeSpan.FromHours(24);
         foreach (string key in _retiredReceipts.Where(kv => kv.Value.RetiredAt < cutoff).Select(static kv => kv.Key).ToList())
         {
             _retiredReceipts.Remove(key);
