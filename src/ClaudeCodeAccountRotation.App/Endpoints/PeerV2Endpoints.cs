@@ -281,10 +281,17 @@ internal static class PeerV2Endpoints
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
     }
 
-    private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide, PeerRegistry localPeers) =>
-        caller.Peer.Policy.IsInboundSideAuthorized(
-            targetSide,
-            side => side == PeerV2ImportHandler.LocalSideName || localPeers.For(side) is not null);
+    private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide, PeerRegistry localPeers)
+    {
+        bool IsHostedLocally(SideName side) => side == PeerV2ImportHandler.LocalSideName || localPeers.For(side) is not null;
+        if (caller.Peer.Policy.IsInboundSideAuthorized(targetSide, IsHostedLocally))
+        {
+            return true;
+        }
+
+        return targetSide == PeerV2ImportHandler.LocalSideName
+            && caller.Peer.Policy.IsInboundSideAuthorized(new SideName("local"), IsHostedLocally);
+    }
 
     private static IResult ForbiddenSide(SideName targetSide) =>
         Results.Json(

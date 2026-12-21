@@ -290,7 +290,10 @@ internal static class FleetManagementEndpoints
                     {
                         Scope = nextScope ?? existing.Policy.Scope,
                         Sides = nextSides ?? existing.Policy.Sides,
-                        InboundSides = nextInboundSides ?? existing.Policy.InboundSides,
+                        InboundSides = nextInboundSides
+                            ?? (nextSides is not null && existing.Policy.InboundSides is null
+                                ? existing.Policy.Sides
+                                : existing.Policy.InboundSides),
                     };
                     RemotePeerConfiguration updatedPeer = existing with
                     {

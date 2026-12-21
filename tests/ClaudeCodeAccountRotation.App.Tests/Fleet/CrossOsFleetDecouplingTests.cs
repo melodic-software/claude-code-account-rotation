@@ -776,6 +776,64 @@ public sealed class CrossOsFleetDecouplingTests
             .ShouldBe([SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName)]);
     }
 
+    [Fact]
+    public async Task LegacyLocalSideTargetAndPendingPatchNormalizeToLocalSideNameAndPatchSidesPreservesInboundAcl()
+    {
+        PeerV2ImportHandler.ResolveTargetSide("local").ShouldBe(PeerV2ImportHandler.LocalSideName);
+        PeerV2ImportHandler.ResolveTargetSide("LOCAL").ShouldBe(PeerV2ImportHandler.LocalSideName);
+
+        MachineId localId = MachineId.Parse("host-01").Value;
+        MachineId studioId = MachineId.Parse("studio-01").Value;
+        using var peerKeys = PeerKeyMaterial.Generate();
+        await using AppFactory factory = new(sharedStore: true);
+        factory.ConfigureMachine(localId, "Host", MachineRole.Peer);
+
+        RemotePeerConfiguration legacyPeer = new(
+            studioId,
+            "Studio",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://studio.local:48212/"), peerKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [new SideName("local")], RemotePeerPolicy.DefaultCommitBudget));
+
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([legacyPeer])));
+        };
+
+        PeerV2PendingPatchStore patchStore = new(factory.Services.GetRequiredService<SwitchOptions>().AppDataDirectory);
+        await patchStore.WriteAsync(
+            new PeerV2PendingPatch(
+                AccountEmail.Parse(AlphaEmail).Value,
+                new SideName("local"),
+                CredentialFiles.Pair("legacy-in").Fingerprint,
+                AppFactory.AccountJson(AlphaEmail),
+                Outgoing: null)
+            {
+                Caller = studioId,
+                OutgoingFingerprint = CredentialFiles.Pair("legacy-out").Fingerprint,
+                Swapped = false,
+            },
+            Token);
+
+        PeerV2ImportHandler handler = factory.Services.GetRequiredService<PeerV2ImportHandler>();
+        Result<string, string> recovered = await handler.RecoverPendingPatchAsync(Token);
+        recovered.IsSuccess.ShouldBeTrue();
+        (await patchStore.ReadAsync(Token)).ShouldBeNull();
+
+        using HttpClient client = factory.CreateMutatingClient();
+        HttpResponseMessage patchResponse = await client.PatchAsJsonAsync(
+            new Uri("/api/fleet/peers/" + studioId.Value, UriKind.Relative),
+            new { sides = Array.Empty<string>() },
+            Token);
+        patchResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        RemotePeerRegistry registry = factory.Services.GetRequiredService<RemotePeerRegistry>();
+        RemotePeerConfiguration? updated = registry.ForMachine(studioId);
+        updated.ShouldNotBeNull();
+        updated.Policy.Sides.ShouldBeEmpty();
+        updated.Policy.InboundSides.ShouldBe([new SideName("local")]);
+        updated.Policy.IsInboundSideAuthorized(SideName.Wsl, static _ => true).ShouldBeFalse();
+    }
+
     private static RemotePeerConfiguration MakePeer(MachineId id, string label, string url, PeerKeyMaterial keys) => new(
         id,
         label,

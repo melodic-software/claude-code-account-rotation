@@ -619,7 +619,10 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     }
 
     internal static SideName ResolveTargetSide(string? side) =>
-        string.IsNullOrWhiteSpace(side) ? LocalSideName : new SideName(side.Trim());
+        string.IsNullOrWhiteSpace(side)
+        || string.Equals(side.Trim(), "local", StringComparison.OrdinalIgnoreCase)
+            ? LocalSideName
+            : new SideName(side.Trim());
 
     internal static bool IsOwnershipRefusal(string error) =>
         string.Equals(error, OtherPeerOwnershipError, StringComparison.Ordinal);

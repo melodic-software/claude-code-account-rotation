@@ -78,7 +78,7 @@ public sealed class RemotePeerConfigurationTests
         legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), ["macos"]).ShouldBeTrue();
         legacyDynamicPolicy.IsOutboundSideAuthorized(SideName.Wsl, ["macos"]).ShouldBeFalse();
         legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), reportedSides: null).ShouldBeFalse();
-        legacyDynamicPolicy.IsInboundSideAuthorized(new SideName("linux"), static side => side == new SideName("linux")).ShouldBeTrue();
+        legacyDynamicPolicy.IsInboundSideAuthorized(new SideName("linux"), static side => side == new SideName("linux")).ShouldBeFalse();
         legacyDynamicPolicy.IsInboundSideAuthorized(SideName.Wsl, static side => side == new SideName("linux")).ShouldBeFalse();
 
         RemotePeerPolicy readOnlyDynamicPolicy = new(

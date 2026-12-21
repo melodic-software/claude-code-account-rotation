@@ -43,7 +43,7 @@ public sealed record RemotePeerPolicy(
     /// Whether the remote peer is authorized to act on <paramref name="targetSide"/>
     /// hosted by this machine. Explicit <see cref="InboundSides"/> take precedence;
     /// otherwise legacy non-empty <see cref="Sides"/> are enforced, and an empty
-    /// <see cref="Sides"/> list authorizes all local sides hosted on this machine.
+    /// <see cref="Sides"/> list fails closed.
     /// </summary>
     public bool IsInboundSideAuthorized(SideName targetSide, Func<SideName, bool> isHostedLocally)
     {
@@ -53,9 +53,7 @@ public sealed record RemotePeerPolicy(
             return InboundSides.Contains(targetSide);
         }
 
-        return Sides.Count > 0
-            ? Sides.Contains(targetSide)
-            : isHostedLocally(targetSide);
+        return Sides.Count > 0 && Sides.Contains(targetSide);
     }
 }
 
