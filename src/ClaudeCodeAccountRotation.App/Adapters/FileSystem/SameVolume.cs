@@ -63,19 +63,20 @@ internal static partial class SameVolume
         string.Equals(leftRoot, rightRoot, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The device id of <paramref name="path"/> on linux-x64, or of the nearest
-    /// existing ancestor when the path is not there yet (a rename's destination).
-    /// Null when the id cannot be read, including on every Unix this layout
-    /// does not describe, so the caller refuses the move.
+    /// The device id of <paramref name="path"/> on linux-x64 or linux-arm64, or of
+    /// the nearest existing ancestor when the path is not there yet (a rename's
+    /// destination). Null when the id cannot be read, including on every Unix this
+    /// layout does not describe, so the caller refuses the move.
     /// </summary>
     public static long? DeviceId(string path)
     {
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.OSArchitecture != Architecture.X64)
+        if (!OperatingSystem.IsLinux()
+            || RuntimeInformation.OSArchitecture is not (Architecture.X64 or Architecture.Arm64))
         {
             return null;
         }
 
-        return DeviceIdLinuxX64(path);
+        return DeviceIdLinux(path);
     }
 
     /// <summary>
@@ -124,14 +125,14 @@ internal static partial class SameVolume
     }
 
     [SupportedOSPlatform("linux")]
-    private static long? DeviceIdLinuxX64(string path)
+    private static long? DeviceIdLinux(string path)
     {
         try
         {
             string? current = Path.GetFullPath(path);
             while (!string.IsNullOrEmpty(current))
             {
-                if (StatLinuxX64(current, out LinuxX64Stat stat) == 0)
+                if (StatLinux(current, out LinuxStat stat) == 0)
                 {
                     return unchecked((long)stat.StDev);
                 }
@@ -159,14 +160,15 @@ internal static partial class SameVolume
     }
 
     /// <summary>
-    /// glibc <c>struct stat</c> on linux-x64, only as far as <c>st_dev</c>.
-    /// Measured on glibc 2.39: <c>sizeof(struct stat)</c> is 144 and
-    /// <c>st_dev</c> is the first field. The buffer is that size so <c>stat</c>
-    /// does not write past it. <c>stat</c> follows a symlink, which is the
-    /// device a directory names and the device a file created through it lands on.
+    /// glibc <c>struct stat</c> on linux-x64 and linux-arm64, only as far as <c>st_dev</c>.
+    /// Measured on glibc 2.39: <c>sizeof(struct stat)</c> is 144 on x86_64 and 128 on
+    /// aarch64, with 8-byte <c>st_dev</c> at offset 0 on both. The 144-byte buffer fits
+    /// either layout so <c>stat</c> never writes past it. <c>stat</c> follows a symlink,
+    /// which is the device a directory names and the device a file created through it
+    /// lands on.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 144)]
-    private struct LinuxX64Stat
+    private struct LinuxStat
     {
         [FieldOffset(0)]
         public ulong StDev;
@@ -191,5 +193,5 @@ internal static partial class SameVolume
     [LibraryImport("libc", EntryPoint = "stat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [SupportedOSPlatform("linux")]
-    private static partial int StatLinuxX64(string path, out LinuxX64Stat buffer);
+    private static partial int StatLinux(string path, out LinuxStat buffer);
 }

@@ -30,8 +30,14 @@ cat >"$work/appdata/config.json" <<JSON
 JSON
 
 port=48299
-"$work/publish/claude-code-account-rotation" --config "$work/appdata/config.json" --port "$port" \
-  >"$work/follower.log" 2>&1 &
+test -x "$work/publish/claude-code-account-rotation"
+if [[ "$(uname -m)" == "x86_64" ]]; then
+  "$work/publish/claude-code-account-rotation" --config "$work/appdata/config.json" --port "$port" \
+    >"$work/follower.log" 2>&1 &
+else
+  dotnet "$work/publish/claude-code-account-rotation.dll" --config "$work/appdata/config.json" --port "$port" \
+    >"$work/follower.log" 2>&1 &
+fi
 follower_pid=$!
 
 for _ in $(seq 1 60); do
