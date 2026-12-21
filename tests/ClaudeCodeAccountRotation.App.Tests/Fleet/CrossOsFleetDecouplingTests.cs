@@ -123,6 +123,10 @@ public sealed class CrossOsFleetDecouplingTests
         JsonObject renamedConfig = (await client.GetFromJsonAsync<JsonObject>("/api/fleet/config", Token))!;
         renamedConfig["machineLabel"]!.GetValue<string>().ShouldBe("Studio Host");
         renamedConfig["pairingBundle"]!["label"]!.GetValue<string>().ShouldBe("Studio Host");
+
+        PeerV2ImportHandler importHandler = factory.Services.GetRequiredService<PeerV2ImportHandler>();
+        PeerV2Protocol.PeerV2DashboardView peerDashboard = await importHandler.ReadDashboardAsync(Token);
+        peerDashboard.MachineLabel.ShouldBe("Studio Host");
     }
 
     [Fact]
@@ -148,6 +152,7 @@ public sealed class CrossOsFleetDecouplingTests
             ["baseUrl"] = "https://100.64.0.21:48215",
             ["pinnedPublicKey"] = macKeys.PublicBundle.ToPinnedString(),
             ["sides"] = new JsonArray("macos"),
+            ["inboundSides"] = new JsonArray(),
             ["scope"] = "readOnlyTelemetry",
         }.ToJsonString();
 
@@ -551,8 +556,8 @@ public sealed class CrossOsFleetDecouplingTests
             AppVersion: "3.10.0",
             Sides:
             [
-                new PeerSideTelemetry("macos", Online: true, LiveAccount: AlphaEmail, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: BetaEmail, CanRelease: true),
+                new PeerSideTelemetry("macos", Online: true, LiveAccount: AlphaEmail, Detail: "online", CanRelease: false),
+                new PeerSideTelemetry("wsl", Online: false, LiveAccount: BetaEmail, Detail: "offline: timed out", CanRelease: true),
             ],
             LoggedInAccounts: [AlphaEmail, BetaEmail],
             StoredSecretAccounts: [],
@@ -565,10 +570,14 @@ public sealed class CrossOsFleetDecouplingTests
         preserved.ShouldNotBeNull();
         preserved.Online.ShouldBeFalse();
         preserved.Sides.Count.ShouldBe(2);
-        preserved.Sides.Single(static s => s.Side == "macos").Online.ShouldBeFalse();
-        preserved.Sides.Single(static s => s.Side == "macos").LiveAccount.ShouldBe(AlphaEmail);
-        preserved.Sides.Single(static s => s.Side == "wsl").Online.ShouldBeFalse();
-        preserved.Sides.Single(static s => s.Side == "wsl").LiveAccount.ShouldBe(BetaEmail);
+        PeerSideTelemetry macSide = preserved.Sides.Single(static s => s.Side == "macos");
+        macSide.Online.ShouldBeFalse();
+        macSide.LiveAccount.ShouldBe(AlphaEmail);
+        macSide.Detail.ShouldBe("offline");
+        PeerSideTelemetry wslSide = preserved.Sides.Single(static s => s.Side == "wsl");
+        wslSide.Online.ShouldBeFalse();
+        wslSide.LiveAccount.ShouldBe(BetaEmail);
+        wslSide.Detail.ShouldBe("offline: timed out");
     }
 
     [Fact]
@@ -730,6 +739,41 @@ public sealed class CrossOsFleetDecouplingTests
         card.PeerLoggedInMachines!.ShouldBe(["MacBook"]);
         card.PeerStoredSecrets!.ShouldBe(["MacBook"]);
         card.RemoteTargets!.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task NoFreeSessionFamilyConflictUsesLocalOsHolderDisplayLabel()
+    {
+        await using AppFactory factory = new(sharedStore: true);
+        FakePeerRotationInstance childWsl = new(mailbox: Path.GetTempPath())
+        {
+            OutgoingEmail = BetaEmail,
+            OutgoingRefreshToken = "refresh-beta-wsl",
+        };
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(
+                new PeerRegistry([new Peer(childWsl, null, factory.ProfilesRoot)])));
+        };
+
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-alpha-live", Token);
+        await factory.WriteStateFileAsync(AlphaEmail, Token);
+        string alphaFolder = Path.Combine(factory.ProfilesRoot, AlphaEmail);
+        Directory.CreateDirectory(alphaFolder);
+        await File.WriteAllTextAsync(Path.Combine(alphaFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(AlphaEmail).ToJsonString(), Token);
+
+        using HttpClient client = factory.CreateMutatingClient();
+        HttpResponseMessage response = await client.PostAsync(
+            new Uri("/api/sides/wsl/accounts/" + Uri.EscapeDataString(AlphaEmail) + "/switch", UriKind.Relative),
+            content: null,
+            Token);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.NoFreeSessionFamily));
+        body["activeHolders"]!.AsArray()
+            .Select(static node => node!.GetValue<string>())
+            .ShouldBe([SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName)]);
     }
 
     private static RemotePeerConfiguration MakePeer(MachineId id, string label, string url, PeerKeyMaterial keys) => new(

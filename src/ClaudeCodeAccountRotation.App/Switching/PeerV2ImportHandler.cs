@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -36,6 +37,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     private readonly IPeerCrypto _crypto;
     private readonly PeerV2ImportStorage _storage;
     private readonly ClaudeCodeAccountRotationConfiguration _configuration;
+    private readonly FleetRuntimeConfig? _runtimeConfig;
     private readonly TimeProvider _clock;
     private readonly OAuthRefreshLock _refreshLock;
     private readonly PeerV2PendingPatchStore _pendingPatchStore;
@@ -52,7 +54,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         IPeerCrypto crypto,
         PeerV2ImportStorage storage,
         ClaudeCodeAccountRotationConfiguration configuration,
-        TimeProvider clock)
+        TimeProvider clock,
+        FleetRuntimeConfig? runtimeConfig = null)
     {
         ArgumentNullException.ThrowIfNull(crypto);
         ArgumentNullException.ThrowIfNull(storage);
@@ -61,6 +64,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         _crypto = crypto;
         _storage = storage;
         _configuration = configuration;
+        _runtimeConfig = runtimeConfig;
         _clock = clock;
         _refreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock);
         _pendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory);
@@ -82,7 +86,10 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
     public async Task<PeerV2Protocol.PeerV2DashboardView> ReadDashboardAsync(CancellationToken cancellationToken)
     {
-        MachineConfiguration machine = _configuration.Machine ?? MachineConfiguration.Default;
+        MachineConfiguration machine = _runtimeConfig?.Machine ?? _configuration.Machine ?? MachineConfiguration.Default;
+        string machineLabel = _runtimeConfig is not null
+            ? _runtimeConfig.DashboardMachineLabel
+            : FleetRuntimeConfig.ResolveDisplayLabel(machine.Label);
         List<PeerV2Protocol.PeerV2SideView> sides = [];
 
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
@@ -135,7 +142,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             ProtocolVersion = ProtocolVersion.Current.Value,
             AppVersion = AppComposition.Version,
             MachineId = machine.Id.Value,
-            MachineLabel = Fleet.FleetRuntimeConfig.ResolveDisplayLabel(machine.Label),
+            MachineLabel = machineLabel,
             MachineRole = machine.Role.ToString().ToLowerInvariant(),
             Sides = sides,
         };

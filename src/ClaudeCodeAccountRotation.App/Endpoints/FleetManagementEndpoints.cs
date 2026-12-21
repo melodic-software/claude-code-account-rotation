@@ -151,6 +151,7 @@ internal static class FleetManagementEndpoints
                     return Results.BadRequest(new { error = "pairing bundle must contain only public keys, never private keys or tokens" });
                 }
 
+                parsedBundle.Remove("inboundSides");
                 ApplyTopLevelOverrides(body, parsedBundle);
                 bundle = parsedBundle;
             }

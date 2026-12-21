@@ -736,7 +736,7 @@ internal sealed partial class PeerSyncService : IDisposable
     {
         PeerTelemetrySnapshot? existing = _telemetryCache.TryGet(peer.Machine);
         IReadOnlyList<PeerSideTelemetry> offlineSides = existing is { Sides.Count: > 0 }
-            ? [.. existing.Sides.Select(static side => side with { Online = false })]
+            ? [.. existing.Sides.Select(MarkSideOffline)]
             : [.. peer.Policy.Sides.Select(static side => new PeerSideTelemetry(
                 side.Value,
                 Online: false,
@@ -769,6 +769,15 @@ internal sealed partial class PeerSyncService : IDisposable
 
         _ = await _telemetryCache.UpsertAsync(offline, cancellationToken);
     }
+
+    private static PeerSideTelemetry MarkSideOffline(PeerSideTelemetry side) => side with
+    {
+        Online = false,
+        Detail = string.IsNullOrWhiteSpace(side.Detail)
+            || side.Detail.StartsWith("online", StringComparison.OrdinalIgnoreCase)
+            ? "offline"
+            : side.Detail,
+    };
 
     private async Task<CredentialPair?> TryReadLivePairAsync(CancellationToken cancellationToken)
     {

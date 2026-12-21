@@ -343,7 +343,11 @@ internal static class FleetConfigurationParser
                 return Result<List<SideName>?, string>.Failure("remotePeers." + propertyName + " entries must be non-empty strings");
             }
 
-            sides.Add(new SideName(text.Trim()));
+            SideName side = new(text.Trim());
+            if (!sides.Contains(side))
+            {
+                sides.Add(side);
+            }
         }
 
         return Result<List<SideName>?, string>.Success(sides);
