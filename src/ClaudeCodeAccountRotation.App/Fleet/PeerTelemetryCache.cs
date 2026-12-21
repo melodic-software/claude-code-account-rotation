@@ -13,7 +13,18 @@ internal sealed record PeerSideTelemetry(
     bool Online,
     string? LiveAccount,
     string? AppVersion = null,
-    string? Detail = null);
+    string? Detail = null,
+    bool? CanRelease = null)
+{
+    internal static bool IsNativeSideName(string? side) =>
+        side is not null
+        && (string.Equals(side, "windows", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(side, "macos", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(side, "linux", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(side, "local", StringComparison.OrdinalIgnoreCase));
+
+    internal bool EffectiveCanRelease => CanRelease ?? !IsNativeSideName(Side);
+}
 
 /// <summary>Boolean presence of OS-keychain secrets held on a remote peer (zero secret values).</summary>
 internal sealed record PeerStoredSecretSummary(
@@ -220,6 +231,7 @@ internal sealed class PeerTelemetryCache : IDisposable
                 ["liveAccount"] = side.LiveAccount,
                 ["appVersion"] = side.AppVersion,
                 ["detail"] = side.Detail,
+                ["canRelease"] = side.EffectiveCanRelease,
             });
         }
 
@@ -311,7 +323,8 @@ internal sealed class PeerTelemetryCache : IDisposable
                         Bool(sideObj, "online"),
                         Text(sideObj, "liveAccount"),
                         Text(sideObj, "appVersion"),
-                        Text(sideObj, "detail")));
+                        Text(sideObj, "detail"),
+                        NullableBool(sideObj, "canRelease") ?? !PeerSideTelemetry.IsNativeSideName(sideName)));
                 }
             }
         }
@@ -396,4 +409,7 @@ internal sealed class PeerTelemetryCache : IDisposable
 
     private static bool Bool(JsonObject obj, string key) =>
         obj[key] is JsonValue value && value.TryGetValue(out bool parsed) && parsed;
+
+    private static bool? NullableBool(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 }

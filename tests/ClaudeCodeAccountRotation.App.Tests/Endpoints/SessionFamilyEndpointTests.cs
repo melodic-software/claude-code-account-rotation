@@ -98,7 +98,7 @@ public sealed class SessionFamilyEndpointTests
         families.Count.ShouldBe(2);
         families[0]!["id"]!.GetValue<string>().ShouldBe("default");
         families[0]!["state"]!.GetValue<string>().ShouldBe("active");
-        families[0]!["heldBy"]!.GetValue<string>().ShouldBe("Win");
+        families[0]!["heldBy"]!.GetValue<string>().ShouldBe(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
         families[1]!["id"]!.GetValue<string>().ShouldBe("s2");
         families[1]!["state"]!.GetValue<string>().ShouldBe("parked");
     }

@@ -36,14 +36,16 @@ internal sealed record DashboardView(
     string? Version = null,
     string? MachineId = null,
     bool SyncPaused = false,
-    IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null);
+    IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null,
+    string? LocalSide = null);
 
 /// <summary>One reported side on a paired remote peer, sourced non-blockingly from <see cref="Fleet.PeerTelemetryCache"/>.</summary>
 internal sealed record RemotePeerSideView(
     string Side,
     bool Online,
     string? LiveAccount,
-    string? Detail);
+    string? Detail,
+    bool CanRelease = false);
 
 /// <summary>Cached live status and sides of one paired remote peer for the dashboard rail and Fleet view.</summary>
 internal sealed record RemotePeerDashboardView(
@@ -66,6 +68,16 @@ internal sealed record AccountHolderView(
     string Side,
     bool IsLocal,
     bool Online);
+
+/// <summary>Per-remote-side switch and release readiness for one account card.</summary>
+internal sealed record RemoteSwitchTargetView(
+    string MachineId,
+    string MachineLabel,
+    string Side,
+    string State,
+    bool CanSwitch,
+    bool CanRelease,
+    string? Reason = null);
 
 /// <summary>Opt-in CI Console API key auto-rotation status as the page reads it.</summary>
 internal sealed record ApiKeyAutoRotationView(
@@ -269,7 +281,8 @@ internal sealed record AccountCardView(
     IReadOnlyList<AccountHolderView>? Holders = null,
     IReadOnlyList<string>? PeerLoggedInMachines = null,
     IReadOnlyList<string>? PeerStoredSecrets = null,
-    string? PeerPullAvailableFrom = null);
+    string? PeerPullAvailableFrom = null,
+    IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null);
 
 /// <summary>
 /// The roster entry behind a card, or null when the account is on the machine

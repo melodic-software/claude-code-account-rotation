@@ -546,6 +546,68 @@ internal static class PeerV2Endpoints
                 mode = "local",
             });
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/remote-release", static async (
+            HttpContext http,
+            FleetRuntimeConfig runtimeConfig,
+            WslSwitch wslSwitch,
+            PeerRegistry localPeers,
+            QuotaRefreshWorker worker,
+            PeerSyncTrigger syncTrigger,
+            CancellationToken cancellationToken) =>
+        {
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
+            {
+                return pausedRefusal;
+            }
+
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid remote-release request body" });
+            }
+
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(PeerSyncJson.Text(body, "side"));
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            if (targetSide == PeerV2ImportHandler.LocalSideName)
+            {
+                return Results.Json(
+                    new
+                    {
+                        refusal = "ReleaseUnsupported",
+                        message = "The native local side cannot be released.",
+                    },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (localPeers.For(targetSide) is null)
+            {
+                return Results.BadRequest(new { error = "unknown side '" + targetSide.Value + "' on this machine" });
+            }
+
+            await worker.YieldAsync(cancellationToken);
+            Result<WslSwitchOutcome, SwitchRefusal> releaseOutcome =
+                await wslSwitch.ReleaseAsync(targetSide, quarantineForeignFamily: false, cancellationToken);
+            if (releaseOutcome.IsFailure)
+            {
+                return RemoteSwitchRefusal(releaseOutcome.Error);
+            }
+
+            syncTrigger.NotifyLocalMutation();
+            return Results.Ok(new
+            {
+                machine = runtimeConfig.Machine.Id.Value,
+                side = targetSide.Value,
+                now = (string?)null,
+                parkedAs = releaseOutcome.Value.ParkedAs?.Value,
+                at = releaseOutcome.Value.At,
+            });
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
     }
 
     private static IResult? RefusalIfPaused(FleetRuntimeConfig runtimeConfig, AuthenticatedPeerContext caller)
