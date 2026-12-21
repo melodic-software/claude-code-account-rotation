@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
@@ -396,6 +397,13 @@ internal static class PeerV2Endpoints
             [AsParameters] RoleEndpoints.RoleCheckServices services,
             CancellationToken cancellationToken) =>
         {
+            if (services.Reader is UnavailableGhApiReader)
+            {
+                return Results.Json(
+                    new { error = "gh CLI is unavailable on this peer" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return await RoleEndpoints.CheckRolesAsync(body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
@@ -405,6 +413,13 @@ internal static class PeerV2Endpoints
             [AsParameters] RoleEndpoints.KillSwitchServices services,
             CancellationToken cancellationToken) =>
         {
+            if (services.Reader is UnavailableGhApiReader || services.Writer is UnavailableGhVariableWriter)
+            {
+                return Results.Json(
+                    new { error = "gh CLI is unavailable on this peer" },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return await RoleEndpoints.SetKillSwitchAsync(body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));

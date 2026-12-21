@@ -3,11 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -280,6 +282,39 @@ public sealed class SmartHybridCiDelegationTests
         mesh.SentRequests.ShouldNotContain(static req =>
             req.Operation.Contains("/roles/check", StringComparison.Ordinal)
             || req.Operation.Contains("/kill-switches", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PeerWithoutGhRefusesDelegatedRoleCheckAndKillSwitchWith503AllowingFailover()
+    {
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh missing on desktop")));
+                services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh missing on desktop")));
+            },
+            laptopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh missing on laptop")));
+                services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh missing on laptop")));
+            });
+
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        FleetCiDelegationService delegation = mesh.Laptop.Services.GetRequiredService<FleetCiDelegationService>();
+        IResult? delegatedCheck = await delegation.TryDelegateRoleCheckAsync(
+            new JsonObject { ["organization"] = OrgName },
+            new UnavailableGhApiReader("gh missing on laptop"),
+            Token);
+        delegatedCheck.ShouldBeNull();
+
+        IResult? delegatedKill = await delegation.TryDelegateKillSwitchAsync(
+            new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["org"] = OrgName, ["value"] = false },
+            new UnavailableGhApiReader("gh missing on laptop"),
+            new UnavailableGhVariableWriter("gh missing on laptop"),
+            Token);
+        delegatedKill.ShouldBeNull();
     }
 
     private sealed class StubGhApiReader : IGhApiReader
