@@ -326,7 +326,7 @@ function appendSecondaryMeters(meters, secondary, ctx) {
     show: secondary.length === 1 ? "Show 1 more window" : `Show ${secondary.length} more windows`,
     hide: secondary.length === 1 ? "Hide extra window" : "Hide extra windows",
   };
-  const secondaryId = `side-meters-${String(ctx.side?.side || "local").replace(/[^a-z0-9_-]/gi, "-")}`;
+  const secondaryId = `side-meters-${sideKey.replace(/[^a-z0-9_-]/gi, "-")}`;
   const toggle = el("button", "side-meters-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-controls", secondaryId);

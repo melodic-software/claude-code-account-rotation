@@ -435,7 +435,7 @@
     return mutate(sidePath(side, "/release"), "POST", null, async (result) => {
       if (!result.ok) {
         const handled =
-          result.body.refusal === "ForeignFamily" &&
+          result.body?.refusal === "ForeignFamily" &&
           (await quarantineAndRelease(side, result.body.message));
         if (!handled) {
           showToast(refused(result.body), "error");
@@ -483,7 +483,7 @@
           return null;
         }
         const handled =
-          result.body.refusal === "HeldByOtherSide" &&
+          result.body?.refusal === "HeldByOtherSide" &&
           (await trySupersedeLogin(email, result.body.message, handle));
         if (!handled) {
           showToast(refused(result.body), "error");
@@ -543,29 +543,30 @@
   }
 
   async function retryRemoveOnRefusal(email, body) {
+    const refusal = body?.refusal;
     const refusals = {
       LogoutFailed: {
         title: "Delete profile folder anyway?",
-        body: `${body.message}\n\nDelete the folder anyway, without logging out?`,
+        body: `${body?.message}\n\nDelete the folder anyway, without logging out?`,
         confirmLabel: "Delete folder",
         query: "logout=false",
       },
       StoredKeyKept: {
         title: "Remove account and keep stored key?",
-        body: `${body.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+        body: `${body?.message}\n\nRemove the account anyway and leave the key in the OS store?`,
         confirmLabel: "Remove account",
         query: "keepStoredKey=true",
       },
     };
-    if (!Object.hasOwn(refusals, body.refusal)) {
+    if (!refusal || !Object.hasOwn(refusals, refusal)) {
       return false;
     }
-    const { query, ...confirmOpts } = refusals[body.refusal];
+    const { query, ...confirmOpts } = refusals[refusal];
     if (!(await askConfirm({ ...confirmOpts, tone: "danger" }))) {
       return false;
     }
     const forced = await send(`${accountPath(email)}?${query}`, "DELETE", null);
-    if (body.refusal === "StoredKeyKept") {
+    if (refusal === "StoredKeyKept") {
       const msg = keptKeyToast(`${email} removed`, forced);
       showToast(msg.text, msg.kind);
     } else {

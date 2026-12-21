@@ -102,9 +102,8 @@ function matchesSelector(node, selector) {
   if (selector.includes(",")) {
     return selector.split(",").some((part) => matchesSelector(node, part.trim()));
   }
-  const exact = EXACT_SELECTOR_MATCHERS[selector];
-  if (exact) {
-    return exact(node);
+  if (Object.hasOwn(EXACT_SELECTOR_MATCHERS, selector)) {
+    return EXACT_SELECTOR_MATCHERS[selector](node);
   }
   const fm = /^\[data-focus-key="([^"]+)"\]$/.exec(selector);
   if (fm) {
@@ -834,10 +833,11 @@ test("fleet rail renders secondary meters via toggle button (not closed details)
   const { doc } = createDom();
   const prevDoc = globalThis.document;
   globalThis.document = doc;
+  const { renderFleetRail, resetExpandedSideMeters } = await import(
+    pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href
+  );
   try {
-    const { renderFleetRail } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href
-    );
+    resetExpandedSideMeters();
     const live = makeAccount("live@example.com", { isLive: true });
     const rail = renderFleetRail({
       dashboard: makeDashboard([live]),
@@ -857,6 +857,7 @@ test("fleet rail renders secondary meters via toggle button (not closed details)
     assert.equal(secondary.getAttribute("data-collapsed"), "false");
     assert.match(toggle.collectText(), /Hide extra window/);
   } finally {
+    resetExpandedSideMeters();
     globalThis.document = prevDoc;
   }
 });
