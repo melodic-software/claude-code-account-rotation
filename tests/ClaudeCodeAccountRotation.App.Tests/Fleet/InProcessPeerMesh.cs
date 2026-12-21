@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -24,7 +25,8 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     private readonly PeerKeyMaterial _desktopKeys;
     private readonly PeerKeyMaterial _laptopKeys;
-    private readonly List<HttpClient> _peerClients = [];
+    private readonly Lock _clientsLock = new();
+    private readonly Dictionary<AppFactory, HttpClient> _peerClients = [];
 
     private InProcessPeerMesh(
         AppFactory desktop,
@@ -48,7 +50,11 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     public Func<MachineId, string, bool>? DropOperation { get; set; }
 
-    public List<(MachineId From, MachineId To, string Operation, byte[] Payload)> SentRequests { get; } = [];
+    public Func<MachineId, string, CancellationToken, Task>? BeforeOperationAsync { get; set; }
+
+    public Func<MachineId, string, PeerTransportResponse?>? InterceptOperation { get; set; }
+
+    public ConcurrentQueue<(MachineId From, MachineId To, string Operation, byte[] Payload)> SentRequests { get; } = new();
 
     public static SideName LocalSide => OperatingSystem.IsWindows() ? SideName.Windows : new SideName("local");
 
@@ -115,7 +121,14 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (HttpClient client in _peerClients)
+        List<HttpClient> clients;
+        lock (_clientsLock)
+        {
+            clients = [.. _peerClients.Values];
+            _peerClients.Clear();
+        }
+
+        foreach (HttpClient client in clients)
         {
             client.Dispose();
         }
@@ -144,14 +157,22 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         return new MeshControllingTransport(sender, this, inner, provider.GetRequiredService<IPeerCrypto>());
     }
 
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "HttpClient takes ownership of DelayingHandler via disposeHandler: true and InProcessPeerMesh disposes all created HttpClients in DisposeAsync.")]
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "HttpClient takes ownership of DelayingHandler via disposeHandler: true and InProcessPeerMesh disposes all cached HttpClients in DisposeAsync.")]
     private HttpClient GetOrCreatePeerClient(Func<AppFactory> remoteHostAccessor)
     {
         AppFactory target = remoteHostAccessor();
-        HttpMessageHandler handler = new DelayingHandler(this, target.Server.CreateHandler());
-        HttpClient client = new(handler, disposeHandler: true);
-        _peerClients.Add(client);
-        return client;
+        lock (_clientsLock)
+        {
+            if (_peerClients.TryGetValue(target, out HttpClient? existing))
+            {
+                return existing;
+            }
+
+            HttpMessageHandler handler = new DelayingHandler(this, target.Server.CreateHandler());
+            HttpClient client = new(handler, disposeHandler: true);
+            _peerClients[target] = client;
+            return client;
+        }
     }
 
     private static void ConfigurePeerConfig(
@@ -206,7 +227,12 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
             PeerTransportRequest request,
             CancellationToken cancellationToken)
         {
-            mesh.SentRequests.Add((sender, request.Target.Machine, request.Operation, request.Payload.ToArray()));
+            mesh.SentRequests.Enqueue((sender, request.Target.Machine, request.Operation, request.Payload.ToArray()));
+            if (mesh.BeforeOperationAsync is { } beforeOperation)
+            {
+                await beforeOperation(sender, request.Operation, cancellationToken);
+            }
+
             if (mesh.Disconnected)
             {
                 return Core.Result<PeerTransportResponse, string>.Failure("simulated network disconnect");
@@ -215,6 +241,11 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
             if (mesh.DropOperation?.Invoke(sender, request.Operation) == true)
             {
                 return Core.Result<PeerTransportResponse, string>.Failure("simulated dropped operation: " + request.Operation);
+            }
+
+            if (mesh.InterceptOperation?.Invoke(sender, request.Operation) is PeerTransportResponse intercepted)
+            {
+                return Core.Result<PeerTransportResponse, string>.Success(intercepted);
             }
 
             return await inner.SendAsync(request, cancellationToken);

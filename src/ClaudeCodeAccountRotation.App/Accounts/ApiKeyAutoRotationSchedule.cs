@@ -8,7 +8,9 @@ internal delegate Task ApiKeyAutoRotationDelay(TimeSpan interval, CancellationTo
 
 /// <summary>
 /// Leader-only background timer for opt-in CI Console API key auto-rotation.
-/// Exits immediately when <c>apiKeyAutoRotation.enabled</c> is false.
+/// Keeps polling on <see cref="ApiKeyAutoRotationCoordinator.PollInterval"/>
+/// and skips passes while <c>apiKeyAutoRotation.enabled</c> is false so
+/// runtime toggles take effect without restarting the host.
 /// </summary>
 internal sealed partial class ApiKeyAutoRotationSchedule(
     ApiKeyAutoRotationCoordinator coordinator,

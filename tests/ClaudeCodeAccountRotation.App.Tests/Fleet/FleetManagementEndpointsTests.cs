@@ -283,7 +283,7 @@ public sealed class FleetManagementEndpointsTests
             EcdsaEcdhPeerCrypto crypto = new(callerKeys, registry);
             DirectMeshHttpsTransport transport = new(
                 crypto,
-                (machine, useProbeTimeout) => pool.GetClient(machine, useProbeTimeout),
+                (peer, useProbeTimeout) => pool.TryGetClient(peer, useProbeTimeout),
                 registry,
                 TimeProvider.System);
 
@@ -294,8 +294,9 @@ public sealed class FleetManagementEndpointsTests
                 new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
             registry.Upsert(matchedPeer).ShouldBeTrue();
 
-            HttpClient probeBeforeRename = pool.GetClient(peerId, useSyncProbeTimeout: true);
-            probeBeforeRename.Timeout.ShouldBe(TimeSpan.FromSeconds(4));
+            Core.Result<HttpClient, string> probeBeforeRename = pool.TryGetClient(peerId, useSyncProbeTimeout: true);
+            probeBeforeRename.IsSuccess.ShouldBeTrue();
+            probeBeforeRename.Value.Timeout.ShouldBe(TimeSpan.FromSeconds(4));
 
             Core.Result<PeerTransportResponse, string> ok = await transport.SendAsync(
                 new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),
@@ -304,16 +305,18 @@ public sealed class FleetManagementEndpointsTests
             ok.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
 
             registry.Upsert(matchedPeer with { Label = "Renamed Peer", Paused = true }).ShouldBeTrue();
-            HttpClient probeAfterRename = pool.GetClient(peerId, useSyncProbeTimeout: true);
-            ReferenceEquals(probeBeforeRename, probeAfterRename).ShouldBeTrue();
+            Core.Result<HttpClient, string> probeAfterRename = pool.TryGetClient(peerId, useSyncProbeTimeout: true);
+            probeAfterRename.IsSuccess.ShouldBeTrue();
+            ReferenceEquals(probeBeforeRename.Value, probeAfterRename.Value).ShouldBeTrue();
 
             RemotePeerConfiguration wrongKeyPeer = matchedPeer with
             {
                 Endpoint = matchedPeer.Endpoint with { PinnedPublicKey = wrongKeys.PublicBundle.ToPinnedString() },
             };
             registry.Upsert(wrongKeyPeer).ShouldBeTrue();
-            HttpClient probeAfterKeyRotate = pool.GetClient(peerId, useSyncProbeTimeout: true);
-            ReferenceEquals(probeBeforeRename, probeAfterKeyRotate).ShouldBeFalse();
+            Core.Result<HttpClient, string> probeAfterKeyRotate = pool.TryGetClient(peerId, useSyncProbeTimeout: true);
+            probeAfterKeyRotate.IsSuccess.ShouldBeTrue();
+            ReferenceEquals(probeBeforeRename.Value, probeAfterKeyRotate.Value).ShouldBeFalse();
 
             Core.Result<PeerTransportResponse, string> rejected = await transport.SendAsync(
                 new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),

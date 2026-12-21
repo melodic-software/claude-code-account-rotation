@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -10,6 +9,7 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 /// Hot-reloadable cache of pinned-SPKI <see cref="HttpClient"/> instances per
 /// configured remote peer, keeping separate clients for short 4-second
 /// sync/telemetry probes and longer control-plane / hand-off operations.
+/// Fails closed if a peer is missing, removed, or has an unparsable SPKI pin.
 /// </summary>
 internal sealed class RemotePeerHttpClientPool : IDisposable
 {
@@ -19,58 +19,91 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
     private readonly RemotePeerRegistry _registry;
     private readonly Lock _lock = new();
     private readonly Dictionary<MachineId, PeerClientPair> _clients = [];
-    private readonly HttpClient _fallbackDefault;
-    private readonly HttpClient _fallbackProbe;
     private bool _disposed;
 
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "CreateClient transfers handler ownership to HttpClient (disposeHandler: true), and RemotePeerHttpClientPool disposes both fallback clients in Dispose().")]
     public RemotePeerHttpClientPool(RemotePeerRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
-        _fallbackDefault = CreateClient(OutboundPrimaryHandler.Create(), DefaultOperationTimeout);
-        _fallbackProbe = CreateClient(OutboundPrimaryHandler.Create(), SyncProbeTimeout);
         _registry.Changed += OnRegistryChanged;
     }
 
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "PeerClientPair takes ownership of both HttpClients and their SocketsHttpHandlers and disposes them on eviction or pool disposal.")]
-    public HttpClient GetClient(MachineId machine, bool useSyncProbeTimeout)
+    public Result<HttpClient, string> TryGetClient(MachineId machine, bool useSyncProbeTimeout)
     {
         RemotePeerConfiguration? peer = _registry.ForMachine(machine);
         if (peer is null)
         {
-            return useSyncProbeTimeout ? _fallbackProbe : _fallbackDefault;
+            return Result<HttpClient, string>.Failure("no remote peer configured for " + machine.Value);
         }
+
+        return TryGetClient(peer, useSyncProbeTimeout);
+    }
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "PeerClientPair takes ownership of both HttpClients and their SocketsHttpHandlers and disposes them on eviction or pool disposal.")]
+    public Result<HttpClient, string> TryGetClient(RemotePeerConfiguration peer, bool useSyncProbeTimeout)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
 
         string pinned = peer.Endpoint.PinnedPublicKey;
         PeerClientPair? displaced = null;
         PeerClientPair active;
         lock (_lock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_clients.TryGetValue(machine, out PeerClientPair? existing)
+            if (_disposed)
+            {
+                return Result<HttpClient, string>.Failure("remote peer HTTP client pool has been disposed");
+            }
+
+            RemotePeerConfiguration? current = _registry.ForMachine(peer.Machine);
+            if (current is not null
+                && string.Equals(current.Endpoint.PinnedPublicKey, pinned, StringComparison.Ordinal)
+                && _clients.TryGetValue(peer.Machine, out PeerClientPair? existing)
                 && string.Equals(existing.PinnedPublicKey, pinned, StringComparison.Ordinal))
             {
-                return useSyncProbeTimeout ? existing.ProbeClient : existing.DefaultClient;
+                return Result<HttpClient, string>.Success(useSyncProbeTimeout ? existing.ProbeClient : existing.DefaultClient);
             }
 
             Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(pinned);
             if (parsed.IsFailure)
             {
-                return useSyncProbeTimeout ? _fallbackProbe : _fallbackDefault;
+                return Result<HttpClient, string>.Failure("invalid pinned public key for peer " + peer.Machine.Value + ": " + parsed.Error);
             }
 
-            byte[] expectedSigningSpki = Convert.FromBase64String(parsed.Value.SigningSpkiBase64);
+            byte[] expectedSigningSpki;
+            try
+            {
+                expectedSigningSpki = Convert.FromBase64String(parsed.Value.SigningSpkiBase64);
+            }
+            catch (FormatException)
+            {
+                return Result<HttpClient, string>.Failure("invalid pinned signing SPKI encoding for peer " + peer.Machine.Value);
+            }
+
+            if (expectedSigningSpki.Length == 0)
+            {
+                return Result<HttpClient, string>.Failure("pinned signing SPKI for peer " + peer.Machine.Value + " is empty");
+            }
+
+            if (current is null)
+            {
+                return Result<HttpClient, string>.Failure("no remote peer configured for " + peer.Machine.Value);
+            }
+
+            if (!string.Equals(current.Endpoint.PinnedPublicKey, pinned, StringComparison.Ordinal))
+            {
+                return Result<HttpClient, string>.Failure("pinned public key for peer " + peer.Machine.Value + " changed concurrently; retry request");
+            }
+
+            _clients.TryGetValue(peer.Machine, out displaced);
             active = new PeerClientPair(
                 pinned,
                 CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), DefaultOperationTimeout),
                 CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), SyncProbeTimeout));
-            displaced = existing;
-            _clients[machine] = active;
+            _clients[peer.Machine] = active;
         }
 
         displaced?.Dispose();
-        return useSyncProbeTimeout ? active.ProbeClient : active.DefaultClient;
+        return Result<HttpClient, string>.Success(useSyncProbeTimeout ? active.ProbeClient : active.DefaultClient);
     }
 
     public void Invalidate(MachineId? machine = null)
@@ -118,9 +151,6 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
         {
             pair.Dispose();
         }
-
-        _fallbackDefault.Dispose();
-        _fallbackProbe.Dispose();
     }
 
     private void OnRegistryChanged(MachineId? machine)

@@ -266,7 +266,9 @@ public sealed class PeerSyncEndToEndTests
             new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
         RemotePeerRegistry registry = new([peer]);
         using RemotePeerHttpClientPool pool = new(registry);
-        pool.GetClient(InProcessPeerMesh.LaptopId, useSyncProbeTimeout: true).Timeout.ShouldBe(TimeSpan.FromSeconds(4));
+        Core.Result<HttpClient, string> probeClient = pool.TryGetClient(InProcessPeerMesh.LaptopId, useSyncProbeTimeout: true);
+        probeClient.IsSuccess.ShouldBeTrue();
+        probeClient.Value.Timeout.ShouldBe(TimeSpan.FromSeconds(4));
 
         await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMilliseconds(200));
         mesh.SimulatedDelay = TimeSpan.FromSeconds(5);

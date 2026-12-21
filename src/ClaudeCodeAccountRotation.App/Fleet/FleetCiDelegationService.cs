@@ -140,7 +140,16 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        JsonNode? parsed = TryParseSanitized(response.Value.Payload.Span);
+        JsonNode? parsed = null;
+        if (response.Value.Payload.Length > 0
+            && TryParseJson(response.Value.Payload.Span, out parsed)
+            && PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed))
+        {
+            return Results.Json(
+                new { error = "delegated peer response failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+
         if (parsed is JsonObject obj && obj["done"] is JsonValue doneVal && doneVal.TryGetValue(out bool isDone) && isDone)
         {
             await SyncPeerBestEffortAsync(tracked.Peer, cancellationToken);
@@ -226,17 +235,31 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        JsonNode? parsed = TryParseSanitized(response.Value.Payload.Span);
-        if (parsed is null && response.Value.Payload.Length > 0)
+        int statusCode = response.Value.StatusCode;
+        if (statusCode is not ((>= 200 and < 300) or 400 or 409 or 422))
         {
-            return Results.Json(
-                new { error = "delegated peer response failed sanitization check" },
-                statusCode: StatusCodes.Status502BadGateway);
+            return null;
+        }
+
+        JsonNode? parsed = null;
+        if (response.Value.Payload.Length > 0)
+        {
+            if (!TryParseJson(response.Value.Payload.Span, out parsed))
+            {
+                return null;
+            }
+
+            if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed))
+            {
+                return Results.Json(
+                    new { error = "delegated peer response failed sanitization check" },
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
         }
 
         string? acceptedJobId = null;
         if (trackAssignJob
-            && response.Value.StatusCode == StatusCodes.Status202Accepted
+            && statusCode == StatusCodes.Status202Accepted
             && parsed is JsonObject acceptedObj
             && PeerSyncJson.Text(acceptedObj, "id") is string jobId)
         {
@@ -245,7 +268,7 @@ internal sealed class FleetCiDelegationService(
             acceptedJobId = jobId;
         }
 
-        if (response.Value.StatusCode is >= 200 and < 300)
+        if (statusCode is >= 200 and < 300)
         {
             await SyncPeerBestEffortAsync(peerMachine, cancellationToken);
         }
@@ -255,7 +278,7 @@ internal sealed class FleetCiDelegationService(
             return Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
         }
 
-        return BuildForwardedResult(response.Value.StatusCode, parsed);
+        return BuildForwardedResult(statusCode, parsed);
     }
 
     private async Task SyncPeerBestEffortAsync(MachineId peerMachine, CancellationToken cancellationToken)
@@ -387,23 +410,22 @@ internal sealed class FleetCiDelegationService(
             || entry.ConsoleApiKeySetOn is not null
             || entry.AdminKeySetOn is not null);
 
-    private static JsonNode? TryParseSanitized(ReadOnlySpan<byte> payload)
+    private static bool TryParseJson(ReadOnlySpan<byte> payload, out JsonNode? parsed)
     {
+        parsed = null;
         if (payload.IsEmpty)
         {
-            return null;
+            return false;
         }
 
         try
         {
-            var parsed = JsonNode.Parse(payload);
-            return parsed is not null && !PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed)
-                ? parsed
-                : null;
+            parsed = JsonNode.Parse(payload);
+            return parsed is not null;
         }
         catch (JsonException)
         {
-            return null;
+            return false;
         }
     }
 

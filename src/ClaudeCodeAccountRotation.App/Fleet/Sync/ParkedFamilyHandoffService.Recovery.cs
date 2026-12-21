@@ -55,28 +55,59 @@ internal sealed partial class ParkedFamilyHandoffService
         CancellationToken cancellationToken)
     {
         string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
-        bool movedBack = false;
-        if (File.Exists(stagedCredPath) && !string.IsNullOrWhiteSpace(sourceSlotPath))
+        if (!File.Exists(stagedCredPath))
         {
-            string destCredPath = Path.Combine(sourceSlotPath, FileSystemCredentialPairStore.FileName);
-            if (!File.Exists(destCredPath))
+            TryDeleteDirectory(stagingDir);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(sourceSlotPath))
+        {
+            LogStagedReclaimPreserved(stagingDir, sourceSlotPath, "source slot path is missing from handoff metadata");
+            return false;
+        }
+
+        bool movedBack = false;
+        string? failureReason = null;
+        string destCredPath = Path.Combine(sourceSlotPath, FileSystemCredentialPairStore.FileName);
+        if (!File.Exists(destCredPath))
+        {
+            try
             {
                 Directory.CreateDirectory(sourceSlotPath);
                 Result<string, string> moved = await MoveFileSameVolumeAsync(stagedCredPath, destCredPath, "reclaimed slot", cancellationToken);
                 movedBack = moved.IsSuccess;
+                if (moved.IsFailure)
+                {
+                    failureReason = moved.Error;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                failureReason = exception.Message;
+            }
+        }
+        else
+        {
+            CredentialPair? existing = await TryReadParkedPairAsync(sourceSlotPath, cancellationToken);
+            if (existing?.Fingerprint == expectedFingerprint)
+            {
+                movedBack = true;
             }
             else
             {
-                CredentialPair? existing = await TryReadParkedPairAsync(sourceSlotPath, cancellationToken);
-                if (existing?.Fingerprint == expectedFingerprint)
-                {
-                    movedBack = true;
-                }
+                failureReason = "destination slot already holds a different or unreadable credential pair";
             }
         }
 
-        TryDeleteDirectory(stagingDir);
-        return movedBack;
+        if (movedBack)
+        {
+            TryDeleteDirectory(stagingDir);
+            return true;
+        }
+
+        LogStagedReclaimPreserved(stagingDir, sourceSlotPath, failureReason ?? "reclaim did not move staged credential back");
+        return false;
     }
 
     private async Task RollbackInstalledSlotAsync(string slotPath, RefreshTokenFingerprint expectedFingerprint, CancellationToken cancellationToken)
@@ -115,27 +146,123 @@ internal sealed partial class ParkedFamilyHandoffService
             JsonObject? ack = await ReadJsonObjectAsync(file, cancellationToken);
             if (ack is null
                 || PeerSyncJson.Text(ack, "handoffId") is not string handoffId
+                || !IsValidHandoffId(handoffId)
                 || PeerSyncJson.Text(ack, "sourceMachine") is not string machineText
                 || MachineId.Parse(machineText) is not { IsSuccess: true } sourceMachine
                 || PeerSyncJson.Text(ack, "email") is not string email
-                || PeerSyncJson.Text(ack, "fingerprint") is not string fingerprint)
+                || PeerSyncJson.Text(ack, "fingerprint") is not string fingerprint
+                || string.IsNullOrWhiteSpace(fingerprint))
             {
                 StagedImportCredentialPairStore.DeleteIfPresent(file);
                 continue;
             }
 
-            string? slotPath = PeerSyncJson.Text(ack, "slotPath");
-            Result<int, string> sent = await SendAckAsync(sourceMachine.Value, handoffId, email, fingerprint, accepted: true, cancellationToken);
-            if (sent.IsSuccess && sent.Value == 409)
+            if (!_inFlightHandoffs.TryAdd(handoffId, 0))
             {
-                await RollbackInstalledAccountAsync(email, slotPath, new RefreshTokenFingerprint(fingerprint), cancellationToken);
-                StagedImportCredentialPairStore.DeleteIfPresent(file);
-                replayed++;
+                continue;
             }
-            else if (sent.IsSuccess && (sent.Value is >= 200 and < 300 || sent.Value == 404))
+
+            try
             {
-                StagedImportCredentialPairStore.DeleteIfPresent(file);
-                replayed++;
+                if (!File.Exists(file))
+                {
+                    continue;
+                }
+
+                RefreshTokenFingerprint expectedFp = new(fingerprint.Trim());
+                string? recordedSlotPath = PeerSyncJson.Text(ack, "slotPath");
+                string stagingDir = RequesterStagingDirectory(handoffId);
+                string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
+
+                bool hasStaged = await HasMatchingCredentialFileAsync(stagedCredPath, expectedFp, cancellationToken);
+                bool hasInstalled = !hasStaged && await HasLocalInstalledCopyAsync(email, recordedSlotPath, expectedFp, cancellationToken);
+
+                if (!hasStaged && !hasInstalled)
+                {
+                    Result<int, string> aborted = await SendAckAsync(
+                        sourceMachine.Value,
+                        handoffId,
+                        email,
+                        expectedFp.Sha256Hex,
+                        accepted: false,
+                        cancellationToken);
+                    TryDeleteDirectory(stagingDir);
+                    if (aborted.IsSuccess && (aborted.Value is >= 200 and < 300 || IsTerminalAckRejection(aborted.Value)))
+                    {
+                        StagedImportCredentialPairStore.DeleteIfPresent(file);
+                        replayed++;
+                    }
+
+                    continue;
+                }
+
+                Result<int, string> sent = await SendAckAsync(
+                    sourceMachine.Value,
+                    handoffId,
+                    email,
+                    expectedFp.Sha256Hex,
+                    accepted: true,
+                    cancellationToken);
+                if (sent.IsFailure)
+                {
+                    continue;
+                }
+
+                if (sent.Value is >= 200 and < 300)
+                {
+                    if (hasStaged)
+                    {
+                        if (AccountEmail.Parse(email) is not { IsSuccess: true } parsedEmail)
+                        {
+                            TryDeleteDirectory(stagingDir);
+                            StagedImportCredentialPairStore.DeleteIfPresent(file);
+                            replayed++;
+                            continue;
+                        }
+
+                        Result<(SessionFamilyId FamilyId, string SlotPath), string> promoted = await PromoteStagedFamilyAsync(
+                            parsedEmail.Value,
+                            stagingDir,
+                            expectedFp,
+                            CancellationToken.None);
+                        if (promoted.IsFailure)
+                        {
+                            if (await HasLocalInstalledCopyAsync(email, recordedSlotPath, expectedFp, cancellationToken))
+                            {
+                                TryDeleteDirectory(stagingDir);
+                                StagedImportCredentialPairStore.DeleteIfPresent(file);
+                                replayed++;
+                            }
+
+                            continue;
+                        }
+
+                        _syncTrigger.NotifyLocalMutation();
+                        LogParkedFamilyInstalled(email, promoted.Value.FamilyId.Value, sourceMachine.Value.Value, handoffId);
+                    }
+                    else
+                    {
+                        TryDeleteDirectory(stagingDir);
+                    }
+
+                    StagedImportCredentialPairStore.DeleteIfPresent(file);
+                    replayed++;
+                }
+                else if (IsTerminalAckRejection(sent.Value))
+                {
+                    TryDeleteDirectory(stagingDir);
+                    if (!string.IsNullOrWhiteSpace(recordedSlotPath))
+                    {
+                        await RollbackInstalledAccountAsync(email, recordedSlotPath, expectedFp, cancellationToken);
+                    }
+
+                    StagedImportCredentialPairStore.DeleteIfPresent(file);
+                    replayed++;
+                }
+            }
+            finally
+            {
+                _inFlightHandoffs.TryRemove(handoffId, out _);
             }
         }
 
@@ -182,6 +309,7 @@ internal sealed partial class ParkedFamilyHandoffService
         MachineId sourceMachine,
         string email,
         string fingerprint,
+        string? stagedPath,
         string? slotPath,
         CancellationToken cancellationToken)
     {
@@ -194,6 +322,11 @@ internal sealed partial class ParkedFamilyHandoffService
             ["email"] = email,
             ["fingerprint"] = fingerprint,
         };
+        if (!string.IsNullOrWhiteSpace(stagedPath))
+        {
+            payload["stagedPath"] = stagedPath;
+        }
+
         if (!string.IsNullOrWhiteSpace(slotPath))
         {
             payload["slotPath"] = slotPath;
@@ -213,11 +346,68 @@ internal sealed partial class ParkedFamilyHandoffService
 
     private string HandoffDirectory(string handoffId) => Path.Combine(HandoffRootDirectory(), handoffId);
 
+    private string RequesterStagingRootDirectory() =>
+        Path.Combine(Path.GetFullPath(_options.ProfilesRoot), FileSystemCredentialPairStore.TransitDirectoryName, RequesterStagingDirectoryName);
+
+    private string RequesterStagingDirectory(string handoffId) => Path.Combine(RequesterStagingRootDirectory(), handoffId);
+
     private string PendingAcksRootDirectory() =>
         Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", PendingAcksDirectoryName);
 
     private string RetiredReceiptsPath() =>
         Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", RetiredReceiptsFileName);
+
+    private static bool IsTerminalAckRejection(int statusCode) =>
+        statusCode is 400 or 403 or 404 or 409;
+
+    private static async Task<bool> HasMatchingCredentialFileAsync(
+        string path,
+        RefreshTokenFingerprint expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        CredentialPair? pair = await StagedImportCredentialPairStore.ReadFreshAsync(path, cancellationToken);
+        return pair?.Fingerprint == expectedFingerprint;
+    }
+
+    private async Task<bool> HasLocalInstalledCopyAsync(
+        string emailText,
+        string? recordedSlotPath,
+        RefreshTokenFingerprint expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(recordedSlotPath))
+        {
+            CredentialPair? recorded = await TryReadParkedPairAsync(recordedSlotPath, cancellationToken);
+            if (recorded?.Fingerprint == expectedFingerprint)
+            {
+                return true;
+            }
+        }
+
+        if (AccountEmail.Parse(emailText) is { IsSuccess: true } email)
+        {
+            string accountFolder = _profiles.FolderPathFor(email.Value);
+            if (Directory.Exists(accountFolder))
+            {
+                foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
+                {
+                    CredentialPair? slotPair = await TryReadParkedPairAsync(slotPath, cancellationToken);
+                    if (slotPair?.Fingerprint == expectedFingerprint)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        return livePair?.Fingerprint == expectedFingerprint;
+    }
 
     private async Task RollbackInstalledAccountAsync(
         string emailText,
@@ -399,8 +589,15 @@ internal sealed partial class ParkedFamilyHandoffService
 
         if (OperatingSystem.IsWindows())
         {
-            await AtomicBytesFile.MoveIntoPlaceWithRetryAsync(sourcePath, destinationPath, cancellationToken);
-            return Result<string, string>.Success(destinationPath);
+            try
+            {
+                await AtomicBytesFile.MoveIntoPlaceWithRetryAsync(sourcePath, destinationPath, cancellationToken);
+                return Result<string, string>.Success(destinationPath);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return Result<string, string>.Failure("could not move credential pair into " + destinationLabel + ": " + exception.Message);
+            }
         }
 
         int renamed = SameVolume.MoveByRename(sourcePath, destinationPath, rename: null);

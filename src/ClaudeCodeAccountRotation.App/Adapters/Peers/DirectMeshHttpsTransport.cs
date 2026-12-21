@@ -22,7 +22,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
     public static readonly TimeSpan SyncProbeTimeout = RemotePeerHttpClientPool.SyncProbeTimeout;
 
     private readonly IPeerCrypto _crypto;
-    private readonly Func<MachineId, bool, HttpClient> _clientForMachine;
+    private readonly Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> _clientForPeer;
     private readonly RemotePeerRegistry _peers;
     private readonly TimeProvider _clock;
 
@@ -46,16 +46,16 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
 
     public DirectMeshHttpsTransport(
         IPeerCrypto crypto,
-        Func<MachineId, bool, HttpClient> clientForMachine,
+        Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> clientForPeer,
         RemotePeerRegistry peers,
         TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(crypto);
-        ArgumentNullException.ThrowIfNull(clientForMachine);
+        ArgumentNullException.ThrowIfNull(clientForPeer);
         ArgumentNullException.ThrowIfNull(peers);
         ArgumentNullException.ThrowIfNull(clock);
         _crypto = crypto;
-        _clientForMachine = clientForMachine;
+        _clientForPeer = clientForPeer;
         _peers = peers;
         _clock = clock;
     }
@@ -100,16 +100,16 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         return loaded.PublicKey.ExportSubjectPublicKeyInfo();
     }
 
-    private static Func<MachineId, bool, HttpClient> CreateFixedClientAccessor(HttpClient client)
+    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> CreateFixedClientAccessor(HttpClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        return (_, _) => client;
+        return (_, _) => Result<HttpClient, string>.Success(client);
     }
 
-    private static Func<MachineId, bool, HttpClient> WrapClientAccessor(Func<MachineId, HttpClient> accessor)
+    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> WrapClientAccessor(Func<MachineId, HttpClient> accessor)
     {
         ArgumentNullException.ThrowIfNull(accessor);
-        return (machine, _) => accessor(machine);
+        return (peer, _) => Result<HttpClient, string>.Success(accessor(peer.Machine));
     }
 
     internal static bool IsSyncOrProbePath(string pathAndQuery) =>
@@ -184,8 +184,13 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
 
         try
         {
-            HttpClient client = _clientForMachine(request.Target.Machine, isSyncOrProbe);
-            using HttpResponseMessage response = await client.SendAsync(message, effectiveToken);
+            Result<HttpClient, string> clientResult = _clientForPeer(peer, isSyncOrProbe);
+            if (clientResult.IsFailure)
+            {
+                return Result<PeerTransportResponse, string>.Failure(clientResult.Error);
+            }
+
+            using HttpResponseMessage response = await clientResult.Value.SendAsync(message, effectiveToken);
             byte[] responseBytes = await response.Content.ReadAsByteArrayAsync(effectiveToken);
             return Result<PeerTransportResponse, string>.Success(
                 new PeerTransportResponse((int)response.StatusCode, responseBytes));
@@ -199,7 +204,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         {
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or ObjectDisposedException)
         {
             return Result<PeerTransportResponse, string>.Failure("peer transport error: " + exception.Message);
         }

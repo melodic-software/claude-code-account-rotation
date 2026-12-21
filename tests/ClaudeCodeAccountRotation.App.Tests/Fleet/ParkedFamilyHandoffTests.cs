@@ -227,7 +227,13 @@ public sealed class ParkedFamilyHandoffTests
 
         Core.Result<ParkedFamilyPullResult, string> pulled =
             await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
-        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+        pulled.IsFailure.ShouldBeTrue();
+
+        string laptopBetaCred = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
+        File.Exists(laptopBetaCred).ShouldBeFalse();
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
 
         string handoffRoot = Path.Combine(mesh.Desktop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.HandoffTransitDirectoryName);
         Directory.GetDirectories(handoffRoot).Length.ShouldBe(1);
@@ -236,6 +242,11 @@ public sealed class ParkedFamilyHandoffTests
         (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
         Directory.GetDirectories(handoffRoot).ShouldBeEmpty();
+        Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
+
+        File.Exists(laptopBetaCred).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-ack-drop").Fingerprint);
     }
 
     [Fact]
@@ -257,6 +268,59 @@ public sealed class ParkedFamilyHandoffTests
 
         pullResp.IsSuccess.ShouldBeTrue();
         pullResp.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+        await using var pausedPeerMesh = InProcessPeerMesh.Create(laptopPaused: true);
+        _ = await pausedPeerMesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-paused-peer", Token);
+        await pausedPeerMesh.Laptop.Services.GetRequiredService<PeerTelemetryCache>().UpsertAsync(
+            new PeerTelemetrySnapshot(
+                InProcessPeerMesh.DesktopId,
+                "Desktop",
+                Online: true,
+                LastSeenAt: pausedPeerMesh.Laptop.Clock.GetUtcNow(),
+                LastSyncedAt: pausedPeerMesh.Laptop.Clock.GetUtcNow(),
+                LastSyncError: null,
+                AppVersion: "3.7.0",
+                Sides: [],
+                LoggedInAccounts: [BetaEmail],
+                StoredSecretAccounts: [],
+                ApiKeyAutoRotation: null,
+                ParkedPullableAccounts: [BetaEmail]),
+            Token);
+
+        pausedPeerMesh.SentRequests.Clear();
+        Core.Result<ParkedFamilyPullResult, string> pausedPeerPull =
+            await pausedPeerMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+        pausedPeerPull.IsFailure.ShouldBeTrue();
+        pausedPeerMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/families/pull");
+
+        await using var syncPausedMesh = InProcessPeerMesh.Create();
+        _ = await syncPausedMesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-sync-paused", Token);
+        await syncPausedMesh.Laptop.Services.GetRequiredService<PeerTelemetryCache>().UpsertAsync(
+            new PeerTelemetrySnapshot(
+                InProcessPeerMesh.DesktopId,
+                "Desktop",
+                Online: true,
+                LastSeenAt: syncPausedMesh.Laptop.Clock.GetUtcNow(),
+                LastSyncedAt: syncPausedMesh.Laptop.Clock.GetUtcNow(),
+                LastSyncError: null,
+                AppVersion: "3.7.0",
+                Sides: [],
+                LoggedInAccounts: [BetaEmail],
+                StoredSecretAccounts: [],
+                ApiKeyAutoRotation: null,
+                ParkedPullableAccounts: [BetaEmail]),
+            Token);
+        (await syncPausedMesh.Laptop.Services.GetRequiredService<FleetRuntimeConfig>()
+            .UpdateMachineAsync(label: null, syncPaused: true, apiKeyAutoRotationEnabled: null, Token))
+            .IsSuccess.ShouldBeTrue();
+
+        syncPausedMesh.SentRequests.Clear();
+        Core.Result<ParkedFamilyPullResult, string> syncPausedPull =
+            await syncPausedMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+        syncPausedPull.IsFailure.ShouldBeTrue();
+        syncPausedPull.Error.ShouldContain("paused", Case.Insensitive);
+        syncPausedMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/families/pull");
     }
 
     [Fact]
@@ -338,10 +402,13 @@ public sealed class ParkedFamilyHandoffTests
 
         Core.Result<ParkedFamilyPullResult, string> pulled =
             await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
-        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+        pulled.IsFailure.ShouldBeTrue();
 
         string laptopBetaCred = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
-        File.Exists(laptopBetaCred).ShouldBeTrue();
+        File.Exists(laptopBetaCred).ShouldBeFalse();
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
 
         mesh.AdvanceClocks(ParkedFamilyHandoffService.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
         (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
@@ -351,6 +418,7 @@ public sealed class ParkedFamilyHandoffTests
         (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
         File.Exists(laptopBetaCred).ShouldBeFalse();
+        Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
         (await CredentialFiles.FingerprintAsync(desktopBetaFolder, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-beta-reclaim-dup").Fingerprint);
     }
@@ -408,5 +476,484 @@ public sealed class ParkedFamilyHandoffTests
             Token);
         replayedAfterRestart.StatusCode.ShouldBe(StatusCodes.Status200OK);
         replayedAfterRestart.Body["alreadyRetired"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ReconcileRacingWithInFlightPullSkipsInFlightHandoffSoSourceDoesNotRetireEarly()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-race", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        var ackPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseAck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        mesh.BeforeOperationAsync = async (_, op, ct) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack")
+            {
+                ackPaused.TrySetResult();
+                await releaseAck.Task.WaitAsync(ct);
+            }
+        };
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        Task<Core.Result<ParkedFamilyPullResult, string>> pullTask = laptopHandoff.TryPullFromFleetAsync(beta, Token);
+        await ackPaused.Task.WaitAsync(Token);
+
+        string handoffRoot = Path.Combine(mesh.Desktop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.HandoffTransitDirectoryName);
+        Directory.GetDirectories(handoffRoot).Length.ShouldBe(1);
+
+        (_, int replayedWhileInFlight) = await laptopHandoff.ReconcileAsync(Token);
+        replayedWhileInFlight.ShouldBe(0);
+        Directory.GetDirectories(handoffRoot).Length.ShouldBe(1);
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+
+        releaseAck.SetResult();
+        Core.Result<ParkedFamilyPullResult, string> pulled = await pullTask;
+        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+        Directory.GetDirectories(handoffRoot).ShouldBeEmpty();
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FailedInlineAckKeepsCredentialsQuarantinedAndPreventsLiveActivation()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-quarantine", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        bool failInlineAck = true;
+        mesh.InterceptOperation = (_, op) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack" && failInlineAck)
+            {
+                failInlineAck = false;
+                return new PeerTransportResponse(StatusCodes.Status503ServiceUnavailable, """{"error":"transient"}"""u8.ToArray());
+            }
+
+            return null;
+        };
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage switched = await laptopClient.PostAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(BetaEmail) + "/switch", UriKind.Relative),
+            content: null,
+            Token);
+
+        switched.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CredentialFiles.FingerprintAsync(mesh.Laptop.LiveDirectory, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alpha-lap").Fingerprint);
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
+
+        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+        Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task MissingLocalStagedFileCausesReplayToSendAcceptedFalseSoSourceReclaimsCopy()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        string desktopBetaFolder = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-missing-local", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        bool dropAck = true;
+        mesh.DropOperation = (_, op) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack" && dropAck)
+            {
+                dropAck = false;
+                return true;
+            }
+
+            return false;
+        };
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.Delete(laptopStagingRoot, recursive: true);
+
+        mesh.SentRequests.Clear();
+        (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+
+        (Core.Fleet.MachineId From, Core.Fleet.MachineId To, string Operation, byte[] Payload) ackReq = mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+        var ackBody = JsonNode.Parse(ackReq.Payload) as JsonObject;
+        ackBody!["accepted"]!.GetValue<bool>().ShouldBeFalse();
+
+        File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(desktopBetaFolder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-missing-local").Fingerprint);
+        string pendingDir = Path.Combine(mesh.Laptop.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(StatusCodes.Status400BadRequest)]
+    [InlineData(StatusCodes.Status403Forbidden)]
+    public async Task TerminalAckRejectionCleansUpStagedCopyAndPendingAckWithoutLooping(int terminalStatus)
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-terminal", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        bool dropFirstAck = true;
+        mesh.DropOperation = (_, op) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack" && dropFirstAck)
+            {
+                dropFirstAck = false;
+                return true;
+            }
+
+            return false;
+        };
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
+
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
+            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal rejection"}"""u8.ToArray())
+            : null;
+
+        (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
+        string pendingDir = Path.Combine(mesh.Laptop.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+
+        mesh.SentRequests.Clear();
+        (_, int secondPass) = await laptopHandoff.ReconcileAsync(Token);
+        secondPass.ShouldBe(0);
+        mesh.SentRequests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(StatusCodes.Status400BadRequest)]
+    [InlineData(StatusCodes.Status403Forbidden)]
+    public async Task InlineTerminalAckRejectionDiscardsStagedCopyAndPendingAckImmediately(int terminalStatus)
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-inline-terminal", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
+            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal inline rejection"}"""u8.ToArray())
+            : null;
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
+        pulled.IsFailure.ShouldBeTrue();
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        if (Directory.Exists(laptopStagingRoot))
+        {
+            Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
+        }
+
+        string pendingDir = Path.Combine(mesh.Laptop.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        if (Directory.Exists(pendingDir))
+        {
+            Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
+        }
+
+        File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SourceReconcileCleansOrphanMetadataBeforeMoveAndPreservesStagingWhenDestinationIsOccupied()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        string desktopBetaFolder = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-existing-dest", Token);
+        string handoffRoot = Path.Combine(mesh.Desktop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.HandoffTransitDirectoryName);
+        DateTimeOffset expired = mesh.Desktop.Clock.GetUtcNow() - TimeSpan.FromMinutes(2);
+
+        string metadataOnlyDir = Path.Combine(handoffRoot, "orphanbeforemove1");
+        Directory.CreateDirectory(metadataOnlyDir);
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(metadataOnlyDir, "handoff.json"),
+            new JsonObject
+            {
+                ["handoffId"] = "orphanbeforemove1",
+                ["email"] = BetaEmail,
+                ["requesterMachine"] = InProcessPeerMesh.LaptopId.Value,
+                ["sourceSlotPath"] = desktopBetaFolder,
+                ["familyId"] = "default",
+                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-existing-dest").Fingerprint.Sha256Hex,
+                ["stagedAt"] = PeerSyncJson.FormatInstant(expired - TimeSpan.FromMinutes(1)),
+                ["expiresAt"] = PeerSyncJson.FormatInstant(expired),
+            },
+            Token);
+
+        string occupiedDir = Path.Combine(handoffRoot, "occupiedreclaim1");
+        Directory.CreateDirectory(occupiedDir);
+        await CredentialFiles.WriteAsync(occupiedDir, "refresh-beta-staged-different", Token);
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(occupiedDir, "handoff.json"),
+            new JsonObject
+            {
+                ["handoffId"] = "occupiedreclaim1",
+                ["email"] = BetaEmail,
+                ["requesterMachine"] = InProcessPeerMesh.LaptopId.Value,
+                ["sourceSlotPath"] = desktopBetaFolder,
+                ["familyId"] = "default",
+                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-staged-different").Fingerprint.Sha256Hex,
+                ["stagedAt"] = PeerSyncJson.FormatInstant(expired - TimeSpan.FromMinutes(1)),
+                ["expiresAt"] = PeerSyncJson.FormatInstant(expired),
+            },
+            Token);
+
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        reclaimed.ShouldBe(0);
+
+        Directory.Exists(metadataOnlyDir).ShouldBeFalse();
+        File.Exists(Path.Combine(occupiedDir, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(occupiedDir, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-staged-different").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(desktopBetaFolder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-existing-dest").Fingerprint);
+    }
+
+    [Fact]
+    public async Task SourceGateContentionDuringAckReturns503SoRequesterKeepsQuarantineAndReplaysCleanly()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-gate-busy", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        List<IDisposable> heldPermits = [];
+        mesh.BeforeOperationAsync = async (_, op, ct) =>
+        {
+            if (op == "POST /api/peer/v2/families/pull/ack" && heldPermits.Count == 0)
+            {
+                heldPermits.Add(await mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>()
+                    .AcquireAsync(TimeSpan.FromSeconds(5), ct));
+            }
+        };
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        try
+        {
+            Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
+            pulled.IsFailure.ShouldBeTrue();
+            pulled.Error.ShouldContain("503");
+        }
+        finally
+        {
+            foreach (IDisposable permit in heldPermits)
+            {
+                permit.Dispose();
+            }
+
+            mesh.BeforeOperationAsync = null;
+        }
+
+        string laptopStagingRoot = Path.Combine(mesh.Laptop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
+        string pendingDir = Path.Combine(mesh.Laptop.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        Directory.GetFiles(pendingDir, "*.json").Length.ShouldBe(1);
+
+        (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+        Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
+        Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
+        (await CredentialFiles.FingerprintAsync(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-gate-busy").Fingerprint);
+    }
+
+    [Fact]
+    public async Task StalePendingAckAfterPostAckPromotionAndReceiptPruningDoesNotRollBackInstalledFamily()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-post-promote", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
+        pulled.IsSuccess.ShouldBeTrue();
+
+        string pendingDir = Path.Combine(mesh.Laptop.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        Directory.CreateDirectory(pendingDir);
+        string stagedPath = Path.Combine(
+            mesh.Laptop.ProfilesRoot,
+            FileSystemCredentialPairStore.TransitDirectoryName,
+            ParkedFamilyHandoffService.RequesterStagingDirectoryName,
+            pulled.Value.HandoffId,
+            FileSystemCredentialPairStore.FileName);
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(pendingDir, pulled.Value.HandoffId + ".json"),
+            new JsonObject
+            {
+                ["handoffId"] = pulled.Value.HandoffId,
+                ["sourceMachine"] = InProcessPeerMesh.DesktopId.Value,
+                ["email"] = BetaEmail,
+                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-post-promote").Fingerprint.Sha256Hex,
+                ["stagedPath"] = stagedPath,
+            },
+            Token);
+
+        mesh.AdvanceClocks(TimeSpan.FromHours(25));
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
+            ? new PeerTransportResponse(StatusCodes.Status409Conflict, """{"error":"handoff expired and was reclaimed","reclaimed":true}"""u8.ToArray())
+            : null;
+
+        (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
+        replayed.ShouldBe(1);
+        Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
+
+        string laptopBetaFolder = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail);
+        File.Exists(Path.Combine(laptopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(laptopBetaFolder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-post-promote").Fingerprint);
+    }
+
+    [Fact]
+    public async Task SourceReclaimPreservesStagingAndContinuesLoopWhenDestinationDirectoryCannotBeCreated()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        string handoffRoot = Path.Combine(mesh.Desktop.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.HandoffTransitDirectoryName);
+        DateTimeOffset expired = mesh.Desktop.Clock.GetUtcNow() - TimeSpan.FromMinutes(2);
+
+        string blockingFile = Path.Combine(mesh.Desktop.ProfilesRoot, "blocked-parent-file");
+        await File.WriteAllTextAsync(blockingFile, "not-a-directory", Token);
+        string impossibleSlot = Path.Combine(blockingFile, "child-slot");
+
+        string blockedDir = Path.Combine(handoffRoot, "blockedreclaim01");
+        Directory.CreateDirectory(blockedDir);
+        await CredentialFiles.WriteAsync(blockedDir, "refresh-beta-blocked", Token);
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(blockedDir, "handoff.json"),
+            new JsonObject
+            {
+                ["handoffId"] = "blockedreclaim01",
+                ["email"] = BetaEmail,
+                ["requesterMachine"] = InProcessPeerMesh.LaptopId.Value,
+                ["sourceSlotPath"] = impossibleSlot,
+                ["familyId"] = "default",
+                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-blocked").Fingerprint.Sha256Hex,
+                ["stagedAt"] = PeerSyncJson.FormatInstant(expired - TimeSpan.FromMinutes(1)),
+                ["expiresAt"] = PeerSyncJson.FormatInstant(expired),
+            },
+            Token);
+
+        string validSlot = Path.Combine(mesh.Desktop.ProfilesRoot, BetaEmail);
+        Directory.CreateDirectory(validSlot);
+        string reclaimableDir = Path.Combine(handoffRoot, "reclaimable00002");
+        Directory.CreateDirectory(reclaimableDir);
+        await CredentialFiles.WriteAsync(reclaimableDir, "refresh-beta-reclaim-ok", Token);
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(reclaimableDir, "handoff.json"),
+            new JsonObject
+            {
+                ["handoffId"] = "reclaimable00002",
+                ["email"] = BetaEmail,
+                ["requesterMachine"] = InProcessPeerMesh.LaptopId.Value,
+                ["sourceSlotPath"] = validSlot,
+                ["familyId"] = "default",
+                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-reclaim-ok").Fingerprint.Sha256Hex,
+                ["stagedAt"] = PeerSyncJson.FormatInstant(expired - TimeSpan.FromMinutes(1)),
+                ["expiresAt"] = PeerSyncJson.FormatInstant(expired),
+            },
+            Token);
+
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        reclaimed.ShouldBe(1);
+        File.Exists(Path.Combine(blockedDir, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
+        Directory.Exists(reclaimableDir).ShouldBeFalse();
+        (await CredentialFiles.FingerprintAsync(validSlot, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-reclaim-ok").Fingerprint);
     }
 }

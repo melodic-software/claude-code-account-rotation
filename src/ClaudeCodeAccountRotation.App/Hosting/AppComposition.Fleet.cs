@@ -59,7 +59,7 @@ internal static partial class AppComposition
             RemotePeerHttpClientPool pool = provider.GetRequiredService<RemotePeerHttpClientPool>();
             return new DirectMeshHttpsTransport(
                 provider.GetRequiredService<IPeerCrypto>(),
-                (machine, useSyncProbeTimeout) => pool.GetClient(machine, useSyncProbeTimeout),
+                (peer, useSyncProbeTimeout) => pool.TryGetClient(peer, useSyncProbeTimeout),
                 provider.GetRequiredService<RemotePeerRegistry>(),
                 provider.GetRequiredService<TimeProvider>());
         });
