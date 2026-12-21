@@ -32,6 +32,12 @@ internal interface IGhVariableWriter
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(
+                new GhApiFailure(GhVariableWriter.EnterpriseVariableRefusal, RateLimited: false)));
+        }
+
         if (target.Scope == GitHubScopeKind.Organization && visibility is not null)
         {
             return SetOrganizationVariableAsync(target.Owner, name, value, visibility, cancellationToken);
@@ -58,8 +64,13 @@ internal sealed class UnavailableGhVariableWriter(string reason) : IGhVariableWr
     public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(reason, RateLimited: false)));
 
-    public Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken) =>
-        Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(reason, RateLimited: false)));
+    public Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
+            target.Scope == GitHubScopeKind.Enterprise ? GhVariableWriter.EnterpriseVariableRefusal : reason,
+            RateLimited: false)));
+    }
 }
 
 /// <summary>
@@ -86,6 +97,9 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     /// <summary>The gate this writer's PATCHes pass.</summary>
     internal GhWriteGate Gate => gate;
 
+    /// <summary>Why enterprise-scoped Actions variables are refused before invoking <c>gh api</c>.</summary>
+    public const string EnterpriseVariableRefusal = ActionsScopePath.EnterpriseVariablesRefusal;
+
     /// <summary>
     /// <c>-f</c> for the value and the visibility, which GitHub takes as
     /// strings; <c>-F</c> for each repository id, an integer. A selected
@@ -109,21 +123,22 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
 
     /// <summary>
     /// Builds <c>gh api --method PATCH</c> arguments for <paramref name="target"/>.
-    /// Organization variables always carry visibility; enterprise variables include
-    /// visibility when supplied; repository variables omit visibility fields.
+    /// Organization variables always carry visibility; repository variables omit
+    /// visibility fields; enterprise targets are refused.
     /// </summary>
     public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility = null)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            throw new NotSupportedException(EnterpriseVariableRefusal);
+        }
+
         string path = ActionsScopePath.Variable(target, name);
         List<string> arguments = ["api", "--method", "PATCH", path, "-f", "value=" + value];
         if (target.Scope == GitHubScopeKind.Organization)
         {
             ArgumentNullException.ThrowIfNull(visibility);
-            AppendVisibility(arguments, visibility);
-        }
-        else if (target.Scope == GitHubScopeKind.Enterprise && visibility is not null)
-        {
             AppendVisibility(arguments, visibility);
         }
 
@@ -142,6 +157,12 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
     public async Task<Result<Unit, GhApiFailure>> SetVariableAsync(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(EnterpriseVariableRefusal, RateLimited: false));
+        }
+
         string path = ActionsScopePath.Variable(target, name);
         IReadOnlyList<string> arguments = Arguments(target, name, value, visibility);
         Result<GhExit, string> run = await gate.RunAsync(() => GhProcess.RunAsync(executable, arguments, input: null, timeout, cancellationToken), cancellationToken);

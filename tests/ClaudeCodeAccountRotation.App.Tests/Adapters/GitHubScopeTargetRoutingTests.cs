@@ -63,11 +63,10 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
     }
 
     [Fact]
-    public async Task GhApiReadsGetVariableRoutesByGitHubScopeTarget()
+    public async Task GhApiReadsGetVariableRoutesOrganizationAndRepositoryAndRefusesEnterprise()
     {
         RecordingApiReader reader = new();
         reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = VariableNode("true");
-        reader.ByPath["enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED"] = VariableNode("false");
         reader.ByPath["repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED"] = NotFound();
 
         Result<string?, GhApiFailure> orgRead = await reader.GetVariableAsync(GitHubScopeTarget.Organization("octo"), "AUTOMATION_LANES_ENABLED", Token);
@@ -76,23 +75,21 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
 
         orgRead.IsSuccess.ShouldBeTrue();
         orgRead.Value.ShouldBe("true");
-        enterpriseRead.IsSuccess.ShouldBeTrue();
-        enterpriseRead.Value.ShouldBe("false");
+        enterpriseRead.IsFailure.ShouldBeTrue();
+        enterpriseRead.Error.Message.ShouldBe(ActionsScopePath.EnterpriseVariablesRefusal);
         repoRead.IsSuccess.ShouldBeTrue();
         repoRead.Value.ShouldBeNull();
         reader.Paths.ShouldBe([
             "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED",
-            "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED",
             "repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED",
         ]);
     }
 
     [Fact]
-    public async Task GhApiReadsListSecretsRoutesOrganizationEnterpriseAndRepository()
+    public async Task GhApiReadsListSecretsRoutesOrganizationAndRepositoryAndRefusesEnterprise()
     {
         RecordingApiReader reader = new();
         reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = SecretsPage("ORG_SECRET");
-        reader.ByPath["enterprises/acme-ent/actions/secrets?per_page=100&page=1"] = SecretsPage("ENT_SECRET");
         reader.ByPath["repos/octo/lanes/actions/secrets?per_page=100&page=1"] = SecretsPage("REPO_SECRET");
 
         Result<OrganizationSecrets, GhApiFailure> orgSecrets = await reader.ListOrganizationSecretsAsync("octo", Token);
@@ -100,28 +97,36 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
         Result<OrganizationSecrets, GhApiFailure> repoSecrets = await reader.ListSecretsAsync(GitHubScopeTarget.Repository("octo/lanes"), Token);
 
         orgSecrets.Value.Secrets.Select(static secret => secret.Name).ShouldBe(["ORG_SECRET"]);
-        entSecrets.Value.Organization.ShouldBe("acme-ent");
-        entSecrets.Value.Secrets.Select(static secret => secret.Name).ShouldBe(["ENT_SECRET"]);
+        entSecrets.IsFailure.ShouldBeTrue();
+        entSecrets.Error.Message.ShouldBe(ActionsScopePath.EnterpriseSecretsRefusal);
         repoSecrets.Value.Organization.ShouldBe("octo/lanes");
         repoSecrets.Value.Secrets.Select(static secret => secret.Name).ShouldBe(["REPO_SECRET"]);
+        reader.Paths.ShouldBe([
+            "orgs/octo/actions/secrets?per_page=100&page=1",
+            "repos/octo/lanes/actions/secrets?per_page=100&page=1",
+        ]);
     }
 
     [Fact]
-    public async Task GhApiReadsGetVariableVisibilityRoutesEnterpriseAndRefusesRepository()
+    public async Task GhApiReadsGetVariableVisibilityRoutesOrganizationAndRefusesEnterpriseAndRepository()
     {
         RecordingApiReader reader = new();
-        reader.ByPath["enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED"] = Result<JsonNode, GhApiFailure>.Success(new JsonObject
+        reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = Result<JsonNode, GhApiFailure>.Success(new JsonObject
         {
             ["name"] = "AUTOMATION_LANES_ENABLED",
             ["value"] = "true",
             ["visibility"] = "selected",
         });
-        reader.ByPath["enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED/repositories?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(new JsonObject
+        reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED/repositories?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(new JsonObject
         {
             ["total_count"] = 1,
             ["repositories"] = new JsonArray(new JsonObject { ["id"] = 42, ["name"] = "lanes" }),
         });
 
+        Result<VariableVisibility, GhApiFailure> orgVisibility = await reader.GetVariableVisibilityAsync(
+            GitHubScopeTarget.Organization("octo"),
+            "AUTOMATION_LANES_ENABLED",
+            Token);
         Result<VariableVisibility, GhApiFailure> enterpriseVisibility = await reader.GetVariableVisibilityAsync(
             GitHubScopeTarget.Enterprise("acme-ent"),
             "AUTOMATION_LANES_ENABLED",
@@ -131,36 +136,40 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
             "AUTOMATION_LANES_REPO_ENABLED",
             Token);
 
-        enterpriseVisibility.IsSuccess.ShouldBeTrue();
-        enterpriseVisibility.Value.Kind.ShouldBe("selected");
-        enterpriseVisibility.Value.SelectedRepositoryIds.ShouldBe([42L]);
+        orgVisibility.IsSuccess.ShouldBeTrue();
+        orgVisibility.Value.Kind.ShouldBe("selected");
+        orgVisibility.Value.SelectedRepositoryIds.ShouldBe([42L]);
+
+        enterpriseVisibility.IsFailure.ShouldBeTrue();
+        enterpriseVisibility.Error.Message.ShouldBe(ActionsScopePath.EnterpriseVariablesRefusal);
 
         repoVisibility.IsFailure.ShouldBeTrue();
         repoVisibility.Error.Message.ShouldContain("repository variables do not carry visibility");
         reader.Paths.ShouldBe([
-            "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED",
-            "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED/repositories?per_page=100&page=1",
+            "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED",
+            "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED/repositories?per_page=100&page=1",
         ]);
     }
 
     [Fact]
-    public void GhVariableWriterArgumentsRouteAllThreeScopes()
+    public void GhVariableWriterArgumentsRouteOrganizationAndRepositoryAndRefuseEnterprise()
     {
         GhVariableWriter.Arguments(GitHubScopeTarget.Organization("octo"), "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []))
             .ShouldBe(["api", "--method", "PATCH", "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED", "-f", "value=true", "-f", "visibility=all"]);
 
-        GhVariableWriter.Arguments(GitHubScopeTarget.Enterprise("acme-ent"), "AUTOMATION_LANES_ENABLED", false, new VariableVisibility("selected", [101, 202]))
+        GhVariableWriter.Arguments(GitHubScopeTarget.Organization("octo"), "AUTOMATION_LANES_ENABLED", false, new VariableVisibility("selected", [101, 202]))
             .ShouldBe([
-                "api", "--method", "PATCH", "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED",
+                "api", "--method", "PATCH", "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED",
                 "-f", "value=false", "-f", "visibility=selected",
                 "-F", "selected_repository_ids[]=101", "-F", "selected_repository_ids[]=202",
             ]);
 
-        GhVariableWriter.Arguments(GitHubScopeTarget.Enterprise("acme-ent"), "AUTOMATION_LANES_ENABLED", true)
-            .ShouldBe(["api", "--method", "PATCH", "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED", "-f", "value=true"]);
-
         GhVariableWriter.Arguments(GitHubScopeTarget.Repository("octo/lanes"), "AUTOMATION_LANES_REPO_ENABLED", true)
             .ShouldBe(["api", "--method", "PATCH", "repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED", "-f", "value=true"]);
+
+        NotSupportedException enterpriseError = Should.Throw<NotSupportedException>(() =>
+            GhVariableWriter.Arguments(GitHubScopeTarget.Enterprise("acme-ent"), "AUTOMATION_LANES_ENABLED", true));
+        enterpriseError.Message.ShouldBe(GhVariableWriter.EnterpriseVariableRefusal);
 
         Should.Throw<ArgumentNullException>(() => GhVariableWriter.Arguments(GitHubScopeTarget.Organization("octo"), "AUTOMATION_LANES_ENABLED", "true", visibility: null));
     }
@@ -191,9 +200,15 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
         UnavailableGhVariableWriter unavailableVariables = new("gh missing");
         UnavailableCiSecretWriter unavailableSecrets = new("gh missing");
 
-        Result<Unit, GhApiFailure> variableResult = await unavailableVariables.SetVariableAsync(
+        Result<Unit, GhApiFailure> enterpriseVariableResult = await unavailableVariables.SetVariableAsync(
             GitHubScopeTarget.Enterprise("acme-ent"),
             "AUTOMATION_LANES_ENABLED",
+            "true",
+            visibility: null,
+            Token);
+        Result<Unit, GhApiFailure> repoVariableResult = await unavailableVariables.SetVariableAsync(
+            GitHubScopeTarget.Repository("octo/lanes"),
+            "AUTOMATION_LANES_REPO_ENABLED",
             "true",
             visibility: null,
             Token);
@@ -210,7 +225,8 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
             "value",
             Token);
 
-        variableResult.Error.Message.ShouldBe("gh missing");
+        enterpriseVariableResult.Error.Message.ShouldBe(GhVariableWriter.EnterpriseVariableRefusal);
+        repoVariableResult.Error.Message.ShouldBe("gh missing");
         enterpriseSecretResult.Error.ShouldBe(GhSecretWriter.EnterpriseSecretRefusal);
         repoSecretResult.Error.ShouldBe("gh missing");
     }
@@ -240,6 +256,12 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
             "true",
             visibility: null,
             Token);
+        Result<Unit, GhApiFailure> repoVar = await variables.SetVariableAsync(
+            GitHubScopeTarget.Repository("octo/lanes"),
+            "AUTOMATION_LANES_REPO_ENABLED",
+            "true",
+            visibility: null,
+            Token);
         Result<Unit, string> enterpriseSecret = await secrets.SetScopedAsync(
             GitHubScopeTarget.Enterprise("acme-ent"),
             "TOKEN",
@@ -253,13 +275,15 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
             "secret-value",
             Token);
 
-        enterpriseVar.IsSuccess.ShouldBeTrue();
+        enterpriseVar.IsFailure.ShouldBeTrue();
+        enterpriseVar.Error.Message.ShouldBe(GhVariableWriter.EnterpriseVariableRefusal);
+        repoVar.IsSuccess.ShouldBeTrue();
         enterpriseSecret.IsFailure.ShouldBeTrue();
         enterpriseSecret.Error.ShouldBe(GhSecretWriter.EnterpriseSecretRefusal);
         repoSecret.IsSuccess.ShouldBeTrue();
 
         (await File.ReadAllLinesAsync(calls, Token)).ShouldBe([
-            "api --method PATCH enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED -f value=true",
+            "api --method PATCH repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED -f value=true",
             "secret set TOKEN --app actions --repo octo/lanes",
         ]);
         (await File.ReadAllTextAsync(stdinFile, Token)).ShouldBe("secret-value");

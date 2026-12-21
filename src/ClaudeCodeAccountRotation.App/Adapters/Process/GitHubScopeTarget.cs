@@ -60,6 +60,12 @@ internal sealed record GitHubScopeTarget
 /// </summary>
 internal static class ActionsScopePath
 {
+    public const string EnterpriseVariablesRefusal =
+        "GitHub's REST API does not expose enterprise-scoped Actions variables; target an organization or repository instead";
+
+    public const string EnterpriseSecretsRefusal =
+        "GitHub's REST API does not expose enterprise-scoped Actions secrets; target an organization or repository instead";
+
     public static string Prefix(GitHubScopeTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);

@@ -233,6 +233,12 @@ internal static class GhApiReads
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(target);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Result<OrganizationSecrets, GhApiFailure>.Failure(
+                new GhApiFailure(ActionsScopePath.EnterpriseSecretsRefusal, RateLimited: false));
+        }
+
         List<ListedSecret> secrets = [];
         for (int page = 1; page <= MaxPages; page++)
         {
@@ -383,14 +389,26 @@ internal static class GhApiReads
 
     /// <summary>
     /// The value of one Actions variable at <paramref name="target"/>, or null
-    /// when GitHub answers 404.
+    /// when GitHub answers 404. Enterprise targets fail closed without issuing
+    /// an API call.
     /// </summary>
     public static Task<Result<string?, GhApiFailure>> GetVariableAsync(
         this IGhApiReader reader,
         GitHubScopeTarget target,
         string name,
-        CancellationToken cancellationToken) =>
-        reader.GetVariableAsync(ActionsScopePath.Variable(target, name), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Task.FromResult(Result<string?, GhApiFailure>.Failure(
+                new GhApiFailure(ActionsScopePath.EnterpriseVariablesRefusal, RateLimited: false)));
+        }
+
+        return reader.GetVariableAsync(ActionsScopePath.Variable(target, name), cancellationToken);
+    }
 
     /// <summary>
     /// The current visibility of an organization variable: <c>all</c>,
@@ -420,6 +438,12 @@ internal static class GhApiReads
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(target);
         string path = ActionsScopePath.Variable(target, name);
+        if (target.Scope == GitHubScopeKind.Enterprise)
+        {
+            return Result<VariableVisibility, GhApiFailure>.Failure(
+                new GhApiFailure(ActionsScopePath.EnterpriseVariablesRefusal, RateLimited: false));
+        }
+
         if (target.Scope == GitHubScopeKind.Repository)
         {
             return Result<VariableVisibility, GhApiFailure>.Failure(
