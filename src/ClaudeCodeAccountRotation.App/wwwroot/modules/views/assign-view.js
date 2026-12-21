@@ -288,7 +288,7 @@ function buildAssignRow(options) {
   return { line: tr, select, send: sendControl, note };
 }
 
-async function handleKillSwitchToggle(row, item, toggleBtn, api) {
+async function handleKillSwitchToggle(row, item, toggleBtn, api, onRerender) {
   toggleBtn.disabled = true;
   try {
     const ask = api.confirm || confirmAction;
@@ -311,7 +311,13 @@ async function handleKillSwitchToggle(row, item, toggleBtn, api) {
       return;
     }
     api.updateKillSwitch?.(res.body);
-    item.replaceWith(buildKillSwitchItem(killSwitchRows({ killSwitches: [res.body] })[0], api));
+    if (typeof onRerender === "function") {
+      onRerender();
+    } else {
+      item.replaceWith(
+        buildKillSwitchItem(killSwitchRows({ killSwitches: [res.body] })[0], api, onRerender),
+      );
+    }
   } catch (error) {
     api.showToast(`Request failed: ${error}`, "error");
   } finally {
@@ -319,19 +325,19 @@ async function handleKillSwitchToggle(row, item, toggleBtn, api) {
   }
 }
 
-function buildKillSwitchItem(row, api) {
+function buildKillSwitchItem(row, api, onRerender) {
   const item = el("li", `role-check-row ${row.kind === "ok" ? "muted" : `say ${row.kind}`}`);
   item.appendChild(el("span", "check-text mono", row.text));
   if (row.toggle) {
     const toggleBtn = actionButton(row.toggle.label, "btn secondary sm", () =>
-      handleKillSwitchToggle(row, item, toggleBtn, api),
+      handleKillSwitchToggle(row, item, toggleBtn, api, onRerender),
     );
     item.appendChild(toggleBtn);
   }
   return item;
 }
 
-function renderCheckResults(resultsList, last, api) {
+function renderCheckResults(resultsList, last, api, onRerender) {
   resultsList.replaceChildren();
   if (!last) {
     return;
@@ -345,7 +351,7 @@ function renderCheckResults(resultsList, last, api) {
     resultsList.appendChild(li);
   }
   for (const ks of killSwitchRows(last)) {
-    resultsList.appendChild(buildKillSwitchItem(ks, api));
+    resultsList.appendChild(buildKillSwitchItem(ks, api, onRerender));
   }
 }
 
@@ -731,7 +737,7 @@ export function createAssignView() {
       quickKs.appendChild(el("h2", "card-title", "Kill switches"));
       const ksList = el("ul", "check-results");
       for (const ks of killSwitchRows(lastCheck)) {
-        ksList.appendChild(buildKillSwitchItem(ks, api));
+        ksList.appendChild(buildKillSwitchItem(ks, api, onRerender));
       }
       quickKs.appendChild(ksList);
       root.appendChild(quickKs);
@@ -791,7 +797,7 @@ export function createAssignView() {
     card.appendChild(status);
 
     const resultsList = el("ul", "check-results");
-    renderCheckResults(resultsList, api.getLastRoleCheck(), api);
+    renderCheckResults(resultsList, api.getLastRoleCheck(), api, onRerender);
     card.appendChild(resultsList);
 
     form.addEventListener("submit", async (event) => {

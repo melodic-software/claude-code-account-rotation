@@ -59,6 +59,26 @@ import {
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
+function isVisibleFocusable(node) {
+  if (!node || node.hidden || node.disabled) {
+    return false;
+  }
+  let cur = node.parentNode;
+  while (cur) {
+    if (cur.hidden) {
+      return false;
+    }
+    if (cur.tagName === "DETAILS" && !cur.open) {
+      const isDirectSummary = node.tagName === "SUMMARY" && node.parentNode === cur;
+      if (!isDirectSummary) {
+        return false;
+      }
+    }
+    cur = cur.parentNode;
+  }
+  return true;
+}
+
 function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   const form = el("form", "roster-form edit-form");
   const markDirty = () => onDirty?.(true);
@@ -503,6 +523,10 @@ export function createInspectorDrawer(host) {
     return Boolean(currentSubpanel || activeLoginSession || activeCiGenSession);
   }
 
+  function hasUnsavedState() {
+    return Boolean(editDirty || activeLoginSession || activeCiGenSession);
+  }
+
   function updateContext(ctx) {
     lastCtx = ctx;
   }
@@ -594,7 +618,12 @@ export function createInspectorDrawer(host) {
           finish(true);
         }
       });
-      input.addEventListener("blur", () => finish(true));
+      input.addEventListener("blur", (event) => {
+        if (event.relatedTarget && controls.contains?.(event.relatedTarget)) {
+          return;
+        }
+        finish(true);
+      });
     }
 
     showName();
@@ -736,7 +765,9 @@ export function createInspectorDrawer(host) {
     let body;
     if (mode === "add") {
       head = buildAddDrawerHeader(requestClose);
-      body = buildAddAccountBody(api, closeNow);
+      body = buildAddAccountBody(api, closeNow, (dirty) => {
+        editDirty = dirty;
+      });
     } else {
       const account = (dashboard?.accounts || []).find((candidate) => candidate.email === email);
       if (!account) {
@@ -775,16 +806,19 @@ export function createInspectorDrawer(host) {
       return;
     }
     if (event.key === "Tab" && typeof panelNode.querySelectorAll === "function") {
-      const focusables = Array.from(panelNode.querySelectorAll(FOCUSABLE_SELECTOR));
+      const focusables = Array.from(panelNode.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+        isVisibleFocusable,
+      );
       if (!focusables.length) {
         return;
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const activeIdx = focusables.indexOf(document.activeElement);
+      if (event.shiftKey && activeIdx <= 0) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (activeIdx === -1 || activeIdx === focusables.length - 1)) {
         event.preventDefault();
         first.focus();
       }
@@ -798,5 +832,6 @@ export function createInspectorDrawer(host) {
     close: requestClose,
     confirmDiscardIfNeeded,
     hasActiveSubpanel,
+    hasUnsavedState,
   };
 }

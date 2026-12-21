@@ -252,6 +252,10 @@
       border-color var(--dur-short) ease,
       transform var(--dur-short) var(--ease-out);
   }
+  .btn:disabled {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
   .btn:not(:disabled):active {
     transform: scale(0.97);
   }
@@ -302,10 +306,6 @@
   .btn.fix {
     color: var(--high);
     border-color: color-mix(in oklch, var(--high) 50%, var(--line-strong));
-  }
-  .btn:disabled {
-    opacity: 0.52;
-    cursor: not-allowed;
   }
   .btn[aria-busy="true"] .icon {
     animation: spin-busy 0.9s linear infinite;

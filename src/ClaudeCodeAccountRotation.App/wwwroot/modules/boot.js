@@ -274,6 +274,8 @@ export function startApp(runtime) {
     onBusyChange(isBusy) {
       for (const btn of navHost.querySelectorAll("button.nav-busy-target")) {
         btn.disabled = Boolean(isBusy);
+      }
+      for (const btn of navHost.querySelectorAll("button.nav-refresh-btn")) {
         btn.setAttribute("aria-busy", String(Boolean(isBusy)));
       }
     },
@@ -431,10 +433,11 @@ export function startApp(runtime) {
     navHost.appendChild(links);
 
     const tools = el("div", "nav-tools");
-    const refreshBtn = el("button", "btn secondary sm icon-inline nav-busy-target");
+    const refreshBtn = el("button", "btn secondary sm icon-inline nav-busy-target nav-refresh-btn");
     refreshBtn.type = "button";
     refreshBtn.disabled = api.isBusy();
     refreshBtn.setAttribute("aria-busy", String(api.isBusy()));
+    refreshBtn.setAttribute("aria-label", "Refresh all accounts");
     refreshBtn.appendChild(icon("refresh", { size: 14 }));
     refreshBtn.appendChild(el("span", null, "Refresh"));
     refreshBtn.title = "Refresh all accounts (press r)";
@@ -443,6 +446,8 @@ export function startApp(runtime) {
 
     const addBtn = el("button", "btn quiet sm icon-inline");
     addBtn.type = "button";
+    addBtn.setAttribute("aria-label", "Add an account");
+    addBtn.title = "Add an account";
     addBtn.appendChild(icon("plus", { size: 14 }));
     addBtn.appendChild(el("span", null, "Add an account"));
     addBtn.addEventListener("click", openAddAccount);
@@ -556,18 +561,21 @@ export function startApp(runtime) {
     if (!drawerMode) {
       return false;
     }
-    if (force) {
-      return true;
-    }
-    if (drawerMode === "add") {
-      return false;
-    }
     const inspectedEmail = store.getState().inspector;
     const inspectedMissing =
       drawerMode === "account" &&
       Boolean(dashboard) &&
       !(dashboard.accounts || []).some((account) => account.email === inspectedEmail);
     if (inspectedMissing) {
+      return true;
+    }
+    if (drawerMode === "add") {
+      return false;
+    }
+    if (drawer.hasUnsavedState?.()) {
+      return false;
+    }
+    if (force) {
       return true;
     }
     const activeEl = document.activeElement;
@@ -606,6 +614,9 @@ export function startApp(runtime) {
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (hasOpenDialog()) {
+        return;
+      }
       for (const open of document.querySelectorAll(
         "details.filter-flyout[open], details.settings-flyout[open]",
       )) {
@@ -619,6 +630,7 @@ export function startApp(runtime) {
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
+      shellRoot.hidden ||
       !inspectorHost.hidden ||
       hasOpenDialog() ||
       isEditableControl(document.activeElement)

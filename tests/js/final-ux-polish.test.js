@@ -134,8 +134,17 @@ function matchesSelector(node, selector) {
   if (selector === "button.nav-busy-target") {
     return node.tagName === "BUTTON" && String(node.className || "").includes("nav-busy-target");
   }
+  if (selector === "button.nav-refresh-btn") {
+    return node.tagName === "BUTTON" && String(node.className || "").includes("nav-refresh-btn");
+  }
   if (selector === "#view-root .loading") {
     return String(node.className || "").includes("loading");
+  }
+  if (selector.includes("button:not([disabled])")) {
+    return (
+      !node.disabled &&
+      ["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"].includes(node.tagName)
+    );
   }
   return false;
 }
@@ -846,5 +855,126 @@ test("static asset links, drawer-forms module import, and zero window.confirm in
   ]) {
     const src = fs.readFileSync(path.join(WWWROOT, rel), "utf8");
     assert.equal(src.includes("window.confirm"), false, `${rel} must not call window.confirm`);
+  }
+});
+
+test("fleet rail renders secondary meters via toggle button (not closed details) so desktop CSS grid shows them", async () => {
+  const { doc } = createDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const { renderFleetRail } = await import(
+      pathToFileURL(path.join(WWWROOT, "modules/fleet-rail.js")).href
+    );
+    const live = makeAccount("live@example.com", { isLive: true });
+    const rail = renderFleetRail({
+      dashboard: makeDashboard([live]),
+      sides: [],
+      state: { showPaceTick: true },
+      api: { isBusy: () => false },
+      onInspect: () => {},
+    });
+    assert.equal(rail.findAll((n) => n.tagName === "DETAILS").length, 0);
+    const toggle = rail.findAll((n) => n.className === "side-meters-toggle")[0];
+    const secondary = rail.findAll((n) => n.className === "side-meters-secondary")[0];
+    assert.ok(toggle && secondary);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(secondary.getAttribute("data-collapsed"), "true");
+    toggle.dispatch("click");
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(secondary.getAttribute("data-collapsed"), "false");
+    assert.match(toggle.collectText(), /Hide extra window/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("drawer focus trap skips closed details, rename blur respects Cancel, forced refresh keeps dirty edits, and busy only spins Refresh", async () => {
+  const { doc } = createDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = {
+    localStorage: null,
+    location: { hash: "", pathname: "/", search: "" },
+    history: { replaceState: () => {} },
+    addEventListener: () => {},
+  };
+  try {
+    const { viewRoot, inspectorHost, primaryNav } = mountShell(doc);
+    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+    const alpha = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", notes: "original", ciRoles: [] },
+    });
+    let mutateCalls = 0;
+    let savedHooks = null;
+    const api = {
+      isBusy: () => false,
+      getProfiles: () => [],
+      getLastRoleCheck: () => null,
+      showToast: () => {},
+      mutate: async () => {
+        mutateCalls += 1;
+      },
+      setHooks: (h) => {
+        savedHooks = h;
+      },
+    };
+    startApp({
+      api,
+      initialDashboard: makeDashboard([alpha]),
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+
+    savedHooks.onBusyChange(true);
+    const refreshBtn = primaryNav.findAll((n) => n.className.includes("nav-refresh-btn"))[0];
+    const stopBtn = primaryNav.findAll((n) => n.className.includes("stop-btn"))[0];
+    const addBtn = primaryNav.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Add an account"),
+    )[0];
+    assert.equal(refreshBtn.getAttribute("aria-busy"), "true");
+    assert.equal(refreshBtn.getAttribute("aria-label"), "Refresh all accounts");
+    assert.equal(addBtn.getAttribute("aria-label"), "Add an account");
+    assert.equal(stopBtn.disabled, true);
+    assert.equal(stopBtn.getAttribute("aria-busy"), null);
+    savedHooks.onBusyChange(false);
+
+    viewRoot.findAll((n) => n.className === "account-open-btn")[0].dispatch("click");
+    const notesArea = inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0];
+    const editForm = inspectorHost.findAll((n) => n.className.includes("edit-form"))[0];
+    notesArea.value = "unsaved work";
+    editForm.dispatch("input");
+    savedHooks.onDashboard(makeDashboard([alpha]), [], null, true);
+    assert.equal(inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0], notesArea);
+    assert.equal(notesArea.value, "unsaved work");
+
+    const renameBtn = inspectorHost.findAll((n) => n.title === "Rename this account")[0];
+    renameBtn.focus();
+    let prevented = false;
+    doc.dispatch("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.notEqual(doc.activeElement, notesArea);
+    assert.equal(doc.activeElement.tagName, "BUTTON");
+
+    renameBtn.dispatch("click");
+    const renameInput = inspectorHost.findAll((n) => n.className === "rename-input")[0];
+    const cancelBtn = inspectorHost.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Cancel",
+    )[0];
+    renameInput.value = "Changed";
+    renameInput.dispatch("blur", { relatedTarget: cancelBtn });
+    assert.equal(mutateCalls, 0);
+    cancelBtn.dispatch("click");
+    assert.equal(mutateCalls, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

@@ -2,6 +2,7 @@ import {
   actionButton,
   appendTextWithCode,
   checkLimitStops,
+  confirmAction,
   costQuestions,
   el,
   labeled,
@@ -201,7 +202,8 @@ async function resolveGenerateCiPayload(options) {
     return { cancelled: false, error: created.error };
   }
   if (created) {
-    const ok = await api.confirm({
+    const ask = api.confirm || confirmAction;
+    const ok = await ask({
       title: "Create organization role?",
       body: created.confirm,
       confirmLabel: "Create role",

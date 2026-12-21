@@ -8,9 +8,12 @@ import {
 } from "./domain.js";
 import { refused } from "./roles.js";
 
-export function buildAddAccountBody(api, onClose) {
+export function buildAddAccountBody(api, onClose, onDirty) {
   const wrap = el("div", "drawer-body");
   const form = el("form", "roster-form");
+  const markDirty = () => onDirty?.(true);
+  form.addEventListener("input", markDirty);
+  form.addEventListener("change", markDirty);
   const email = el("input");
   email.id = "add-email";
   email.name = "email";
@@ -58,6 +61,7 @@ export function buildAddAccountBody(api, onClose) {
     try {
       await api.mutate("/api/accounts", "POST", body, (result) => {
         if (result.ok) {
+          onDirty?.(false);
           api.showToast(`${body.email} added; sign in before switching to it`, "ok");
           onClose();
         } else {

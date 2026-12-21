@@ -324,22 +324,39 @@ function appendAccountTelemetry(card, ctx, say) {
     meters.appendChild(renderMeter(primary, at, ticks, showPaceTick));
   }
   if (secondary.length) {
-    const more = el("details", "side-meters-more");
-    more.appendChild(
-      el(
-        "summary",
-        null,
-        secondary.length === 1 ? "Show 1 more window" : `Show ${secondary.length} more windows`,
-      ),
-    );
+    const showText =
+      secondary.length === 1 ? "Show 1 more window" : `Show ${secondary.length} more windows`;
+    const hideText = secondary.length === 1 ? "Hide extra window" : "Hide extra windows";
+    const secondaryId = `side-meters-${String(ctx.side?.side || "local").replace(/[^a-z0-9_-]/gi, "-")}`;
+    const toggle = el("button", "side-meters-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-controls", secondaryId);
+    const labelSpan = el("span", null, showText);
+    toggle.appendChild(labelSpan);
+    toggle.appendChild(icon("chevronDown", { size: 13, className: "toggle-chevron" }));
+
     const secondaryWrap = el("div", "side-meters-secondary");
+    secondaryWrap.id = secondaryId;
+    secondaryWrap.setAttribute("data-collapsed", "true");
+    secondaryWrap.dataset.collapsed = "true";
     for (const limit of secondary) {
       const ticks =
         limit.kind === "weekly_all" ? meterTicks(account, dashboard.alertThresholds) : [];
       secondaryWrap.appendChild(renderMeter(limit, at, ticks, showPaceTick));
     }
-    more.appendChild(secondaryWrap);
-    meters.appendChild(more);
+
+    toggle.addEventListener("click", () => {
+      const collapsed = secondaryWrap.dataset.collapsed !== "false";
+      const nextCollapsed = collapsed ? "false" : "true";
+      secondaryWrap.dataset.collapsed = nextCollapsed;
+      secondaryWrap.setAttribute("data-collapsed", nextCollapsed);
+      toggle.setAttribute("aria-expanded", String(collapsed));
+      labelSpan.textContent = collapsed ? hideText : showText;
+    });
+
+    meters.appendChild(toggle);
+    meters.appendChild(secondaryWrap);
   }
   card.appendChild(meters);
   for (const limit of account.usage.limits) {

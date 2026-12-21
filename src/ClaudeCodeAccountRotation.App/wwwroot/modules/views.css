@@ -288,10 +288,7 @@
     grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
     gap: var(--space-2) var(--space-3);
   }
-  .side-meters-more {
-    display: contents;
-  }
-  .side-meters-more > summary {
+  .side-meters-toggle {
     display: none;
   }
   .side-meters-secondary {
@@ -723,11 +720,11 @@
       background-color var(--dur-short) ease,
       transform var(--dur-short) var(--ease-out);
   }
-  .seg-opt:not(:disabled):active {
-    transform: scale(0.96);
-  }
   .seg-opt + .seg-opt {
     border-inline-start: 1px solid var(--line-strong);
+  }
+  .seg-opt:not(:disabled):active {
+    transform: scale(0.96);
   }
   .seg-opt:not(:disabled):hover {
     background: var(--surface-2);
@@ -905,7 +902,9 @@
   }
   .assign-table-wrap {
     padding: 0;
-    overflow-x: auto;
+    max-block-size: min(72dvh, 720px);
+    overflow: auto;
+    overscroll-behavior: contain;
   }
   .assign-table {
     inline-size: 100%;
@@ -958,7 +957,7 @@
     gap: var(--space-3);
   }
 
-  @container stage (max-width: 860px) {
+  @container stage (max-width: 900px) {
     .ledger-grid,
     .ledger-shell.no-5h .ledger-grid {
       grid-template-columns: 34px minmax(150px, 1.5fr) 8.5rem 5rem auto;
