@@ -3,6 +3,7 @@ using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -27,7 +28,8 @@ internal sealed record StartupReconciliationServices(
     SwitchOptions Options,
     UsageSnapshotCache Cache,
     QuotaState Quota,
-    PeerTelemetryCache PeerTelemetry);
+    PeerTelemetryCache PeerTelemetry,
+    ParkedFamilyHandoffService? ParkedFamilyHandoff = null);
 
 /// <summary>
 /// Runs the switch executor's reconciliation once at startup, before the
@@ -96,6 +98,7 @@ internal sealed partial class StartupReconciliation(
         await RestoreStrandedPairsAsync(cancellationToken);
         await LoadCachedUsageAsync(cancellationToken);
         await LoadPeerTelemetryCacheAsync(cancellationToken);
+        await ReconcileParkedFamilyHandoffsAsync(cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -497,6 +500,29 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
+    private async Task ReconcileParkedFamilyHandoffsAsync(CancellationToken cancellationToken)
+    {
+        if (services.ParkedFamilyHandoff is null)
+        {
+            return;
+        }
+
+        try
+        {
+            (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(cancellationToken);
+            if (reclaimed > 0 || acksReplayed > 0)
+            {
+                LogParkedHandoffsReconciled(reclaimed, acksReplayed);
+            }
+        }
+#pragma warning disable CA1031 // Startup handoff cleanup must never block host startup.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogPeerReconcileFailed(exception.GetType().Name);
+        }
+    }
+
     [LoggerMessage(Level = LogLevel.Information, Message = "startup reconciliation: {JournalOutcome}; quarantined {QuarantinedCount}; switching blocked: {Blocked}")]
     private partial void LogReconciled(string journalOutcome, int quarantinedCount, bool blocked);
 
@@ -568,4 +594,7 @@ internal sealed partial class StartupReconciliation(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "cached remote peer telemetry could not be loaded")]
     private partial void LogPeerTelemetryLoadFailedDetail(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "reconciled parked-family handoffs at start: reclaimed {ReclaimedCount}, acks replayed {AcksReplayedCount}")]
+    private partial void LogParkedHandoffsReconciled(int reclaimedCount, int acksReplayedCount);
 }

@@ -3,6 +3,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -46,17 +47,26 @@ internal static partial class RoleEndpoints
                 : Results.Json(new { refusal = "CatalogUnreadable", error = read.Error }, statusCode: StatusCodes.Status409Conflict);
         });
 
-        mutations.MapPost("/roles/check", static (
+        mutations.MapPost("/roles/check", static async (
             JsonObject? body,
             [AsParameters] RoleCheckServices services,
+            FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
-                CheckRolesAsync(body, services, cancellationToken));
+        {
+            IResult? delegated = await delegation.TryDelegateRoleCheckAsync(body, services.RosterFile, services.Reader, cancellationToken);
+            return delegated ?? await CheckRolesAsync(body, services, cancellationToken);
+        });
 
-        mutations.MapPost("/kill-switches", static (
+        mutations.MapPost("/kill-switches", static async (
             JsonObject? body,
             [AsParameters] KillSwitchServices services,
+            RosterFile rosterFile,
+            FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
-                SetKillSwitchAsync(body, services, cancellationToken));
+        {
+            IResult? delegated = await delegation.TryDelegateKillSwitchAsync(body, rosterFile, services.Reader, services.Writer, cancellationToken);
+            return delegated ?? await SetKillSwitchAsync(body, services, cancellationToken);
+        });
     }
 
     internal static async Task<IResult> CheckRolesAsync(

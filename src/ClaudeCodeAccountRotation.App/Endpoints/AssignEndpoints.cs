@@ -3,6 +3,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
@@ -42,21 +43,76 @@ internal static partial class AssignEndpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
-        api.MapPost("/accounts/{email}/assign", static (
+        api.MapPost("/accounts/{email}/assign", static async (
             string email,
             JsonObject body,
             [AsParameters] Services services,
+            FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
-                AssignAsync(email, body, services, cancellationToken));
-        api.MapPost("/assign", static (
+        {
+            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+            if (parsed.IsSuccess && ParseRow(parsed.Value, body) is { IsSuccess: true } row)
+            {
+                IResult? delegated = await delegation.TryDelegateSingleAssignAsync(
+                    row.Value.Account,
+                    row.Value.Token,
+                    row.Value.Key,
+                    body,
+                    services.RosterFile,
+                    services.Store,
+                    services.Writer,
+                    services.GitHub,
+                    cancellationToken);
+                if (delegated is not null)
+                {
+                    return delegated;
+                }
+            }
+
+            return await AssignAsync(email, body, services, cancellationToken);
+        });
+        api.MapPost("/assign", static async (
             JsonObject body,
             [AsParameters] Services services,
+            FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
-                AssignBatchAsync(body, services, cancellationToken));
-        routes.MapGet("/api/assign/{id}", static (string id, AssignJobs jobs) =>
-            jobs.Find(id) is AssignJob job
-                ? Results.Ok(job.View())
-                : Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" }));
+        {
+            if (TryExtractBatchDelegationRows(body) is { Count: > 0 } batchRows)
+            {
+                IResult? delegated = await delegation.TryDelegateBatchAssignAsync(
+                    batchRows,
+                    body,
+                    services.RosterFile,
+                    services.Store,
+                    services.Writer,
+                    services.GitHub,
+                    cancellationToken);
+                if (delegated is not null)
+                {
+                    return delegated;
+                }
+            }
+
+            return await AssignBatchAsync(body, services, cancellationToken);
+        });
+        routes.MapGet("/api/assign/{id}", static async (
+            string id,
+            AssignJobs jobs,
+            FleetCiDelegationService delegation,
+            CancellationToken cancellationToken) =>
+        {
+            if (jobs.Find(id) is AssignJob job)
+            {
+                return Results.Ok(job.View());
+            }
+
+            if (await delegation.TryGetDelegatedAssignJobAsync(id, cancellationToken) is IResult delegated)
+            {
+                return delegated;
+            }
+
+            return Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
+        });
     }
 
     internal static Task<IResult> AssignSingleFromPeerAsync(
@@ -210,6 +266,31 @@ internal static partial class AssignEndpoints
         }
 
         return byAccount;
+    }
+
+    private static List<(AccountEmail Account, bool WantToken, bool WantKey)>? TryExtractBatchDelegationRows(JsonObject? body)
+    {
+        if (body?["rows"] is not JsonArray items || items.Count == 0)
+        {
+            return null;
+        }
+
+        List<(AccountEmail, bool, bool)> extracted = [];
+        foreach (JsonNode? item in items)
+        {
+            if (item is not JsonObject rowBody
+                || rowBody["account"] is not JsonValue accVal
+                || !accVal.TryGetValue(out string? accText)
+                || AccountEmail.Parse(accText) is not { IsSuccess: true } account
+                || ParseRow(account.Value, rowBody) is not { IsSuccess: true } parsed)
+            {
+                return null;
+            }
+
+            extracted.Add((parsed.Value.Account, parsed.Value.Token, parsed.Value.Key));
+        }
+
+        return extracted;
     }
 
     private static Result<AssignRow, IResult> ParseRow(AccountEmail account, JsonObject body)

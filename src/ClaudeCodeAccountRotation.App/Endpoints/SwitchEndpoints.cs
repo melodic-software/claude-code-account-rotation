@@ -1,5 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -57,6 +58,9 @@ internal static class SwitchEndpoints
             ICredentialPairStore pairs,
             SharedStoreSlots slots,
             SwitchOptions options,
+            RosterFile rosterFile,
+            ParkedFamilyHandoffService handoffService,
+            PeerSyncTrigger syncTrigger,
             TimeProvider timeProvider,
             ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
@@ -88,6 +92,9 @@ internal static class SwitchEndpoints
                     tee,
                     state,
                     remoteControl,
+                    rosterFile,
+                    handoffService,
+                    syncTrigger,
                     () => SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
                         target.Value, profiles, stateFile, pairs, slots, options, timeProvider, loggers, cancellationToken),
                     cancellationToken);
@@ -105,6 +112,9 @@ internal static class SwitchEndpoints
         RateLimitsTeeFileReader tee,
         DashboardState state,
         IRemoteControlTask remoteControl,
+        RosterFile rosterFile,
+        ParkedFamilyHandoffService handoffService,
+        PeerSyncTrigger syncTrigger,
         Func<Task<IReadOnlyList<string>>> readActiveHolders,
         CancellationToken cancellationToken)
     {
@@ -113,12 +123,24 @@ internal static class SwitchEndpoints
 
         StatuslineSnapshot? before = await tee.ReadAsync(cancellationToken);
         Result<SwitchOutcome, SwitchRefusal> outcome = await executor.SwitchToAsync(target, cancellationToken);
+        if (outcome.IsFailure
+            && outcome.Error is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily
+            && (await rosterFile.ReadAsync(cancellationToken)).Find(target) is not null)
+        {
+            Result<ParkedFamilyPullResult, string> pulled = await handoffService.TryPullFromFleetAsync(target, cancellationToken);
+            if (pulled.IsSuccess)
+            {
+                outcome = await executor.SwitchToAsync(target, cancellationToken);
+            }
+        }
+
         if (outcome.IsSuccess)
         {
             PreSwitchWindows? windows = before is null
                 ? null
                 : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
             state.Publish(current => current with { PreSwitchWindows = windows });
+            syncTrigger.NotifyLocalMutation();
         }
 
         if (outcome.IsFailure)

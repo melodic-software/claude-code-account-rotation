@@ -1,0 +1,309 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
+
+public sealed class SmartHybridCiDelegationTests
+{
+    private const string AlphaEmail = "alpha@example.com";
+    private const string OrgName = "acme-org";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task SingleAssignDelegatesToOnlinePeerHoldingSecretAndSyncsRosterBackImmediately()
+    {
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+        var desktopGh = new StubGhApiReader();
+        desktopGh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
+            },
+            laptopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
+            });
+
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        string fakeToken = SetupTokenScript.FakeToken('D', 60);
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, fakeToken, Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
+
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage response = await laptopClient.PostAsJsonAsync(
+            "/api/accounts/" + Uri.EscapeDataString(AlphaEmail) + "/assign",
+            new
+            {
+                role = new { prefix = "MAIN", organization = OrgName },
+                halves = "token",
+            },
+            Token);
+
+        string body = await response.Content.ReadAsStringAsync(Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+        body.ShouldNotContain(fakeToken);
+
+        mesh.Desktop.Secrets.Sets.Count.ShouldBe(1);
+        mesh.Laptop.Secrets.Sets.ShouldBeEmpty();
+
+        RosterEntry? laptopAlpha = (await mesh.Laptop.Services.GetRequiredService<RosterFile>().ReadAsync(Token)).Find(alpha);
+        laptopAlpha.ShouldNotBeNull();
+        laptopAlpha.CiRoles.ShouldContain(static r => r.Role.Prefix == "MAIN" && r.HasToken);
+        IReadOnlyList<LaneHistoryEntry> laptopHistory = await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token);
+        laptopHistory.ShouldContain(static h => h.Account == AlphaEmail && h.Role.Prefix == "MAIN");
+    }
+
+    [Fact]
+    public async Task BatchAssignDelegatesAndProxiesJobStatusPolling()
+    {
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+        var desktopGh = new StubGhApiReader();
+        desktopGh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
+            },
+            laptopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
+            });
+
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('B', 60), Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
+
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage accepted = await laptopClient.PostAsJsonAsync(
+            "/api/assign",
+            new
+            {
+                rows = new[]
+                {
+                    new
+                    {
+                        account = AlphaEmail,
+                        role = new { prefix = "MAIN", organization = OrgName },
+                        halves = "token",
+                    },
+                },
+            },
+            Token);
+
+        accepted.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        JsonObject? acceptedBody = await accepted.Content.ReadFromJsonAsync<JsonObject>(Token);
+        string jobId = acceptedBody!["id"]!.GetValue<string>();
+
+        JsonObject? jobStatus = null;
+        for (int attempt = 0; attempt < 30; attempt++)
+        {
+            HttpResponseMessage poll = await laptopClient.GetAsync(new Uri("/api/assign/" + Uri.EscapeDataString(jobId), UriKind.Relative), Token);
+            poll.StatusCode.ShouldBe(HttpStatusCode.OK);
+            jobStatus = await poll.Content.ReadFromJsonAsync<JsonObject>(Token);
+            if (jobStatus!["done"]?.GetValue<bool>() == true)
+            {
+                break;
+            }
+
+            await Task.Delay(50, Token);
+        }
+
+        jobStatus.ShouldNotBeNull();
+        jobStatus["done"]!.GetValue<bool>().ShouldBeTrue();
+        mesh.Desktop.Secrets.Sets.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RolesCheckAndKillSwitchesDelegateWhenLocalGhIsUnavailableAndRunLocallyWhenSecretsAreLocal()
+    {
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+        var desktopGh = new StubGhApiReader();
+        desktopGh.SetOrganizationSecrets(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+        desktopGh.SetOrganizationVariable(OrgName, "METERED_API_KEYS_ENABLED", "true");
+
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
+            },
+            laptopOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
+                services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh not installed")));
+            });
+
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('R', 60), Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
+
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage checkResp = await laptopClient.PostAsJsonAsync(
+            "/api/roles/check",
+            new { organization = OrgName },
+            Token);
+        checkResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject? checkJson = await checkResp.Content.ReadFromJsonAsync<JsonObject>(Token);
+        checkJson!["roles"]!.AsArray().Count.ShouldBeGreaterThan(0);
+
+        HttpResponseMessage killResp = await laptopClient.PostAsJsonAsync(
+            "/api/kill-switches",
+            new { name = "METERED_API_KEYS_ENABLED", org = OrgName, value = false },
+            Token);
+        killResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        mesh.Desktop.Variables.Calls.Count.ShouldBe(1);
+
+        desktopGh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+        mesh.SentRequests.Clear();
+        using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
+        HttpResponseMessage localAssign = await desktopClient.PostAsJsonAsync(
+            "/api/accounts/" + Uri.EscapeDataString(AlphaEmail) + "/assign",
+            new { role = new { prefix = "MAIN", organization = OrgName }, halves = "token" },
+            Token);
+        localAssign.StatusCode.ShouldBe(HttpStatusCode.OK);
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation.Contains("/assign", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OfflinePeerFallsBackCleanlyToLocalRefusalWithZero503Lockout()
+    {
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+
+        await using var mesh = InProcessPeerMesh.Create(
+            desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore)),
+            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore)));
+
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('O', 60), Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        mesh.Disconnected = true;
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        HttpResponseMessage response = await laptopClient.PostAsJsonAsync(
+            "/api/accounts/" + Uri.EscapeDataString(AlphaEmail) + "/assign",
+            new { role = new { prefix = "MAIN", organization = OrgName }, halves = "token" },
+            Token);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject? refusal = await response.Content.ReadFromJsonAsync<JsonObject>(Token);
+        refusal!["refusal"]!.GetValue<string>().ShouldBe("NoStoredToken");
+    }
+
+    private sealed class InMemorySecretStore : ISecretStore
+    {
+        private readonly Dictionary<(SecretKind Kind, string Email), string> _items = [];
+
+        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
+        {
+            _items[(kind, email.Value)] = value;
+            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        }
+
+        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
+
+        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+        {
+            _items.Remove((kind, email.Value));
+            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+        }
+    }
+
+    private sealed class StubGhApiReader : IGhApiReader
+    {
+        private readonly Dictionary<string, JsonNode> _responses = new(StringComparer.OrdinalIgnoreCase);
+
+        public void SetSecretAccess(string organization, string secretName)
+        {
+            _responses[$"orgs/{organization}/actions/secrets/{secretName}"] = new JsonObject
+            {
+                ["name"] = secretName,
+                ["visibility"] = "all",
+            };
+        }
+
+        public void SetOrganizationSecrets(string organization, params string[] names)
+        {
+            JsonArray secrets = [];
+            foreach (string name in names)
+            {
+                secrets.Add(new JsonObject
+                {
+                    ["name"] = name,
+                    ["updated_at"] = "2026-09-07T12:00:00Z",
+                });
+            }
+
+            _responses[$"orgs/{organization}/actions/secrets?per_page=100&page=1"] = new JsonObject
+            {
+                ["total_count"] = names.Length,
+                ["secrets"] = secrets,
+            };
+        }
+
+        public void SetOrganizationVariable(string organization, string name, string value)
+        {
+            _responses[$"orgs/{organization}/actions/variables/{name}"] = new JsonObject
+            {
+                ["name"] = name,
+                ["value"] = value,
+                ["visibility"] = "all",
+            };
+        }
+
+        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
+        {
+            if (_responses.TryGetValue(path, out JsonNode? response))
+            {
+                return Task.FromResult(Result<JsonNode, GhApiFailure>.Success(response.DeepClone()));
+            }
+
+            return Task.FromResult(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("not found: " + path, RateLimited: false, Status: 404)));
+        }
+    }
+}

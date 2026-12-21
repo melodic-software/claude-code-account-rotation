@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -29,18 +30,21 @@ internal sealed partial class RosterFile : IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
     private readonly MachineId _localMachine;
+    private readonly PeerSyncTrigger? _syncTrigger;
 
     public RosterFile(
         string appDataDirectory,
         TimeProvider? clock = null,
         ILogger<RosterFile>? logger = null,
-        MachineId? localMachine = null)
+        MachineId? localMachine = null,
+        PeerSyncTrigger? syncTrigger = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
         _clock = clock ?? TimeProvider.System;
         _logger = logger ?? NullLogger<RosterFile>.Instance;
         _localMachine = localMachine ?? MachineId.Local;
+        _syncTrigger = syncTrigger;
         History = new LaneHistoryFile(appDataDirectory, _logger);
     }
 
@@ -113,6 +117,7 @@ internal sealed partial class RosterFile : IDisposable
                 LogHistoryAppendFailed(LaneHistoryFile.FileName, exception.GetType().Name);
             }
 
+            _syncTrigger?.NotifyLocalMutation();
             return updated;
         }
         finally
@@ -161,6 +166,54 @@ internal sealed partial class RosterFile : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not append to {File}: {ExceptionType}")]
     private partial void LogHistoryAppendFailed(string file, string exceptionType);
+
+    /// <summary>
+    /// Serializes only fleet-shared roster fields plus per-field LWW metadata and
+    /// deletion tombstones for peer sync. Machine-local fields (browser paths and
+    /// OS keychain timestamps) are omitted on the wire.
+    /// </summary>
+    internal static JsonObject SerializeFleetSnapshot(RosterSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        JsonArray accounts = [];
+        foreach (RosterEntry entry in snapshot.Roster.Entries)
+        {
+            accounts.Add(new JsonObject
+            {
+                ["email"] = entry.Email.Value,
+                ["alias"] = entry.Alias,
+                ["paused"] = entry.Paused,
+                ["notes"] = entry.Notes,
+                ["ciTokenGeneratedOn"] = DateText(entry.CiTokenGeneratedOn),
+                ["ciTokenSecret"] = SecretToJson(entry.CiTokenSecret),
+                ["costSettingsConfirmedOn"] = DateText(entry.CostSettingsConfirmedOn),
+                ["apiCreditResetDay"] = entry.ApiCreditResetDay,
+                ["apiCreditExhaustedAt"] = InstantText(entry.ApiCreditExhaustedAt),
+                ["ciRoles"] = new JsonArray([.. entry.CiRoles.Select(RoleToJson)]),
+            });
+        }
+
+        JsonObject root = new() { ["accounts"] = accounts };
+        if (!snapshot.Metadata.IsEmpty)
+        {
+            root["sync"] = SyncMetadataToJson(snapshot.Metadata);
+        }
+
+        return root;
+    }
+
+    /// <summary>Parses a fleet-shared roster snapshot received from a peer.</summary>
+    internal static RosterSnapshot? DeserializeFleetSnapshot(JsonNode? node)
+    {
+        if (node is not JsonObject root || root["accounts"] is not JsonArray accounts)
+        {
+            return null;
+        }
+
+        Roster roster = new(accounts.Select(FromJson).OfType<RosterEntry>());
+        RosterSyncMetadata metadata = SyncMetadataFromJson(root["sync"]);
+        return new RosterSnapshot(roster, metadata);
+    }
 
     private static JsonObject ToJson(Roster roster, RosterSyncMetadata metadata)
     {

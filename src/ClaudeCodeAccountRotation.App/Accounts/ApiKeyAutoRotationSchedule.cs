@@ -17,11 +17,6 @@ internal sealed partial class ApiKeyAutoRotationSchedule(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!coordinator.IsEnabled)
-        {
-            return;
-        }
-
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -31,6 +26,11 @@ internal sealed partial class ApiKeyAutoRotationSchedule(
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
+            }
+
+            if (!coordinator.IsEnabled)
+            {
+                continue;
             }
 
             try

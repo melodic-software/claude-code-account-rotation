@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -42,6 +44,7 @@ internal static class PeerV2Endpoints
         });
 
         MapTelemetryRoutes(peer);
+        MapSyncAndHandoffRoutes(peer);
         MapSingleSlotRoutes(peer);
         MapControlPlaneRoutes(peer);
         MapPeerControlPlaneMutationRoutes(peer);
@@ -55,11 +58,73 @@ internal static class PeerV2Endpoints
                 Results.Ok(await handler.ReadDashboardAsync(cancellationToken)))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReportTelemetry));
 
+        peer.MapGet("/telemetry", static async (
+            PeerSyncService syncService,
+            CancellationToken cancellationToken) =>
+        {
+            PeerTelemetrySnapshot telemetry = await syncService.BuildLocalTelemetryAsync(cancellationToken);
+            JsonObject wire = PeerSyncJson.TelemetryToJson(telemetry);
+            return PeerPayloadSanitizer.ContainsForbiddenSecretKey(wire)
+                ? Results.Json(new { error = "telemetry payload failed sanitization check" }, statusCode: StatusCodes.Status500InternalServerError)
+                : Results.Json(wire, statusCode: StatusCodes.Status200OK);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.SyncRead));
+
         peer.MapGet("/fleet-dashboard", static async (
             DashboardAssembler assembler,
             CancellationToken cancellationToken) =>
                 Results.Ok(await assembler.AssembleAsync(cancellationToken)))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
+    }
+
+    private static void MapSyncAndHandoffRoutes(RouteGroupBuilder peer)
+    {
+        peer.MapPost("/sync", static async (
+            HttpContext http,
+            PeerSyncService syncService,
+            CancellationToken cancellationToken) =>
+        {
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid sync request body" });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            IncomingSyncResult result = await syncService.HandleIncomingSyncAsync(caller, body, cancellationToken);
+            return Results.Json(result.Body, statusCode: result.StatusCode);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.SyncWrite));
+
+        peer.MapPost("/families/pull", static async (
+            HttpContext http,
+            ParkedFamilyHandoffService handoffService,
+            CancellationToken cancellationToken) =>
+        {
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid family pull request body" });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            HandoffEndpointResult result = await handoffService.HandlePullRequestAsync(caller, body, cancellationToken);
+            return Results.Json(result.Body, statusCode: result.StatusCode);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.PullParkedFamily));
+
+        peer.MapPost("/families/pull/ack", static async (
+            HttpContext http,
+            ParkedFamilyHandoffService handoffService,
+            CancellationToken cancellationToken) =>
+        {
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid family pull ack body" });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            HandoffEndpointResult result = await handoffService.HandlePullAckAsync(caller, body, cancellationToken);
+            return Results.Json(result.Body, statusCode: result.StatusCode);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.PullParkedFamily));
     }
 
     private static void MapSingleSlotRoutes(RouteGroupBuilder peer)
@@ -353,6 +418,105 @@ internal static class PeerV2Endpoints
                 ? Results.BadRequest(new { error = target.Error })
                 : await RefreshEndpoints.RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+
+        peer.MapPost("/remote-switch", static async (
+            HttpContext http,
+            FleetRuntimeConfig runtimeConfig,
+            LiveDirectorySwitch liveSwitch,
+            WslSwitch wslSwitch,
+            PeerRegistry localPeers,
+            QuotaRefreshWorker worker,
+            QuotaRefresh refresh,
+            PeerSyncTrigger syncTrigger,
+            CancellationToken cancellationToken) =>
+        {
+            JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
+            if (body is null)
+            {
+                return Results.BadRequest(new { error = "invalid remote-switch request body" });
+            }
+
+            Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(PeerSyncJson.Text(body, "email") ?? string.Empty);
+            if (parsedEmail.IsFailure)
+            {
+                return Results.BadRequest(new { error = parsedEmail.Error });
+            }
+
+            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(PeerSyncJson.Text(body, "side"));
+            if (!IsSideAuthorized(caller, targetSide))
+            {
+                return ForbiddenSide(targetSide);
+            }
+
+            await worker.YieldAsync(cancellationToken);
+            Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
+            if (retried.IsFailure)
+            {
+                return RemoteSwitchRefusal(retried.Error);
+            }
+
+            string machineId = runtimeConfig.Machine.Id.Value;
+            if (targetSide == PeerV2ImportHandler.LocalSideName)
+            {
+                Result<SwitchOutcome, SwitchRefusal> localOutcome = await liveSwitch.SwitchToAsync(parsedEmail.Value, cancellationToken);
+                if (localOutcome.IsFailure)
+                {
+                    return RemoteSwitchRefusal(localOutcome.Error);
+                }
+
+                syncTrigger.NotifyLocalMutation();
+                return Results.Ok(new
+                {
+                    machine = machineId,
+                    side = targetSide.Value,
+                    now = localOutcome.Value.Now.Value,
+                    parkedAs = localOutcome.Value.ParkedAs?.Value,
+                    at = localOutcome.Value.At,
+                    mode = "local",
+                });
+            }
+
+            if (localPeers.For(targetSide) is null)
+            {
+                return Results.BadRequest(new { error = "unknown side '" + targetSide.Value + "' on this machine" });
+            }
+
+            Result<WslSwitchOutcome, SwitchRefusal> sideOutcome = await wslSwitch.SwitchToAsync(
+                targetSide,
+                parsedEmail.Value,
+                quarantineForeignFamily: false,
+                cancellationToken);
+            if (sideOutcome.IsFailure)
+            {
+                return RemoteSwitchRefusal(sideOutcome.Error);
+            }
+
+            syncTrigger.NotifyLocalMutation();
+            return Results.Ok(new
+            {
+                machine = machineId,
+                side = targetSide.Value,
+                now = sideOutcome.Value.Now?.Value ?? parsedEmail.Value.Value,
+                parkedAs = sideOutcome.Value.ParkedAs?.Value,
+                at = sideOutcome.Value.At,
+                mode = "local",
+            });
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
+    }
+
+    private static IResult RemoteSwitchRefusal(SwitchRefusal refusal)
+    {
+        var view = SwitchRefusalView.Of(refusal);
+        bool needsCredentials = refusal is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily;
+        return Results.Json(
+            new
+            {
+                refusal = view.Refusal,
+                message = view.Message,
+                needsCredentials,
+            },
+            statusCode: StatusCodes.Status409Conflict);
     }
 
     private static async Task<T?> ReadBodyAsync<T>(HttpRequest request, CancellationToken cancellationToken)

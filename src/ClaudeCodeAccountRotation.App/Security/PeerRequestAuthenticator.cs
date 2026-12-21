@@ -34,16 +34,71 @@ internal enum PeerCapability
 /// <summary>Authenticated remote peer identity and scope attached to <see cref="HttpContext.Items"/>.</summary>
 internal sealed record AuthenticatedPeerContext(RemotePeerConfiguration Peer, string KeyId);
 
-/// <summary>Lookup table of configured remote peers by machine ID and pinned key ID.</summary>
+/// <summary>Thread-safe, hot-reloadable lookup table of configured remote peers by machine ID and pinned key ID.</summary>
 internal sealed class RemotePeerRegistry
 {
-    private readonly Dictionary<MachineId, RemotePeerConfiguration> _byMachine;
-    private readonly Dictionary<string, RemotePeerConfiguration> _byKeyId;
+    private readonly Lock _lock = new();
+    private Dictionary<MachineId, RemotePeerConfiguration> _byMachine = [];
+    private Dictionary<string, RemotePeerConfiguration> _byKeyId = new(StringComparer.Ordinal);
+    private Dictionary<MachineId, PeerPublicKeyBundle> _bundlesByMachine = [];
+    private IReadOnlyList<RemotePeerConfiguration> _all = [];
 
     public RemotePeerRegistry(IReadOnlyList<RemotePeerConfiguration>? peers)
     {
-        _byMachine = [];
-        _byKeyId = new Dictionary<string, RemotePeerConfiguration>(StringComparer.Ordinal);
+        ReplaceAll(peers);
+    }
+
+    /// <summary>Raised whenever a peer is added, updated, removed, or the set is replaced.</summary>
+    public event Action<MachineId?>? Changed;
+
+    public IReadOnlyList<RemotePeerConfiguration> All
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _all;
+            }
+        }
+    }
+
+    public RemotePeerConfiguration? ForMachine(MachineId machine)
+    {
+        lock (_lock)
+        {
+            return _byMachine.TryGetValue(machine, out RemotePeerConfiguration? peer) ? peer : null;
+        }
+    }
+
+    public RemotePeerConfiguration? ForKeyId(string keyId)
+    {
+        lock (_lock)
+        {
+            return _byKeyId.TryGetValue(keyId, out RemotePeerConfiguration? peer) ? peer : null;
+        }
+    }
+
+    public bool TryGetBundle(MachineId machine, out PeerPublicKeyBundle? bundle)
+    {
+        lock (_lock)
+        {
+            return _bundlesByMachine.TryGetValue(machine, out bundle);
+        }
+    }
+
+    public IReadOnlyDictionary<MachineId, PeerPublicKeyBundle> PinnedBundles()
+    {
+        lock (_lock)
+        {
+            return new Dictionary<MachineId, PeerPublicKeyBundle>(_bundlesByMachine);
+        }
+    }
+
+    public void ReplaceAll(IReadOnlyList<RemotePeerConfiguration>? peers)
+    {
+        Dictionary<MachineId, RemotePeerConfiguration> byMachine = [];
+        Dictionary<string, RemotePeerConfiguration> byKeyId = new(StringComparer.Ordinal);
+        Dictionary<MachineId, PeerPublicKeyBundle> bundles = [];
         List<RemotePeerConfiguration> valid = [];
         foreach (RemotePeerConfiguration peer in peers ?? [])
         {
@@ -53,35 +108,89 @@ internal sealed class RemotePeerRegistry
                 continue;
             }
 
-            _byMachine[peer.Machine] = peer;
-            _byKeyId[parsed.Value.KeyId] = peer;
+            byMachine[peer.Machine] = peer;
+            byKeyId[parsed.Value.KeyId] = peer;
+            bundles[peer.Machine] = parsed.Value;
             valid.Add(peer);
         }
 
-        All = valid;
-    }
-
-    public IReadOnlyList<RemotePeerConfiguration> All { get; }
-
-    public RemotePeerConfiguration? ForMachine(MachineId machine) =>
-        _byMachine.TryGetValue(machine, out RemotePeerConfiguration? peer) ? peer : null;
-
-    public RemotePeerConfiguration? ForKeyId(string keyId) =>
-        _byKeyId.TryGetValue(keyId, out RemotePeerConfiguration? peer) ? peer : null;
-
-    public IReadOnlyDictionary<MachineId, PeerPublicKeyBundle> PinnedBundles()
-    {
-        Dictionary<MachineId, PeerPublicKeyBundle> bundles = [];
-        foreach (RemotePeerConfiguration peer in All)
+        lock (_lock)
         {
-            Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
-            if (parsed.IsSuccess)
-            {
-                bundles[peer.Machine] = parsed.Value;
-            }
+            _byMachine = byMachine;
+            _byKeyId = byKeyId;
+            _bundlesByMachine = bundles;
+            _all = valid;
         }
 
-        return bundles;
+        Changed?.Invoke(null);
+    }
+
+    public bool Upsert(RemotePeerConfiguration peer)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
+        if (parsed.IsFailure)
+        {
+            return false;
+        }
+
+        lock (_lock)
+        {
+            List<RemotePeerConfiguration> updated = [.. _all.Where(existing => existing.Machine != peer.Machine), peer];
+            RebuildLocked(updated);
+        }
+
+        Changed?.Invoke(peer.Machine);
+        return true;
+    }
+
+    public bool Remove(MachineId machine)
+    {
+        bool removed;
+        lock (_lock)
+        {
+            if (!_byMachine.ContainsKey(machine))
+            {
+                return false;
+            }
+
+            List<RemotePeerConfiguration> updated = [.. _all.Where(existing => existing.Machine != machine)];
+            RebuildLocked(updated);
+            removed = true;
+        }
+
+        if (removed)
+        {
+            Changed?.Invoke(machine);
+        }
+
+        return removed;
+    }
+
+    private void RebuildLocked(List<RemotePeerConfiguration> peers)
+    {
+        Dictionary<MachineId, RemotePeerConfiguration> byMachine = [];
+        Dictionary<string, RemotePeerConfiguration> byKeyId = new(StringComparer.Ordinal);
+        Dictionary<MachineId, PeerPublicKeyBundle> bundles = [];
+        List<RemotePeerConfiguration> valid = [];
+        foreach (RemotePeerConfiguration peer in peers)
+        {
+            Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
+            if (parsed.IsFailure)
+            {
+                continue;
+            }
+
+            byMachine[peer.Machine] = peer;
+            byKeyId[parsed.Value.KeyId] = peer;
+            bundles[peer.Machine] = parsed.Value;
+            valid.Add(peer);
+        }
+
+        _byMachine = byMachine;
+        _byKeyId = byKeyId;
+        _bundlesByMachine = bundles;
+        _all = valid;
     }
 }
 

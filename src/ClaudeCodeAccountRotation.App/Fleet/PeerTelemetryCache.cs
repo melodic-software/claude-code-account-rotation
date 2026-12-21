@@ -12,7 +12,8 @@ internal sealed record PeerSideTelemetry(
     string Side,
     bool Online,
     string? LiveAccount,
-    string? AppVersion = null);
+    string? AppVersion = null,
+    string? Detail = null);
 
 /// <summary>Boolean presence of OS-keychain secrets held on a remote peer (zero secret values).</summary>
 internal sealed record PeerStoredSecretSummary(
@@ -39,7 +40,8 @@ internal sealed record PeerTelemetrySnapshot(
     IReadOnlyList<PeerSideTelemetry> Sides,
     IReadOnlyList<string> LoggedInAccounts,
     IReadOnlyList<PeerStoredSecretSummary> StoredSecretAccounts,
-    PeerApiKeyAutoRotationSummary? ApiKeyAutoRotation);
+    PeerApiKeyAutoRotationSummary? ApiKeyAutoRotation,
+    IReadOnlyList<string>? ParkedPullableAccounts = null);
 
 /// <summary>
 /// Persists sanitized remote peer telemetry snapshots at
@@ -217,6 +219,7 @@ internal sealed class PeerTelemetryCache : IDisposable
                 ["online"] = side.Online,
                 ["liveAccount"] = side.LiveAccount,
                 ["appVersion"] = side.AppVersion,
+                ["detail"] = side.Detail,
             });
         }
 
@@ -224,6 +227,12 @@ internal sealed class PeerTelemetryCache : IDisposable
         foreach (string email in snapshot.LoggedInAccounts ?? [])
         {
             loggedIn.Add(email);
+        }
+
+        JsonArray parkedPullable = [];
+        foreach (string email in snapshot.ParkedPullableAccounts ?? [])
+        {
+            parkedPullable.Add(email);
         }
 
         JsonArray storedSecrets = [];
@@ -258,6 +267,7 @@ internal sealed class PeerTelemetryCache : IDisposable
             ["appVersion"] = snapshot.AppVersion,
             ["sides"] = sides,
             ["loggedInAccounts"] = loggedIn,
+            ["parkedPullableAccounts"] = parkedPullable,
             ["storedSecretAccounts"] = storedSecrets,
             ["apiKeyAutoRotation"] = autoRotation,
         };
@@ -300,7 +310,8 @@ internal sealed class PeerTelemetryCache : IDisposable
                         sideName,
                         Bool(sideObj, "online"),
                         Text(sideObj, "liveAccount"),
-                        Text(sideObj, "appVersion")));
+                        Text(sideObj, "appVersion"),
+                        Text(sideObj, "detail")));
                 }
             }
         }
@@ -313,6 +324,18 @@ internal sealed class PeerTelemetryCache : IDisposable
                 if (accountNode is JsonValue value && value.TryGetValue(out string? email) && !string.IsNullOrWhiteSpace(email))
                 {
                     loggedIn.Add(email.Trim());
+                }
+            }
+        }
+
+        List<string> parkedPullable = [];
+        if (obj["parkedPullableAccounts"] is JsonArray parkedArray)
+        {
+            foreach (JsonNode? accountNode in parkedArray)
+            {
+                if (accountNode is JsonValue value && value.TryGetValue(out string? email) && !string.IsNullOrWhiteSpace(email))
+                {
+                    parkedPullable.Add(email.Trim());
                 }
             }
         }
@@ -356,7 +379,8 @@ internal sealed class PeerTelemetryCache : IDisposable
             sides,
             loggedIn,
             storedSecrets,
-            autoRotation);
+            autoRotation,
+            parkedPullable);
     }
 
     private static string? FormatInstant(DateTimeOffset? value) =>

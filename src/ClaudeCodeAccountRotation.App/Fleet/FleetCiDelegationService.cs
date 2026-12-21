@@ -1,0 +1,409 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.AspNetCore.Http;
+
+namespace ClaudeCodeAccountRotation.App.Fleet;
+
+/// <summary>
+/// Smart hybrid CI routing: forwards assign, batch assign, role-check, and
+/// kill-switch requests to an online <see cref="PeerScope.FullOperator"/> peer
+/// holding the required stored secrets when the local host lacks them (or lacks
+/// <c>gh</c>), then triggers an immediate sync so roster and history converge.
+/// Always falls back to local execution when local secrets are present or peers
+/// are offline — never returning HTTP 503.
+/// </summary>
+internal sealed class FleetCiDelegationService(
+    IPeerTransport transport,
+    RemotePeerRegistry peers,
+    FleetRuntimeConfig runtimeConfig,
+    PeerTelemetryCache telemetryCache,
+    PeerSyncService syncService,
+    TimeProvider clock)
+{
+    private readonly ConcurrentDictionary<string, (MachineId Peer, DateTimeOffset CreatedAt)> _delegatedJobs = new(StringComparer.Ordinal);
+
+    public async Task<IResult?> TryDelegateSingleAssignAsync(
+        AccountEmail email,
+        bool wantToken,
+        bool wantKey,
+        JsonObject body,
+        RosterFile rosterFile,
+        ISecretStore store,
+        ICiSecretWriter writer,
+        IGhApiReader reader,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(rosterFile);
+        ArgumentNullException.ThrowIfNull(store);
+
+        if (runtimeConfig.SyncPaused)
+        {
+            return null;
+        }
+
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
+        if (hasLocalGh && await LocalHasSecretsForRowAsync(roster, store, email, wantToken, wantKey, cancellationToken))
+        {
+            return null;
+        }
+
+        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithSecrets([(email, wantToken, wantKey)]);
+        if (targetPeer is null)
+        {
+            return null;
+        }
+
+        string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
+        return await ForwardAndSyncAsync(targetPeer.Machine, operation, body, trackAssignJob: false, cancellationToken);
+    }
+
+    public async Task<IResult?> TryDelegateBatchAssignAsync(
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows,
+        JsonObject body,
+        RosterFile rosterFile,
+        ISecretStore store,
+        ICiSecretWriter writer,
+        IGhApiReader reader,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(rosterFile);
+        ArgumentNullException.ThrowIfNull(store);
+
+        if (runtimeConfig.SyncPaused || rows.Count == 0)
+        {
+            return null;
+        }
+
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
+        if (hasLocalGh)
+        {
+            bool allLocal = true;
+            foreach ((AccountEmail account, bool wantToken, bool wantKey) in rows)
+            {
+                if (!await LocalHasSecretsForRowAsync(roster, store, account, wantToken, wantKey, cancellationToken))
+                {
+                    allLocal = false;
+                    break;
+                }
+            }
+
+            if (allLocal)
+            {
+                return null;
+            }
+        }
+
+        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithSecrets(rows);
+        if (targetPeer is null)
+        {
+            return null;
+        }
+
+        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken);
+    }
+
+    public async Task<IResult?> TryGetDelegatedAssignJobAsync(string jobId, CancellationToken cancellationToken)
+    {
+        PruneOldJobs();
+        if (!_delegatedJobs.TryGetValue(jobId, out (MachineId Peer, DateTimeOffset CreatedAt) tracked))
+        {
+            return null;
+        }
+
+        string operation = "GET /api/peer/v2/assign/" + Uri.EscapeDataString(jobId);
+        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+            new PeerTransportRequest(new TargetId(tracked.Peer, SideName.Windows), operation, ReadOnlyMemory<byte>.Empty, clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return null;
+        }
+
+        JsonNode? parsed = TryParseSanitized(response.Value.Payload.Span);
+        if (parsed is JsonObject obj && obj["done"] is JsonValue doneVal && doneVal.TryGetValue(out bool isDone) && isDone)
+        {
+            await SyncPeerBestEffortAsync(tracked.Peer, cancellationToken);
+        }
+
+        return BuildForwardedResult(response.Value.StatusCode, parsed);
+    }
+
+    public async Task<IResult?> TryDelegateRoleCheckAsync(
+        JsonObject? body,
+        RosterFile rosterFile,
+        IGhApiReader reader,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rosterFile);
+        if (runtimeConfig.SyncPaused)
+        {
+            return null;
+        }
+
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        bool hasLocalGh = reader is not UnavailableGhApiReader;
+        if (hasLocalGh && HasAnyLocalStoredSecret(roster))
+        {
+            return null;
+        }
+
+        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithAnyStoredSecret();
+        if (targetPeer is null)
+        {
+            return null;
+        }
+
+        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken);
+    }
+
+    public async Task<IResult?> TryDelegateKillSwitchAsync(
+        JsonObject? body,
+        RosterFile rosterFile,
+        IGhApiReader reader,
+        IGhVariableWriter writer,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rosterFile);
+        if (runtimeConfig.SyncPaused)
+        {
+            return null;
+        }
+
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableGhVariableWriter;
+        if (hasLocalGh && HasAnyLocalStoredSecret(roster))
+        {
+            return null;
+        }
+
+        RemotePeerConfiguration? targetPeer = FindOnlinePeerWithAnyStoredSecret();
+        if (targetPeer is null)
+        {
+            return null;
+        }
+
+        return await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken);
+    }
+
+    private async Task<IResult?> ForwardAndSyncAsync(
+        MachineId peerMachine,
+        string operation,
+        JsonObject body,
+        bool trackAssignJob,
+        CancellationToken cancellationToken)
+    {
+        byte[] payload = Encoding.UTF8.GetBytes(body.ToJsonString());
+        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+            new PeerTransportRequest(new TargetId(peerMachine, SideName.Windows), operation, payload, clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return null;
+        }
+
+        JsonNode? parsed = TryParseSanitized(response.Value.Payload.Span);
+        if (parsed is null && response.Value.Payload.Length > 0)
+        {
+            return Results.Json(
+                new { error = "delegated peer response failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        if (trackAssignJob
+            && response.Value.StatusCode == StatusCodes.Status202Accepted
+            && parsed is JsonObject acceptedObj
+            && PeerSyncJson.Text(acceptedObj, "id") is string jobId)
+        {
+            PruneOldJobs();
+            _delegatedJobs[jobId] = (peerMachine, clock.GetUtcNow());
+        }
+
+        if (response.Value.StatusCode is >= 200 and < 300)
+        {
+            await SyncPeerBestEffortAsync(peerMachine, cancellationToken);
+        }
+
+        return BuildForwardedResult(response.Value.StatusCode, parsed);
+    }
+
+    private async Task SyncPeerBestEffortAsync(MachineId peerMachine, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await syncService.SyncPeerAsync(peerMachine, cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+#pragma warning disable CA1031 // Post-delegation sync is best-effort and must not turn a completed CI action into an error.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            _ = exception;
+        }
+    }
+
+    private RemotePeerConfiguration? FindOnlinePeerWithSecrets(
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows)
+    {
+        foreach (RemotePeerConfiguration peer in peers.All)
+        {
+            if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
+            {
+                continue;
+            }
+
+            PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
+            if (snapshot is not { Online: true } || snapshot.StoredSecretAccounts is not { Count: > 0 } stored)
+            {
+                continue;
+            }
+
+            bool coversAll = true;
+            foreach ((AccountEmail account, bool wantToken, bool wantKey) in rows)
+            {
+                PeerStoredSecretSummary? entry = stored.FirstOrDefault(
+                    item => string.Equals(item.Email, account.Value, StringComparison.OrdinalIgnoreCase));
+                if (entry is null
+                    || (wantToken && !entry.HasCiToken)
+                    || (wantKey && !entry.HasConsoleApiKey))
+                {
+                    coversAll = false;
+                    break;
+                }
+            }
+
+            if (coversAll)
+            {
+                return peer;
+            }
+        }
+
+        return null;
+    }
+
+    private RemotePeerConfiguration? FindOnlinePeerWithAnyStoredSecret()
+    {
+        foreach (RemotePeerConfiguration peer in peers.All)
+        {
+            if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
+            {
+                continue;
+            }
+
+            PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
+            if (snapshot is { Online: true } && snapshot.StoredSecretAccounts is { Count: > 0 })
+            {
+                return peer;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<bool> LocalHasSecretsForRowAsync(
+        Roster roster,
+        ISecretStore store,
+        AccountEmail email,
+        bool wantToken,
+        bool wantKey,
+        CancellationToken cancellationToken)
+    {
+        RosterEntry? entry = roster.Find(email);
+        if (entry is null)
+        {
+            return false;
+        }
+
+        if (wantToken)
+        {
+            if (entry.CiTokenStoredOn is null)
+            {
+                return false;
+            }
+
+            Result<string?, string> token = await store.ReadAsync(SecretKind.CiToken, email, cancellationToken);
+            if (token.IsFailure || string.IsNullOrEmpty(token.Value))
+            {
+                return false;
+            }
+        }
+
+        if (wantKey)
+        {
+            if (entry.ConsoleApiKeySetOn is null)
+            {
+                return false;
+            }
+
+            Result<string?, string> key = await store.ReadAsync(SecretKind.ConsoleApiKey, email, cancellationToken);
+            if (key.IsFailure || string.IsNullOrEmpty(key.Value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasAnyLocalStoredSecret(Roster roster) =>
+        roster.Entries.Any(static entry =>
+            entry.CiTokenStoredOn is not null
+            || entry.ConsoleApiKeySetOn is not null
+            || entry.AdminKeySetOn is not null);
+
+    private static JsonNode? TryParseSanitized(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty)
+        {
+            return null;
+        }
+
+        try
+        {
+            var parsed = JsonNode.Parse(payload);
+            return parsed is not null && !PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed)
+                ? parsed
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static IResult BuildForwardedResult(int statusCode, JsonNode? body) =>
+        body is null
+            ? Results.StatusCode(statusCode)
+            : Results.Json(body, statusCode: statusCode);
+
+    private void PruneOldJobs()
+    {
+        DateTimeOffset cutoff = clock.GetUtcNow() - TimeSpan.FromMinutes(15);
+        foreach (KeyValuePair<string, (MachineId Peer, DateTimeOffset CreatedAt)> entry in _delegatedJobs)
+        {
+            if (entry.Value.CreatedAt < cutoff)
+            {
+                _delegatedJobs.TryRemove(entry.Key, out _);
+            }
+        }
+    }
+}
