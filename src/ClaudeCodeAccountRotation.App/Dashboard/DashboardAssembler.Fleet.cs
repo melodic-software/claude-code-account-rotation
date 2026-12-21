@@ -69,7 +69,8 @@ internal sealed partial class DashboardAssembler
         IReadOnlyList<WslSideState> localSides,
         FleetDashboardSnapshot fleet,
         bool cliLoggedOut,
-        bool slotsEnabled)
+        bool slotsEnabled,
+        bool hasUsableParkedFamily)
     {
         List<AccountHolderView> holders = [];
         string localNativeSide = PeerV2ImportHandler.LocalSideName.Value;
@@ -170,7 +171,7 @@ internal sealed partial class DashboardAssembler
                 .Distinct(StringComparer.OrdinalIgnoreCase)]
             : card.OfferedTo;
 
-        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(card, email, fleet, cliLoggedOut);
+        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(card, email, fleet, cliLoggedOut, hasUsableParkedFamily);
 
         return card with
         {
@@ -190,7 +191,8 @@ internal sealed partial class DashboardAssembler
         AccountCardView card,
         AccountEmail email,
         FleetDashboardSnapshot fleet,
-        bool cliLoggedOut)
+        bool cliLoggedOut,
+        bool hasUsableParkedFamily)
     {
         List<RemoteSwitchTargetView> targets = [];
         foreach ((RemotePeerConfiguration peer, PeerTelemetrySnapshot? telemetry, RemotePeerDashboardView peerView) in fleet.PeerEntries)
@@ -258,7 +260,7 @@ internal sealed partial class DashboardAssembler
                         CanRelease: false,
                         Reason: "Parked on " + peer.Label));
                 }
-                else if (card.HasCredentials && card.ParkedSessionCount > 0 && !card.LoginPaused && !card.HeldAway)
+                else if (hasUsableParkedFamily && !card.LoginPaused)
                 {
                     targets.Add(new RemoteSwitchTargetView(
                         peer.Machine.Value,

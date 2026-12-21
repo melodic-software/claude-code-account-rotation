@@ -688,6 +688,86 @@ public sealed class UnifiedFleetMatrixContractTests
         card["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe(["Laptop \u00B7 Win"]);
     }
 
+    [Fact]
+    public async Task RemoteTargetsAllowsHandoffWhenAnotherFamilyIsHeldAwayAndBlocksExpiredParkedFamily()
+    {
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        await using AppFactory factory = new(sharedStore: true);
+        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
+
+        RemotePeerConfiguration laptopPeer = new(
+            _laptopId,
+            "Laptop",
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
+
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
+        };
+
+        const string multiFamilyEmail = "held-and-free@example.com";
+        const string expiredEmail = "expired-parked@example.com";
+        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
+        _ = await roster.UpdateAsync(_ => new Roster([
+            new RosterEntry(AccountEmail.Parse(multiFamilyEmail).Value),
+            new RosterEntry(AccountEmail.Parse(expiredEmail).Value),
+        ]), Token);
+
+        string multiFolder = Path.Combine(factory.ProfilesRoot, multiFamilyEmail);
+        string multiS2 = SessionFamilyStore.SlotPathFor(multiFolder, SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(multiS2);
+        await File.WriteAllTextAsync(Path.Combine(multiFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(multiFamilyEmail).ToJsonString(), Token);
+        await HolderRecordFile.WriteAsync(
+            multiFolder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("held-default").Fingerprint, factory.Clock.GetUtcNow(), _laptopId),
+            Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(multiS2, ".credentials.json"),
+            CredentialFiles.Shape("usable-s2", loginExpiresAt: factory.Clock.GetUtcNow().AddDays(7)).ToJsonString(),
+            Token);
+
+        string expiredFolder = Path.Combine(factory.ProfilesRoot, expiredEmail);
+        Directory.CreateDirectory(expiredFolder);
+        await File.WriteAllTextAsync(Path.Combine(expiredFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(expiredEmail).ToJsonString(), Token);
+        await File.WriteAllTextAsync(
+            Path.Combine(expiredFolder, ".credentials.json"),
+            CredentialFiles.Shape("expired-token", loginExpiresAt: factory.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+
+        PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
+        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+            _laptopId,
+            "Laptop",
+            Online: true,
+            LastSeenAt: factory.Clock.GetUtcNow(),
+            LastSyncedAt: factory.Clock.GetUtcNow(),
+            LastSyncError: null,
+            AppVersion: "3.9.0",
+            Sides:
+            [
+                new PeerSideTelemetry("windows", Online: true, LiveAccount: multiFamilyEmail, CanRelease: false),
+                new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: true),
+            ],
+            LoggedInAccounts: [],
+            StoredSecretAccounts: [],
+            ApiKeyAutoRotation: null,
+            ParkedPullableAccounts: []), Token);
+
+        using HttpClient client = factory.CreateClient();
+        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+
+        JsonObject multiCard = FindCard(dashboard, multiFamilyEmail);
+        JsonObject multiLaptopWsl = FindTarget(multiCard, _laptopId.Value, "wsl");
+        multiLaptopWsl["state"]!.GetValue<string>().ShouldBe("handoff");
+        multiLaptopWsl["canSwitch"]!.GetValue<bool>().ShouldBeTrue();
+
+        JsonObject expiredCard = FindCard(dashboard, expiredEmail);
+        JsonObject expiredLaptopWin = FindTarget(expiredCard, _laptopId.Value, "windows");
+        expiredLaptopWin["state"]!.GetValue<string>().ShouldBe("needs-session");
+        expiredLaptopWin["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
     private static JsonObject FindCard(JsonObject dashboard, string email) =>
         dashboard["accounts"]!.AsArray()
             .Single(card => string.Equals(card!["email"]!.GetValue<string>(), email, StringComparison.OrdinalIgnoreCase))!

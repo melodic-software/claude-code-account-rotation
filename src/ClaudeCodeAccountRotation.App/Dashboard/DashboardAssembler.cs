@@ -179,7 +179,7 @@ internal sealed partial class DashboardAssembler(
         string FormatSessionHolder(HolderRecord record) => FormatHolderDisplayLabel(record, fleet);
 
         List<string> warnings = [];
-        List<(AccountCardView Card, AccountStanding Standing)> built = [];
+        List<(AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily)> built = [];
         DashboardSnapshot published = state.Read();
         ObserveSides(sides, published);
         if (liveEmail is AccountEmail live)
@@ -257,12 +257,12 @@ internal sealed partial class DashboardAssembler(
 
         var byStanding = built.ToDictionary(
             static pair => pair.Standing,
-            static pair => pair.Card,
+            static pair => (pair.Card, pair.HasUsableParkedFamily),
             (IEqualityComparer<AccountStanding>)ReferenceEqualityComparer.Instance);
         List<AccountCardView> cards = [.. AccountAvailability
             .Arrange([.. built.Select(static pair => pair.Standing)], capturedAt)
             .Select(arranged => EnrichCardWithFleet(
-                byStanding[arranged.Standing] with
+                byStanding[arranged.Standing].Card with
                 {
                     Standing = Wire(arranged.Key.Standing),
                     NextResetAt = arranged.Key.NextResetAt,
@@ -272,7 +272,8 @@ internal sealed partial class DashboardAssembler(
                 sides,
                 fleet,
                 cliLoggedOut,
-                slots.Enabled))];
+                slots.Enabled,
+                byStanding[arranged.Standing].HasUsableParkedFamily))];
 
         if (liveEmail is null && livePair is not null)
         {
@@ -452,7 +453,7 @@ internal sealed partial class DashboardAssembler(
     /// order was computed from drift apart on the live card, which is exactly the
     /// disagreement the merged snapshot exists to make impossible.
     /// </summary>
-    private (AccountCardView Card, AccountStanding Standing) Card(
+    private (AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily) Card(
         AccountEmail email,
         bool isLive,
         bool hasCredentials,
@@ -561,7 +562,8 @@ internal sealed partial class DashboardAssembler(
                 ActiveHolders: sessionInfo.ActiveHolders,
                 IsMultiActive: sessionInfo.IsMultiActive,
                 SessionFamilies: sessionInfo.SessionFamilies),
-            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily));
+            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily),
+            hasUsableParkedFamily);
     }
 
     /// <summary>One account's slot as the plain word the wire has carried since the store was shared.</summary>
