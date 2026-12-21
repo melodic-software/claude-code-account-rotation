@@ -62,7 +62,7 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 3px;
-    padding: 6px 10px;
+    padding: 5px 10px;
     min-inline-size: 0;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
@@ -188,7 +188,7 @@
     white-space: nowrap;
   }
   .lane-foot-caption {
-    font: 400 11px / 14px var(--sans);
+    font: 400 11px / 12px var(--sans);
     color: var(--muted);
   }
 
@@ -196,10 +196,25 @@
   .matrix-groups {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 0;
     flex: none;
   }
-  .matrix-head-group {
+  .matrix-head-group,
+  .matrix-row-group {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 0;
+    flex: none;
+  }
+  .matrix-head-group + .matrix-head-group,
+  .matrix-row-group + .matrix-row-group {
+    margin-inline-start: 8px;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--line-strong);
+  }
+  .matrix-head-group-inner {
+    display: grid;
+    gap: 1px;
     inline-size: calc(var(--group-lanes, 2) * 54px + 2px);
     text-align: center;
     min-inline-size: 0;
@@ -209,8 +224,20 @@
   }
   .matrix-machine-label {
     display: block;
-    font: 500 11.5px / 16px var(--sans);
+    font: 500 11.5px / 14px var(--sans);
     color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .matrix-side-labels {
+    display: grid;
+    grid-template-columns: repeat(var(--group-lanes, 2), 54px);
+    padding-inline: 1px;
+  }
+  .matrix-side-label {
+    font: 500 10px / 12px var(--sans);
+    color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -515,9 +542,6 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
-}
-
-@layer layout {
   .seg-switch {
     display: inline-grid;
     grid-auto-flow: column;
@@ -590,7 +614,9 @@
     color: var(--faint);
     cursor: not-allowed;
   }
+}
 
+@layer layout {
   .fleet-strip {
     display: grid;
     grid-template-columns: repeat(var(--lane-count, 4), minmax(0, 1fr));
@@ -601,6 +627,9 @@
   @media (max-width: 1099px) {
     .fleet-strip {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .fleet-strip[data-lane-count="1"] {
+      grid-template-columns: minmax(0, 1fr);
     }
     .app-shell[data-shell="sidebar"] .nav-sync-pill,
     .app-shell[data-shell="topbar"] .nav-sync-pill {

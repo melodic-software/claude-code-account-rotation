@@ -800,10 +800,16 @@ test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=10
   const componentsEnd = fleetCss.indexOf("@layer layout {");
   assert.equal(fleetCss.slice(0, componentsEnd).includes("@media (forced-colors: active)"), false);
   assert.equal(fleetCss.slice(0, componentsEnd).includes("@media (max-width: 760px)"), false);
+  assert.ok(fleetCss.slice(0, componentsEnd).includes(".seg-switch"));
+  assert.ok(fleetCss.slice(0, componentsEnd).includes(".matrix-head-group + .matrix-head-group"));
   assert.ok(fleetCss.includes("min-inline-size: 28px;"));
   assert.equal(/\.seg-switch\s*\{[^}]*overflow:\s*hidden/.test(fleetCss), false);
   assert.ok(fleetCss.includes(".seg-opt:focus-visible"));
   assert.ok(fleetCss.includes("repeat(var(--lane-count, 4), minmax(0, 1fr))"));
+
+  const drawerCss = fs.readFileSync(path.join(WWWROOT, "modules/drawer.css"), "utf8");
+  assert.ok(drawerCss.includes(".ledger-head .head-mobile"));
+  assert.ok(drawerCss.includes("margin-inline-start: auto;"));
 
   const viewsCss = fs.readFileSync(path.join(WWWROOT, "modules/views.css"), "utf8");
   assert.ok(viewsCss.includes("inset-block-start: var(--sticky-nav-h, 0px);"));
@@ -814,6 +820,7 @@ test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=10
 
   const appCss = fs.readFileSync(path.join(WWWROOT, "app.css"), "utf8");
   assert.ok(appCss.includes("--btn-primary-disabled-bg"));
+  assert.ok(appCss.includes(".seg-opt:disabled:not(.active)"));
 
   for (const rel of [
     "app.css",
@@ -846,4 +853,141 @@ test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=10
     assert.ok(lines <= 1000, `${rel} has ${lines} lines (must be <= 1000)`);
     assert.equal(content.includes("\u2014"), false, `${rel} must not contain em dashes`);
   }
+});
+
+test("review regressions: remote-held login suppression, active peer-pull handoff, holder dedupe, authorized release, and matrix sub-headers", async () => {
+  const { credentialBlocked, loginOffered, stateChip } = await loadMod("domain.js");
+  const { liveHoldersMap } = await loadMod("assign-logic.js");
+  const { renderFleetStrip } = await loadMod("fleet-strip.js");
+  const { renderLedgerGrid } = await loadMod("ledger-grid.js");
+  const { resolveMatrixCell } = await loadMod("matrix-cells.js");
+  const makeTarget = (side, state, canSwitch, canRelease) => ({
+    machineId: "laptop",
+    machineLabel: "Laptop",
+    side,
+    state,
+    canSwitch,
+    canRelease,
+    reason: null,
+  });
+  const makeHolder = (machineId, machineLabel, side, isLocal) => ({
+    machineId,
+    machineLabel,
+    side,
+    isLocal,
+    online: true,
+  });
+
+  const remoteHeld = makeAccount("remote-only@example.com", {
+    hasCredentials: false,
+    holders: [makeHolder("laptop", "Laptop", "windows", false)],
+    activeHolders: ["Laptop \u00b7 Win"],
+    parkedSessionCount: 0,
+    canSwitchHere: false,
+    offeredTo: [],
+    remoteTargets: [
+      makeTarget("windows", "active", false, false),
+      makeTarget("wsl", "needs-session", false, false),
+    ],
+  });
+  assert.equal(loginOffered(remoteHeld, NOW), false);
+  assert.equal(stateChip(remoteHeld, NOW), null);
+  assert.equal(credentialBlocked(remoteHeld, NOW), false);
+
+  const liveWithPeerPull = makeAccount("live-pull@example.com", {
+    isLive: true,
+    hasCredentials: true,
+    parkedSessionCount: 0,
+    peerPullAvailableFrom: "Laptop",
+    offeredTo: ["wsl"],
+    holders: [
+      makeHolder("desktop", "Desktop", "windows", true),
+      makeHolder("laptop", "Laptop", "wsl", false),
+    ],
+    activeHolders: ["Windows", "Laptop \u00b7 WSL"],
+    remoteTargets: [
+      makeTarget("windows", "local", true, false),
+      makeTarget("wsl", "active", false, false),
+    ],
+  });
+  assert.deepEqual(
+    liveHoldersMap([liveWithPeerPull], [], { localSide: "windows" })["live-pull@example.com"],
+    ["Win", "Laptop \u00b7 WSL"],
+  );
+
+  const sides = [{ side: "wsl", online: true, liveAccount: null }];
+  const remoteSides = [
+    { side: "windows", online: true, liveAccount: "REMOTE-ONLY@EXAMPLE.COM", canRelease: false },
+    { side: "wsl", online: true, liveAccount: "LIVE-PULL@EXAMPLE.COM", canRelease: true },
+  ];
+  const dashboard = makeFleetDashboard([remoteHeld, liveWithPeerPull], {
+    remotePeers: [
+      {
+        machineId: "laptop",
+        label: "Laptop",
+        online: true,
+        paused: false,
+        canRemoteSwitch: true,
+        sides: remoteSides,
+      },
+    ],
+  });
+
+  const api = { isBusy: () => false, showToast: () => {} };
+  const wslLane = {
+    isLocal: true,
+    isNative: false,
+    machineId: "desktop",
+    machineLabel: "Desktop",
+    side: "wsl",
+    label: "WSL",
+    online: true,
+    sideObj: sides[0],
+  };
+  const localWslCell = resolveMatrixCell(
+    liveWithPeerPull,
+    wslLane,
+    dashboard,
+    dashboard.accounts,
+    api,
+  );
+  assert.equal(localWslCell.state, "handoff");
+  assert.equal(localWslCell.prefix, "handoff");
+
+  await withFakeDom(async () => {
+    const strip = renderFleetStrip({
+      dashboard,
+      sides,
+      state: { showRemotePeersInRail: true, showPaceTick: true },
+      api,
+      onInspect: () => {},
+    });
+    const laptopWslChip = strip.findAll(
+      (n) => n.dataset.machine === "laptop" && n.dataset.side === "wsl",
+    )[0];
+    assert.ok(laptopWslChip);
+    assert.equal(laptopWslChip.findAll((n) => n.className.includes("lane-release-btn")).length, 0);
+    assert.match(laptopWslChip.collectText(), /70% live-pull/);
+
+    const grid = renderLedgerGrid({
+      items: dashboard.accounts.map((account) => ({ account, hidden: false })),
+      dashboard,
+      sides,
+      state: { page: 1, pageSize: "all", sort: "burn", showHolder: true, showRemoteHolders: true },
+      api,
+      onStateChange: () => {},
+      onInspect: () => {},
+    });
+    assert.deepEqual(
+      grid.findAll((n) => n.className === "matrix-side-label").map((n) => n.textContent),
+      ["Win", "WSL", "Win", "WSL"],
+    );
+    assert.deepEqual(
+      grid.findAll((n) => n.className === "head-mobile").map((n) => n.textContent),
+      ["7d", "Lanes"],
+    );
+    const remoteRow = grid.findAll((n) => n.dataset.email === "remote-only@example.com")[0];
+    assert.equal(remoteRow.findAll((n) => n.className.includes("fix")).length, 0);
+    assert.equal(remoteRow.findAll((n) => n.className.includes("needs-login")).length, 0);
+  });
 });

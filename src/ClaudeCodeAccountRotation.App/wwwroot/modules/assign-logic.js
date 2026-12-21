@@ -461,19 +461,31 @@ function addHolderTag(holders, email, tag) {
   }
 }
 
+function normalizeActiveHolderTag(raw) {
+  const text = String(raw || "").trim();
+  if (!text) {
+    return "";
+  }
+  return text.includes("\u00b7") ? text : formatSideShort(text);
+}
+
 function recordAccountHolders(holders, account, nativeLabel) {
   if (account.isLive && !account.cliLoggedOut) {
     addHolderTag(holders, account.email, nativeLabel);
   }
-  for (const holder of account.holders || []) {
-    const sideText = formatSideShort(holder.side);
-    const tag = holder.isLocal
-      ? sideText
-      : `${holder.machineLabel || holder.machineId} \u00b7 ${sideText}`;
-    addHolderTag(holders, account.email, tag);
+  const structured = Array.isArray(account.holders) ? account.holders : [];
+  if (structured.length > 0) {
+    for (const holder of structured) {
+      const sideText = formatSideShort(holder.side);
+      const tag = holder.isLocal
+        ? sideText
+        : `${holder.machineLabel || holder.machineId} \u00b7 ${sideText}`;
+      addHolderTag(holders, account.email, tag);
+    }
+    return;
   }
   for (const raw of account.activeHolders || []) {
-    addHolderTag(holders, account.email, String(raw));
+    addHolderTag(holders, account.email, normalizeActiveHolderTag(raw));
   }
 }
 

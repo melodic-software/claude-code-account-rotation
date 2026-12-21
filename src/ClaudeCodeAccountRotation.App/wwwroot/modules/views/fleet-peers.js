@@ -10,7 +10,14 @@ import {
   syncAllPeers,
   testRemotePeer,
 } from "../fleet-api.js";
-import { compactAgo, formatSideShort, isActiveOnAnyLane, shortVersion } from "../fleet-domain.js";
+import {
+  compactAgo,
+  findRemoteTargetForSide,
+  formatSideShort,
+  isActiveOnAnyLane,
+  sameEmail,
+  shortVersion,
+} from "../fleet-domain.js";
 import { bestRemoteCandidate } from "../fleet-strip.js";
 import { icon } from "../icons.js";
 import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
@@ -540,7 +547,7 @@ function appendRemoteSwitchControls(ctrl, options) {
 }
 
 function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
-  const acct = (accounts || []).find((candidate) => candidate.email === side.liveAccount);
+  const acct = (accounts || []).find((candidate) => sameEmail(candidate.email, side.liveAccount));
   const holdingName = acct ? uniqueName(acct, accounts) : side.liveAccount;
   const relBtn = actionButton("Release", "btn quiet sm", () => {
     void confirmAndReleaseRemoteSide({
@@ -561,6 +568,17 @@ function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
   return relBtn;
 }
 
+function canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused) {
+  if (!side.liveAccount || syncPaused) {
+    return false;
+  }
+  const liveAcct = (accounts || []).find((candidate) =>
+    sameEmail(candidate.email, side.liveAccount),
+  );
+  const target = liveAcct ? findRemoteTargetForSide(liveAcct, peer.machine, side.side) : null;
+  return target ? Boolean(target.canRelease) : Boolean(canOperate && side.canRelease);
+}
+
 function buildRemoteSideControls(options) {
   const { peer, side, accounts, dashboard, sides, syncPaused, at, api, onConfigChanged } = options;
   const row = el("div", "remote-side-line");
@@ -575,9 +593,9 @@ function buildRemoteSideControls(options) {
 
   const canOperate = sideOnline && peer.scope === "fullOperator" && !syncPaused;
   const rawCandidates = (accounts || []).filter(
-    (acct) => acct.email !== side.liveAccount && !acct.roster?.paused,
+    (acct) => !sameEmail(acct.email, side.liveAccount) && !acct.roster?.paused,
   );
-  const canRelease = Boolean(canOperate && side.liveAccount && side.canRelease);
+  const canRelease = canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused);
   if (!canOperate || (!rawCandidates.length && !canRelease)) {
     return row;
   }

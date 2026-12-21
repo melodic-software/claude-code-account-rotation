@@ -1,7 +1,14 @@
 import { confirmAction, el } from "./dom.js";
 import { canOfferSessionLoginForSide, switchBlocked, uniqueName } from "./domain.js";
 import { releaseRemoteSide, switchRemotePeerSide } from "./fleet-api.js";
-import { isNativeSideName, localNativeSideName, shortSideLabel } from "./fleet-domain.js";
+import {
+  findRemoteTargetForSide,
+  hasPeerPullForLocalSwitch,
+  isNativeSideName,
+  localNativeSideName,
+  sameEmail,
+  shortSideLabel,
+} from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { refused } from "./roles.js";
 
@@ -40,8 +47,8 @@ export function buildMachineLaneGroups(dashboard, sides) {
   const localGroup = {
     machineId: localMachineId,
     machineLabel: localMachineLabel,
-    isLocal: Boolean(true),
-    online: Boolean(true),
+    isLocal: true,
+    online: true,
     lanes: localLanes,
   };
   const remoteGroups = (dashboard?.remotePeers || []).map((peer) => {
@@ -137,7 +144,7 @@ function resolveLocalNativeCell(account, lane, dashboard, name, isBusy) {
     };
   }
   if (!switchBlocked(account, dashboard, isBusy)) {
-    const isHandoff = Boolean(!account.hasCredentials && account.peerPullAvailableFrom);
+    const isHandoff = hasPeerPullForLocalSwitch(account);
     return {
       state: isHandoff ? "handoff" : "ready",
       canRelease: false,
@@ -179,7 +186,7 @@ function resolveActiveSecondaryCell(side, laneTitle, name, dashboard, isBusy) {
 }
 
 function resolveReadySecondaryCell(account, laneTitle, name) {
-  const isHandoff = Boolean(!account.hasCredentials && account.peerPullAvailableFrom);
+  const isHandoff = hasPeerPullForLocalSwitch(account);
   return {
     state: isHandoff ? "handoff" : "ready",
     canRelease: false,
@@ -196,7 +203,7 @@ function resolveReadySecondaryCell(account, laneTitle, name) {
 function resolveLocalSecondaryCell(account, lane, dashboard, name, isBusy) {
   const side = lane.sideObj;
   const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
-  if (side?.liveAccount === account.email) {
+  if (sameEmail(side?.liveAccount, account.email)) {
     return resolveActiveSecondaryCell(side, laneTitle, name, dashboard, isBusy);
   }
   const refusedSide = !(account.offeredTo || []).includes(side.side);
@@ -236,7 +243,7 @@ function fallbackRemoteTarget(account, lane, dashboard) {
   const peer = lane.peer;
   const side = lane.sideObj;
   const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
-  if (side?.liveAccount === account.email) {
+  if (sameEmail(side?.liveAccount, account.email)) {
     const canRel = Boolean(
       side.canRelease && lane.online && !dashboard.syncPaused && (peer?.canRemoteSwitch ?? true),
     );
@@ -298,18 +305,9 @@ function fallbackRemoteTarget(account, lane, dashboard) {
 }
 
 function findRemoteTarget(account, lane, dashboard) {
-  const list = Array.isArray(account.remoteTargets) ? account.remoteTargets : null;
-  if (list) {
-    const mId = String(lane.machineId || "").toLowerCase();
-    const sName = String(lane.side || "").toLowerCase();
-    const match = list.find(
-      (item) =>
-        String(item.machineId || "").toLowerCase() === mId &&
-        String(item.side || "").toLowerCase() === sName,
-    );
-    if (match) {
-      return match;
-    }
+  const match = findRemoteTargetForSide(account, lane.machineId, lane.side);
+  if (match) {
+    return match;
   }
   return fallbackRemoteTarget(account, lane, dashboard);
 }
@@ -347,7 +345,8 @@ function resolveSwitchableRemoteCell(target, laneTitle, name, dashboard, isBusy)
   };
 }
 
-function resolveRemoteCell(account, lane, dashboard, name, isBusy) {
+function resolveRemoteCell(ctx) {
+  const { account, lane, dashboard, name, isBusy, inDrawer } = ctx;
   const target = findRemoteTarget(account, lane, dashboard);
   const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
   if (target.state === "active") {
@@ -358,13 +357,18 @@ function resolveRemoteCell(account, lane, dashboard, name, isBusy) {
   }
   if (target.state === "needs-session") {
     const canInspectOrAdd = Boolean(account.roster && !account.cliLoggedOut && !dashboard.banner);
+    const nextStep = inDrawer
+      ? "Click to add a session login"
+      : "Open inspector to add a session login or release an active lane";
     return {
       state: "needs-session",
       canRelease: false,
       disabled: !canInspectOrAdd || isBusy,
       prefix: "plus",
-      title: `${target.reason || "No free parked session"} \u00b7 Open inspector to add a session login or release an active lane`,
-      ariaLabel: `Add session or inspect ${name} for ${laneTitle}`,
+      title: `${target.reason || "No free parked session"} \u00b7 ${nextStep}`,
+      ariaLabel: inDrawer
+        ? `Add session login for ${name} for ${laneTitle}`
+        : `Add session or inspect ${name} for ${laneTitle}`,
       action: canInspectOrAdd ? "inspect-or-add-session" : null,
     };
   }
@@ -379,7 +383,8 @@ function resolveRemoteCell(account, lane, dashboard, name, isBusy) {
   };
 }
 
-export function resolveMatrixCell(account, lane, dashboard, accounts, api) {
+function resolveCellWithContext(ctx) {
+  const { account, lane, dashboard, accounts, api, inDrawer } = ctx;
   const name = uniqueName(account, accounts || [account]);
   const isBusy = Boolean(api?.isBusy?.());
   if (lane.isLocal && lane.isNative) {
@@ -388,7 +393,11 @@ export function resolveMatrixCell(account, lane, dashboard, accounts, api) {
   if (lane.isLocal) {
     return resolveLocalSecondaryCell(account, lane, dashboard, name, isBusy);
   }
-  return resolveRemoteCell(account, lane, dashboard, name, isBusy);
+  return resolveRemoteCell({ account, lane, dashboard, name, isBusy, inDrawer });
+}
+
+export function resolveMatrixCell(account, lane, dashboard, accounts, api) {
+  return resolveCellWithContext({ account, lane, dashboard, accounts, api, inDrawer: false });
 }
 
 function appendCellPrefix(btn, prefix) {
@@ -444,8 +453,15 @@ function runCellAction(spec, options) {
 }
 
 export function buildMatrixCellButton(options) {
-  const { account, lane, dashboard, accounts, api, onInspect, onLoginSession } = options;
-  const spec = resolveMatrixCell(account, lane, dashboard, accounts, api);
+  const { account, lane, dashboard, accounts, api, onInspect, onLoginSession, inDrawer } = options;
+  const spec = resolveCellWithContext({
+    account,
+    lane,
+    dashboard,
+    accounts,
+    api,
+    inDrawer: Boolean(inDrawer),
+  });
   const classes = [
     "seg-opt",
     spec.state === "active" ? "active" : "",
@@ -479,15 +495,28 @@ export function buildMatrixHeaderGroups(groups) {
   const wrap = el("div", "matrix-head-groups");
   for (const group of groups) {
     const box = el("div", `matrix-head-group${group.online ? "" : " offline"}`);
-    if (typeof box.style?.setProperty === "function") {
-      box.style.setProperty("--group-lanes", String(group.lanes.length));
-    } else if (box.style) {
-      box.style["--group-lanes"] = String(group.lanes.length);
-    }
+    box.setAttribute("role", "group");
+    box.setAttribute(
+      "aria-label",
+      `${group.machineLabel}: ${group.lanes.map((lane) => lane.label).join(", ")}`,
+    );
     box.dataset.machine = group.machineId;
+    const inner = el("div", "matrix-head-group-inner");
+    if (typeof inner.style?.setProperty === "function") {
+      inner.style.setProperty("--group-lanes", String(group.lanes.length));
+    } else if (inner.style) {
+      inner.style["--group-lanes"] = String(group.lanes.length);
+    }
     const machineEl = el("span", "matrix-machine-label", group.machineLabel);
     machineEl.title = group.online ? group.machineLabel : `${group.machineLabel} (offline)`;
-    box.appendChild(machineEl);
+    inner.appendChild(machineEl);
+    const sidesRow = el("span", "matrix-side-labels");
+    sidesRow.setAttribute("aria-hidden", "true");
+    for (const lane of group.lanes) {
+      sidesRow.appendChild(el("span", "matrix-side-label", lane.label));
+    }
+    inner.appendChild(sidesRow);
+    box.appendChild(inner);
     wrap.appendChild(box);
   }
   return wrap;
@@ -497,6 +526,8 @@ export function buildMatrixRowGroups(options) {
   const { account, groups, dashboard, accounts, api, onInspect, onLoginSession } = options;
   const wrap = el("div", "matrix-groups");
   for (const group of groups) {
+    const slot = el("div", "matrix-row-group");
+    slot.dataset.machine = group.machineId;
     const seg = el("div", `seg-switch${group.isLocal ? " local" : " remote"}`);
     seg.dataset.cols = String(group.lanes.length);
     seg.dataset.machine = group.machineId;
@@ -515,7 +546,8 @@ export function buildMatrixRowGroups(options) {
         }),
       );
     }
-    wrap.appendChild(seg);
+    slot.appendChild(seg);
+    wrap.appendChild(slot);
   }
   return wrap;
 }
@@ -554,6 +586,7 @@ export function buildDrawerFleetLanes(options) {
           api,
           onInspect: null,
           onLoginSession,
+          inDrawer: true,
         }),
       );
     }

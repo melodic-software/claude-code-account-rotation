@@ -277,6 +277,36 @@ export function fleetSyncSummary(dashboard, at) {
   };
 }
 
+export function sameEmail(left, right) {
+  if (!left || !right) {
+    return false;
+  }
+  return String(left).trim().toLowerCase() === String(right).trim().toLowerCase();
+}
+
+export function hasPeerPullForLocalSwitch(account) {
+  return Boolean(
+    account?.peerPullAvailableFrom &&
+      (!account.hasCredentials || Number(account.parkedSessionCount || 0) === 0),
+  );
+}
+
+export function findRemoteTargetForSide(account, machineId, sideName) {
+  const list = Array.isArray(account?.remoteTargets) ? account.remoteTargets : null;
+  if (!list) {
+    return null;
+  }
+  const mId = String(machineId || "").toLowerCase();
+  const sName = String(sideName || "").toLowerCase();
+  return (
+    list.find(
+      (item) =>
+        String(item.machineId || "").toLowerCase() === mId &&
+        String(item.side || "").toLowerCase() === sName,
+    ) || null
+  );
+}
+
 export function compactHolderLabel(holder) {
   const machine = String(holder?.machineLabel || "Desktop").trim();
   const prefix = machine ? machine.charAt(0).toUpperCase() : "D";
@@ -298,11 +328,11 @@ export function isActiveOnAnyLane(account, dashboard, sides) {
     return true;
   }
   const email = account.email;
-  if ((sides || []).some((side) => side.online && side.liveAccount === email)) {
+  if ((sides || []).some((side) => side.online && sameEmail(side.liveAccount, email))) {
     return true;
   }
   for (const peer of dashboard?.remotePeers || []) {
-    if ((peer.sides || []).some((side) => side.liveAccount === email)) {
+    if ((peer.sides || []).some((side) => sameEmail(side.liveAccount, email))) {
       return true;
     }
   }

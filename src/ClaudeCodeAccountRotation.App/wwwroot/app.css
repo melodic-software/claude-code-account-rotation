@@ -770,6 +770,10 @@
     .nav-item.active {
       border: 2px solid Highlight;
     }
+    .seg-opt:disabled:not(.active) {
+      border-color: GrayText;
+      color: GrayText;
+    }
     .ledger-row.is-next {
       border-inline-start: 4px solid Highlight;
     }

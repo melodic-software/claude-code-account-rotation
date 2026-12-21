@@ -26,9 +26,11 @@ import { switchRemotePeerSide } from "./fleet-api.js";
 import {
   accountHolders,
   compactAgo,
+  findRemoteTargetForSide,
   isActiveOnAnyLane,
   isNativeSideName,
   localNativeSideName,
+  sameEmail,
   shortSideLabel,
   shortVersion,
 } from "./fleet-domain.js";
@@ -37,19 +39,7 @@ import { confirmAndReleaseRemoteSide } from "./matrix-cells.js";
 import { meterTicks, refused } from "./roles.js";
 
 function findRemoteTarget(account, peer, side) {
-  const list = Array.isArray(account.remoteTargets) ? account.remoteTargets : null;
-  if (!list) {
-    return null;
-  }
-  const mId = String(peer.machineId || peer.machine || "").toLowerCase();
-  const sName = String(side.side || "").toLowerCase();
-  return (
-    list.find(
-      (item) =>
-        String(item.machineId || "").toLowerCase() === mId &&
-        String(item.side || "").toLowerCase() === sName,
-    ) || null
-  );
+  return findRemoteTargetForSide(account, peer.machineId || peer.machine, side.side);
 }
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
@@ -65,7 +55,7 @@ export function bestRemoteCandidate(options) {
   const peerLabelLower = String(peer.label || "").toLowerCase();
   const eligible = (accounts || []).filter(
     (account) =>
-      account.email !== side.liveAccount &&
+      !sameEmail(account.email, side.liveAccount) &&
       !account.roster?.paused &&
       account.standing === "usable" &&
       !isActiveOnAnyLane(account, dashboard, sides),
@@ -149,36 +139,50 @@ function buildLocalLanes(dashboard, sides) {
   return lanes;
 }
 
+function canReleaseRemoteLane(peer, side, accounts, canControl) {
+  if (!side.liveAccount) {
+    return false;
+  }
+  const liveAcct = accounts.find((candidate) => sameEmail(candidate.email, side.liveAccount));
+  const target = liveAcct ? findRemoteTarget(liveAcct, peer, side) : null;
+  return target ? Boolean(target.canRelease) : Boolean(canControl && side.canRelease);
+}
+
+function buildRemoteLaneEntry(peer, side, dashboard, accounts) {
+  const peerLabel = peer.label || peer.machineId;
+  const drift = peer.versionDrift ? shortVersion(peer.version) || "drift" : null;
+  const online = Boolean(peer.online && !peer.paused && side.online);
+  const canControl = Boolean(
+    (peer.canRemoteSwitch ?? true) && !dashboard.syncPaused && !peer.paused && online,
+  );
+  return {
+    isLocal: false,
+    isNative: isNativeSideName(side.side),
+    machineId: peer.machineId,
+    machineLabel: peerLabel,
+    side: side.side,
+    label: shortSideLabel(side.side),
+    online,
+    paused: Boolean(peer.paused),
+    liveAccount: side.liveAccount || null,
+    canRelease: canReleaseRemoteLane(peer, side, accounts, canControl),
+    canSwitch: canControl,
+    canStart: false,
+    versionDrift: drift,
+    peer,
+    sideObj: side,
+  };
+}
+
 function buildRemoteLanes(dashboard) {
+  const accounts = dashboard.accounts || [];
   const lanes = [];
   for (const peer of dashboard.remotePeers || []) {
-    const peerLabel = peer.label || peer.machineId;
     const rawSides = peer.sides?.length
       ? peer.sides
       : [{ side: "windows", online: false, liveAccount: null, canRelease: false }];
-    const drift = peer.versionDrift ? shortVersion(peer.version) || "drift" : null;
     for (const side of rawSides) {
-      const online = Boolean(peer.online && !peer.paused && side.online);
-      const canControl = Boolean(
-        (peer.canRemoteSwitch ?? true) && !dashboard.syncPaused && !peer.paused && online,
-      );
-      lanes.push({
-        isLocal: false,
-        isNative: isNativeSideName(side.side),
-        machineId: peer.machineId,
-        machineLabel: peerLabel,
-        side: side.side,
-        label: shortSideLabel(side.side),
-        online,
-        paused: Boolean(peer.paused),
-        liveAccount: side.liveAccount || null,
-        canRelease: Boolean(canControl && side.canRelease && side.liveAccount),
-        canSwitch: canControl,
-        canStart: false,
-        versionDrift: drift,
-        peer,
-        sideObj: side,
-      });
+      lanes.push(buildRemoteLaneEntry(peer, side, dashboard, accounts));
     }
   }
   return lanes;
@@ -277,13 +281,13 @@ function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
   return btn;
 }
 
-function buildReleaseIconButton(lane, accountName, api) {
+function buildReleaseIconButton(lane, accountName, dashboard, api) {
   const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
   const btn = el("button", "btn quiet lane-release-btn");
   btn.type = "button";
   btn.setAttribute("aria-label", `Release ${laneTitle}`);
   btn.title = `Release ${accountName} from ${laneTitle}`;
-  btn.disabled = Boolean(api.isBusy());
+  btn.disabled = Boolean(dashboard?.banner) || Boolean(api.isBusy());
   btn.appendChild(icon("x", { size: 13 }));
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -343,7 +347,7 @@ function buildActiveChipMain(main, options) {
     }
   }
   if (lane.canRelease) {
-    actions.appendChild(buildReleaseIconButton(lane, label, api));
+    actions.appendChild(buildReleaseIconButton(lane, label, dashboard, api));
   }
   if (actions.children.length) {
     main.appendChild(actions);
@@ -355,7 +359,7 @@ function buildIdleChipMain(main, options) {
   if (lane.liveAccount) {
     main.appendChild(el("span", "lane-account-empty", lane.liveAccount));
     if (lane.canRelease) {
-      main.appendChild(buildReleaseIconButton(lane, lane.liveAccount, api));
+      main.appendChild(buildReleaseIconButton(lane, lane.liveAccount, dashboard, api));
     }
     return;
   }
@@ -477,7 +481,7 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
 function buildLaneChip(lane, ctx) {
   const { accounts, dashboard, sides, prompts, at, api, onInspect, showPaceTick } = ctx;
   const account = lane.liveAccount
-    ? accounts.find((candidate) => candidate.email === lane.liveAccount) || null
+    ? accounts.find((candidate) => sameEmail(candidate.email, lane.liveAccount)) || null
     : null;
   const say = account ? sentence(account, at) : null;
   const promptKey = lane.isLocal ? (lane.isNative ? null : lane.side) : undefined;

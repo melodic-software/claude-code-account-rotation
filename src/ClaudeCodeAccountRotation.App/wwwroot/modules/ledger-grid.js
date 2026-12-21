@@ -32,6 +32,7 @@ import {
   accountHolders,
   compactHolderLabel,
   formatHolderLabel,
+  hasPeerPullForLocalSwitch,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
@@ -163,7 +164,7 @@ function appendMobileHolderBadges(badgeRow, account, dashboard, state) {
 }
 
 function appendStatusBadges(badgeRow, account, at) {
-  if (!account.hasCredentials && account.peerPullAvailableFrom) {
+  if (hasPeerPullForLocalSwitch(account)) {
     const pullPill = badgeRow.appendChild(
       el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
     );
@@ -513,25 +514,28 @@ function buildPager(paged, state, onStateChange) {
 function buildLedgerHeader(show5h, sort, groups) {
   const header = el("div", "ledger-head");
   header.setAttribute("role", "row");
-  function col(className, label, visuallyHidden) {
+  function col(className, label, options) {
     const cell = el("span", className);
     cell.setAttribute("role", "columnheader");
-    if (visuallyHidden) {
+    if (options?.visuallyHidden) {
       cell.appendChild(el("span", "visually-hidden", label));
+    } else if (options?.mobileLabel) {
+      cell.appendChild(el("span", "head-desktop", label));
+      cell.appendChild(el("span", "head-mobile", options.mobileLabel));
     } else {
       cell.textContent = label;
     }
     return cell;
   }
-  header.appendChild(col("col-slot", "Status", true));
+  header.appendChild(col("col-slot", "Status", { visuallyHidden: true }));
   header.appendChild(col("col-acct", "Account"));
-  header.appendChild(col("col-7d", "7-day pace"));
+  header.appendChild(col("col-7d", "7-day pace", { mobileLabel: "7d" }));
   if (show5h) {
     header.appendChild(col("col-5h", "5-hour"));
   }
   const resetHeading =
     sort === "reset5" ? "5-hour reset" : sort === "reset7" ? "7-day reset" : "Next reset";
-  header.appendChild(col("col-reset", resetHeading));
+  header.appendChild(col("col-reset", resetHeading, { mobileLabel: "Lanes" }));
 
   const actCol = el("div", "col-act");
   actCol.setAttribute("role", "columnheader");

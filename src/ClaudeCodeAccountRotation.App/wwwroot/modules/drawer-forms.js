@@ -1,6 +1,11 @@
 import { accountFields, actionButton, el, labeled } from "./dom.js";
 import { loginOffered, sideLabel } from "./domain.js";
-import { accountHolders, formatHolderLabel, sharedHoldersTooltip } from "./fleet-domain.js";
+import {
+  accountHolders,
+  formatHolderLabel,
+  hasPeerPullForLocalSwitch,
+  sharedHoldersTooltip,
+} from "./fleet-domain.js";
 import { buildDrawerFleetLanes } from "./matrix-cells.js";
 import { refused } from "./roles.js";
 
@@ -342,7 +347,7 @@ export function buildAcrossFleetSection(account, dashboard, api) {
     ? account.peerLoggedInMachines
     : [];
   const peerSecrets = Array.isArray(account.peerStoredSecrets) ? account.peerStoredSecrets : [];
-  const hasPullHint = !account.hasCredentials && Boolean(account.peerPullAvailableFrom);
+  const hasPullHint = hasPeerPullForLocalSwitch(account);
   if (
     !holders.length &&
     !peerLogins.length &&

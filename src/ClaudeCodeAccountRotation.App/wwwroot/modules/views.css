@@ -563,11 +563,14 @@
     inset-block-start: var(--sticky-nav-h, 0px);
     z-index: 5;
     align-items: center;
-    padding-block: 8px;
+    padding-block: 6px;
     border-block-end: 1px solid var(--line-strong);
     background: var(--surface-2);
     font: 500 12px / 16px var(--sans);
     color: var(--muted);
+  }
+  .ledger-head .head-mobile {
+    display: none;
   }
   .ledger-head .col-7d,
   .ledger-head .col-5h,
