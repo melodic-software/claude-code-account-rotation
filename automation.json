@@ -107,7 +107,7 @@
     "merge-risk": {
       "enabled": true
     },
-    "specVerify": {
+    "spec-verify": {
       "enabled": false,
       "mode": "off"
     },
