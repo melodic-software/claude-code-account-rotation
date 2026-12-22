@@ -370,6 +370,66 @@ test("verifyLiveInstance enforces maxLatencyMs on follower and leader read APIs"
   assert.match(slowCheck?.detail ?? "", /exceeded 15ms/);
 });
 
+test("parseVerifyArgs returns every default when no flag is given", async () => {
+  const mod = await loadVerifyLive();
+  assert.deepEqual(mod.parseVerifyArgs([], {}), {
+    explicitUrl: null,
+    instanceFile: null,
+    tokenEnv: null,
+    tokenFromEnv: null,
+    role: "auto",
+    maxLatencyMs: 2000,
+    timeoutMs: 10000,
+    json: false,
+    help: false,
+  });
+});
+
+test("verifyLiveInstance reports api-dashboard status, latency, JSON, and schema failures", async () => {
+  const mod = await loadVerifyLive();
+  const verifyDashboard = async (respond) => {
+    const result = await mod.verifyLiveInstance({
+      explicitUrl: "http://127.0.0.1:48299",
+      token: "tok",
+      maxLatencyMs: 200,
+      fetchImpl: async (url, options = {}) =>
+        options.headers?.Authorization && new URL(url).pathname === "/api/dashboard"
+          ? respond()
+          : makeResponse(401, { error: "unauthorized" }),
+      hostProbeImpl: async () => ({ status: 400, json: null }),
+    });
+    const { ok, detail } = result.checks.find((c) => c.name === "api-dashboard");
+    return { ok, detail, role: result.role };
+  };
+
+  assert.deepEqual(await verifyDashboard(() => makeResponse(503, "down")), {
+    ok: false,
+    detail: "Expected /api/dashboard status 200, got 503",
+    role: null,
+  });
+
+  const slow = await verifyDashboard(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return makeResponse(200, makeFollowerDashboard());
+  });
+  assert.equal(slow.role, null);
+  assert.match(slow.detail, /^\/api\/dashboard latency \d+ms exceeded 200ms$/);
+
+  const invalidJson = await verifyDashboard(() => makeResponse(200, "{"));
+  assert.equal(invalidJson.role, null);
+  assert.match(invalidJson.detail, /^\/api\/dashboard returned invalid JSON: ./);
+
+  assert.deepEqual(
+    await verifyDashboard(() => makeResponse(200, { ...makeFollowerDashboard(), side: "" })),
+    { ok: false, detail: "Follower dashboard missing non-empty side", role: "follower" },
+  );
+  assert.deepEqual(await verifyDashboard(() => makeResponse(200, { accounts: [] })), {
+    ok: false,
+    detail: "Leader dashboard missing array field warnings",
+    role: "leader",
+  });
+});
+
 test("verify-live CLI prints usage on --help", () => {
   const scriptPath = path.resolve(__dirname, "../../eng/verify-live.mjs");
   const out = execFileSync(process.execPath, [scriptPath, "--help"], {

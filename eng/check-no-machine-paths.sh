@@ -13,15 +13,26 @@ if [[ -n "${CHECK_NO_MACHINE_PATHS_NAMES:-}" ]]; then
   done
 fi
 
+batch_grep() {
+  git ls-files -z --cached --others --exclude-standard | xargs -0 grep -lI "$@" -- 2>&1 || true
+}
+
+batch_output="$(batch_grep -E -e "$pattern")"
+if ((${#name_args[@]} > 0)); then
+  batch_output+="$(batch_grep -F "${name_args[@]}")"
+fi
+
 findings=0
-while IFS= read -r -d '' file; do
-  if grep -InE "$pattern" -- "$file"; then
-    findings=1
-  fi
-  if ((${#name_args[@]} > 0)) && grep -InF "${name_args[@]}" -- "$file"; then
-    findings=1
-  fi
-done < <(git ls-files -z --cached --others --exclude-standard)
+if [[ -n "$batch_output" ]]; then
+  while IFS= read -r -d '' file; do
+    if grep -InE "$pattern" -- "$file"; then
+      findings=1
+    fi
+    if ((${#name_args[@]} > 0)) && grep -InF "${name_args[@]}" -- "$file"; then
+      findings=1
+    fi
+  done < <(git ls-files -z --cached --others --exclude-standard)
+fi
 
 if [[ "$findings" -ne 0 ]]; then
   echo "check-no-machine-paths: machine-specific path or name found in the files above." >&2

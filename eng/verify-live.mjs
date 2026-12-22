@@ -23,6 +23,14 @@ export const USAGE = [
   "  -h, --help                  Show this help text",
 ].join("\n");
 
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isJsonObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function parsePositiveNumber(raw, flagName) {
   const num = Number(raw);
   if (!Number.isFinite(num) || num <= 0) {
@@ -90,65 +98,48 @@ const VALUE_FLAG_HANDLERS = {
 };
 
 function collectVerifyFlags(args) {
-  const parsed = new Map();
+  const parsed = {
+    explicitUrl: null,
+    instanceFile: null,
+    tokenEnv: null,
+    role: "auto",
+    maxLatencyMs: DEFAULT_MAX_LATENCY_MS,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    json: false,
+    help: false,
+  };
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i];
     if (token === "-h" || token === "--help") {
-      parsed.set("help", true);
+      parsed.help = true;
       continue;
     }
     if (token === "--json") {
-      parsed.set("json", true);
+      parsed.json = true;
       continue;
     }
     const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
     if (!handler) throw new Error(`Unknown option: ${token}`);
     i += 1;
     const [key, val] = handler(args[i]);
-    parsed.set(key, val);
+    parsed[key] = val;
   }
   return parsed;
 }
 
 export function parseVerifyArgs(argv, env = process.env) {
   const parsed = collectVerifyFlags(Array.isArray(argv) ? argv : []);
-  const tokenEnv = parsed.get("tokenEnv") ?? null;
+  const { tokenEnv } = parsed;
   const tokenFromEnv = tokenEnv ? String(env?.[tokenEnv] ?? "").trim() : null;
   if (tokenEnv && !tokenFromEnv) {
     throw new Error(`Environment variable ${tokenEnv} is empty or unset`);
   }
 
-  return {
-    explicitUrl: parsed.get("explicitUrl") ?? null,
-    instanceFile: parsed.get("instanceFile") ?? null,
-    tokenEnv,
-    tokenFromEnv,
-    role: parsed.get("role") ?? "auto",
-    maxLatencyMs: parsed.get("maxLatencyMs") ?? DEFAULT_MAX_LATENCY_MS,
-    timeoutMs: parsed.get("timeoutMs") ?? DEFAULT_TIMEOUT_MS,
-    json: parsed.get("json") ?? false,
-    help: parsed.get("help") ?? false,
-  };
-}
-
-function readHeader(headers, name) {
-  if (!headers) {
-    return null;
-  }
-  if (typeof headers.get === "function") {
-    return headers.get(name);
-  }
-  const target = name.toLowerCase();
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === target) {
-      return Array.isArray(v) ? v.join(", ") : String(v);
-    }
-  }
-  return null;
+  return { ...parsed, tokenFromEnv };
 }
 
 export function validateSecurityHeaders(headers) {
-  const csp = readHeader(headers, "content-security-policy");
+  const csp = headers.get("content-security-policy");
   if (!csp) {
     return "Missing Content-Security-Policy header";
   }
@@ -166,7 +157,7 @@ export function validateSecurityHeaders(headers) {
   if (csp.includes("unsafe-inline") || csp.includes("unsafe-eval")) {
     return "Content-Security-Policy must not permit unsafe-inline or unsafe-eval";
   }
-  const nosniff = readHeader(headers, "x-content-type-options");
+  const nosniff = headers.get("x-content-type-options");
   if (nosniff !== "nosniff") {
     return `Expected X-Content-Type-Options: nosniff, got ${JSON.stringify(nosniff)}`;
   }
@@ -181,7 +172,7 @@ export function validateHealthPayload({ status, headers, text, latencyMs, maxLat
   if (headerErr) {
     return headerErr;
   }
-  const cacheControl = readHeader(headers, "cache-control") ?? "";
+  const cacheControl = headers.get("cache-control") ?? "";
   if (!cacheControl.toLowerCase().includes("no-store")) {
     return `Expected Cache-Control containing no-store, got ${JSON.stringify(cacheControl)}`;
   }
@@ -194,7 +185,7 @@ export function validateHealthPayload({ status, headers, text, latencyMs, maxLat
   return null;
 }
 
-export function validateDashboardShell({ status, headers, html, requireEmptyToken = true }) {
+export function validateDashboardShell({ status, headers, html }) {
   if (status !== 200) {
     return `Expected / status 200, got ${status}`;
   }
@@ -202,7 +193,7 @@ export function validateDashboardShell({ status, headers, html, requireEmptyToke
   if (headerErr) {
     return headerErr;
   }
-  const contentType = readHeader(headers, "content-type") ?? "";
+  const contentType = headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("text/html")) {
     return `Expected text/html content-type, got ${JSON.stringify(contentType)}`;
   }
@@ -214,7 +205,7 @@ export function validateDashboardShell({ status, headers, html, requireEmptyToke
   if (!metaMatch) {
     return "Dashboard HTML missing ccar-instance-token meta tag";
   }
-  if (requireEmptyToken && metaMatch[1] !== "") {
+  if (metaMatch[1] !== "") {
     return "Unauthenticated GET / must render an empty ccar-instance-token meta tag";
   }
   return null;
@@ -228,7 +219,7 @@ export function validateStaticAsset({ status, headers, body, expectedMimeSubstri
   if (headerErr) {
     return headerErr;
   }
-  const contentType = readHeader(headers, "content-type") ?? "";
+  const contentType = headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes(expectedMimeSubstring)) {
     return `Expected ${label} content-type containing ${expectedMimeSubstring}, got ${JSON.stringify(contentType)}`;
   }
@@ -258,40 +249,40 @@ export function validateHostGuard({ status, json }) {
   return null;
 }
 
-function validateFollowerDashboard(payload, detectedRole) {
+function validateFollowerDashboard(payload) {
   if (typeof payload.side !== "string" || payload.side.length === 0) {
-    return { error: "Follower dashboard missing non-empty side", detectedRole };
+    return "Follower dashboard missing non-empty side";
   }
   if (typeof payload.liveLoginDead !== "boolean") {
-    return { error: "Follower dashboard liveLoginDead must be boolean", detectedRole };
+    return "Follower dashboard liveLoginDead must be boolean";
   }
-  return { error: null, detectedRole };
+  return null;
 }
 
-function validateLeaderDashboard(payload, detectedRole) {
+function validateLeaderDashboard(payload) {
   for (const field of ["accounts", "warnings", "alerts", "alertThresholds"]) {
     if (!Array.isArray(payload[field])) {
-      return { error: `Leader dashboard missing array field ${field}`, detectedRole };
+      return `Leader dashboard missing array field ${field}`;
     }
   }
   if (typeof payload.capturedAt !== "string" || payload.capturedAt.length === 0) {
-    return { error: "Leader dashboard missing capturedAt timestamp", detectedRole };
+    return "Leader dashboard missing capturedAt timestamp";
   }
   if (!payload.refresh || typeof payload.refresh !== "object") {
-    return { error: "Leader dashboard missing refresh object", detectedRole };
+    return "Leader dashboard missing refresh object";
   }
   if (
     !payload.laneCatalog ||
     typeof payload.laneCatalog !== "object" ||
     !Array.isArray(payload.laneCatalog.roles)
   ) {
-    return { error: "Leader dashboard missing laneCatalog.roles array", detectedRole };
+    return "Leader dashboard missing laneCatalog.roles array";
   }
-  return { error: null, detectedRole };
+  return null;
 }
 
 export function validateDashboardPayload(payload, expectedRole = "auto") {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isJsonObject(payload)) {
     return { error: "Dashboard payload must be a JSON object", detectedRole: null };
   }
   const detectedRole =
@@ -308,9 +299,11 @@ export function validateDashboardPayload(payload, expectedRole = "auto") {
       detectedRole,
     };
   }
-  return detectedRole === "follower"
-    ? validateFollowerDashboard(payload, detectedRole)
-    : validateLeaderDashboard(payload, detectedRole);
+  const error =
+    detectedRole === "follower"
+      ? validateFollowerDashboard(payload)
+      : validateLeaderDashboard(payload);
+  return { error, detectedRole };
 }
 
 export function validateSidesPayload(payload) {
@@ -333,7 +326,7 @@ export function validateSidesPayload(payload) {
 }
 
 export function validateLaneCatalogPayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isJsonObject(payload)) {
     return "/api/lane-catalog must return an object";
   }
   if (typeof payload.configured !== "boolean" || !Array.isArray(payload.roles)) {
@@ -350,7 +343,7 @@ export function validateBrowserProfilesPayload(payload) {
 }
 
 export function validateRemoteControlPayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isJsonObject(payload)) {
     return "/api/remote-control must return an object";
   }
   if (!("task" in payload) || !("running" in payload)) {
@@ -360,7 +353,7 @@ export function validateRemoteControlPayload(payload) {
 }
 
 export function validateImportStatusPayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+  if (!isJsonObject(payload)) {
     return "/api/import-status must return an object";
   }
   if (typeof payload.imported !== "boolean" || typeof payload.detail !== "string") {
@@ -398,13 +391,7 @@ export function probeInvalidHost(baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
-        let json = null;
-        try {
-          json = JSON.parse(text);
-        } catch {
-          json = null;
-        }
-        resolve({ status: res.statusCode ?? 0, json, text });
+        resolve({ status: res.statusCode ?? 0, json: parseJsonSafe(text).value, text });
       });
     });
     req.on("timeout", () => {
@@ -437,7 +424,7 @@ async function runCheck(name, fn) {
       name,
       ok: false,
       latencyMs: null,
-      detail: error instanceof Error ? error.message : String(error),
+      detail: errorMessage(error),
     };
   }
 }
@@ -470,48 +457,47 @@ function parseJsonSafe(text) {
   } catch (error) {
     return {
       value: null,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     };
   }
 }
 
-function runAuthenticatedJsonCheck({
-  name,
-  route,
-  baseUrl,
-  authHeaders,
-  timeoutMs,
-  maxLatencyMs,
-  fetchImpl,
-  validator,
-}) {
+function runFetchCheck(connection, { name, route, options = {}, validate }) {
+  const { baseUrl, fetchImpl, timeoutMs } = connection;
   return runCheck(name, async () => {
-    const res = await timedFetch(
-      fetchImpl,
-      `${baseUrl}${route}`,
-      { headers: authHeaders },
-      timeoutMs,
-    );
-    if (res.status !== 200) {
-      return {
-        latencyMs: res.latencyMs,
-        error: `Expected ${route} status 200, got ${res.status}`,
-      };
-    }
-    if (res.latencyMs > maxLatencyMs) {
-      return {
-        latencyMs: res.latencyMs,
-        error: `${route} latency ${res.latencyMs}ms exceeded ${maxLatencyMs}ms`,
-      };
-    }
-    const parsed = parseJsonSafe(res.text);
-    if (parsed.error) {
-      return {
-        latencyMs: res.latencyMs,
-        error: `${route} returned invalid JSON: ${parsed.error}`,
-      };
-    }
-    return { latencyMs: res.latencyMs, error: validator(parsed.value) };
+    const res = await timedFetch(fetchImpl, `${baseUrl}${route}`, options, timeoutMs);
+    return { latencyMs: res.latencyMs, error: validate(res) };
+  });
+}
+
+function runUnauthRejectionCheck(connection, name, route) {
+  return runFetchCheck(connection, {
+    name,
+    route,
+    validate: ({ status, text }) =>
+      validateUnauthRejection({ status, json: parseJsonSafe(text).value }),
+  });
+}
+
+function runAuthenticatedJsonCheck(connection, name, route, validator) {
+  const { authHeaders, maxLatencyMs } = connection;
+  return runFetchCheck(connection, {
+    name,
+    route,
+    options: { headers: authHeaders },
+    validate: ({ status, latencyMs, text }) => {
+      if (status !== 200) {
+        return `Expected ${route} status 200, got ${status}`;
+      }
+      if (latencyMs > maxLatencyMs) {
+        return `${route} latency ${latencyMs}ms exceeded ${maxLatencyMs}ms`;
+      }
+      const parsed = parseJsonSafe(text);
+      if (parsed.error) {
+        return `${route} returned invalid JSON: ${parsed.error}`;
+      }
+      return validator(parsed.value);
+    },
   });
 }
 
@@ -544,32 +530,24 @@ export async function verifyLiveInstance({
     throw new Error("A Bearer token is required (--instance-file or --token-env)");
   }
 
-  const authHeaders = { Authorization: `Bearer ${resolvedToken}` };
+  const connection = {
+    baseUrl,
+    fetchImpl,
+    timeoutMs,
+    maxLatencyMs,
+    authHeaders: { Authorization: `Bearer ${resolvedToken}` },
+  };
   const checks = [];
 
   checks.push(
-    await runCheck("healthz", async () => {
-      const res = await timedFetch(fetchImpl, `${baseUrl}/healthz`, {}, timeoutMs);
-      return {
-        latencyMs: res.latencyMs,
-        error: validateHealthPayload({ ...res, maxLatencyMs }),
-      };
+    await runFetchCheck(connection, {
+      name: "healthz",
+      route: "/healthz",
+      validate: (res) => validateHealthPayload({ ...res, maxLatencyMs }),
     }),
   );
 
-  checks.push(
-    await runCheck("unauth-api-rejected", async () => {
-      const res = await timedFetch(fetchImpl, `${baseUrl}/api/dashboard`, {}, timeoutMs);
-      const parsed = parseJsonSafe(res.text);
-      return {
-        latencyMs: res.latencyMs,
-        error: validateUnauthRejection({
-          status: res.status,
-          json: parsed.value,
-        }),
-      };
-    }),
-  );
+  checks.push(await runUnauthRejectionCheck(connection, "unauth-api-rejected", "/api/dashboard"));
 
   checks.push(
     await runCheck("non-loopback-host-rejected", async () => {
@@ -588,86 +566,43 @@ export async function verifyLiveInstance({
 
   let detectedRole = role === "auto" ? null : role;
   checks.push(
-    await runCheck("api-dashboard", async () => {
-      const res = await timedFetch(
-        fetchImpl,
-        `${baseUrl}/api/dashboard`,
-        { headers: authHeaders },
-        timeoutMs,
-      );
-      if (res.status !== 200) {
-        return {
-          latencyMs: res.latencyMs,
-          error: `Expected /api/dashboard status 200, got ${res.status}`,
-        };
-      }
-      if (res.latencyMs > maxLatencyMs) {
-        return {
-          latencyMs: res.latencyMs,
-          error: `/api/dashboard latency ${res.latencyMs}ms exceeded ${maxLatencyMs}ms`,
-        };
-      }
-      const parsed = parseJsonSafe(res.text);
-      if (parsed.error) {
-        return {
-          latencyMs: res.latencyMs,
-          error: `/api/dashboard returned invalid JSON: ${parsed.error}`,
-        };
-      }
-      const validation = validateDashboardPayload(parsed.value, role);
-      if (validation.detectedRole) {
-        detectedRole = validation.detectedRole;
-      }
-      return { latencyMs: res.latencyMs, error: validation.error };
+    await runAuthenticatedJsonCheck(connection, "api-dashboard", "/api/dashboard", (payload) => {
+      const validation = validateDashboardPayload(payload, role);
+      detectedRole = validation.detectedRole ?? detectedRole;
+      return validation.error;
     }),
   );
 
   if (detectedRole === "leader") {
     checks.push(
-      await runCheck("html-shell", async () => {
-        const res = await timedFetch(fetchImpl, `${baseUrl}/`, {}, timeoutMs);
-        return {
-          latencyMs: res.latencyMs,
-          error: validateDashboardShell({
-            status: res.status,
-            headers: res.headers,
-            html: res.text,
-          }),
-        };
+      await runFetchCheck(connection, {
+        name: "html-shell",
+        route: "/",
+        validate: ({ status, headers, text }) =>
+          validateDashboardShell({ status, headers, html: text }),
       }),
     );
 
-    checks.push(
-      await runCheck("static-app-js", async () => {
-        const res = await timedFetch(fetchImpl, `${baseUrl}/app.js`, {}, timeoutMs);
-        return {
-          latencyMs: res.latencyMs,
-          error: validateStaticAsset({
-            status: res.status,
-            headers: res.headers,
-            body: res.text,
-            expectedMimeSubstring: "javascript",
-            label: "/app.js",
-          }),
-        };
-      }),
-    );
-
-    checks.push(
-      await runCheck("static-app-css", async () => {
-        const res = await timedFetch(fetchImpl, `${baseUrl}/app.css`, {}, timeoutMs);
-        return {
-          latencyMs: res.latencyMs,
-          error: validateStaticAsset({
-            status: res.status,
-            headers: res.headers,
-            body: res.text,
-            expectedMimeSubstring: "css",
-            label: "/app.css",
-          }),
-        };
-      }),
-    );
+    const staticAssets = [
+      ["static-app-js", "/app.js", "javascript"],
+      ["static-app-css", "/app.css", "css"],
+    ];
+    for (const [name, route, expectedMimeSubstring] of staticAssets) {
+      checks.push(
+        await runFetchCheck(connection, {
+          name,
+          route,
+          validate: ({ status, headers, text }) =>
+            validateStaticAsset({
+              status,
+              headers,
+              body: text,
+              expectedMimeSubstring,
+              label: route,
+            }),
+        }),
+      );
+    }
 
     const leaderChecks = [
       ["api-sides", "/api/sides", validateSidesPayload],
@@ -676,45 +611,18 @@ export async function verifyLiveInstance({
       ["api-remote-control", "/api/remote-control", validateRemoteControlPayload],
     ];
     for (const [name, route, validator] of leaderChecks) {
-      checks.push(
-        await runAuthenticatedJsonCheck({
-          name,
-          route,
-          baseUrl,
-          authHeaders,
-          timeoutMs,
-          maxLatencyMs,
-          fetchImpl,
-          validator,
-        }),
-      );
+      checks.push(await runAuthenticatedJsonCheck(connection, name, route, validator));
     }
   } else if (detectedRole === "follower") {
-    checks.push(
-      await runCheck("unauth-root-rejected", async () => {
-        const res = await timedFetch(fetchImpl, `${baseUrl}/`, {}, timeoutMs);
-        const parsed = parseJsonSafe(res.text);
-        return {
-          latencyMs: res.latencyMs,
-          error: validateUnauthRejection({
-            status: res.status,
-            json: parsed.value,
-          }),
-        };
-      }),
-    );
+    checks.push(await runUnauthRejectionCheck(connection, "unauth-root-rejected", "/"));
 
     checks.push(
-      await runAuthenticatedJsonCheck({
-        name: "api-import-status",
-        route: "/api/import-status",
-        baseUrl,
-        authHeaders,
-        timeoutMs,
-        maxLatencyMs,
-        fetchImpl,
-        validator: validateImportStatusPayload,
-      }),
+      await runAuthenticatedJsonCheck(
+        connection,
+        "api-import-status",
+        "/api/import-status",
+        validateImportStatusPayload,
+      ),
     );
   }
 
@@ -752,9 +660,7 @@ async function main() {
   try {
     options = parseVerifyArgs(process.argv.slice(2), process.env);
   } catch (error) {
-    process.stderr.write(
-      `verify-live: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    process.stderr.write(`verify-live: ${errorMessage(error)}\n`);
     process.stderr.write(`${USAGE}\n`);
     process.exitCode = 2;
     return;
@@ -776,9 +682,7 @@ async function main() {
       timeoutMs: options.timeoutMs,
     });
   } catch (error) {
-    process.stderr.write(
-      `verify-live: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
+    process.stderr.write(`verify-live: ${errorMessage(error)}\n`);
     process.exitCode = 2;
     return;
   }
