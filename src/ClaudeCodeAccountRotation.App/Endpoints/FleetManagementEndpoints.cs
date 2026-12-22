@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
@@ -60,34 +61,37 @@ internal static class FleetManagementEndpoints
         string? label = null;
         if (body.TryGetPropertyValue("label", out JsonNode? labelNode))
         {
-            if (labelNode is not JsonValue labelVal || !labelVal.TryGetValue(out string? labelText) || string.IsNullOrWhiteSpace(labelText))
+            Result<string, string> parsedLabel = ParseLabel(labelNode);
+            if (parsedLabel.IsFailure)
             {
-                return Results.BadRequest(new { error = "label must be a non-empty string" });
+                return Results.BadRequest(new { error = parsedLabel.Error });
             }
 
-            label = labelText.Trim();
+            label = parsedLabel.Value;
         }
 
         bool? syncPaused = null;
         if (body.TryGetPropertyValue("syncPaused", out JsonNode? pausedNode))
         {
-            if (pausedNode is not JsonValue pausedVal || !pausedVal.TryGetValue(out bool parsedPaused))
+            Result<bool, string> parsedPaused = ParseBool(pausedNode, "syncPaused");
+            if (parsedPaused.IsFailure)
             {
-                return Results.BadRequest(new { error = "syncPaused must be a boolean" });
+                return Results.BadRequest(new { error = parsedPaused.Error });
             }
 
-            syncPaused = parsedPaused;
+            syncPaused = parsedPaused.Value;
         }
 
         bool? autoRotationEnabled = null;
         if (body.TryGetPropertyValue("apiKeyAutoRotationEnabled", out JsonNode? rotNode))
         {
-            if (rotNode is not JsonValue rotVal || !rotVal.TryGetValue(out bool parsedRot))
+            Result<bool, string> parsedRotation = ParseBool(rotNode, "apiKeyAutoRotationEnabled");
+            if (parsedRotation.IsFailure)
             {
-                return Results.BadRequest(new { error = "apiKeyAutoRotationEnabled must be a boolean" });
+                return Results.BadRequest(new { error = parsedRotation.Error });
             }
 
-            autoRotationEnabled = parsedRot;
+            autoRotationEnabled = parsedRotation.Value;
         }
 
         bool wasSyncPaused = runtimeConfig.SyncPaused;
@@ -110,7 +114,7 @@ internal static class FleetManagementEndpoints
         return Results.Ok(new FleetMachineView(
             machine.Id.Value,
             runtimeConfig.DashboardMachineLabel,
-            WireRole(machine.Role),
+            FleetConfigurationParser.ToWireRole(machine.Role),
             machine.MeshListenAddress,
             machine.SyncPaused,
             runtimeConfig.ApiKeyAutoRotationEnabled));
@@ -219,36 +223,37 @@ internal static class FleetManagementEndpoints
         string? nextLabel = null;
         if (body.TryGetPropertyValue("label", out JsonNode? labelNode))
         {
-            if (labelNode is not JsonValue labelVal || !labelVal.TryGetValue(out string? labelText) || string.IsNullOrWhiteSpace(labelText))
+            Result<string, string> parsedLabel = ParseLabel(labelNode);
+            if (parsedLabel.IsFailure)
             {
-                return Results.BadRequest(new { error = "label must be a non-empty string" });
+                return Results.BadRequest(new { error = parsedLabel.Error });
             }
 
-            nextLabel = labelText.Trim();
+            nextLabel = parsedLabel.Value;
         }
 
         bool? nextPaused = null;
         if (body.TryGetPropertyValue("paused", out JsonNode? pausedNode))
         {
-            if (pausedNode is not JsonValue pausedVal || !pausedVal.TryGetValue(out bool parsedPaused))
+            Result<bool, string> parsedPaused = ParseBool(pausedNode, "paused");
+            if (parsedPaused.IsFailure)
             {
-                return Results.BadRequest(new { error = "paused must be a boolean" });
+                return Results.BadRequest(new { error = parsedPaused.Error });
             }
 
-            nextPaused = parsedPaused;
+            nextPaused = parsedPaused.Value;
         }
 
         PeerScope? nextScope = null;
         if (body.TryGetPropertyValue("scope", out JsonNode? scopeNode))
         {
-            if (scopeNode is not JsonValue scopeVal
-                || !scopeVal.TryGetValue(out string? scopeText)
-                || !TryParsePeerScope(scopeText, out PeerScope parsedScope))
+            Result<PeerScope, string> parsedScope = ParseScope(scopeNode);
+            if (parsedScope.IsFailure)
             {
-                return Results.BadRequest(new { error = "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased" });
+                return Results.BadRequest(new { error = parsedScope.Error });
             }
 
-            nextScope = parsedScope;
+            nextScope = parsedScope.Value;
         }
 
         List<SideName>? nextSides = null;
@@ -473,22 +478,25 @@ internal static class FleetManagementEndpoints
         string label = machine.Value.Value;
         if (bundle.TryGetPropertyValue("label", out JsonNode? labelNode) && labelNode is not null)
         {
-            if (labelNode is not JsonValue labelVal || !labelVal.TryGetValue(out string? labelText) || string.IsNullOrWhiteSpace(labelText))
+            Result<string, string> parsedLabel = ParseLabel(labelNode);
+            if (parsedLabel.IsFailure)
             {
-                return Fail(StatusCodes.Status400BadRequest, "label must be a non-empty string");
+                return Fail(StatusCodes.Status400BadRequest, parsedLabel.Error);
             }
 
-            label = labelText.Trim();
+            label = parsedLabel.Value;
         }
 
         PeerScope scope = PeerScope.ReadOnlyTelemetry;
-        if (bundle.TryGetPropertyValue("scope", out JsonNode? scopeNode)
-            && scopeNode is not null
-            && (scopeNode is not JsonValue scopeVal
-                || !scopeVal.TryGetValue(out string? scopeText)
-                || !TryParsePeerScope(scopeText, out scope)))
+        if (bundle.TryGetPropertyValue("scope", out JsonNode? scopeNode) && scopeNode is not null)
         {
-            return Fail(StatusCodes.Status400BadRequest, "scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased");
+            Result<PeerScope, string> parsedScope = ParseScope(scopeNode);
+            if (parsedScope.IsFailure)
+            {
+                return Fail(StatusCodes.Status400BadRequest, parsedScope.Error);
+            }
+
+            scope = parsedScope.Value;
         }
 
         List<SideName> sides = [];
@@ -518,12 +526,13 @@ internal static class FleetManagementEndpoints
         bool paused = false;
         if (bundle.TryGetPropertyValue("paused", out JsonNode? pausedNode) && pausedNode is not null)
         {
-            if (pausedNode is not JsonValue pausedVal || !pausedVal.TryGetValue(out bool parsedPaused))
+            Result<bool, string> parsedPaused = ParseBool(pausedNode, "paused");
+            if (parsedPaused.IsFailure)
             {
-                return Fail(StatusCodes.Status400BadRequest, "paused must be a boolean");
+                return Fail(StatusCodes.Status400BadRequest, parsedPaused.Error);
             }
 
-            paused = parsedPaused;
+            paused = parsedPaused.Value;
         }
 
         return Result<RemotePeerConfiguration, (int StatusCode, string Error)>.Success(
@@ -535,23 +544,26 @@ internal static class FleetManagementEndpoints
                 paused));
     }
 
-    private static bool TryParsePeerScope(string scopeText, out PeerScope scope)
-    {
-        PeerScope? parsed = scopeText.Trim().ToUpperInvariant() switch
-        {
-            "FULLOPERATOR" or "FULL-OPERATOR" => PeerScope.FullOperator,
-            "READONLYTELEMETRY" or "READ-ONLY-TELEMETRY" => PeerScope.ReadOnlyTelemetry,
-            "SINGLESLOTLEASED" or "SINGLE-SLOT-LEASED" => PeerScope.SingleSlotLeased,
-            _ => null,
-        };
-        if (parsed is null)
-        {
-            scope = default;
-            return false;
-        }
+    private static Result<string, string> ParseLabel(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text)
+            ? Result<string, string>.Success(text.Trim())
+            : Result<string, string>.Failure("label must be a non-empty string");
 
-        scope = parsed.Value;
-        return true;
+    private static Result<bool, string> ParseBool(JsonNode? node, string fieldName) =>
+        node is JsonValue value && value.TryGetValue(out bool flag)
+            ? Result<bool, string>.Success(flag)
+            : Result<bool, string>.Failure(fieldName + " must be a boolean");
+
+    private static Result<PeerScope, string> ParseScope(JsonNode? node)
+    {
+        string? text = node is JsonValue value && value.TryGetValue(out string? raw) ? raw : null;
+        return text?.Trim().ToUpperInvariant() switch
+        {
+            "FULLOPERATOR" or "FULL-OPERATOR" => Result<PeerScope, string>.Success(PeerScope.FullOperator),
+            "READONLYTELEMETRY" or "READ-ONLY-TELEMETRY" => Result<PeerScope, string>.Success(PeerScope.ReadOnlyTelemetry),
+            "SINGLESLOTLEASED" or "SINGLE-SLOT-LEASED" => Result<PeerScope, string>.Success(PeerScope.SingleSlotLeased),
+            _ => Result<PeerScope, string>.Failure("scope must be fullOperator, readOnlyTelemetry, or singleSlotLeased"),
+        };
     }
 
     private static FleetConfigView BuildConfigView(
@@ -581,7 +593,7 @@ internal static class FleetManagementEndpoints
         return new FleetConfigView(
             machine.Id.Value,
             machineLabel,
-            WireRole(machine.Role),
+            FleetConfigurationParser.ToWireRole(machine.Role),
             machine.MeshListenAddress,
             machine.SyncPaused,
             runtimeConfig.ApiKeyAutoRotationEnabled,
@@ -599,7 +611,7 @@ internal static class FleetManagementEndpoints
             peer.Label,
             peer.Endpoint.BaseUri.ToString(),
             peer.Endpoint.PinnedPublicKey,
-            WireScope(peer.Policy.Scope),
+            FleetConfigurationParser.ToWireScope(peer.Policy.Scope),
             [.. peer.Policy.Sides.Select(static s => s.Value)],
             peer.Paused,
             telemetry?.Online == true,
@@ -711,21 +723,6 @@ internal static class FleetManagementEndpoints
 
         return Result<List<SideName>, string>.Success(sides);
     }
-
-    private static string WireRole(MachineRole role) => role switch
-    {
-        MachineRole.Standalone => "standalone",
-        _ => "peer",
-    };
-
-    private static string WireScope(PeerScope scope) => scope switch
-    {
-        PeerScope.LocalWsl => "localWsl",
-        PeerScope.FullOperator => "fullOperator",
-        PeerScope.SingleSlotLeased => "singleSlotLeased",
-        PeerScope.ReadOnlyTelemetry => "readOnlyTelemetry",
-        _ => "fullOperator",
-    };
 
     private static FleetPeerSyncOutcomeView ToSyncOutcomeView(PeerSyncOutcome outcome) => new(
         outcome.Machine.Value,

@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -182,7 +183,4 @@ internal static class RefreshEndpoints
         return parked.Any(profile => profile.Email == account)
             || (await rosterFile.ReadAsync(cancellationToken)).Find(account) is not null;
     }
-
-    private static IResult Refused(string refusal, string message) =>
-        Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
 }

@@ -232,7 +232,7 @@ internal sealed partial class ProfileFolderStore
         return true;
     }
 
-    private static bool HasCredentials(string folder) =>
+    internal static bool HasCredentials(string folder) =>
         File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
 
     private static async Task<OAuthAccountBlock?> ReadAccountInFolderAsync(string folder, CancellationToken cancellationToken)

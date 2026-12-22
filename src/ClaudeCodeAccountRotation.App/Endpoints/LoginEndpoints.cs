@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -72,7 +73,7 @@ internal static class LoginEndpoints
             RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
             if (entry is null)
             {
-                return Refused("NotOnRoster", target.Value + " is not on the roster; add it first so its browser mapping is known.");
+                return NotOnRosterForBrowser(target);
             }
 
             if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
@@ -121,14 +122,7 @@ internal static class LoginEndpoints
             }
 
             LoginSession session = started.Value;
-            string? browserError = null;
-            if (targetBrowser.Value != BrowserTarget.Caller)
-            {
-                browserError = entry.Browser is BrowserFamily browser
-                    ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
-                    : "no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.";
-            }
-
+            string? browserError = targetBrowser.Value == BrowserTarget.Caller ? null : OpenSignIn(browsers, entry, session);
             return Results.Ok(View(session, browserError));
         });
 
@@ -240,7 +234,13 @@ internal static class LoginEndpoints
         return BrowserTargetParser.Parse(text);
     }
 
-    private static LoginSessionView View(LoginSession session, string? browserError) => new(
+    /// <summary>Opens the sign-in URL in the account's mapped browser profile, or says why it could not.</summary>
+    internal static string? OpenSignIn(IBrowserLauncher browsers, RosterEntry entry, LoginSession session) =>
+        entry.Browser is BrowserFamily browser
+            ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
+            : "no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.";
+
+    internal static LoginSessionView View(LoginSession session, string? browserError) => new(
         session.Id.Value,
         session.Email.Value,
         session.State.ToString(),
@@ -249,7 +249,4 @@ internal static class LoginEndpoints
         browserError,
         session.ExpiresAt,
         session.SessionFamily?.Value);
-
-    private static IResult Refused(string refusal, string message) =>
-        Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
 }

@@ -11,7 +11,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -60,19 +59,7 @@ internal static class SessionFamilyEndpoints
             }
 
             LoginSession session = started.Value;
-            string? browserError = entry.Browser is BrowserFamily browser
-                ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
-                : "no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.";
-
-            return Results.Ok(new LoginSessionView(
-                session.Id.Value,
-                session.Email.Value,
-                session.State.ToString(),
-                session.Message,
-                session.SignInUrl?.AbsoluteUri,
-                browserError,
-                session.ExpiresAt,
-                session.SessionFamily?.Value));
+            return Results.Ok(LoginEndpoints.View(session, LoginEndpoints.OpenSignIn(browsers, entry, session)));
         });
 
         mutations.MapDelete("/accounts/{email}/sessions/{familyId}", static async (
@@ -141,7 +128,7 @@ internal static class SessionFamilyEndpoints
                 }
 
                 WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken, slots.LocalMachine);
-                bool hasCredentials = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                bool hasCredentials = ProfileFolderStore.HasCredentials(slotPath);
                 SlotSnapshot? snapshot = await slots.ReadAsync(target, slotPath, hasCredentials, hold, cancellationToken, family);
                 bool heldOnWindows = hold.Account == target && hold.EffectiveSessionFamily == family;
                 if (heldOnWindows
@@ -153,7 +140,7 @@ internal static class SessionFamilyEndpoints
                         "Session " + family.Value + " is currently held live; switch that target away first.");
                 }
 
-                if (snapshot is { State: SlotState.InTransit } || slots.HasTransitFile(slotPath) || sessionFamilies.HasTransitFile(slotPath))
+                if (snapshot is { State: SlotState.InTransit } || sessionFamilies.HasTransitFile(slotPath))
                 {
                     return EndpointRefusals.Refused(
                         "SlotInTransit",
@@ -175,7 +162,7 @@ internal static class SessionFamilyEndpoints
                         "Session " + family.Value + " has rotated credentials in the recovery directory that could not be restored; resolve recovery before removing it.");
                 }
 
-                bool hasPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                bool hasPair = ProfileFolderStore.HasCredentials(slotPath);
                 bool loggedOut = false;
                 if (hasPair && (logout ?? true))
                 {
@@ -209,12 +196,9 @@ internal static class SessionFamilyEndpoints
         ClaudeStateFile stateFile,
         ICredentialPairStore pairs,
         SharedStoreSlots slots,
-        SwitchOptions options,
-        TimeProvider timeProvider,
-        ILoggerFactory loggers,
+        LiveOwnerRecord liveOwner,
         CancellationToken cancellationToken)
     {
-        LiveOwnerRecord liveOwner = new(options.AppDataDirectory, timeProvider, loggers.CreateLogger<LiveOwnerRecord>());
         WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, cancellationToken, slots.LocalMachine);
         string accountFolder = profiles.FolderPathFor(target);
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilyStore.ReadSlotsAsync(

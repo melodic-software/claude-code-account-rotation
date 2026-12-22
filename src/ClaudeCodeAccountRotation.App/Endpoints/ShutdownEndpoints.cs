@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -87,7 +88,7 @@ internal static class ShutdownEndpoints
         }
         catch (TimeoutException)
         {
-            return Results.Json(new { error = CredentialChangeInProgress }, statusCode: StatusCodes.Status409Conflict);
+            return ErrorConflict(CredentialChangeInProgress);
         }
 
         bool releaseInHandler = true;
@@ -96,7 +97,7 @@ internal static class ShutdownEndpoints
         {
             if (await JournalOpenAsync(configuration, http.RequestServices, cancellationToken))
             {
-                return Results.Json(new { error = SwitchOrImportInFlight }, statusCode: StatusCodes.Status409Conflict);
+                return ErrorConflict(SwitchOrImportInFlight);
             }
 
             if (configuration.Role != RotationRole.Follower)
@@ -104,7 +105,7 @@ internal static class ShutdownEndpoints
                 AssignJobs jobs = http.RequestServices.GetRequiredService<AssignJobs>();
                 if (!jobs.TryCloseAdmission())
                 {
-                    return Results.Json(new { error = AssignJobRunning }, statusCode: StatusCodes.Status409Conflict);
+                    return ErrorConflict(AssignJobRunning);
                 }
 
                 closedAdmission = jobs;
@@ -112,7 +113,7 @@ internal static class ShutdownEndpoints
 
             if (peers is { Count: > 1 })
             {
-                return Results.Json(new { error = MoreThanOneSide }, statusCode: StatusCodes.Status409Conflict);
+                return ErrorConflict(MoreThanOneSide);
             }
 
             List<SideStopView> sides = [];
@@ -121,9 +122,7 @@ internal static class ShutdownEndpoints
                 Result<string, string> answer = await peer.Instance.ShutdownAsync(CancellationToken.None);
                 if (answer.IsFailure)
                 {
-                    return Results.Json(
-                        new { error = "the " + peer.Side.Value + " side refused to stop: " + answer.Error },
-                        statusCode: StatusCodes.Status409Conflict);
+                    return ErrorConflict("the " + peer.Side.Value + " side refused to stop: " + answer.Error);
                 }
 
                 sides.Add(new SideStopView(peer.Side.Value, answer.Value));

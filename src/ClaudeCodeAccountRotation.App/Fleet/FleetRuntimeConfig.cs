@@ -27,7 +27,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
 
     private MachineConfiguration _machine;
     private bool _apiKeyAutoRotationEnabled;
-    private readonly int _apiKeyAutoRotationPollIntervalMinutes;
 
     public FleetRuntimeConfig(
         ClaudeCodeAccountRotationConfiguration configuration,
@@ -40,7 +39,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
                 : configPath);
         _machine = configuration.Machine ?? MachineConfiguration.Default;
         _apiKeyAutoRotationEnabled = configuration.ApiKeyAutoRotation?.Enabled == true;
-        _apiKeyAutoRotationPollIntervalMinutes = configuration.ApiKeyAutoRotation?.PollIntervalMinutes
+        ApiKeyAutoRotationPollIntervalMinutes = configuration.ApiKeyAutoRotation?.PollIntervalMinutes
             ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes;
     }
 
@@ -114,16 +113,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
-    public int ApiKeyAutoRotationPollIntervalMinutes
-    {
-        get
-        {
-            lock (_stateLock)
-            {
-                return _apiKeyAutoRotationPollIntervalMinutes;
-            }
-        }
-    }
+    public int ApiKeyAutoRotationPollIntervalMinutes { get; }
 
     /// <summary>
     /// Updates <c>machine.label</c>, <c>machine.syncPaused</c>, and/or
@@ -141,7 +131,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
         {
             MachineConfiguration nextMachine;
             bool nextAutoRotation;
-            int pollMinutes;
             lock (_stateLock)
             {
                 nextMachine = _machine with
@@ -150,7 +139,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
                     SyncPaused = syncPaused ?? _machine.SyncPaused,
                 };
                 nextAutoRotation = apiKeyAutoRotationEnabled ?? _apiKeyAutoRotationEnabled;
-                pollMinutes = _apiKeyAutoRotationPollIntervalMinutes;
             }
 
             Result<Unit, string> persisted = await PatchConfigFileUnguardedAsync(
@@ -163,11 +151,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
                         machineObj["label"] = nextMachine.Label;
                         if (machineObj["role"] is null)
                         {
-                            machineObj["role"] = nextMachine.Role switch
-                            {
-                                MachineRole.Standalone => "standalone",
-                                _ => "peer",
-                            };
+                            machineObj["role"] = FleetConfigurationParser.ToWireRole(nextMachine.Role);
                         }
 
                         if (nextMachine.MeshListenAddress is not null)
@@ -185,7 +169,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
                         autoObj["enabled"] = nextAutoRotation;
                         if (autoObj["pollIntervalMinutes"] is null)
                         {
-                            autoObj["pollIntervalMinutes"] = pollMinutes;
+                            autoObj["pollIntervalMinutes"] = ApiKeyAutoRotationPollIntervalMinutes;
                         }
 
                         root["apiKeyAutoRotation"] = autoObj;
@@ -204,31 +188,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
             }
 
             return Result<Unit, string>.Success(Unit.Value);
-        }
-        finally
-        {
-            _fileGate.Release();
-        }
-    }
-
-    /// <summary>
-    /// Atomically persists the full <c>remotePeers</c> list into <c>config.json</c>
-    /// while preserving all other sections and unknown keys.
-    /// </summary>
-    public async Task<Result<Unit, string>> SaveRemotePeersAsync(
-        IReadOnlyList<RemotePeerConfiguration> peers,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(peers);
-        await _fileGate.WaitAsync(cancellationToken);
-        try
-        {
-            return await PatchConfigFileUnguardedAsync(
-                root =>
-                {
-                    root["remotePeers"] = FleetConfigurationParser.ToJson(peers);
-                },
-                cancellationToken);
         }
         finally
         {

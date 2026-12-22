@@ -12,6 +12,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -51,7 +52,7 @@ internal static class ImportEndpoints
                     done.Outgoing?.Value,
                     done.AlreadyImported,
                     View(done.Result))),
-                static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
+                ErrorConflict);
         });
 
         mutations.MapPost("/import/commit", static async (
@@ -68,7 +69,7 @@ internal static class ImportEndpoints
             Result<ImportResult, string> result = await import.CommitAsync(email.Value, cancellationToken);
             return result.Match(
                 static done => Results.Ok(View(done)),
-                static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
+                ErrorConflict);
         });
 
         mutations.MapPost("/import/abort", static async (
@@ -85,7 +86,7 @@ internal static class ImportEndpoints
             Result<Unit, string> aborted = await import.AbortAsync(email.Value, cancellationToken);
             return aborted.Match(
                 static _ => Results.Ok(new { aborted = true }),
-                static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
+                ErrorConflict);
         });
 
         mutations.MapPost("/logout", static async (
@@ -102,7 +103,7 @@ internal static class ImportEndpoints
             Result<LogOutAnswer, string> answer = await import.LogOutAsync(email.Value, cancellationToken);
             return answer.Match(
                 static done => Results.Ok(new LogOutView(done.LoggedOut, done.Detail)),
-                static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
+                ErrorConflict);
         });
 
         mutations.MapPost("/usage/read", static async (

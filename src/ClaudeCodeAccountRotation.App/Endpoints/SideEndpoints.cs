@@ -21,7 +21,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -56,12 +56,10 @@ internal static class SideEndpoints
             ClaudeStateFile stateFile,
             ICredentialPairStore pairs,
             SharedStoreSlots slots,
-            SwitchOptions options,
+            LiveOwnerRecord liveOwner,
             RosterFile rosterFile,
             ParkedFamilyHandoffService handoffService,
             PeerSyncTrigger syncTrigger,
-            TimeProvider timeProvider,
-            ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -106,8 +104,8 @@ internal static class SideEndpoints
             if (outcome.IsFailure && outcome.Error == SwitchRefusal.NoFreeSessionFamily)
             {
                 IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                    target.Value, profiles, stateFile, pairs, slots, options, timeProvider, loggers, cancellationToken);
-                return Results.Json(SwitchRefusalView.Of(outcome.Error, holders), statusCode: StatusCodes.Status409Conflict);
+                    target.Value, profiles, stateFile, pairs, slots, liveOwner, cancellationToken);
+                return Refused(outcome.Error, holders);
             }
 
             return View(outcome);
@@ -135,7 +133,7 @@ internal static class SideEndpoints
             Result<string, string> cancelled = await coordinator.CancelAsync(cancellationToken);
             return cancelled.Match(
                 static said => Results.Ok(new { cancelled = true, detail = said }),
-                static reason => Results.Json(new SwitchRefusalView("CancelUnavailable", reason), statusCode: StatusCodes.Status409Conflict));
+                static reason => Refused("CancelUnavailable", reason));
         });
 
         mutations.MapPost("/sides/{side}/start", static async (string side, SideSupervisor supervisor, CancellationToken cancellationToken) =>
@@ -143,7 +141,7 @@ internal static class SideEndpoints
             Result<string, string> started = await supervisor.BringUpAsync(new SideName(side), cancellationToken);
             return started.Match(
                 static detail => Results.Ok(new { started = true, detail }),
-                static reason => Results.Json(new { error = reason }, statusCode: StatusCodes.Status409Conflict));
+                ErrorConflict);
         });
 
         mutations.MapPost("/machines/{machine}/sides/{side}/switch", HandleRemoteMachineSwitchAsync);
@@ -177,22 +175,49 @@ internal static class SideEndpoints
         });
     }
 
+    private static Result<TargetId, string> ParseTarget(string machine, string side)
+    {
+        Result<MachineId, string> parsedMachine = MachineId.Parse(machine);
+        if (parsedMachine.IsFailure)
+        {
+            return Result<TargetId, string>.Failure(parsedMachine.Error);
+        }
+
+        return SideName.IsValidSegment(side)
+            ? Result<TargetId, string>.Success(new TargetId(parsedMachine.Value, new SideName(side)))
+            : Result<TargetId, string>.Failure("invalid side name");
+    }
+
+    /// <summary>The paired peer <paramref name="target"/> names, or the refusal when it is unknown or this machine may not act on that side.</summary>
+    private static Result<RemotePeerConfiguration, IResult> AuthorizedPeer(IServiceProvider services, TargetId target)
+    {
+        RemotePeerConfiguration? peer = services.GetRequiredService<RemotePeerRegistry>().ForMachine(target.Machine);
+        if (peer is null)
+        {
+            return Result<RemotePeerConfiguration, IResult>.Failure(
+                Results.NotFound(new { error = "unknown remote peer '" + target.Machine.Value + "'" }));
+        }
+
+        PeerTelemetrySnapshot? telemetry = services.GetRequiredService<PeerTelemetryCache>().TryGet(peer.Machine);
+        return peer.Policy.IsOutboundSideAuthorized(target.Side, telemetry?.Sides.Select(static s => s.Side))
+            ? Result<RemotePeerConfiguration, IResult>.Success(peer)
+            : Result<RemotePeerConfiguration, IResult>.Failure(Results.BadRequest(
+                new { error = "side '" + target.Side.Value + "' is not configured for remote peer '" + target.Machine.Value + "'" }));
+    }
+
     private static async Task<IResult> HandleRemoteMachineSwitchAsync(
         string machine,
         string side,
         HttpContext http,
         CancellationToken cancellationToken)
     {
-        Result<MachineId, string> parsedMachine = MachineId.Parse(machine);
-        if (parsedMachine.IsFailure)
+        Result<TargetId, string> parsedTarget = ParseTarget(machine, side);
+        if (parsedTarget.IsFailure)
         {
-            return Results.BadRequest(new { error = parsedMachine.Error });
+            return Results.BadRequest(new { error = parsedTarget.Error });
         }
 
-        if (!SideName.IsValidSegment(side))
-        {
-            return Results.BadRequest(new { error = "invalid side name" });
-        }
+        TargetId target = parsedTarget.Value;
 
         Result<AccountEmail, string> parsedEmail = await ReadSwitchEmailAsync(http.Request, cancellationToken);
         if (parsedEmail.IsFailure)
@@ -200,26 +225,18 @@ internal static class SideEndpoints
             return Results.BadRequest(new { error = parsedEmail.Error });
         }
 
-        RemotePeerRegistry remotePeers = http.RequestServices.GetRequiredService<RemotePeerRegistry>();
-        RemotePeerConfiguration? peer = remotePeers.ForMachine(parsedMachine.Value);
-        if (peer is null)
+        Result<RemotePeerConfiguration, IResult> authorized = AuthorizedPeer(http.RequestServices, target);
+        if (authorized.IsFailure)
         {
-            return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
+            return authorized.Error;
         }
 
-        PeerTelemetryCache telemetryCache = http.RequestServices.GetRequiredService<PeerTelemetryCache>();
-        PeerTelemetrySnapshot? telemetry = telemetryCache.TryGet(peer.Machine);
-        SideName namedSide = new(side);
-        if (!peer.Policy.IsOutboundSideAuthorized(namedSide, telemetry?.Sides.Select(static s => s.Side)))
-        {
-            return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
-        }
+        RemotePeerConfiguration peer = authorized.Value;
 
         QuotaRefreshWorker worker = http.RequestServices.GetRequiredService<QuotaRefreshWorker>();
         QuotaRefresh refresh = http.RequestServices.GetRequiredService<QuotaRefresh>();
         RemotePeerSwitch remoteSwitch = http.RequestServices.GetRequiredService<RemotePeerSwitch>();
 
-        TargetId target = new(parsedMachine.Value, namedSide);
         if (peer.Policy.Scope == PeerScope.FullOperator)
         {
             IResult? tokenFreeResult = await TryTokenFreeRemoteSwitchAsync(
@@ -237,7 +254,7 @@ internal static class SideEndpoints
         Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
         if (retried.IsFailure)
         {
-            return Results.Json(SwitchRefusalView.Of(retried.Error), statusCode: StatusCodes.Status409Conflict);
+            return Refused(retried.Error);
         }
 
         Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
@@ -250,7 +267,7 @@ internal static class SideEndpoints
                 done.ParkedAs?.Value,
                 done.At,
                 done.VersionDrift)),
-            static refusal => Results.Json(SwitchRefusalView.Of(refusal), statusCode: StatusCodes.Status409Conflict));
+            static refusal => Refused(refusal));
     }
 
     private static async Task<IResult?> TryTokenFreeRemoteSwitchAsync(
@@ -274,7 +291,7 @@ internal static class SideEndpoints
             cancellationToken);
         if (response.IsFailure)
         {
-            return Results.Json(SwitchRefusalView.Of(SwitchRefusal.SideOffline), statusCode: StatusCodes.Status409Conflict);
+            return Refused(SwitchRefusal.SideOffline);
         }
 
         int statusCode = response.Value.StatusCode;
@@ -283,7 +300,7 @@ internal static class SideEndpoints
             return null;
         }
 
-        JsonObject? body = TryParseJsonObject(response.Value.Payload.Span);
+        JsonObject body = ParseJsonObjectOrEmpty(response.Value.Payload.Span);
 
         if (IsSingleSlotLeasedCapabilityRefusal(statusCode, body))
         {
@@ -292,9 +309,9 @@ internal static class SideEndpoints
 
         if (statusCode is >= 200 and < 300)
         {
-            string nowEmail = (body is null ? null : PeerSyncJson.Text(body, "now")) ?? email.Value;
-            string? parkedAs = body is null ? null : PeerSyncJson.Text(body, "parkedAs");
-            DateTimeOffset at = (body is null ? null : PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at"))) ?? clock.GetUtcNow();
+            string nowEmail = PeerSyncJson.Text(body, "now") ?? email.Value;
+            string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
+            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
             await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
 
             return Results.Ok(new RemoteSideSwitchView(
@@ -306,24 +323,22 @@ internal static class SideEndpoints
                 VersionDrift: null));
         }
 
-        if (statusCode == StatusCodes.Status409Conflict)
-        {
-            if (body is not null && PeerSyncJson.Bool(body, "needsCredentials"))
-            {
-                return null;
-            }
+        return statusCode == StatusCodes.Status409Conflict && PeerSyncJson.Bool(body, "needsCredentials")
+            ? null
+            : RemoteFailure(statusCode, body, "remote peer refused switch");
+    }
 
-            string refusal = (body is null ? null : PeerSyncJson.Text(body, "refusal")) ?? SwitchRefusal.SideOffline.ToString();
-            string message = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
-                ?? "remote peer refused switch";
-            return Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        string failureMessage = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
-            ?? ("remote peer returned HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
-        return Results.Json(
-            new SwitchRefusalView(SwitchRefusal.SideOffline.ToString(), failureMessage),
-            statusCode: StatusCodes.Status502BadGateway);
+    /// <summary>The peer's failure in its own words: its refusal as a 409, or anything else as a 502.</summary>
+    private static IResult RemoteFailure(int statusCode, JsonObject body, string refusedMessage)
+    {
+        string? message = PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error");
+        return statusCode == StatusCodes.Status409Conflict
+            ? Refused(PeerSyncJson.Text(body, "refusal") ?? SwitchRefusal.SideOffline.ToString(), message ?? refusedMessage)
+            : Results.Json(
+                new SwitchRefusalView(
+                    SwitchRefusal.SideOffline.ToString(),
+                    message ?? ("remote peer returned HTTP " + statusCode.ToString(CultureInfo.InvariantCulture))),
+                statusCode: StatusCodes.Status502BadGateway);
     }
 
     private static async Task<IResult> HandleRemoteMachineReleaseAsync(
@@ -332,57 +347,38 @@ internal static class SideEndpoints
         HttpContext http,
         CancellationToken cancellationToken)
     {
-        Result<MachineId, string> parsedMachine = MachineId.Parse(machine);
-        if (parsedMachine.IsFailure)
+        Result<TargetId, string> parsedTarget = ParseTarget(machine, side);
+        if (parsedTarget.IsFailure)
         {
-            return Results.BadRequest(new { error = parsedMachine.Error });
+            return Results.BadRequest(new { error = parsedTarget.Error });
         }
 
-        if (!SideName.IsValidSegment(side))
+        TargetId target = parsedTarget.Value;
+
+        Result<RemotePeerConfiguration, IResult> authorized = AuthorizedPeer(http.RequestServices, target);
+        if (authorized.IsFailure)
         {
-            return Results.BadRequest(new { error = "invalid side name" });
+            return authorized.Error;
         }
 
-        RemotePeerRegistry remotePeers = http.RequestServices.GetRequiredService<RemotePeerRegistry>();
-        RemotePeerConfiguration? peer = remotePeers.ForMachine(parsedMachine.Value);
-        if (peer is null)
-        {
-            return Results.NotFound(new { error = "unknown remote peer '" + parsedMachine.Value.Value + "'" });
-        }
-
-        PeerTelemetryCache telemetryCache = http.RequestServices.GetRequiredService<PeerTelemetryCache>();
-        PeerTelemetrySnapshot? telemetry = telemetryCache.TryGet(peer.Machine);
-        SideName namedSide = new(side);
-        if (!peer.Policy.IsOutboundSideAuthorized(namedSide, telemetry?.Sides.Select(static s => s.Side)))
-        {
-            return Results.BadRequest(new { error = "side '" + side + "' is not configured for remote peer '" + parsedMachine.Value.Value + "'" });
-        }
+        RemotePeerConfiguration peer = authorized.Value;
 
         if (peer.Policy.Scope != PeerScope.FullOperator)
         {
-            return Results.Json(
-                new SwitchRefusalView(
-                    "ReleaseUnsupported",
-                    "Peer '" + peer.Label + "' does not allow remote control-plane release."),
-                statusCode: StatusCodes.Status409Conflict);
+            return Refused("ReleaseUnsupported", "Peer '" + peer.Label + "' does not allow remote control-plane release.");
         }
 
         FleetRuntimeConfig runtimeConfig = http.RequestServices.GetRequiredService<FleetRuntimeConfig>();
         if (runtimeConfig.SyncPaused)
         {
-            return Results.Json(
-                new SwitchRefusalView("SyncPaused", "Sync is paused on this machine."),
-                statusCode: StatusCodes.Status409Conflict);
+            return Refused("SyncPaused", "Sync is paused on this machine.");
         }
 
         if (peer.Paused)
         {
-            return Results.Json(
-                new SwitchRefusalView("SyncPaused", "Sync is paused for peer '" + peer.Label + "'."),
-                statusCode: StatusCodes.Status409Conflict);
+            return Refused("SyncPaused", "Sync is paused for peer '" + peer.Label + "'.");
         }
 
-        TargetId target = new(parsedMachine.Value, namedSide);
         IPeerTransport transport = http.RequestServices.GetRequiredService<IPeerTransport>();
         TimeProvider clock = http.RequestServices.GetRequiredService<TimeProvider>();
         PeerSyncService syncService = http.RequestServices.GetRequiredService<PeerSyncService>();
@@ -397,55 +393,37 @@ internal static class SideEndpoints
             cancellationToken);
         if (response.IsFailure)
         {
-            return Results.Json(SwitchRefusalView.Of(SwitchRefusal.SideOffline), statusCode: StatusCodes.Status409Conflict);
+            return Refused(SwitchRefusal.SideOffline);
         }
 
         int statusCode = response.Value.StatusCode;
         if (statusCode == StatusCodes.Status404NotFound)
         {
-            return Results.Json(
-                new SwitchRefusalView("ReleaseUnsupported", "Update the remote peer to release sides remotely."),
-                statusCode: StatusCodes.Status409Conflict);
+            return Refused("ReleaseUnsupported", "Update the remote peer to release sides remotely.");
         }
 
-        JsonObject? body = TryParseJsonObject(response.Value.Payload.Span);
+        JsonObject body = ParseJsonObjectOrEmpty(response.Value.Payload.Span);
         if (statusCode is >= 200 and < 300)
         {
-            string? parkedAs = body is null ? null : PeerSyncJson.Text(body, "parkedAs");
-            DateTimeOffset at = (body is null ? null : PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at"))) ?? clock.GetUtcNow();
+            string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
+            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
             await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
             return Results.Ok(new RemoteSideReleaseView(target.Machine.Value, target.Side.Value, parkedAs, at));
         }
 
-        if (statusCode == StatusCodes.Status409Conflict)
-        {
-            string refusal = (body is null ? null : PeerSyncJson.Text(body, "refusal")) ?? SwitchRefusal.SideOffline.ToString();
-            string message = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
-                ?? "remote peer refused release";
-            return Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        string failureMessage = (body is null ? null : PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error"))
-            ?? ("remote peer returned HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
-        return Results.Json(
-            new SwitchRefusalView(SwitchRefusal.SideOffline.ToString(), failureMessage),
-            statusCode: StatusCodes.Status502BadGateway);
+        return RemoteFailure(statusCode, body, "remote peer refused release");
     }
 
-    private static JsonObject? TryParseJsonObject(ReadOnlySpan<byte> payload)
+    /// <summary>The object in a peer's response, or an empty one when the payload is absent, is not JSON, or is not an object.</summary>
+    private static JsonObject ParseJsonObjectOrEmpty(ReadOnlySpan<byte> payload)
     {
-        if (payload.IsEmpty)
-        {
-            return null;
-        }
-
         try
         {
-            return JsonNode.Parse(payload) as JsonObject;
+            return payload.IsEmpty ? [] : JsonNode.Parse(payload) as JsonObject ?? [];
         }
         catch (JsonException)
         {
-            return null;
+            return [];
         }
     }
 
@@ -458,10 +436,6 @@ internal static class SideEndpoints
         {
             _ = await syncService.SyncPeerAsync(machine, cancellationToken);
         }
-        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
-        {
-            _ = exception;
-        }
 #pragma warning disable CA1031 // Best-effort immediate telemetry sync after remote control-plane mutation.
         catch (Exception exception)
 #pragma warning restore CA1031
@@ -470,9 +444,8 @@ internal static class SideEndpoints
         }
     }
 
-    private static bool IsSingleSlotLeasedCapabilityRefusal(int statusCode, JsonObject? body) =>
+    private static bool IsSingleSlotLeasedCapabilityRefusal(int statusCode, JsonObject body) =>
         statusCode == StatusCodes.Status403Forbidden
-        && body is not null
         && PeerSyncJson.Text(body, "error") is string error
         && error.Contains(nameof(PeerScope.SingleSlotLeased), StringComparison.Ordinal)
         && error.Contains(nameof(PeerCapability.ControlPlane), StringComparison.Ordinal);
@@ -528,7 +501,7 @@ internal static class SideEndpoints
     /// <summary>One answer for both directions: what moved, or the refusal's sentence.</summary>
     private static IResult View(Result<WslSwitchOutcome, SwitchRefusal> outcome) => outcome.Match(
         static done => Results.Ok(new SideSwitchView(done.Side.Value, done.Now?.Value, done.ParkedAs?.Value, done.At, done.QuarantinedAt, done.LoggedOut?.Value)),
-        static refusal => Results.Json(SwitchRefusalView.Of(refusal), statusCode: StatusCodes.Status409Conflict));
+        static refusal => Refused(refusal));
 
     internal sealed record RemoteSwitchRequestBody(string? Email);
 

@@ -18,12 +18,15 @@ internal sealed record CardSessionSummary(
     int SessionFamilyCount,
     int ParkedSessionCount,
     IReadOnlyList<string> ActiveHolders,
-    bool IsMultiActive,
     IReadOnlyList<SessionFamilyView> SessionFamilies,
-    bool HasUsableParkedFamily,
     bool AnyFamilyHeldElsewhere,
     CredentialPair? UsableParkedPair = null,
-    HolderRecord? HeldElsewhereRecord = null);
+    HolderRecord? HeldElsewhereRecord = null)
+{
+    public bool IsMultiActive => ActiveHolders.Count >= 2;
+
+    public bool HasUsableParkedFamily => UsableParkedPair is not null;
+}
 
 /// <summary>
 /// Reads and reconciles all session family slots for one account and builds the
@@ -49,6 +52,15 @@ internal sealed class SessionFamilyAssembler(
     {
         IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilyStore.ReadSlotsAsync(
             email, accountFolder, hold, slots, cancellationToken);
+        if (cliLoggedOut)
+        {
+            details =
+            [
+                .. details.Select(static detail => detail.EffectiveState == SlotState.HeldHere
+                    ? detail with { EffectiveState = SlotState.NeverLoggedIn }
+                    : detail),
+            ];
+        }
 
         foreach (SessionFamilySlotDetail detail in details)
         {
@@ -88,72 +100,41 @@ internal sealed class SessionFamilyAssembler(
             }
         }
 
-        List<SessionFamilySlot> coreSlots = [];
-        foreach (SessionFamilySlotDetail detail in details)
-        {
-            SlotState state = detail.EffectiveState == SlotState.HeldHere && cliLoggedOut
-                ? SlotState.NeverLoggedIn
-                : detail.EffectiveState;
-            coreSlots.Add(new SessionFamilySlot(detail.Id, state, detail.HeldBy, detail.Returning));
-        }
-
-        SessionFamilySummary summary = MultiSessionPolicy.Summarize(coreSlots);
+        SessionFamilySummary summary = MultiSessionPolicy.Summarize([.. details.Select(static detail => detail.ToCoreSlot())]);
         List<string> activeHolderLabels = [];
-        foreach (SessionFamilySlotDetail detail in details)
+        void AddActiveHolder(string? label)
         {
-            SlotState state = detail.EffectiveState == SlotState.HeldHere && cliLoggedOut
-                ? SlotState.NeverLoggedIn
-                : detail.EffectiveState;
-            string? label = state switch
-            {
-                SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName),
-                SlotState.HeldElsewhere when detail.Snapshot?.Record is HolderRecord record && formatHolder is not null => formatHolder(record),
-                SlotState.HeldElsewhere when detail.HeldBy is SideName heldSide => SessionFamilyStore.HolderDisplayLabel(heldSide),
-                _ => null,
-            };
             if (label is not null && !activeHolderLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
             {
                 activeHolderLabels.Add(label);
             }
         }
 
+        foreach (SessionFamilySlotDetail detail in details.Where(static detail => detail.EffectiveState != SlotState.InTransit))
+        {
+            AddActiveHolder(HolderLabel(detail.ToCoreSlot(), detail, formatHolder));
+        }
+
         foreach (WslSideState side in sides)
         {
             if (side.Online && side.LiveAccount == email && !side.LiveLoginDead)
             {
-                string label = SessionFamilyStore.HolderDisplayLabel(side.Side);
-                if (!activeHolderLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
-                {
-                    activeHolderLabels.Add(label);
-                }
+                AddActiveHolder(SessionFamilyStore.HolderDisplayLabel(side.Side));
             }
         }
 
         var detailById = details.ToDictionary(static detail => detail.Id);
         IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(slot => ToView(slot, detailById.GetValueOrDefault(slot.Id), formatHolder))];
         bool anyHeldElsewhere = details.Any(static detail => detail.EffectiveState is SlotState.HeldElsewhere or SlotState.InTransit);
-        HolderRecord? heldElsewhereRecord = null;
-        if (primary.EffectiveState == SlotState.HeldElsewhere)
-        {
-            heldElsewhereRecord = primary.Snapshot?.Record;
-        }
-        else if (details.FirstOrDefault(static detail => detail.EffectiveState == SlotState.HeldElsewhere)?.Snapshot?.Record is HolderRecord secondaryHeld)
-        {
-            heldElsewhereRecord = secondaryHeld;
-        }
-        else if (primary.EffectiveState == SlotState.InTransit)
-        {
-            heldElsewhereRecord = primary.Snapshot?.Record;
-        }
+        HolderRecord? heldElsewhereRecord = details.FirstOrDefault(static detail => detail.EffectiveState == SlotState.HeldElsewhere)?.Snapshot?.Record
+            ?? (primary.EffectiveState == SlotState.InTransit ? primary.Snapshot?.Record : null);
 
         return new CardSessionSummary(
             primary.Snapshot,
             summary.TotalCount,
             summary.ParkedCount,
             activeHolderLabels,
-            activeHolderLabels.Count >= 2,
             views,
-            usableParkedPair is not null,
             anyHeldElsewhere,
             usableParkedPair,
             heldElsewhereRecord);
@@ -208,13 +189,18 @@ internal sealed class SessionFamilyAssembler(
             SlotState.InTransit => "transit",
             _ => "parked",
         };
-        string? heldBy = slot.State switch
+        return new SessionFamilyView(slot.Id.Value, state, HolderLabel(slot, detail, formatHolder));
+    }
+
+    /// <summary>Who holds the slot, or is moving it, as the page names them; null for a slot nobody holds.</summary>
+    private static string? HolderLabel(
+        SessionFamilySlot slot,
+        SessionFamilySlotDetail? detail,
+        Func<HolderRecord, string>? formatHolder) => slot.State switch
         {
             SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName),
             SlotState.HeldElsewhere or SlotState.InTransit when detail?.Snapshot?.Record is HolderRecord record && formatHolder is not null => formatHolder(record),
             SlotState.HeldElsewhere or SlotState.InTransit when slot.HeldBy is SideName side => SessionFamilyStore.HolderDisplayLabel(side),
             _ => null,
         };
-        return new SessionFamilyView(slot.Id.Value, state, heldBy);
-    }
 }
