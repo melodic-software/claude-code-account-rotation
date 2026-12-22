@@ -1,0 +1,24 @@
+# Review policy
+
+Repository-specific review policy for `melodic-software/claude-code-account-rotation` (public local .NET loopback executable for Claude Code account switching, quota visibility, and OS-store-backed CI credential assignment). Inherits the organization four-axis baseline and owner stop contract in [`standards/review/policy-defaults.md`](https://github.com/melodic-software/standards/blob/main/standards/review/policy-defaults.md).
+
+## Risk
+
+- **Move-never-copy credential posture:** Refresh-token credential pairs must only be moved between local files on the same machine (or staged, fingerprint-verified, promoted, and deleted under a journal across WSL volumes) so at most one reachable copy exists at any instant and nothing is ever copied to another machine.
+- **OS credential-store exclusivity:** Console API keys and `claude setup-token` CI tokens must live exclusively in Windows Credential Manager (local-machine scoped) or Linux Secret Service (`libsecret`). Never write them to repo/app files, logs, HTML pages, JSON API responses, or command-line arguments. Account or key removal must fail closed when the store is unreachable unless `?keepStoredKey=true` is explicitly requested.
+- **Human-click rotation boundary:** Subscription switches and OAuth rotations must remain explicit human actions; usage alerts never act autonomously. Opt-in `apiKeyAutoRotation` (`enabled: false` by default) must stay strictly scoped to non-fork `key-credit-stop-*` artifacts, `*_CLAUDE_API_KEY` secrets, and `METERED_API_KEYS_ENABLED`.
+- **Unmodified client and honest requests:** Never call model APIs outside the unmodified `claude` binary, and keep loopback server authentication/origin guards intact.
+
+## Architecture
+
+- **Single-executable .NET invariants:** Preserve clean separation across `src/` and `tests/` under `ClaudeCodeAccountRotation.slnx`, adhere to `FEATURES.md`, and keep `dotnet test ClaudeCodeAccountRotation.slnx -c Release` plus `biome` and `ast-grep` checks passing.
+
+## Decisions
+
+- Escalate any change to credential-storage semantics, auto-rotation scope or defaults, cross-volume journaling guarantees, or loopback security posture.
+- Routine quota-ranking fixes, UI polish, diagnostic improvements, and test coverage additions within the documented posture proceed autonomously.
+
+## Break-glass
+
+- Red-`main` recovery reverts and urgent credential-handling or security hotfixes labeled `break-glass` may bypass non-security ceremony once the full Release test suite passes.
+- Break-glass never relaxes OS credential-store exclusivity, move-never-copy guarantees, non-fork auto-rotation guards, or `docs/review/policy.md` self-edit review.

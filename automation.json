@@ -102,16 +102,25 @@
       "enabled": true
     },
     "merge-risk": {
-      "enabled": true
+      "enabled": true,
+      "mode": "tiered",
+      "escalateOn": ["security-path", "billing"],
+      "semanticClassifier": {
+        "enabled": true,
+        "mode": "advisory"
+      }
     },
     "spec-verify": {
       "enabled": false,
       "mode": "off"
     },
     "pull-request-unblocking": {
-      "enabled": false
+      "enabled": true
     },
     "pull-request-merging": {
+      "enabled": true
+    },
+    "telemetry-analysis": {
       "enabled": true
     }
   },
@@ -129,7 +138,7 @@
       "allowedEffects": ["read-only", "comment", "label", "issue-write", "pull-request-write"]
     },
     "unblock-pull-request": {
-      "enabled": false,
+      "enabled": true,
       "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
     },
     "merge-pull-request": {
@@ -141,11 +150,22 @@
           "effect": "merge-queue"
         }
       }
+    },
+    "analyze-telemetry": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "comment", "issue-write"]
+    },
+    "recover-red-main": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "comment", "label", "issue-write", "branch-push", "pull-request-write"]
     }
   },
   "telemetry": {
     "otel": true,
     "stepSummary": true,
     "sink": "jsonl-artifact"
+  },
+  "policyCascade": {
+    "enabled": true
   }
 }
