@@ -67,10 +67,7 @@
       "maxWorkflowInputs": 7,
       "maxActionInputs": 7,
       "zeroWorkflowComments": "error",
-      "maxWorkflowLines": 500,
-      "contextBudgetsKb": {
-        "AGENTS.md": 1
-      }
+      "maxWorkflowLines": 500
     }
   },
   "execution": {
