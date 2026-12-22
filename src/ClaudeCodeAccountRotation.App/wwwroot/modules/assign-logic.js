@@ -124,12 +124,14 @@ export function assignHalves(roster, role) {
   return { choices, why: missing.length ? missing.join("; ") : null };
 }
 
+export function roleKey(role) {
+  return `${role.tokenSecret}@${role.repository || role.organization}`.toLowerCase();
+}
+
 function accountHoldsHalf(account, item, half) {
-  const key = `${item.tokenSecret}@${item.repository || item.organization}`.toLowerCase();
+  const key = roleKey(item);
   return (account?.roster?.ciRoles || []).some(
-    (held) =>
-      Boolean(held[half]) &&
-      `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
+    (held) => Boolean(held[half]) && roleKey(held) === key,
   );
 }
 

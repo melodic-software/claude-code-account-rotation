@@ -17,6 +17,10 @@ function pick(list, value) {
   return list.includes(value) ? value : list[0];
 }
 
+function onByDefault(value) {
+  return typeof value === "boolean" ? value : true;
+}
+
 function parseMachineFilter(value) {
   if (typeof value !== "string") {
     return "all";
@@ -61,7 +65,7 @@ export function parseView(raw) {
   const stored = parseJsonObject(raw) || {};
   return {
     order: pick(VIEW_ORDERS, stored.order),
-    group: typeof stored.group === "boolean" ? stored.group : true,
+    group: onByDefault(stored.group),
     show: pick(VIEW_SHOWS, stored.show),
     density: pick(VIEW_DENSITIES, stored.density),
     theme: pick(VIEW_THEMES, stored.theme),
@@ -115,15 +119,13 @@ export function parseViewV2(raw) {
     statusFilter: pick(VIEW_SHOWS, stored.statusFilter),
     locationFilter: pick(VIEW_LOCATIONS, stored.locationFilter),
     machineFilter: parseMachineFilter(stored.machineFilter),
-    showHolder: typeof stored.showHolder === "boolean" ? stored.showHolder : true,
-    showRemoteHolders:
-      typeof stored.showRemoteHolders === "boolean" ? stored.showRemoteHolders : true,
-    showRemotePeersInRail:
-      typeof stored.showRemotePeersInRail === "boolean" ? stored.showRemotePeersInRail : true,
-    showRoles: typeof stored.showRoles === "boolean" ? stored.showRoles : true,
-    showPaceTick: typeof stored.showPaceTick === "boolean" ? stored.showPaceTick : true,
-    assignGuard: typeof stored.assignGuard === "boolean" ? stored.assignGuard : true,
-    group: typeof stored.group === "boolean" ? stored.group : true,
+    showHolder: onByDefault(stored.showHolder),
+    showRemoteHolders: onByDefault(stored.showRemoteHolders),
+    showRemotePeersInRail: onByDefault(stored.showRemotePeersInRail),
+    showRoles: onByDefault(stored.showRoles),
+    showPaceTick: onByDefault(stored.showPaceTick),
+    assignGuard: onByDefault(stored.assignGuard),
+    group: onByDefault(stored.group),
     tab: pick(VIEW_TABS, stored.tab),
   };
 }
@@ -138,8 +140,6 @@ export function migrateV1ToV2(v1Raw) {
       sort: v1.order,
       statusFilter: v1.show,
       group: v1.group,
-      showRoles: true,
-      showHolder: detailed ? true : DEFAULT_VIEW_V2.showHolder,
       pageSize: detailed ? 8 : DEFAULT_VIEW_V2.pageSize,
     }),
   );
