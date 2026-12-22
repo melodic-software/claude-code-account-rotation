@@ -4,7 +4,6 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>ClaudeCodeAccountRotation.App</RootNamespace>
     <AssemblyName>claude-code-account-rotation</AssemblyName>
-    <IsPackable>false</IsPackable>
     <!-- Declared, not passed to publish: a runtime identifier change rewrites packages.lock.json.
          https://github.com/NuGet/Home/wiki/Enable-repeatable-package-restore-using-lock-file -->
     <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
