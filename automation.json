@@ -46,6 +46,13 @@
       "knip": false,
       "vulture": false
     },
+    "codeql": {
+      "languages": ["actions", "csharp", "javascript-typescript"]
+    },
+    "prContract": {
+      "draft": "allow",
+      "exemptAuthors": ["dependabot[bot]", "melodic-standards-sync[bot]"]
+    },
     "ratchets": {
       "mode": "enforcing",
       "maxInlineRunLines": 3,
