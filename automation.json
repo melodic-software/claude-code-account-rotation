@@ -81,16 +81,14 @@
           "workType": "review",
           "capabilityTier": "frontier"
         },
-        "effort": "medium",
-        "maxTurns": 25
+        "effort": "medium"
       },
       "security-review": {
         "profile": {
           "workType": "security",
           "capabilityTier": "frontier"
         },
-        "effort": "high",
-        "maxTurns": 25
+        "effort": "high"
       }
     }
   },
