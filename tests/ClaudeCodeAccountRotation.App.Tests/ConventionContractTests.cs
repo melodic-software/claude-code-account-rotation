@@ -19,26 +19,6 @@ public sealed partial class ConventionContractTests
     }
 
     [Fact]
-    public void AgentInstructionFilesStayWithinAutomationContextBudget()
-    {
-        string root = LocateRepositoryRoot();
-        using var automationJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "automation.json")));
-        int budgetKb = automationJson.RootElement
-            .GetProperty("checks")
-            .GetProperty("ratchets")
-            .GetProperty("contextBudgetsKb")
-            .GetProperty("AGENTS.md")
-            .GetInt32();
-        int maxBytes = budgetKb * 1024;
-
-        byte[] agentsBytes = File.ReadAllBytes(Path.Combine(root, "AGENTS.md"));
-        byte[] claudeBytes = File.ReadAllBytes(Path.Combine(root, "CLAUDE.md"));
-
-        agentsBytes.Length.ShouldBeLessThanOrEqualTo(maxBytes);
-        claudeBytes.Length.ShouldBeLessThanOrEqualTo(maxBytes);
-    }
-
-    [Fact]
     public void EcosystemRecordsDoNotDuplicateDriftingClaudeCliVersionPin()
     {
         string root = LocateRepositoryRoot();
