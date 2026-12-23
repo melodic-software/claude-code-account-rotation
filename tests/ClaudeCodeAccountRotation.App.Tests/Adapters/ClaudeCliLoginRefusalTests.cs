@@ -72,7 +72,7 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
         using ClaudeCliLoginSessionRunner bare = Runner(withFamilies: false);
 
         (await runner.StartSessionFamilyAsync(Email, SessionFamilyId.Default, TestContext.Current.CancellationToken)).Error
-            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "Secondary session login requires a non-default session family id."));
+            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "A login for another token family needs an id other than the default one."));
         (await bare.StartSessionFamilyAsync(Email, Second, TestContext.Current.CancellationToken)).Error
             .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "Session family storage is not configured."));
     }
@@ -91,7 +91,7 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
         runner.IsRunningAgainst(_script.Last.ConfigDirectory).ShouldBeTrue();
         runner.IsRunningAgainst(Folder).ShouldBeFalse();
         (await runner.StartSessionFamilyAsync(Email, null, TestContext.Current.CancellationToken)).Error
-            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.LoginInProgress, "a session login for parked@example.com is already running; finish it or let it expire first"));
+            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.LoginInProgress, "a token family login for parked@example.com is already running; finish it or let it expire first"));
     }
 
     [Fact]

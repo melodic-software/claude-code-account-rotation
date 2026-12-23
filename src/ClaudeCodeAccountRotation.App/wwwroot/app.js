@@ -300,9 +300,9 @@
       return false;
     }
     const addSession = await askConfirm({
-      title: "Add another session login?",
-      body: `${body.message}\n\nStart an additional session login for ${email} now?`,
-      confirmLabel: "Add session login",
+      title: "Add another token family?",
+      body: `${body.message}\n\nSign in to ${email} once more now?`,
+      confirmLabel: "Add token family",
     });
     if (!addSession) {
       return false;
@@ -381,7 +381,7 @@
 
   async function quarantineAndRelease(side, message) {
     const quarantine = await askConfirm({
-      title: "Quarantine superseded session?",
+      title: "Quarantine superseded token family?",
       body: `${message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
       confirmLabel: "Quarantine and release",
       tone: "danger",
@@ -486,9 +486,9 @@
 
   async function removeSessionFamily(email, familyId) {
     const ok = await askConfirm({
-      title: `Remove session ${familyId}?`,
-      body: `Remove idle session ${familyId} for ${email}?`,
-      confirmLabel: "Remove session",
+      title: `Remove token family ${familyId}?`,
+      body: `Remove idle token family ${familyId} for ${email}?`,
+      confirmLabel: "Remove token family",
       tone: "danger",
     });
     if (!ok) {
@@ -498,7 +498,7 @@
       accountPath(email, `/sessions/${encodeURIComponent(familyId)}`),
       "DELETE",
       null,
-      (result) => toastResult(result, `Removed session ${familyId} for ${email}`),
+      (result) => toastResult(result, `Removed token family ${familyId} for ${email}`),
     );
   }
 

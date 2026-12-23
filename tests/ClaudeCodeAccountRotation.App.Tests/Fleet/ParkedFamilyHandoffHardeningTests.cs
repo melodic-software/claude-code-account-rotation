@@ -540,7 +540,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
             .TryPullFromFleetAsync(beta, Token);
 
         pulled.IsFailure.ShouldBeTrue();
-        pulled.Error.ShouldBe("this machine already holds a credential pair with that refresh-token lineage");
+        pulled.Error.ShouldBe("this machine already holds a credential pair of that token family");
         SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
     }
 
