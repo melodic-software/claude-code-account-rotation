@@ -1,11 +1,9 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, buildMeterBar, el } from "./dom.js";
 import {
-  barWidth,
   cellReading,
   compactNotice,
   countdown,
   credentialBlocked,
-  elapsedWeekPercent,
   fiveHourShown,
   isBurnNow,
   loginExpired,
@@ -15,7 +13,6 @@ import {
   multiActiveBadge,
   paginateItems,
   percentText,
-  reading,
   recommended,
   resetLine,
   resetTitle,
@@ -41,7 +38,7 @@ import {
 import { icon } from "./icons.js";
 import { buildMatrixHeaderGroups, buildMatrixRowGroups } from "./matrix-cells.js";
 import { ciRoleBadges, ciSummary, meterTicks, rowNotices } from "./roles.js";
-import { VIEW_PAGE_SIZES } from "./store.js";
+import { FILTER_RESET, VIEW_PAGE_SIZES } from "./store.js";
 
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
@@ -80,51 +77,6 @@ function statusGlyph(tone, burnNow, isPaused) {
   dot.setAttribute("role", "img");
   dot.setAttribute("aria-label", tone === "ok" ? "Usable" : "Status");
   return dot;
-}
-
-function buildBurnBar(limit, at, ticks, showPaceTick) {
-  const track = el("div", "bar");
-  const summaryParts = [`${limit.label}: ${reading(limit)}`];
-  const reset = resetLine(limit, at);
-  if (reset) {
-    summaryParts.push(reset);
-  }
-  const pace =
-    showPaceTick && limit.kind === "weekly_all" ? elapsedWeekPercent(limit.resetsAt, at) : null;
-  if (pace !== null) {
-    summaryParts.push(`elapsed week pace ${percentText(pace)}`);
-  }
-  if ((ticks || []).length) {
-    summaryParts.push(`CI alert at ${ticks.map(percentText).join(", ")}`);
-  }
-  const summary = summaryParts.join(" \u00b7 ");
-  track.title = summary;
-  track.setAttribute("role", "meter");
-  track.setAttribute("aria-label", summary);
-  track.setAttribute("aria-valuemin", "0");
-  track.setAttribute("aria-valuemax", "100");
-  if (limit.known && !limit.windowReset && limit.percent !== null) {
-    track.setAttribute("aria-valuenow", String(Math.round(limit.percent)));
-  }
-
-  const width = barWidth(limit);
-  const fill = el("i", meterTone(limit));
-  fill.style.width = `${width}%`;
-  if (width > 0) {
-    fill.dataset.nonzero = "";
-  }
-  track.appendChild(fill);
-  if (pace !== null) {
-    const marker = el("b", "pace-tick");
-    marker.style.left = `${pace}%`;
-    track.appendChild(marker);
-  }
-  for (const percent of ticks || []) {
-    const tick = el("b", "tick");
-    tick.style.left = `${percent}%`;
-    track.appendChild(tick);
-  }
-  return track;
 }
 
 function computeRowTone(account, say, alerted, at, dashboard) {
@@ -297,9 +249,9 @@ function buildWeeklyCell(account, dashboard, at, showPaceTick) {
   const weeklyRead = cellReading(weekly);
   const weeklyWrap = el("div", "pace-wrap");
   if (!weeklyRead.muted || weekly?.windowReset) {
-    weeklyWrap.appendChild(
-      buildBurnBar(weekly, at, meterTicks(account, dashboard.alertThresholds), showPaceTick),
-    );
+    const ticks = meterTicks(account, dashboard.alertThresholds);
+    const note = ticks.length ? `CI alert at ${ticks.map(percentText).join(", ")}` : null;
+    weeklyWrap.appendChild(buildMeterBar(weekly, at, { ticks, showPaceTick, note }));
   }
   const weeklyPct = weeklyWrap.appendChild(
     el("span", `pct ${weeklyRead.muted ? "muted" : meterTone(weekly)}`, weeklyRead.text),
@@ -605,15 +557,7 @@ function buildLedgerBody(ctx) {
       const resetCell = el("div");
       resetCell.setAttribute("role", "cell");
       resetCell.appendChild(
-        actionButton("Reset filters", "btn secondary sm", () =>
-          onStateChange({
-            statusFilter: "all",
-            locationFilter: "all",
-            machineFilter: "all",
-            search: "",
-            page: 1,
-          }),
-        ),
+        actionButton("Reset filters", "btn secondary sm", () => onStateChange({ ...FILTER_RESET })),
       );
       empty.appendChild(resetCell);
     } else {

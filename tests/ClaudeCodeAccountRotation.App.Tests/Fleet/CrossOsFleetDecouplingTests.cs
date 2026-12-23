@@ -831,7 +831,7 @@ public sealed class CrossOsFleetDecouplingTests
         updated.ShouldNotBeNull();
         updated.Policy.Sides.ShouldBeEmpty();
         updated.Policy.InboundSides.ShouldBe([new SideName("local")]);
-        updated.Policy.IsInboundSideAuthorized(SideName.Wsl, static _ => true).ShouldBeFalse();
+        updated.Policy.IsInboundSideAuthorized(SideName.Wsl).ShouldBeFalse();
     }
 
     private static RemotePeerConfiguration MakePeer(MachineId id, string label, string url, PeerKeyMaterial keys) => new(

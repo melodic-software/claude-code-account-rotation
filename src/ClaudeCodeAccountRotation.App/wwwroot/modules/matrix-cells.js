@@ -35,6 +35,27 @@ export async function confirmAndReleaseRemoteSide(options) {
   return true;
 }
 
+export function switchLane(api, lane, email, accountName) {
+  if (lane.isLocal && lane.isNative) {
+    api.switchTo(email);
+  } else if (lane.isLocal) {
+    api.switchSide(lane.side, email);
+  } else {
+    void switchRemotePeerSide(api, lane.machineId, lane.side, email, (res) =>
+      toastResult(api, res, `Switched ${laneTitleOf(lane)} to ${accountName}`),
+    );
+  }
+}
+
+export function releaseLane(api, lane, email, accountName) {
+  if (lane.isLocal) {
+    api.releaseSide(lane.side, email);
+    return;
+  }
+  const { machineId, machineLabel, side } = lane;
+  void confirmAndReleaseRemoteSide({ machineId, machineLabel, side, accountName, api });
+}
+
 function disabledLocalReason(account, dashboard, laneTitle) {
   if (dashboard.banner) {
     return "Switching is off";
@@ -313,26 +334,17 @@ function startSessionLoginAction(account, api, onLoginSession) {
 
 function runCellAction(spec, options) {
   const { account, lane, name, api, onInspect, onLoginSession } = options;
-  const laneTitle = laneTitleOf(lane);
+  const switchHere = () => switchLane(api, lane, account.email, name);
+  const release = () => releaseLane(api, lane, account.email, name);
   const handlers = {
-    "switch-local": () => api.switchTo(account.email),
-    "switch-local-side": () => api.switchSide(lane.side, account.email),
-    "release-local": () => api.releaseSide(lane.side, account.email),
+    "switch-local": switchHere,
+    "switch-local-side": switchHere,
+    "switch-remote": switchHere,
+    "release-local": release,
+    "release-remote": release,
     "add-session": () => startSessionLoginAction(account, api, onLoginSession),
     "inspect-or-add-session": () =>
       onInspect ? onInspect(account.email) : startSessionLoginAction(account, api, onLoginSession),
-    "switch-remote": () =>
-      void switchRemotePeerSide(api, lane.machineId, lane.side, account.email, (res) => {
-        toastResult(api, res, `Switched ${laneTitle} to ${name}`);
-      }),
-    "release-remote": () =>
-      void confirmAndReleaseRemoteSide({
-        machineId: lane.machineId,
-        machineLabel: lane.machineLabel,
-        side: lane.side,
-        accountName: name,
-        api,
-      }),
   };
   handlers[spec.action]?.();
 }
@@ -408,7 +420,6 @@ export function buildMatrixHeaderGroups(groups) {
 function buildLaneSegment(group, cellOptions) {
   const seg = el("div", `seg-switch${group.isLocal ? " local" : " remote"}`);
   const laneCount = String(group.lanes.length);
-  seg.dataset.cols = laneCount;
   seg.setAttribute("data-lanes", laneCount);
   seg.setAttribute("role", "group");
   seg.setAttribute("aria-label", `${group.machineLabel} sides`);

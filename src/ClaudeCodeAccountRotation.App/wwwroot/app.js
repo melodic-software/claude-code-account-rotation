@@ -536,19 +536,16 @@
       return false;
     }
     const forced = await send(`${accountPath(email)}?${query}`, "DELETE", null);
-    if (refusal === "StoredKeyKept") {
-      const msg = keptKeyToast(`${email} removed`, forced);
-      showToast(msg.text, msg.kind);
-    } else {
-      toastResult(forced, `${email} removed. ${forced.body?.warning}`, "warn");
-    }
+    const msg = keptKeyToast(`${email} removed`, forced);
+    showToast(msg.text, msg.kind);
     return true;
   }
 
   async function handleRemoveAccountResult(email, result) {
     if (result.ok) {
-      const suffix = result.body.warning ? `. ${result.body.warning}` : " and logged out";
-      showToast(`${email} removed${suffix}`, result.body.warning ? "warn" : "ok");
+      const done = result.body.loggedOut ? `${email} removed and logged out` : `${email} removed`;
+      const msg = keptKeyToast(done, result);
+      showToast(msg.text, msg.kind);
       return null;
     }
     if (!(await retryRemoveOnRefusal(email, result.body))) {
@@ -644,6 +641,7 @@
         return;
       }
       clearInterval(polling);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
       hooks?.onStopped(result.body.sides || [], RESTART);
     });
   }
@@ -837,20 +835,18 @@
     }
   }
 
+  function refreshWhenVisible() {
+    if (!document.hidden) {
+      void refresh(false);
+    }
+  }
+
   function ensurePolling() {
     if (polling) {
       return;
     }
-    polling = setInterval(() => {
-      if (!document.hidden) {
-        void refresh(false);
-      }
-    }, POLL_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && booted) {
-        void refresh(false);
-      }
-    });
+    polling = setInterval(refreshWhenVisible, POLL_MS);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     send("/api/refresh", "POST", null).then(
       () => refresh(false),
       () => null,

@@ -58,17 +58,17 @@ public sealed class RemotePeerConfigurationTests
 
         crossOsPolicy.IsOutboundSideAuthorized(new SideName("macos"), reportedSides: null).ShouldBeTrue();
         crossOsPolicy.IsOutboundSideAuthorized(SideName.Windows, reportedSides: null).ShouldBeFalse();
-        crossOsPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => false).ShouldBeTrue();
-        crossOsPolicy.IsInboundSideAuthorized(SideName.Wsl, static _ => false).ShouldBeTrue();
-        crossOsPolicy.IsInboundSideAuthorized(new SideName("macos"), static _ => true).ShouldBeFalse();
+        crossOsPolicy.IsInboundSideAuthorized(SideName.Windows).ShouldBeTrue();
+        crossOsPolicy.IsInboundSideAuthorized(SideName.Wsl).ShouldBeTrue();
+        crossOsPolicy.IsInboundSideAuthorized(new SideName("macos")).ShouldBeFalse();
 
         RemotePeerPolicy legacyExplicitPolicy = new(
             PeerScope.FullOperator,
             Sides: [SideName.Windows],
             RemotePeerPolicy.DefaultCommitBudget);
 
-        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => false).ShouldBeTrue();
-        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Wsl, static _ => true).ShouldBeFalse();
+        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Windows).ShouldBeTrue();
+        legacyExplicitPolicy.IsInboundSideAuthorized(SideName.Wsl).ShouldBeFalse();
 
         RemotePeerPolicy legacyDynamicPolicy = new(
             PeerScope.FullOperator,
@@ -78,8 +78,8 @@ public sealed class RemotePeerConfigurationTests
         legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), ["macos"]).ShouldBeTrue();
         legacyDynamicPolicy.IsOutboundSideAuthorized(SideName.Wsl, ["macos"]).ShouldBeFalse();
         legacyDynamicPolicy.IsOutboundSideAuthorized(new SideName("macos"), reportedSides: null).ShouldBeFalse();
-        legacyDynamicPolicy.IsInboundSideAuthorized(new SideName("linux"), static side => side == new SideName("linux")).ShouldBeFalse();
-        legacyDynamicPolicy.IsInboundSideAuthorized(SideName.Wsl, static side => side == new SideName("linux")).ShouldBeFalse();
+        legacyDynamicPolicy.IsInboundSideAuthorized(new SideName("linux")).ShouldBeFalse();
+        legacyDynamicPolicy.IsInboundSideAuthorized(SideName.Wsl).ShouldBeFalse();
 
         RemotePeerPolicy readOnlyDynamicPolicy = new(
             PeerScope.ReadOnlyTelemetry,
@@ -94,7 +94,7 @@ public sealed class RemotePeerConfigurationTests
             RemotePeerPolicy.DefaultCommitBudget,
             InboundSides: []);
 
-        denyAllInboundPolicy.IsInboundSideAuthorized(SideName.Windows, static _ => true).ShouldBeFalse();
+        denyAllInboundPolicy.IsInboundSideAuthorized(SideName.Windows).ShouldBeFalse();
     }
 
     [Theory]

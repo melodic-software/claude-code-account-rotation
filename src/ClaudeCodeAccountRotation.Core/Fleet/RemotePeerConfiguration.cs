@@ -45,11 +45,7 @@ public sealed record RemotePeerPolicy(
     /// otherwise legacy non-empty <see cref="Sides"/> are enforced, and an empty
     /// <see cref="Sides"/> list fails closed.
     /// </summary>
-    public bool IsInboundSideAuthorized(SideName targetSide, Func<SideName, bool> isHostedLocally)
-    {
-        ArgumentNullException.ThrowIfNull(isHostedLocally);
-        return (InboundSides ?? Sides).Contains(targetSide);
-    }
+    public bool IsInboundSideAuthorized(SideName targetSide) => (InboundSides ?? Sides).Contains(targetSide);
 }
 
 /// <summary>Configuration for one remote peer participating in the fleet.</summary>

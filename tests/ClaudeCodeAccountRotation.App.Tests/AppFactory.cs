@@ -311,9 +311,23 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
-        if (Directory.Exists(Root))
+        await DeleteRootAsync();
+    }
+
+    private async Task DeleteRootAsync()
+    {
+        int attemptsLeft = 20;
+        while (Directory.Exists(Root))
         {
-            Directory.Delete(Root, recursive: true);
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            catch (IOException) when (attemptsLeft > 0)
+            {
+                attemptsLeft--;
+                await Task.Delay(TimeSpan.FromMilliseconds(50));
+            }
         }
     }
 

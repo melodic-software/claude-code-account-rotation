@@ -250,11 +250,8 @@ internal static partial class RosterEndpoints
         IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
             }

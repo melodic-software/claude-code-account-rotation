@@ -10,7 +10,7 @@ export const VIEW_PAGE_SIZES = ["all", 8, 15, 25];
 const RETIRED_PAGE_SIZES = { 5: 8, 13: "all" };
 const VIEW_LOCATIONS = ["all", "live", "parked", "ci"];
 const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
-const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
+export const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
 export const MACHINE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
 
 function pick(list, value) {
@@ -88,6 +88,14 @@ export function writeView(storage, view) {
     return false;
   }
 }
+
+export const FILTER_RESET = Object.freeze({
+  statusFilter: "all",
+  locationFilter: "all",
+  machineFilter: "all",
+  search: "",
+  page: 1,
+});
 
 export const DEFAULT_VIEW_V2 = Object.freeze({
   shell: "sidebar",

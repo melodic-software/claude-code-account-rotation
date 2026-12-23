@@ -79,6 +79,7 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
     stoppedCalls: [],
     connStates: [],
     clearedIntervals: [],
+    documentListeners: new Set(),
     api: null,
   };
   const toastEl = {
@@ -102,7 +103,8 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
       return sel === 'meta[name="ccar-instance-token"]' ? { getAttribute: () => "tok-123" } : null;
     },
     createElement: makeFakeElement,
-    addEventListener() {},
+    addEventListener: (_type, fn) => state.documentListeners.add(fn),
+    removeEventListener: (_type, fn) => state.documentListeners.delete(fn),
   };
   const win = {
     localStorage: null,
@@ -391,6 +393,28 @@ test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal,
   assert.deepEqual(nullBodyCase.state.toasts, [{ text: "Refused: unknown reason", kind: "error" }]);
 });
 
+test("removeAccount claims a logout only when the server ran one, and adds only a warning it sent", async () => {
+  const removedToast = async (...answers) => {
+    const { state, ready } = makeAppHarness(async (url) =>
+      url.startsWith("/api/accounts/") ? answers.shift() : defaultBootstrapFetch(url),
+    );
+    await (await ready()).removeAccount("a@example.com");
+    return state.toasts;
+  };
+  const removed = { text: "a@example.com removed", kind: "ok" };
+  assert.deepEqual(await removedToast(jsonRes({ loggedOut: true, warning: null })), [
+    { text: "a@example.com removed and logged out", kind: "ok" },
+  ]);
+  assert.deepEqual(await removedToast(jsonRes({ loggedOut: false, warning: null })), [removed]);
+  assert.deepEqual(
+    await removedToast(
+      jsonRes({ refusal: "LogoutFailed", message: "CLI logout failed" }, 409),
+      jsonRes({ loggedOut: false, warning: null }),
+    ),
+    [removed],
+  );
+});
+
 test("stopService returns a settled promise and refresh formats non-Error throws", async () => {
   const okStop = makeAppHarness(
     async (url) => {
@@ -402,7 +426,9 @@ test("stopService returns a settled promise and refresh formats non-Error throws
     [true],
   );
   const api = await okStop.ready();
+  assert.equal(okStop.state.documentListeners.size, 1);
   await api.stopService();
+  assert.equal(okStop.state.documentListeners.size, 0);
   assert.deepEqual(okStop.state.clearedIntervals, [42]);
   assert.equal(okStop.state.stoppedCalls.length, 1);
   assert.equal(api.isBusy(), false);
