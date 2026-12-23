@@ -3,9 +3,9 @@
 Account switching and quota dashboard for Claude Code.
 
 A single local executable that serves a loopback web page showing every one of your Claude Max
-accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches the
-whole machine to the account you pick, with no browser step. Every open Claude Code session follows
-the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
+accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches one
+[side](GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
+Code session open on that side follows the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
 
@@ -75,7 +75,8 @@ the switch on its next request. The [glossary](GLOSSARY.md) explains easily misr
   apart. It changes a lane kill switch's value only when you confirm its toggle, except that
   `apiKeyAutoRotation` may set `METERED_API_KEYS_ENABLED`, the only switch it changes. It never
   creates one.
-- The parked-pair refresh presents Claude Code's public OAuth `client_id`.
+- The parked-pair refresh presents Claude Code's public OAuth `client_id`. It does not extend the
+  login, which [ends on its own date](https://code.claude.com/docs/en/authentication#check-when-a-stored-login-ends).
 - An optional Admin key, stored per account like the Console key, lets Check API key read the
   organization's key list from the Admin API (`GET /v1/organizations/api_keys`) and say whether
   the stored Console key is archived, inactive, expired or near its expiry. This is not a model API
@@ -107,12 +108,12 @@ its terms at any time.
 
 | Source | URL | Effective or checked |
 | --- | --- | --- |
-| Consumer Terms | <https://www.anthropic.com/legal/consumer-terms> | effective 2025-10-08, checked 2026-10-05 |
-| Commercial Terms | <https://www.anthropic.com/legal/commercial-terms> | effective 2025-06-17, checked 2026-10-05 |
-| Usage Policy | <https://www.anthropic.com/legal/aup> | effective 2025-09-15, checked 2026-10-05 |
-| Claude Code legal and compliance | <https://code.claude.com/docs/en/legal-and-compliance> | checked 2026-10-05 |
-| Claude Code authentication | <https://code.claude.com/docs/en/authentication> | checked 2026-10-05 |
-| Claude Code GitHub Actions | <https://code.claude.com/docs/en/github-actions> | checked 2026-10-05 |
+| Consumer Terms | <https://www.anthropic.com/legal/consumer-terms> | effective 2025-10-08, checked 2026-12-23 |
+| Commercial Terms | <https://www.anthropic.com/legal/commercial-terms> | effective 2025-06-17, checked 2026-12-23 |
+| Usage Policy | <https://www.anthropic.com/legal/aup> | effective 2026-12-08, checked 2026-12-23 |
+| Claude Code legal and compliance | <https://code.claude.com/docs/en/legal-and-compliance> | checked 2026-12-23 |
+| Claude Code authentication | <https://code.claude.com/docs/en/authentication> | checked 2026-12-23 |
+| Claude Code GitHub Actions | <https://code.claude.com/docs/en/github-actions> | checked 2026-12-23 |
 | Claude Code desktop app | <https://code.claude.com/docs/en/desktop> | checked 2026-10-06 |
 | Log in to your Claude account | <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account> | checked 2026-10-06 |
 | Supported countries | <https://www.anthropic.com/supported-countries> | checked 2026-10-05 |
@@ -126,21 +127,19 @@ its terms at any time.
 - Consumer Terms §3 forbids access "through automated or non-human means, whether through a bot,
   script, or otherwise", "Except when you are accessing our Services via an Anthropic API Key or
   where we otherwise explicitly permit it".
-- Legal and compliance: "Advertised usage limits for Pro and Max plans assume ordinary, individual
-  usage of Claude Code and the Agent SDK."
+- Legal and compliance: "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary,
+  individual usage of Claude Code and the Agent SDK."
 - Legal and compliance: "developers may not collect, store, or intermediate Claude.ai credentials
   or session tokens — sign-in to a Claude account must complete through Anthropic's own flow".
 - Legal and compliance: the restriction does not "prevent an end user from signing in to the
   unmodified Claude Code binary with their own Claude subscription".
-- Usage Policy: no coordinating "malicious activity across multiple accounts to avoid detection or
-  circumvent product guardrails", and no circumventing "a ban through the use of a different
-  account".
+- [Usage Policy](https://www.anthropic.com/legal/aup), "Do Not Abuse Our Platform": no several
+  accounts to avoid detection or get around guardrails, and no other account to get around a ban.
 - Authentication docs: "To stay signed in to multiple accounts at once, such as work and personal
   accounts, give each account its own configuration directory."
-- GitHub Actions docs: a `CLAUDE_CODE_OAUTH_TOKEN` generated with `claude setup-token` works on
-  Pro, Max, Team and Enterprise plans. For a secret shared across repositories the docs advise an
-  API key instead, "since an OAuth token is tied to the subscription of the person who ran
-  `claude setup-token`."
+- GitHub Actions docs: a `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` works on Pro, Max,
+  Ultra, Team and Enterprise plans. For a secret shared across repositories the docs advise an
+  API key instead, "since an OAuth token is tied to the subscription of the person who ran `claude setup-token`."
 - No term in these sources limits how many subscriptions one person may hold, and none names
   usage-limit or rate-limit circumvention.
 
@@ -199,16 +198,18 @@ its terms at any time.
 | Console API keys | Kept only in the OS store, per machine; read only to hand to `gh secret set` on its standard input | [Posture](#posture); [`ApiKeyEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Endpoints/ApiKeyEndpoints.cs) |
 | GitHub reads | On a click, or on the timer of the opt-in `apiKeyAutoRotation` (off by default), through `gh api`: the lane catalog, secret names, dates and visibility, never a secret's value, the kill switches' values, and, for `apiKeyAutoRotation`, `key-credit-stop-*` artifacts; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
 
-Two points are gray:
+Three points are gray:
 
+- Consumer Terms §3, quoted above, forbids automated access without an API key unless Anthropic
+  permits it. No source above permits or names a tool that reads usage or refreshes logins.
 - The usage endpoint is undocumented. No Anthropic statement allows or forbids reading it. Only
   parked accounts, and a live read the binary could not answer, use it.
 - The [legal page](https://code.claude.com/docs/en/legal-and-compliance) says "developers may not
   collect, store, or intermediate Claude.ai credentials or session tokens". The tool stores and
   moves your own tokens between your own folders, and refreshes parked ones with Claude Code's
-  `client_id`. That sentence is addressed to "developers" building products that offer Claude
-  sign-in to their users, which this tool does not do, but the page does not address a person
-  managing their own credentials.
+  `client_id`, which no source above allows or forbids. That sentence is addressed to "developers"
+  building products that offer Claude sign-in to their users, which this tool does not do, but the
+  page does not address a person managing their own credentials.
 
 #### Known enforcement (public reports)
 
@@ -216,9 +217,8 @@ Two points are gray:
   Claude Code client: <https://x.com/trq212/status/2009689809875591565>.
 - Account creation from an unsupported location is a listed reason for suspension:
   [safeguards warnings and appeals](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
-- Unconfirmed anecdote, not confirmed by Anthropic: community reports link bans to automatic
-  multi-account rotation that refreshes tokens in the background and polls usage for idle
-  accounts: <https://www.reddit.com/r/ClaudeCode/comments/1uouvo8/> (2026-07-06).
+- Not confirmed by Anthropic: community reports link bans to automatic multi-account rotation that
+  refreshes tokens in the background and polls usage for idle accounts: <https://www.reddit.com/r/ClaudeCode/comments/1uouvo8/> (2026-07-06).
 
 #### Claude Desktop is out of scope
 
@@ -769,10 +769,10 @@ secret is gone. A role whose secrets exist but that no account backs is `unclaim
 "Repair a role record" then offers each unclaimed token to record on a card. It reads only on
 that click, and the first rate-limit answer ends the check with no retry.
 
-With a lane catalog read, the same click releases a retired role from the roster: one in the
+With a lane catalog read, the same click removes a retired role from the roster: one in the
 catalog's organization that the catalog no longer lists, is not in `extraTokenSecrets`, and has
 neither its token nor its key secret left in the organization's listing. Both sources must agree,
-so a catalog read alone never releases a role, and the check names each role it released.
+so a catalog read alone never removes a role, and the check names each role it removed.
 
 The same click reads the canonical lane kill switches from `switches.json`: the organization
 variables `AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`, `PR_REVIEW_DISABLED`,
@@ -860,19 +860,19 @@ naming the role and its organization or repository.
 
 ### Old credentials
 
-The tool sets credentials aside without ever deleting them: `quarantine/` holds duplicate
-lineages and stranded temporaries, `quarantine/superseded/` holds older families and dead parked
-logins, and `recovery/stale/` holds recovery files a folder no longer matched. A file in
-`quarantine/` outside `superseded/` blocks every switch until it is gone. The Accounts
-view's Old credentials cleanup card lists these files by name, age and size when you press Scan
-files, and deletes the
-ones you tick after you confirm. `GET /api/old-credentials` returns the list; each entry has
-`path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt` and `ageSeconds`.
-`POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}` deletes each listed
-file it names and returns `deleted` and `refused`. Without `"confirm": true` it deletes nothing
-(409), while a switch or hand-off journal is open it deletes nothing (409 `SwitchInFlight`), a
-name not in the list is refused as `NotListed`, and the route never reads a file's contents. A `*.credentials.json` directly under `recovery/` is never listed: it can be the only
-working lineage.
+The tool sets credentials aside without ever deleting them: `quarantine/` holds second copies of a
+[token family](GLOSSARY.md#token-family) and stranded temporaries, `quarantine/superseded/` holds
+older families and dead parked logins, and `recovery/stale/` holds recovery files a folder no longer
+matched. A file in `quarantine/` outside `superseded/` blocks every switch until it is gone. The
+Accounts view's Old credentials cleanup card lists these files by name, age and size when you press
+Scan files, and deletes the ones you tick after you confirm. `GET /api/old-credentials` returns the
+list; each entry has `path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt`
+and `ageSeconds`. `POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}`
+deletes each listed file it names and returns `deleted` and `refused`. Without `"confirm": true` it
+deletes nothing (409), while a switch or hand-off journal is open it deletes nothing (409
+`SwitchInFlight`), a name not in the list is refused as `NotListed`, and the route never reads a
+file's contents. A `*.credentials.json` directly under `recovery/` is never listed: it can hold the
+account's only working token family.
 
 ### Opt-in CI API key auto-rotation
 
@@ -1028,10 +1028,10 @@ hand, in this order.
    deleting it first leaves a parked pair with nothing to put it back.
 3. While they are running, the page must show no blocking banner.
    No switch or import may be in flight.
-4. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can be the only
-   working lineage: the token endpoint has already invalidated the refresh token in the profile
-   folder. Restart that side, or refresh the card, so the file is restored. Do not continue while
-   such a file remains, even when no card says `credentials stranded in recovery`.
+4. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can hold the account's
+   only working token family: the token endpoint has already invalidated the refresh token in the
+   profile folder. Restart that side, or refresh the card, so the file is restored. Do not continue
+   while such a file remains, even when no card says `credentials stranded in recovery`.
 5. Stop the leader and the follower with `POST /api/shutdown`, each with the token on the second
    line of its own `instance.url` and the headers in the [Install](#install) example. A 409 means
    a switch or import is still in flight, or an Assign roles job on the leader is still sending,
