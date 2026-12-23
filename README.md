@@ -133,8 +133,8 @@ its terms at any time.
   or session tokens — sign-in to a Claude account must complete through Anthropic's own flow".
 - Legal and compliance: the restriction does not "prevent an end user from signing in to the
   unmodified Claude Code binary with their own Claude subscription".
-- [Usage Policy](https://www.anthropic.com/legal/aup), "Do Not Abuse Our Platform": no several
-  accounts to avoid detection or get around guardrails, and no other account to get around a ban.
+- [Usage Policy](https://www.anthropic.com/legal/aup), "Do Not Abuse Our Platform": do not use several
+  accounts to avoid detection or get around guardrails, or another account to get around a ban.
 - Authentication docs: "To stay signed in to multiple accounts at once, such as work and personal
   accounts, give each account its own configuration directory."
 - GitHub Actions docs: a `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` works on Pro, Max,
@@ -207,9 +207,9 @@ Three points are gray:
 - The [legal page](https://code.claude.com/docs/en/legal-and-compliance) says "developers may not
   collect, store, or intermediate Claude.ai credentials or session tokens". The tool stores and
   moves your own tokens between your own folders, and refreshes parked ones with Claude Code's
-  `client_id`, which no source above allows or forbids. That sentence is addressed to "developers"
-  building products that offer Claude sign-in to their users, which this tool does not do, but the
-  page does not address a person managing their own credentials.
+  `client_id`, which no source above names. The closest rule is in the Usage Policy: no access to
+  Claude through services that "misrepresent the product or client being used". Both rules are about
+  offering Claude to others, which this tool does not do; neither names your own credentials.
 
 #### Known enforcement (public reports)
 
