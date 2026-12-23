@@ -106,76 +106,76 @@ internal static partial class ConfigurationSwitchCatalogParser
     {
         if (node is not JsonObject item)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("has a switch entry that is not an object");
+            return EntryFailure("has a switch entry that is not an object");
         }
 
         string? extraProperty = item.Select(static pair => pair.Key).FirstOrDefault(key => !_entryProperties.Contains(key));
         if (extraProperty is not null)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("has an unknown switch property " + extraProperty);
+            return EntryFailure("has an unknown switch property " + extraProperty);
         }
 
         string? name = Text(item, "name");
         if (name is null || !SwitchNamePattern().IsMatch(name))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("has an invalid switch name " + (name ?? "<missing>"));
+            return EntryFailure("has an invalid switch name " + (name ?? "<missing>"));
         }
 
         if (ParseScope(Text(item, "scope")) is not ConfigurationSwitchScope scope)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an invalid scope");
+            return EntryFailure("gives " + name + " an invalid scope");
         }
 
         Result<IReadOnlyList<ConfigurationSwitchScope>, string> overrideScopes = ParseOverrideScopes(item, name, scope);
         if (overrideScopes.IsFailure)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure(overrideScopes.Error);
+            return EntryFailure(overrideScopes.Error);
         }
 
         string? kind = Text(item, "kind");
         if (kind is null || !_allowedKinds.Contains(kind))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an invalid kind");
+            return EntryFailure("gives " + name + " an invalid kind");
         }
 
         if (scope == ConfigurationSwitchScope.Organization
             && (string.Equals(kind, "cost-gate", StringComparison.Ordinal) || string.Equals(kind, "safety-brake", StringComparison.Ordinal))
             && overrideScopes.Value.Count > 0)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("forbids overrideScopes on organization " + kind + " switch " + name);
+            return EntryFailure("forbids overrideScopes on organization " + kind + " switch " + name);
         }
 
         if (ParsePolarity(Text(item, "polarity")) is not ConfigurationSwitchPolarity polarity)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an invalid polarity");
+            return EntryFailure("gives " + name + " an invalid polarity");
         }
 
         if (item["failClosed"] is not JsonValue failClosedValue || !failClosedValue.TryGetValue(out bool failClosed))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " a non-boolean failClosed");
+            return EntryFailure("gives " + name + " a non-boolean failClosed");
         }
 
         if (Text(item, "unsetState") is not string unsetState
             || (!string.Equals(unsetState, "enabled", StringComparison.Ordinal) && !string.Equals(unsetState, "disabled", StringComparison.Ordinal)))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an invalid unsetState");
+            return EntryFailure("gives " + name + " an invalid unsetState");
         }
 
         if (Text(item, "activationValue") is not string activationValue || !string.Equals(activationValue, "true", StringComparison.Ordinal))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an activationValue other than true");
+            return EntryFailure("gives " + name + " an activationValue other than true");
         }
 
         string? description = Text(item, "description");
         if (string.IsNullOrWhiteSpace(description))
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure("gives " + name + " an empty description");
+            return EntryFailure("gives " + name + " an empty description");
         }
 
         string? polarityError = ValidatePolarityInvariants(name, polarity, failClosed, unsetState);
         if (polarityError is not null)
         {
-            return Result<ConfigurationSwitchDefinition, string>.Failure(polarityError);
+            return EntryFailure(polarityError);
         }
 
         return Result<ConfigurationSwitchDefinition, string>.Success(new ConfigurationSwitchDefinition(
@@ -224,8 +224,7 @@ internal static partial class ConfigurationSwitchCatalogParser
         List<ConfigurationSwitchScope> scopes = [];
         foreach (JsonNode? element in list)
         {
-            string? text = element is JsonValue value && value.TryGetValue(out string? s) ? s : null;
-            if (ParseScope(text) is not ConfigurationSwitchScope parsed || parsed == primaryScope || scopes.Contains(parsed))
+            if (ParseScope(JsonText.Read(element)) is not ConfigurationSwitchScope parsed || parsed == primaryScope || scopes.Contains(parsed))
             {
                 return Result<IReadOnlyList<ConfigurationSwitchScope>, string>.Failure("gives " + switchName + " an invalid overrideScopes entry");
             }
@@ -250,8 +249,10 @@ internal static partial class ConfigurationSwitchCatalogParser
         _ => null,
     };
 
-    private static string? Text(JsonObject item, string key) =>
-        item[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+    private static string? Text(JsonObject item, string key) => JsonText.Read(item[key]);
+
+    private static Result<ConfigurationSwitchDefinition, string> EntryFailure(string why) =>
+        Result<ConfigurationSwitchDefinition, string>.Failure(why);
 
     private static Result<ConfigurationSwitchCatalog, string> Failure(string why) =>
         Result<ConfigurationSwitchCatalog, string>.Failure("the switch catalog " + why);

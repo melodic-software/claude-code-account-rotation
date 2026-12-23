@@ -30,39 +30,19 @@ public sealed class SubscriptionTierPolicy
         ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "team", "enterprise");
 
     private readonly ImmutableHashSet<string> _admittedSubscriptions;
-    private readonly ImmutableArray<string> _admittedRateLimitTokens;
 
-    private SubscriptionTierPolicy(List<string> subscriptions, List<string> tokens)
+    private SubscriptionTierPolicy((List<string> Subscriptions, List<string> Tokens) admitted)
     {
-        AdmittedSubscriptionTypes = [.. subscriptions];
-        AdmittedRateLimitTierTokens = [.. tokens];
-        _admittedSubscriptions = subscriptions.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-        _admittedRateLimitTokens = [.. tokens];
+        AdmittedSubscriptionTypes = [.. admitted.Subscriptions];
+        AdmittedRateLimitTierTokens = [.. admitted.Tokens];
+        _admittedSubscriptions = admitted.Subscriptions.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public SubscriptionTierPolicy(
         IEnumerable<string> admittedSubscriptionTypes,
         IEnumerable<string> admittedRateLimitTierTokens)
+        : this(ValidOrThrow(admittedSubscriptionTypes, admittedRateLimitTierTokens))
     {
-        ArgumentNullException.ThrowIfNull(admittedSubscriptionTypes);
-        ArgumentNullException.ThrowIfNull(admittedRateLimitTierTokens);
-
-        Result<List<string>, string> subscriptions = ValidateSubscriptions(admittedSubscriptionTypes);
-        if (subscriptions.IsFailure)
-        {
-            throw new ArgumentException(subscriptions.Error, nameof(admittedSubscriptionTypes));
-        }
-
-        Result<List<string>, string> tokens = ValidateRateLimitTokens(admittedRateLimitTierTokens);
-        if (tokens.IsFailure)
-        {
-            throw new ArgumentException(tokens.Error, nameof(admittedRateLimitTierTokens));
-        }
-
-        AdmittedSubscriptionTypes = [.. subscriptions.Value];
-        AdmittedRateLimitTierTokens = [.. tokens.Value];
-        _admittedSubscriptions = subscriptions.Value.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-        _admittedRateLimitTokens = [.. tokens.Value];
     }
 
     public static SubscriptionTierPolicy Default { get; } = new(
@@ -101,7 +81,7 @@ public sealed class SubscriptionTierPolicy
             return Result<SubscriptionTierPolicy, string>.Failure(tokens.Error);
         }
 
-        return Result<SubscriptionTierPolicy, string>.Success(new SubscriptionTierPolicy(subscriptions.Value, tokens.Value));
+        return Result<SubscriptionTierPolicy, string>.Success(new SubscriptionTierPolicy((subscriptions.Value, tokens.Value)));
     }
 
     /// <summary>
@@ -152,7 +132,29 @@ public sealed class SubscriptionTierPolicy
     }
 
     private bool MatchesRateLimitToken(string tier) =>
-        _admittedRateLimitTokens.Any(token => tier.Contains(token, StringComparison.OrdinalIgnoreCase));
+        AdmittedRateLimitTierTokens.Any(token => tier.Contains(token, StringComparison.OrdinalIgnoreCase));
+
+    private static (List<string> Subscriptions, List<string> Tokens) ValidOrThrow(
+        IEnumerable<string> admittedSubscriptionTypes,
+        IEnumerable<string> admittedRateLimitTierTokens)
+    {
+        ArgumentNullException.ThrowIfNull(admittedSubscriptionTypes);
+        ArgumentNullException.ThrowIfNull(admittedRateLimitTierTokens);
+
+        Result<List<string>, string> subscriptions = ValidateSubscriptions(admittedSubscriptionTypes);
+        if (subscriptions.IsFailure)
+        {
+            throw new ArgumentException(subscriptions.Error, nameof(admittedSubscriptionTypes));
+        }
+
+        Result<List<string>, string> tokens = ValidateRateLimitTokens(admittedRateLimitTierTokens);
+        if (tokens.IsFailure)
+        {
+            throw new ArgumentException(tokens.Error, nameof(admittedRateLimitTierTokens));
+        }
+
+        return (subscriptions.Value, tokens.Value);
+    }
 
     private static Result<List<string>, string> ValidateSubscriptions(IEnumerable<string> values)
     {
