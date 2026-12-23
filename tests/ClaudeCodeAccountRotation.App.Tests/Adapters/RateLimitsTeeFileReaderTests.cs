@@ -18,36 +18,31 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     [Fact]
     public async Task AMissingFileIsAnAbsentSnapshot()
     {
-        RateLimitsTeeFileReader reader = new(_teePath);
-
-        (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await ReadAsync()).ShouldBeNull();
     }
 
     [Fact]
     public async Task TornJsonIsAnAbsentSnapshot()
     {
         await WriteAsync("""{"captured_at":"2026-09-07T15:33:52Z","rate_limits":{"five_ho""");
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await ReadAsync()).ShouldBeNull();
     }
 
     [Fact]
     public async Task AFileWithoutRateLimitsIsAnAbsentSnapshot()
     {
         await WriteAsync("""{"captured_at":"2026-09-07T15:33:52Z","session_id":"s-1"}""");
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await ReadAsync()).ShouldBeNull();
     }
 
     [Fact]
     public async Task ParsesBothWindowsAndTheSessionId()
     {
         await WriteAsync(Tee(email: null));
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        StatuslineSnapshot snapshot = (await reader.ReadAsync(TestContext.Current.CancellationToken))!;
+        StatuslineSnapshot snapshot = (await ReadAsync())!;
 
         snapshot.CapturedAt.ShouldBe(DateTimeOffset.Parse("2026-09-07T15:33:52Z", System.Globalization.CultureInfo.InvariantCulture));
         snapshot.SessionId.ShouldBe("00000000-0000-4000-8000-000000000001");
@@ -61,9 +56,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     public async Task ParsesAccountEmailWhenPresent()
     {
         await WriteAsync(Tee("Dev.A@example.com"));
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        StatuslineSnapshot snapshot = (await reader.ReadAsync(TestContext.Current.CancellationToken))!;
+        StatuslineSnapshot snapshot = (await ReadAsync())!;
 
         snapshot.Account!.Value.Value.ShouldBe("dev.a@example.com");
     }
@@ -72,9 +66,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     public async Task AnOlderWriterWithoutAnAccountKeyLeavesTheSnapshotUnattributed()
     {
         await WriteAsync(Tee(email: null));
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        (await reader.ReadAsync(TestContext.Current.CancellationToken))!.Account.ShouldBeNull();
+        (await ReadAsync())!.Account.ShouldBeNull();
     }
 
     [Theory]
@@ -85,9 +78,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         await WriteAsync("""{"captured_at":"2026-09-07T15:33:52Z","rate_limits":{"five_hour":{"used_percentage":69,"resets_at":1788800400}},"account":"""
             + accountValue
             + "}");
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        (await reader.ReadAsync(TestContext.Current.CancellationToken))!.Account.ShouldBeNull();
+        (await ReadAsync())!.Account.ShouldBeNull();
     }
 
     [Fact]
@@ -96,9 +88,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         await WriteAsync("""
             {"captured_at":"2026-09-07T15:33:52Z","rate_limits":{"five_hour":{"used_percentage":4200,"resets_at":1788800400},"seven_day":{"used_percentage":43,"resets_at":1789315200}}}
             """);
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        StatuslineSnapshot snapshot = (await reader.ReadAsync(TestContext.Current.CancellationToken))!;
+        StatuslineSnapshot snapshot = (await ReadAsync())!;
 
         snapshot.FiveHourPercent.ShouldBeNull();
         snapshot.SevenDayPercent.ShouldBe(43);
@@ -110,9 +101,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     public async Task AnOutOfRangeResetTimeLeavesThatWindowsInstantUnknown(long absurd)
     {
         await WriteAsync(Tee("dev.a@example.com", fiveHourResetsAt: absurd));
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        StatuslineSnapshot snapshot = (await reader.ReadAsync(TestContext.Current.CancellationToken))!;
+        StatuslineSnapshot snapshot = (await ReadAsync())!;
 
         snapshot.FiveHourResetsAt.ShouldBeNull();
         snapshot.FiveHourPercent.ShouldBe(69);
@@ -124,9 +114,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
     public async Task AnOutOfRangeCapturedAtIsAnAbsentSnapshot()
     {
         await WriteAsync("""{"captured_at":1000000000000000000,"rate_limits":{"five_hour":{"used_percentage":69}}}""");
-        RateLimitsTeeFileReader reader = new(_teePath);
 
-        (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await ReadAsync()).ShouldBeNull();
     }
 
     [Fact]
@@ -138,9 +127,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         {
             File.Exists(_teePath).ShouldBeTrue();
             Should.Throw<UnauthorizedAccessException>(() => new FileStream(_teePath, FileMode.Open, FileAccess.Read));
-            RateLimitsTeeFileReader reader = new(_teePath);
 
-            (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+            (await ReadAsync()).ShouldBeNull();
         }
         finally
         {
@@ -222,6 +210,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
             Directory.Delete(_directory, recursive: true);
         }
     }
+
+    private Task<StatuslineSnapshot?> ReadAsync() => new RateLimitsTeeFileReader(_teePath).ReadAsync(TestContext.Current.CancellationToken);
 
     private Task WriteAsync(string content) => File.WriteAllTextAsync(_teePath, content, TestContext.Current.CancellationToken);
 }

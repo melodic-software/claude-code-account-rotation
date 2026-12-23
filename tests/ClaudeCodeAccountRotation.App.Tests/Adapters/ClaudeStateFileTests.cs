@@ -98,15 +98,28 @@ public sealed class ClaudeStateFileTests : IDisposable
         return prefix;
     }
 
+    private async Task<string> ReadRefusalAsync()
+    {
+        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
+            async () => await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken));
+
+        return failure.Message;
+    }
+
+    private async Task<string> PatchRefusalAsync()
+    {
+        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
+            async () => await new ClaudeStateFile(_path).PatchAccountBlockAsync(Account("b@example.com"), TestContext.Current.CancellationToken));
+
+        return failure.Message;
+    }
+
     [Fact]
     public async Task ReadRefusesAnEmptyFileRatherThanReportingNoAccount()
     {
         await File.WriteAllBytesAsync(_path, [], TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await ReadRefusalAsync()).ShouldContain(_path);
     }
 
     [Fact]
@@ -115,10 +128,7 @@ public sealed class ClaudeStateFileTests : IDisposable
         byte[] whole = Encoding.UTF8.GetBytes(LargeStateFile("a@example.com"));
         await File.WriteAllBytesAsync(_path, whole[..40], TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await ReadRefusalAsync()).ShouldContain(_path);
     }
 
     [Fact]
@@ -127,10 +137,7 @@ public sealed class ClaudeStateFileTests : IDisposable
         byte[] whole = Encoding.UTF8.GetBytes(LargeStateFile("a@example.com"));
         await File.WriteAllBytesAsync(_path, whole[..40], TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).PatchAccountBlockAsync(Account("b@example.com"), TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await PatchRefusalAsync()).ShouldContain(_path);
         (await File.ReadAllBytesAsync(_path, TestContext.Current.CancellationToken)).ShouldBe(whole[..40]);
         Directory.GetFiles(_directory).ShouldBe([_path]);
     }
@@ -140,10 +147,7 @@ public sealed class ClaudeStateFileTests : IDisposable
     {
         await File.WriteAllBytesAsync(_path, TruncatedPastTheAccountBlock(), TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await ReadRefusalAsync()).ShouldContain(_path);
     }
 
     [Fact]
@@ -151,10 +155,7 @@ public sealed class ClaudeStateFileTests : IDisposable
     {
         await File.WriteAllTextAsync(_path, AccountFirstStateFile("a@example.com") + "{\"numStartups\": 1}", TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await ReadRefusalAsync()).ShouldContain(_path);
     }
 
     [Fact]
@@ -163,10 +164,7 @@ public sealed class ClaudeStateFileTests : IDisposable
         byte[] prefix = TruncatedPastTheAccountBlock();
         await File.WriteAllBytesAsync(_path, prefix, TestContext.Current.CancellationToken);
 
-        InvalidDataException failure = await Should.ThrowAsync<InvalidDataException>(
-            async () => await new ClaudeStateFile(_path).PatchAccountBlockAsync(Account("b@example.com"), TestContext.Current.CancellationToken));
-
-        failure.Message.ShouldContain(_path);
+        (await PatchRefusalAsync()).ShouldContain(_path);
         (await File.ReadAllBytesAsync(_path, TestContext.Current.CancellationToken)).ShouldBe(prefix);
         Directory.GetFiles(_directory).ShouldBe([_path]);
     }

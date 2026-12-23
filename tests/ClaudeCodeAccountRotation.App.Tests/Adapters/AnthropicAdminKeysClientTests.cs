@@ -24,20 +24,19 @@ public sealed class AnthropicAdminKeysClientTests
         "{\"data\":[" + string.Join(",", items) + "],\"has_more\":" + (hasMore ? "true" : "false")
         + ",\"first_id\":null,\"last_id\":" + (lastId is null ? "null" : "\"" + lastId + "\"") + "}";
 
-    private static async Task<(Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> Result, RecordingHandler Handler)> ListAsync(params HttpResponseMessage[] responses)
+    private static async Task<Result<IReadOnlyList<ListedApiKey>, AdminApiFailure>> ListAsync(RecordingHandler handler)
     {
-        RecordingHandler handler = new(responses);
         using HttpClient http = new(handler, disposeHandler: false);
         AnthropicAdminKeysClient client = new(http, UserAgent);
-        return (await client.ListAsync(AdminKey, TestContext.Current.CancellationToken), handler);
+        return await client.ListAsync(AdminKey, TestContext.Current.CancellationToken);
     }
 
     [Fact]
     public async Task TheRequestSendsTheAdminKeyTheApiVersionAndTheToolsOwnUserAgent()
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(HttpStatusCode.OK, Page(false, null)));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         listed.IsSuccess.ShouldBeTrue();
         HttpRequestMessage sent = handler.Requests.Single();
@@ -52,10 +51,10 @@ public sealed class AnthropicAdminKeysClientTests
     [Fact]
     public async Task PagingFollowsHasMoreWithLastIdAsAfterId()
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(HttpStatusCode.OK, Page(true, "apikey_01", Item("apikey_01", "active", "sk-ant-" + "api03-R2D...igAA", null))),
             RecordingHandler.Json(HttpStatusCode.OK, Page(false, "apikey_02", Item("apikey_02", "archived", null, "2026-11-01T00:00:00Z"))));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         handler.Requests.Select(request => request.RequestUri!.Query).ShouldBe(["?limit=1000", "?limit=1000&after_id=apikey_01"]);
         listed.Value.Select(key => key.Id).ShouldBe(["apikey_01", "apikey_02"]);
@@ -68,9 +67,9 @@ public sealed class AnthropicAdminKeysClientTests
     [Fact]
     public async Task HasMoreWithNoLastIdStopsWithAFailureRatherThanRereadingThePage()
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(HttpStatusCode.OK, Page(true, null)));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         listed.Error.Kind.ShouldBe(AdminApiFailureKind.Failed);
         handler.Requests.Count.ShouldBe(1);
@@ -81,9 +80,9 @@ public sealed class AnthropicAdminKeysClientTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task A401Or403IsTheAdminApiUnavailableForThisAccount(HttpStatusCode status)
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(status, """{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"""));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         listed.Error.Kind.ShouldBe(AdminApiFailureKind.Unavailable);
         listed.Error.Message.ShouldStartWith("Admin API unavailable for this account");
@@ -93,10 +92,10 @@ public sealed class AnthropicAdminKeysClientTests
     [Fact]
     public async Task A429EndsTheListingWithNoRetry()
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(HttpStatusCode.OK, Page(true, "apikey_01", Item("apikey_01", "active", null, null))),
             RecordingHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         listed.Error.Kind.ShouldBe(AdminApiFailureKind.RateLimited);
         handler.Requests.Count.ShouldBe(2);
@@ -105,9 +104,9 @@ public sealed class AnthropicAdminKeysClientTests
     [Fact]
     public async Task ABodyWithoutTheDocumentedShapeIsAFailure()
     {
-        (Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed, RecordingHandler handler) = await ListAsync(
+        using RecordingHandler handler = new(
             RecordingHandler.Json(HttpStatusCode.OK, """{"keys":[]}"""));
-        using RecordingHandler owned = handler;
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await ListAsync(handler);
 
         listed.Error.Kind.ShouldBe(AdminApiFailureKind.Failed);
     }

@@ -253,15 +253,11 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
     {
         string calls = Path.Combine(_root, "calls");
         string stdinFile = Path.Combine(_root, "stdin");
-        string gh = Path.Combine(_root, "gh");
-        await File.WriteAllTextAsync(
-            gh,
-            "#!/bin/sh\n"
-            + "echo \"$*\" >> '" + calls + "'\n"
+        string gh = StandInScripts.WriteShell(
+            Path.Combine(_root, "gh"),
+            "echo \"$*\" >> '" + calls + "'\n"
             + "cat > '" + stdinFile + "'\n"
-            + "exit 0\n",
-            Token);
-        File.SetUnixFileMode(gh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            + "exit 0\n");
 
         GhVariableWriter variables = new(gh, TimeSpan.FromSeconds(30), _gate);
         GhSecretWriter secrets = new(gh, TimeSpan.FromSeconds(30), _gate);

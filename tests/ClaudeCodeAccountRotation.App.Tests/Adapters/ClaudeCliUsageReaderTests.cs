@@ -20,8 +20,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 [Collection(StandInScripts.Name)]
 public sealed class ClaudeCliUsageReaderTests : IDisposable
 {
-    private const string RequireVariable = "CCAR_REQUIRE_REAL_CLI_TESTS";
-
     private const string Fake = """
         const fs = require("fs");
         const [mode, answerPath, recordPath] = [process.env.FAKE_MODE, process.env.FAKE_ANSWER, process.env.FAKE_RECORD];
@@ -78,34 +76,10 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
 
     private string RecordPath => Path.Combine(_root, "record.json");
 
-    private static string? OnPath(string name)
-    {
-        string[] names = OperatingSystem.IsWindows() ? [name + ".exe", name + ".cmd"] : [name];
-        foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (string candidate in names)
-            {
-                string path = Path.Combine(directory, candidate);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>The stand-in in <paramref name="mode"/>, answering <paramref name="usage"/> (the control response's inner object).</summary>
     private ClaudeCliUsageReader Reader(string mode, JsonObject? usage = null, TimeSpan? timeout = null)
     {
-        string? node = OnPath("node");
-        if (node is null)
-        {
-            Assert.False(Environment.GetEnvironmentVariable(RequireVariable) == "1", "node is not on PATH, and " + RequireVariable + "=1 says these tests must run");
-            Assert.Skip("node is not on PATH");
-        }
-
+        string node = RequiredTool.OnPath("node");
         string script = Path.Combine(_root, "claude.cjs");
         string answer = Path.Combine(_root, "answer.json");
         File.WriteAllText(script, Fake);
