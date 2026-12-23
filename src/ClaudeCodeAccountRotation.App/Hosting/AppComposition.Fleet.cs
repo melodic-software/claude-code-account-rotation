@@ -81,6 +81,8 @@ internal static partial class AppComposition
             provider.GetRequiredService<SwitchOptions>())
         {
             Logins = provider.GetRequiredService<ILoginSessionRunner>(),
+            Recovery = provider.GetRequiredService<RecoveryFiles>(),
+            Quota = provider.GetRequiredService<QuotaState>(),
         });
         services.AddSingleton<RemotePeerSwitch>();
         services.AddSingleton(new PeerTelemetryCache(configuration.AppDataDirectory));
@@ -93,7 +95,9 @@ internal static partial class AppComposition
             provider.GetRequiredService<SharedStoreSlots>(),
             provider.GetRequiredService<PeerRegistry>(),
             provider.GetRequiredService<SwitchOptions>(),
-            provider.GetRequiredService<ApiKeyAutoRotationStateFile>()));
+            provider.GetRequiredService<ApiKeyAutoRotationStateFile>(),
+            provider.GetRequiredService<RecoveryFiles>(),
+            provider.GetRequiredService<ILoginSessionRunner>()));
         services.AddSingleton<PeerSyncService>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();

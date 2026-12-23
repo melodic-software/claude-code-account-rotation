@@ -111,7 +111,7 @@ internal sealed partial class RemotePeerSwitch
         {
             bool matchesTarget = superseded.Side == target.Side
                 && (superseded.Machine is null || superseded.Machine == target.Machine);
-            if (_storage.Logins?.IsRunningAgainst(outgoing.FolderPath) == true
+            if (_storage.Logins.IsRunningAgainst(outgoing.FolderPath)
                 && (superseded.Fingerprint == outgoing.Fingerprint || matchesTarget))
             {
                 return true;
@@ -481,6 +481,7 @@ internal sealed partial class RemotePeerSwitch
     }
 
     private async Task<Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>> SelectIncomingSlotAsync(
+        AccountEmail account,
         string accountFolder,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -488,27 +489,18 @@ internal sealed partial class RemotePeerSwitch
         IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(accountFolder)
             ? SessionFamilyStore.ListFamilyIds(accountFolder)
             : [SessionFamilyId.Default];
+        SessionFamilySelector.SelectionContext context = new(_storage.Pairs, _storage.Recovery, _storage.Logins, _storage.Quota, now);
         bool sawLoginInProgress = false;
+        bool sawStranded = false;
         bool sawExpired = false;
         bool sawHeld = false;
 
         foreach (SessionFamilyId familyId in familyIds)
         {
             string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-            if (_storage.Logins?.IsRunningAgainst(slotPath) == true)
+            if (_storage.Logins.IsRunningAgainst(slotPath))
             {
                 sawLoginInProgress = true;
-                continue;
-            }
-
-            CredentialPair? pair = await _storage.Pairs.ReadParkedAsync(slotPath, cancellationToken);
-            if (pair is null)
-            {
-                if (await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not null)
-                {
-                    sawHeld = true;
-                }
-
                 continue;
             }
 
@@ -518,7 +510,18 @@ internal sealed partial class RemotePeerSwitch
                 continue;
             }
 
-            if (pair.LoginExpiresAt is DateTimeOffset loginExpiresAt && loginExpiresAt <= now)
+            if (_storage.Recovery.HasRecoveryFor(slotPath))
+            {
+                sawStranded = true;
+                continue;
+            }
+
+            if (await SessionFamilySelector.TryReadParkedAsync(slotPath, context, cancellationToken) is not CredentialPair pair)
+            {
+                continue;
+            }
+
+            if (!await SessionFamilySelector.IsUsableParkedAsync(account, slotPath, context, cancellationToken))
             {
                 sawExpired = true;
                 continue;
@@ -530,6 +533,11 @@ internal sealed partial class RemotePeerSwitch
         if (sawLoginInProgress)
         {
             return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
+        }
+
+        if (sawStranded)
+        {
+            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetStrandedInRecovery);
         }
 
         if (sawExpired)

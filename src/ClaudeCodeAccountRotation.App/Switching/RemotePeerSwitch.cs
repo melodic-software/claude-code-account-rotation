@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -37,7 +38,11 @@ internal sealed record RemotePeerSwitchStorage(
     CredentialMutationGate Gate,
     SwitchOptions Options)
 {
-    public ILoginSessionRunner? Logins { get; init; }
+    public required ILoginSessionRunner Logins { get; init; }
+
+    public required RecoveryFiles Recovery { get; init; }
+
+    public required QuotaState Quota { get; init; }
 }
 
 /// <summary>
@@ -269,7 +274,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             string accountFolder = _storage.Profiles.FolderPathFor(incoming);
             DateTimeOffset now = _clock.GetUtcNow();
             Result<(string SlotPath, CredentialPair Pair), SwitchRefusal> selected =
-                await SelectIncomingSlotAsync(accountFolder, now, cancellationToken);
+                await SelectIncomingSlotAsync(incoming, accountFolder, now, cancellationToken);
             if (selected.IsFailure)
             {
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(selected.Error);
