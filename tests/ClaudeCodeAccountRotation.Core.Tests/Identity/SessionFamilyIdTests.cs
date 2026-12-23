@@ -44,6 +44,18 @@ public sealed class SessionFamilyIdTests
         result.IsFailure.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("a/b", "a session family id must not contain a path separator")]
+    [InlineData("a\\b", "a session family id must not contain a path separator")]
+    [InlineData("a.b", "a session family id must not contain a dot")]
+    [InlineData("a b", "a session family id must not contain whitespace")]
+    [InlineData("a\u0001b", "a session family id must not contain a control character")]
+    [InlineData("aB", "a session family id holds only lowercase ASCII letters, digits, and hyphens")]
+    [InlineData("com\u00b9", "a session family id holds only lowercase ASCII letters, digits, and hyphens")]
+    [InlineData("com1", "a session family id must not be a reserved device name")]
+    public void ParseNamesTheExactReasonForEachRefusal(string value, string expected) =>
+        SessionFamilyId.Parse(value).Error.ShouldBe(expected);
+
     [Fact]
     public void DefaultIdentifiesPrimaryFamilyOnly()
     {

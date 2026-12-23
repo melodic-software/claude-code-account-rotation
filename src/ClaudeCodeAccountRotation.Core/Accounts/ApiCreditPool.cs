@@ -35,13 +35,13 @@ public static class ApiCreditPool
     /// </summary>
     public static DateTimeOffset NextResetAfter(DateTimeOffset exhaustedAt, int? resetDay)
     {
-        if (resetDay is not (>= MinResetDay and <= MaxResetDay))
+        if (resetDay is not int day || !IsValidResetDay(day))
         {
             return exhaustedAt + FallbackResetWindow;
         }
 
         DateTime utc = exhaustedAt.UtcDateTime;
-        DateTimeOffset candidate = ResetInstantForMonth(utc.Year, utc.Month, resetDay.Value);
+        DateTimeOffset candidate = ResetInstantForMonth(utc.Year, utc.Month, day);
         if (candidate > exhaustedAt)
         {
             return candidate;
@@ -49,7 +49,7 @@ public static class ApiCreditPool
 
         DateTime nextMonth = new(utc.Year, utc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         nextMonth = nextMonth.AddMonths(1);
-        return ResetInstantForMonth(nextMonth.Year, nextMonth.Month, resetDay.Value);
+        return ResetInstantForMonth(nextMonth.Year, nextMonth.Month, day);
     }
 
     /// <summary>
@@ -59,11 +59,7 @@ public static class ApiCreditPool
     public static DateTimeOffset? UpcomingResetAt(DateTimeOffset now, int? resetDay) =>
         IsValidResetDay(resetDay) ? NextResetAfter(now, resetDay) : null;
 
-    public static bool IsExhausted(RosterEntry entry, DateTimeOffset now)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        return entry.ApiCreditExhaustedAt is DateTimeOffset at && now < NextResetAfter(at, entry.ApiCreditResetDay);
-    }
+    public static bool IsExhausted(RosterEntry entry, DateTimeOffset now) => NextResetIfExhausted(entry, now) is not null;
 
     public static bool HasReset(RosterEntry entry, DateTimeOffset now)
     {
@@ -148,8 +144,7 @@ public static class ApiCreditPool
         [
             .. roster.Entries
                 .Where(entry => Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), now).Eligible)
-                .OrderBy(entry => UpcomingResetAt(now, entry.ApiCreditResetDay) is null ? 1 : 0)
-                .ThenBy(entry => UpcomingResetAt(now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
+                .OrderBy(entry => UpcomingResetAt(now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
                 .ThenBy(entry => entry.CiRoles.Count(assignment => assignment.HasKey && isKeyed(assignment.Role)))
                 .ThenBy(static entry => entry.Email.Value, StringComparer.OrdinalIgnoreCase),
         ];

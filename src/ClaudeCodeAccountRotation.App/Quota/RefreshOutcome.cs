@@ -104,6 +104,7 @@ internal static class RefreshMessages
     public const string ReadFailedUnauthorized = "the refreshed credentials were rejected; log this account in again";
     public const string ReadFailedMalformed = "the usage endpoint answered something this build could not read";
     public const string Paused = "paused";
+    private const string ReadRecentlyPrefix = "read ";
 
     /// <summary>"rate limited, retry in N s", the countdown clamped at zero.</summary>
     public static string RateLimited(TimeSpan remaining) =>
@@ -117,7 +118,10 @@ internal static class RefreshMessages
     /// account's numbers were last seen.
     /// </summary>
     public static string ReadRecently(TimeSpan sinceLastRead) =>
-        "read " + Seconds(sinceLastRead) + " s ago";
+        ReadRecentlyPrefix + Seconds(sinceLastRead) + " s ago";
+
+    public static bool IsReadRecently(string? message) =>
+        message?.StartsWith(ReadRecentlyPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>A read another side made for the leader, with its own live access token.</summary>
     public static string ReadBy(SideName side) => "read just now through " + side.Value;

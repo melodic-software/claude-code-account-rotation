@@ -16,4 +16,17 @@ public sealed record CiRoleAssignment(
     public bool HasToken => TokenSetOn is not null;
 
     public bool HasKey => KeySetOn is not null;
+
+    /// <summary>This assignment with the named halves cleared, or null when neither half is left.</summary>
+    internal CiRoleAssignment? WithoutHalves(bool token, bool key)
+    {
+        CiRoleAssignment kept = this with
+        {
+            TokenSetOn = token ? null : TokenSetOn,
+            TokenSetAt = token ? null : TokenSetAt,
+            KeySetOn = key ? null : KeySetOn,
+            KeySetAt = key ? null : KeySetAt,
+        };
+        return kept.HasToken || kept.HasKey ? kept : null;
+    }
 }

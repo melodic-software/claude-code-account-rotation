@@ -50,7 +50,7 @@ public static class BrowserProfileDirectory
             return Failure("contains a control character");
         }
 
-        if (value is "." or ".." || value.EndsWith('.'))
+        if (value.EndsWith('.'))
         {
             return Failure("is a dot-segment or ends in a dot");
         }
@@ -59,10 +59,12 @@ public static class BrowserProfileDirectory
         // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
         int dot = value.IndexOf('.', StringComparison.Ordinal);
         string stem = dot < 0 ? value : value[..dot];
-        return _reservedDeviceNames.Contains(stem)
+        return IsReservedDeviceName(stem)
             ? Failure("is a reserved device name")
             : Result<string, string>.Success(value);
     }
+
+    internal static bool IsReservedDeviceName(string name) => _reservedDeviceNames.Contains(name);
 
     private static Result<string, string> Failure(string reason) =>
         Result<string, string>.Failure("a browser profile directory must be a single directory name such as \"Profile 3\"; this one " + reason);

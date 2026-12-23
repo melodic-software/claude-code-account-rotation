@@ -218,6 +218,7 @@ internal sealed partial class DashboardAssembler(
             CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
                 profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
             CredentialPair? effectivePair = sessionInfo.UsableParkedPair ?? parkedPair;
+            bool loginRejected = quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint);
             built.Add(Card(
                 profile.Email,
                 isLive: false,
@@ -233,9 +234,8 @@ internal sealed partial class DashboardAssembler(
                 sides,
                 fleet,
                 cliLoggedOut,
-                loginDead: quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint),
-                loginPaused: quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)
-                    && !quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint)));
+                loginDead: loginRejected,
+                loginPaused: !loginRejected && quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)));
         }
 
         foreach (AccountEmail email in roster.Entries
@@ -900,7 +900,7 @@ internal sealed partial class DashboardAssembler(
 
             if (published.SidePreSwitchWindows?.GetValueOrDefault(side.Side) is PreSwitchWindows before)
             {
-                if (before.FiveHourResetsAt == sideTee.FiveHourResetsAt && before.SevenDayResetsAt == sideTee.SevenDayResetsAt)
+                if (before.StillCarriedBy(sideTee))
                 {
                     continue;
                 }
@@ -953,7 +953,7 @@ internal sealed partial class DashboardAssembler(
 
         if (preSwitchWindows is PreSwitchWindows before)
         {
-            if (before.FiveHourResetsAt == snapshot.FiveHourResetsAt && before.SevenDayResetsAt == snapshot.SevenDayResetsAt)
+            if (before.StillCarriedBy(snapshot))
             {
                 return (null, "Pre-switch windows: this snapshot still carries the outgoing account's reset times.");
             }
