@@ -6,23 +6,35 @@ namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
 internal sealed class InMemorySecretStore : ISecretStore
 {
-    private readonly Dictionary<(SecretKind Kind, string Email), string> _items = [];
+    public Dictionary<(SecretKind Kind, string Email), string> Items { get; } = [];
+
+    public string? DeleteError { get; set; }
+
+    public int Reads { get; private set; }
 
     public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
     public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
     {
-        _items[(kind, email.Value)] = value;
+        Items[(kind, email.Value)] = value;
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 
-    public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-        Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
+    public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult(Result<string?, string>.Success(Items.GetValueOrDefault((kind, email.Value))));
+    }
 
     public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
     {
-        _items.Remove((kind, email.Value));
+        if (DeleteError is string error)
+        {
+            return Task.FromResult(Result<Unit, string>.Failure(error));
+        }
+
+        Items.Remove((kind, email.Value));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }

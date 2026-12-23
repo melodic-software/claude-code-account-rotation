@@ -33,6 +33,8 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
 
     private HttpPeerRotationInstance Side() => new(SideName.Wsl, _factory.CreateClient());
 
+    private LiveOwnerRecord Owner() => new(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance);
+
     private static AccountEmail Account(string email) => AccountEmail.Parse(email).Value;
 
     [Fact]
@@ -76,8 +78,7 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
     public async Task ItReadsARotatedPairItsOwnRecordStillNamesForThatAccount()
     {
         var handedOver = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        await new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance)
-            .WriteAsync(handedOver, Account(Email), account: null, Token);
+        await Owner().WriteAsync(handedOver, Account(Email), account: null, Token);
         _ = await _factory.Roots.WriteLiveAsync(Email, "refresh-a-rotated", Token);
         _factory.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
@@ -107,8 +108,7 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
     public async Task ItRefusesTheLiveFingerprintPairedWithAnAccountItsRecordDoesNotName()
     {
         RefreshTokenFingerprint live = await _factory.Roots.WriteLiveAsync(Email, "refresh-a", Token);
-        await new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance)
-            .WriteAsync(live, Account(Email), account: null, Token);
+        await Owner().WriteAsync(live, Account(Email), account: null, Token);
 
         Result<PeerUsageRead, string> read = await Side().ReadUsageAsync(Account("b@example.com"), live, Token);
 
@@ -124,7 +124,7 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
     [Fact]
     public async Task AnAccountWhoseOwnerRecordWasReleasedForACliLoginIsAnsweredAsNotTheLivePairsOwner()
     {
-        var owner = new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance);
+        LiveOwnerRecord owner = Owner();
         await owner.WriteAsync(RefreshTokenFingerprint.FromRefreshToken("refresh-a"), Account(Email), account: null, Token);
         _factory.Roots.Clock.Advance(TimeSpan.FromMinutes(5));
         await CredentialFiles.WriteAsync(_factory.Roots.LiveDirectory, "refresh-b-cli", Token);
@@ -151,8 +151,7 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
     public async Task AnAccountTheOwnerRecordStillNamesIsNeverAnsweredAsReleased()
     {
         var handedOver = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        await new LiveOwnerRecord(_factory.Roots.AppData, _factory.Roots.Clock, NullLogger.Instance)
-            .WriteAsync(handedOver, Account(Email), account: null, Token);
+        await Owner().WriteAsync(handedOver, Account(Email), account: null, Token);
         _ = await _factory.Roots.WriteLiveAsync("b@example.com", "refresh-a-rotated", Token);
 
         Result<PeerUsageRead, string> read = await Side().ReadUsageAsync(Account(Email), handedOver, Token);

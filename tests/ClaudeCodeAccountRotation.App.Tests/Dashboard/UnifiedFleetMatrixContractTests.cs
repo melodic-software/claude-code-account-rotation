@@ -36,7 +36,7 @@ public sealed class UnifiedFleetMatrixContractTests
         await using AppFactory factory = new();
         using HttpClient client = factory.CreateClient();
 
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
 
         dashboard["localSide"]!.GetValue<string>().ShouldBe(PeerV2ImportHandler.LocalSideName.Value);
     }
@@ -140,38 +140,18 @@ public sealed class UnifiedFleetMatrixContractTests
     [Fact]
     public async Task RemoteTargetsCoversActiveLocalHandoffNeedsSessionAndDisabledStates()
     {
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        using var workstationKeys = PeerKeyMaterial.Generate();
+        RemotePeerConfiguration laptopPeer = DirectMeshPeer(_laptopId, "Laptop", PeerScope.FullOperator, SideName.Windows, SideName.Wsl);
+        RemotePeerConfiguration readOnlyPeer = DirectMeshPeer(_workstationId, "Workstation", PeerScope.ReadOnlyTelemetry, SideName.Windows);
+        await using AppFactory factory = PairedDesktop(readOnlyPeer, laptopPeer);
 
-        await using AppFactory factory = new(sharedStore: true);
-        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
-
-        RemotePeerConfiguration laptopPeer = new(
-            _laptopId,
-            "Laptop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-        RemotePeerConfiguration readOnlyPeer = new(
-            _workstationId,
-            "Workstation",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://workstation.local/"), workstationKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.ReadOnlyTelemetry, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
-
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([readOnlyPeer, laptopPeer])));
-        };
-
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        _ = await roster.UpdateAsync(_ => new Roster(
-        [
-            new RosterEntry(AccountEmail.Parse("active-win@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("active-wsl@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("local-parked@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("handoff-ready@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("needs-session@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("dead-login@example.com").Value),
-        ]), Token);
+        await RosterAsync(
+            factory,
+            "active-win@example.com",
+            "active-wsl@example.com",
+            "local-parked@example.com",
+            "handoff-ready@example.com",
+            "needs-session@example.com",
+            "dead-login@example.com");
 
         await factory.ParkedProfileAsync("handoff-ready@example.com", "refresh-handoff", Token);
         await factory.ParkedProfileAsync("dead-login@example.com", "refresh-dead", Token);
@@ -184,43 +164,28 @@ public sealed class UnifiedFleetMatrixContractTests
 
         PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: "active-win@example.com", CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true),
-            ],
-            LoggedInAccounts: ["active-win@example.com", "active-wsl@example.com", "local-parked@example.com"],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: ["local-parked@example.com"]), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: "active-win@example.com", CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true)) with
+        {
+            LoggedInAccounts = ["active-win@example.com", "active-wsl@example.com", "local-parked@example.com"],
+            ParkedPullableAccounts = ["local-parked@example.com"],
+        }, Token);
 
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _workstationId,
             "Workstation",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: "active-win@example.com", CanRelease: false),
-            ],
-            LoggedInAccounts: ["active-win@example.com"],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: "active-win@example.com", CanRelease: false)) with
+        {
+            LoggedInAccounts = ["active-win@example.com"],
+        }, Token);
 
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
 
         JsonArray remotePeers = dashboard["remotePeers"]!.AsArray();
         remotePeers.Count.ShouldBe(2);
@@ -281,56 +246,38 @@ public sealed class UnifiedFleetMatrixContractTests
         JsonObject unadoptedCard = FindCard(dashboard, "unadopted@example.com");
         FindTarget(unadoptedCard, "laptop-01", "windows")["state"]!.GetValue<string>().ShouldBe("disabled");
 
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: false, LiveAccount: null, CanRelease: true),
-            ],
-            LoggedInAccounts: [],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: false, LiveAccount: null, CanRelease: true)), Token);
 
-        JsonObject sideOfflineDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject sideOfflineDash = await DashboardAsync(client);
         JsonObject sideOfflineTarget = FindTarget(FindCard(sideOfflineDash, "handoff-ready@example.com"), "laptop-01", "wsl");
         sideOfflineTarget["state"]!.GetValue<string>().ShouldBe("disabled");
         sideOfflineTarget["reason"]!.GetValue<string>().ShouldBe("wsl on Laptop is offline");
 
         (await client.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = true }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject pausedDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject pausedDash = await DashboardAsync(client);
         JsonObject pausedTarget = FindTarget(FindCard(pausedDash, "handoff-ready@example.com"), "laptop-01", "windows");
         pausedTarget["state"]!.GetValue<string>().ShouldBe("disabled");
         pausedTarget["reason"]!.GetValue<string>().ShouldBe("Sync is paused");
 
         (await client.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = false }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: false,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: "timed out",
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: false, LiveAccount: null, CanRelease: false),
-            ],
-            LoggedInAccounts: [],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: false, LiveAccount: null, CanRelease: false)) with
+        {
+            Online = false,
+            LastSyncError = "timed out",
+        }, Token);
 
-        JsonObject offlineDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject offlineDash = await DashboardAsync(client);
         JsonObject offlineTarget = FindTarget(FindCard(offlineDash, "handoff-ready@example.com"), "laptop-01", "windows");
         offlineTarget["state"]!.GetValue<string>().ShouldBe("disabled");
         offlineTarget["reason"]!.GetValue<string>().ShouldBe("Laptop is offline");
@@ -339,41 +286,18 @@ public sealed class UnifiedFleetMatrixContractTests
     [Fact]
     public async Task RemoteHolderTruthfulnessSetsChipRefreshNoteHeldByAndCrossMachineMultiActive()
     {
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory factory = new(sharedStore: true);
-        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
-
-        RemotePeerConfiguration laptopPeer = new(
-            _laptopId,
-            "Laptop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
-        };
+        RemotePeerConfiguration laptopPeer = DirectMeshPeer(_laptopId, "Laptop", PeerScope.FullOperator, SideName.Windows, SideName.Wsl);
+        await using AppFactory factory = PairedDesktop(laptopPeer);
 
         const string remoteHeldEmail = "remote-held@example.com";
         const string sharedActiveEmail = "shared-active@example.com";
 
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        _ = await roster.UpdateAsync(_ => new Roster(
-        [
-            new RosterEntry(AccountEmail.Parse(remoteHeldEmail).Value),
-            new RosterEntry(AccountEmail.Parse(sharedActiveEmail).Value),
-        ]), Token);
+        await RosterAsync(factory, remoteHeldEmail, sharedActiveEmail);
 
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-shared-local", Token);
         await factory.WriteStateFileAsync(sharedActiveEmail, Token);
-        string remoteFolder = Path.Combine(factory.ProfilesRoot, remoteHeldEmail);
-        Directory.CreateDirectory(remoteFolder);
-        await File.WriteAllTextAsync(
-            Path.Combine(remoteFolder, ProfileFolderStore.ProfileFileName),
-            AppFactory.AccountJson(remoteHeldEmail).ToJsonString(),
-            Token);
-        await HolderRecordFile.WriteAsync(
-            remoteFolder,
+        await factory.HeldProfileAsync(
+            remoteHeldEmail,
             new HolderRecord(
                 SideName.Windows,
                 CredentialFiles.Pair("refresh-remote-win").Fingerprint,
@@ -386,26 +310,18 @@ public sealed class UnifiedFleetMatrixContractTests
 
         PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: sharedActiveEmail, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: true),
-            ],
-            LoggedInAccounts: [remoteHeldEmail, sharedActiveEmail],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: sharedActiveEmail, CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: true)) with
+        {
+            LoggedInAccounts = [remoteHeldEmail, sharedActiveEmail],
+        }, Token);
 
         using HttpClient client = factory.CreateClient();
-        JsonObject onlineDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject onlineDash = await DashboardAsync(client);
 
         JsonObject remoteHeldCard = FindCard(onlineDash, remoteHeldEmail);
         remoteHeldCard["chip"]!.GetValue<string>().ShouldBe("in use by Laptop \u00B7 Win");
@@ -421,24 +337,18 @@ public sealed class UnifiedFleetMatrixContractTests
         sharedCard["activeHolders"]!.AsArray().Select(static n => n!.GetValue<string>()).ShouldBe([localSideLabel, "Laptop \u00B7 Win"]);
         sharedCard["sessionFamilies"]![0]!["heldBy"]!.GetValue<string>().ShouldBe(localSideLabel);
 
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: false,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: "peer offline",
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: false, LiveAccount: remoteHeldEmail, CanRelease: false),
-            ],
-            LoggedInAccounts: [remoteHeldEmail],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: false, LiveAccount: remoteHeldEmail, CanRelease: false)) with
+        {
+            Online = false,
+            LastSyncError = "peer offline",
+            LoggedInAccounts = [remoteHeldEmail],
+        }, Token);
 
-        JsonObject offlineDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject offlineDash = await DashboardAsync(client);
         JsonObject offlineHeldCard = FindCard(offlineDash, remoteHeldEmail);
         offlineHeldCard["chip"]!.GetValue<string>().ShouldBe("in use by Laptop \u00B7 Win (offline)");
         offlineHeldCard["refresh"]!["message"]!.GetValue<string>().ShouldBe("in use by Laptop \u00B7 Win");
@@ -453,23 +363,12 @@ public sealed class UnifiedFleetMatrixContractTests
 
         PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: null),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: null),
-            ],
-            LoggedInAccounts: [],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: null),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: null)), Token);
 
         DashboardAssembler assembler = new(
             factory.Services.GetRequiredService<ClaudeStateFile>(),
@@ -504,37 +403,17 @@ public sealed class UnifiedFleetMatrixContractTests
     [Fact]
     public async Task RemoteTargetsEnforcesSideAuthorizationSingleSlotLeasedLoginPausedInTransitAndCliLoggedOut()
     {
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        using var leasedKeys = PeerKeyMaterial.Generate();
+        RemotePeerConfiguration windowsOnlyPeer = DirectMeshPeer(_laptopId, "Laptop", PeerScope.FullOperator, SideName.Windows);
+        RemotePeerConfiguration leasedPeer = DirectMeshPeer(_workstationId, "Workstation", PeerScope.SingleSlotLeased, SideName.Windows, SideName.Wsl);
+        await using AppFactory factory = PairedDesktop(windowsOnlyPeer, leasedPeer);
 
-        await using AppFactory factory = new(sharedStore: true);
-        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
-
-        RemotePeerConfiguration windowsOnlyPeer = new(
-            _laptopId,
-            "Laptop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
-        RemotePeerConfiguration leasedPeer = new(
-            _workstationId,
-            "Workstation",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://workstation.local/"), leasedKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([windowsOnlyPeer, leasedPeer])));
-        };
-
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        _ = await roster.UpdateAsync(_ => new Roster(
-        [
-            new RosterEntry(AccountEmail.Parse("active-wsl@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("parked-remote@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("handoff-ok@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("paused-login@example.com").Value),
-            new RosterEntry(AccountEmail.Parse("in-transit@example.com").Value),
-        ]), Token);
+        await RosterAsync(
+            factory,
+            "active-wsl@example.com",
+            "parked-remote@example.com",
+            "handoff-ok@example.com",
+            "paused-login@example.com",
+            "in-transit@example.com");
 
         await factory.ParkedProfileAsync("handoff-ok@example.com", "refresh-handoff-ok", Token);
         await factory.ParkedProfileAsync("paused-login@example.com", "refresh-paused-login", Token);
@@ -553,44 +432,30 @@ public sealed class UnifiedFleetMatrixContractTests
         quotaState.RecordLoginDead(AccountEmail.Parse("paused-login@example.com").Value, pausedFp, until: now.AddMinutes(30));
 
         PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true),
-            ],
-            LoggedInAccounts: ["active-wsl@example.com", "parked-remote@example.com"],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: ["parked-remote@example.com"]), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true)) with
+        {
+            LoggedInAccounts = ["active-wsl@example.com", "parked-remote@example.com"],
+            ParkedPullableAccounts = ["parked-remote@example.com"],
+        }, Token);
 
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _workstationId,
             "Workstation",
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true),
-            ],
-            LoggedInAccounts: ["active-wsl@example.com", "parked-remote@example.com"],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: ["parked-remote@example.com"]), Token);
+            now,
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: null, CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: "active-wsl@example.com", CanRelease: true)) with
+        {
+            LoggedInAccounts = ["active-wsl@example.com", "parked-remote@example.com"],
+            ParkedPullableAccounts = ["parked-remote@example.com"],
+        }, Token);
 
         using HttpClient client = factory.CreateClient();
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
 
         JsonObject unauthorizedActiveWsl = FindTarget(FindCard(dashboard, "active-wsl@example.com"), "laptop-01", "wsl");
         unauthorizedActiveWsl["state"]!.GetValue<string>().ShouldBe("active");
@@ -625,7 +490,7 @@ public sealed class UnifiedFleetMatrixContractTests
         logoutMonitor.ObservePair();
         await logoutMonitor.ObserveTokenAbsenceAsync(Token);
 
-        JsonObject loggedOutDash = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject loggedOutDash = await DashboardAsync(client);
         JsonObject loggedOutTarget = FindTarget(FindCard(loggedOutDash, "handoff-ok@example.com"), "laptop-01", "windows");
         loggedOutTarget["state"]!.GetValue<string>().ShouldBe("disabled");
         loggedOutTarget["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
@@ -634,41 +499,23 @@ public sealed class UnifiedFleetMatrixContractTests
     [Fact]
     public async Task SecondaryRemoteHeldSlotOverridesPrimaryInTransitForHeldElsewhereRefreshNote()
     {
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory factory = new(sharedStore: true);
-        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
-
-        RemotePeerConfiguration laptopPeer = new(
-            _laptopId,
-            "Laptop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
-
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
-        };
+        RemotePeerConfiguration laptopPeer = DirectMeshPeer(_laptopId, "Laptop", PeerScope.FullOperator, SideName.Windows);
+        await using AppFactory factory = PairedDesktop(laptopPeer);
 
         const string email = "multi-slot@example.com";
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        _ = await roster.UpdateAsync(_ => new Roster([new RosterEntry(AccountEmail.Parse(email).Value)]), Token);
+        await RosterAsync(factory, email);
 
         string accountFolder = Path.Combine(factory.ProfilesRoot, email);
         string secondarySlot = SessionFamilyStore.SlotPathFor(accountFolder, SessionFamilyId.Parse("s2").Value);
         Directory.CreateDirectory(secondarySlot);
-        await File.WriteAllTextAsync(
-            Path.Combine(accountFolder, ProfileFolderStore.ProfileFileName),
-            AppFactory.AccountJson(email).ToJsonString(),
-            Token);
-
         string transitFolder = Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
         Directory.CreateDirectory(transitFolder);
         await File.WriteAllTextAsync(
             Path.Combine(transitFolder, FileSystemCredentialPairStore.ClaimedFileName(email)),
             "{}",
             Token);
-        await HolderRecordFile.WriteAsync(
-            accountFolder,
+        await factory.HeldProfileAsync(
+            email,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-local-transit").Fingerprint, factory.Clock.GetUtcNow()),
             Token);
         await HolderRecordFile.WriteAsync(
@@ -680,7 +527,7 @@ public sealed class UnifiedFleetMatrixContractTests
         await refresh.RunAsync(RefreshRequest.All, Token);
 
         using HttpClient client = factory.CreateClient();
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
         JsonObject card = FindCard(dashboard, email);
 
         card["refresh"]!["state"]!.GetValue<string>().ShouldBe("held-elsewhere");
@@ -691,71 +538,37 @@ public sealed class UnifiedFleetMatrixContractTests
     [Fact]
     public async Task RemoteTargetsAllowsHandoffWhenAnotherFamilyIsHeldAwayAndBlocksExpiredParkedFamily()
     {
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory factory = new(sharedStore: true);
-        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
-
-        RemotePeerConfiguration laptopPeer = new(
-            _laptopId,
-            "Laptop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://laptop.local/"), laptopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([laptopPeer])));
-        };
+        RemotePeerConfiguration laptopPeer = DirectMeshPeer(_laptopId, "Laptop", PeerScope.FullOperator, SideName.Windows, SideName.Wsl);
+        await using AppFactory factory = PairedDesktop(laptopPeer);
 
         const string multiFamilyEmail = "held-and-free@example.com";
         const string expiredEmail = "expired-parked@example.com";
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        _ = await roster.UpdateAsync(_ => new Roster([
-            new RosterEntry(AccountEmail.Parse(multiFamilyEmail).Value),
-            new RosterEntry(AccountEmail.Parse(expiredEmail).Value),
-        ]), Token);
+        await RosterAsync(factory, multiFamilyEmail, expiredEmail);
 
         string multiFolder = Path.Combine(factory.ProfilesRoot, multiFamilyEmail);
         string multiS2 = SessionFamilyStore.SlotPathFor(multiFolder, SessionFamilyId.Parse("s2").Value);
         Directory.CreateDirectory(multiS2);
-        await File.WriteAllTextAsync(Path.Combine(multiFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(multiFamilyEmail).ToJsonString(), Token);
-        await HolderRecordFile.WriteAsync(
-            multiFolder,
+        await factory.HeldProfileAsync(
+            multiFamilyEmail,
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("held-default").Fingerprint, factory.Clock.GetUtcNow(), _laptopId),
             Token);
         await File.WriteAllTextAsync(
-            Path.Combine(multiS2, ".credentials.json"),
+            Path.Combine(multiS2, CredentialFiles.FileName),
             CredentialFiles.Shape("usable-s2", loginExpiresAt: factory.Clock.GetUtcNow().AddDays(7)).ToJsonString(),
             Token);
 
-        string expiredFolder = Path.Combine(factory.ProfilesRoot, expiredEmail);
-        Directory.CreateDirectory(expiredFolder);
-        await File.WriteAllTextAsync(Path.Combine(expiredFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(expiredEmail).ToJsonString(), Token);
-        await File.WriteAllTextAsync(
-            Path.Combine(expiredFolder, ".credentials.json"),
-            CredentialFiles.Shape("expired-token", loginExpiresAt: factory.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
-            Token);
+        await factory.ParkedProfileAsync(expiredEmail, "expired-token", Token, loginExpiresAt: factory.Clock.GetUtcNow().AddHours(-1));
 
         PeerTelemetryCache cache = factory.Services.GetRequiredService<PeerTelemetryCache>();
-        _ = await cache.UpsertAsync(new PeerTelemetrySnapshot(
+        _ = await cache.UpsertAsync(Telemetry(
             _laptopId,
             "Laptop",
-            Online: true,
-            LastSeenAt: factory.Clock.GetUtcNow(),
-            LastSyncedAt: factory.Clock.GetUtcNow(),
-            LastSyncError: null,
-            AppVersion: "3.9.0",
-            Sides:
-            [
-                new PeerSideTelemetry("windows", Online: true, LiveAccount: multiFamilyEmail, CanRelease: false),
-                new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: true),
-            ],
-            LoggedInAccounts: [],
-            StoredSecretAccounts: [],
-            ApiKeyAutoRotation: null,
-            ParkedPullableAccounts: []), Token);
+            factory.Clock.GetUtcNow(),
+            new PeerSideTelemetry("windows", Online: true, LiveAccount: multiFamilyEmail, CanRelease: false),
+            new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: true)), Token);
 
         using HttpClient client = factory.CreateClient();
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
 
         JsonObject multiCard = FindCard(dashboard, multiFamilyEmail);
         JsonObject multiLaptopWsl = FindTarget(multiCard, _laptopId.Value, "wsl");
@@ -767,6 +580,47 @@ public sealed class UnifiedFleetMatrixContractTests
         expiredLaptopWin["state"]!.GetValue<string>().ShouldBe("needs-session");
         expiredLaptopWin["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
     }
+
+    private static RemotePeerConfiguration DirectMeshPeer(MachineId id, string label, PeerScope scope, params SideName[] sides)
+    {
+        using var keys = PeerKeyMaterial.Generate();
+        return new RemotePeerConfiguration(
+            id,
+            label,
+            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://" + label.ToLowerInvariant() + ".local/"), keys.PublicBundle.ToPinnedString()),
+            new RemotePeerPolicy(scope, sides, RemotePeerPolicy.DefaultCommitBudget));
+    }
+
+    private static AppFactory PairedDesktop(params RemotePeerConfiguration[] peers)
+    {
+        AppFactory factory = new(sharedStore: true);
+        factory.ConfigureMachine(_desktopId, "Desktop", MachineRole.Peer);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry(peers)));
+        return factory;
+    }
+
+    private static PeerTelemetrySnapshot Telemetry(MachineId id, string label, DateTimeOffset now, params PeerSideTelemetry[] sides) =>
+        new(
+            id,
+            label,
+            Online: true,
+            LastSeenAt: now,
+            LastSyncedAt: now,
+            LastSyncError: null,
+            AppVersion: "3.9.0",
+            Sides: sides,
+            LoggedInAccounts: [],
+            StoredSecretAccounts: [],
+            ApiKeyAutoRotation: null,
+            ParkedPullableAccounts: []);
+
+    private static async Task RosterAsync(AppFactory factory, params string[] emails) =>
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            _ => new Roster([.. emails.Select(static email => new RosterEntry(AccountEmail.Parse(email).Value))]),
+            Token);
+
+    private static async Task<JsonObject> DashboardAsync(HttpClient client) =>
+        (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), Token))!;
 
     private static JsonObject FindCard(JsonObject dashboard, string email) =>
         dashboard["accounts"]!.AsArray()
