@@ -96,8 +96,7 @@ public static class SignedRequestCanonicalizer
             throw new ArgumentOutOfRangeException(nameof(maxSkew), skew, "Clock skew tolerance must be non-negative.");
         }
 
-        TimeSpan difference = requestTime >= now ? requestTime - now : now - requestTime;
-        return difference <= skew;
+        return (requestTime - now).Duration() <= skew;
     }
 
     private static bool HasUnsafeWhitespaceOrControl(string value) =>

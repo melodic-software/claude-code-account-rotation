@@ -612,6 +612,41 @@ public sealed class WslSwitchTests
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task ASideThatDoesNotAnswerReadsAsOfflineWithItsReason()
+    {
+        using WslSwitchHarness harness = new();
+        await SetUpAsync(harness);
+        harness.Side.DashboardError = "connection refused";
+        using WslSwitch coordinator = harness.Coordinator();
+
+        WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
+
+        state.ShouldBe(new WslSideState(SideName.Wsl, Online: false, null, "offline: connection refused", CanStart: false));
+    }
+
+    [Fact]
+    public async Task ASwitchThatCannotTakeTheMutationGateIsRefusedAndClaimsNothing()
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpAsync(harness);
+        using WslSwitch coordinator = harness.Coordinator();
+        using (await harness.Gate.AcquireAsync(TimeSpan.Zero, Token))
+        {
+            Result<WslSwitchOutcome, SwitchRefusal> refused =
+                await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+
+            refused.IsFailure.ShouldBeTrue();
+            refused.Error.ShouldBe(SwitchRefusal.MutationInProgress);
+        }
+
+        harness.Side.Calls.ShouldBe(["Dashboard"]);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+        (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(incoming);
+
+        using IDisposable free = await harness.Gate.AcquireAsync(TimeSpan.Zero, Token);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(99)]

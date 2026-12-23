@@ -144,11 +144,12 @@ function createFakeDom() {
       this.children.push(child);
       return child;
     }
-    insertBefore(child) {
+    insertBefore(child, reference) {
       if (child && typeof child === "object") {
         child.parentNode = this;
       }
-      this.children.unshift(child);
+      const at = this.children.indexOf(reference);
+      this.children.splice(at < 0 ? this.children.length : at, 0, child);
       return child;
     }
     replaceChildren(...nodes) {

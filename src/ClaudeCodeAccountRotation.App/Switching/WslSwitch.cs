@@ -210,7 +210,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
         {
             LogRefused(side.Value, target.Value, SwitchRefusal.MutationInProgress);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.MutationInProgress);
+            return RefuseSwitch(SwitchRefusal.MutationInProgress);
         }
 
         try
@@ -251,7 +251,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
         {
             LogReleaseRefused(side.Value, SwitchRefusal.MutationInProgress);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.MutationInProgress);
+            return RefuseSwitch(SwitchRefusal.MutationInProgress);
         }
 
         try
@@ -279,33 +279,33 @@ internal sealed partial class WslSwitch : IDisposable
         if (target is not null && await CliLogoutStandsAsync(cancellationToken))
         {
             LogRefused(side.Value, named, SwitchRefusal.CliLoggedOut);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.CliLoggedOut);
+            return RefuseSwitch(SwitchRefusal.CliLoggedOut);
         }
 
         if (_peers.For(side) is not Peer peer)
         {
             LogRefused(side.Value, named, SwitchRefusal.SideOffline);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         Result<PeerDashboard, string> dashboard = await peer.Instance.ReadDashboardAsync(cancellationToken);
         if (dashboard.IsFailure)
         {
             LogSideUnreachable(side.Value, dashboard.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         if (Incompatible(dashboard.Value) is string mismatch)
         {
             LogIncompatible(side.Value, mismatch);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(peer, dashboard.Value, target, quarantineForeignFamily, cancellationToken);
         if (claimed.IsFailure)
         {
             LogRefused(side.Value, named, claimed.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(claimed.Error);
+            return RefuseSwitch(claimed.Error);
         }
 
         return await HandOffAsync(peer, claimed.Value, cancellationToken);
@@ -607,39 +607,35 @@ internal sealed partial class WslSwitch : IDisposable
     {
         bool canStart = peer.Host is not null;
         Result<PeerDashboard, string> dashboard = await peer.Instance.ReadDashboardAsync(cancellationToken);
-        if (dashboard.IsSuccess)
+        if (dashboard.IsFailure)
         {
-            dashboard = Result<PeerDashboard, string>.Success(await TrustFingerprintAsync(peer.Side, dashboard.Value, cancellationToken));
+            return new WslSideState(peer.Side, Online: false, null, "offline: " + dashboard.Error, canStart);
         }
 
-        return dashboard.Match(
-            live =>
-            {
-                if (Incompatible(live) is string mismatch)
-                {
-                    return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart, Version: live.Version);
-                }
+        PeerDashboard live = await TrustFingerprintAsync(peer.Side, dashboard.Value, cancellationToken);
+        if (Incompatible(live) is string mismatch)
+        {
+            return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart, Version: live.Version);
+        }
 
-                string? drift = VersionDrift(live);
-                string detail = live.LiveAccount is null ? "online, holding nothing" : "online";
-                if (drift is not null)
-                {
-                    detail += " (version drift: " + drift + ")";
-                }
+        string? drift = VersionDrift(live);
+        string detail = live.LiveAccount is null ? "online, holding nothing" : "online";
+        if (drift is not null)
+        {
+            detail += " (version drift: " + drift + ")";
+        }
 
-                return new WslSideState(
-                    peer.Side,
-                    Online: true,
-                    live.LiveAccount,
-                    detail,
-                    canStart,
-                    live.Tee,
-                    live.LoginExpiresAt,
-                    live.LiveLoginDead,
-                    drift,
-                    live.Version);
-            },
-            reason => new WslSideState(peer.Side, Online: false, null, "offline: " + reason, canStart));
+        return new WslSideState(
+            peer.Side,
+            Online: true,
+            live.LiveAccount,
+            detail,
+            canStart,
+            live.Tee,
+            live.LoginExpiresAt,
+            live.LiveLoginDead,
+            drift,
+            live.Version);
     }
 
     /// <summary>
@@ -838,7 +834,7 @@ internal sealed partial class WslSwitch : IDisposable
 
             incomingSlotPath = selected.SlotPath;
 
-            if (found.Account is not OAuthAccountBlock incomingAccount || incomingAccount.Email is null)
+            if (found.Account?.Email is null)
             {
                 return Refuse(SwitchRefusal.TargetHasNoAccountBlock);
             }
@@ -867,15 +863,10 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         AccountEmail? loggedOut = remote.LiveLoginDead && remote.LiveFingerprint is null ? remote.LiveAccount : null;
-        if (loggedOut is AccountEmail gone)
+        if (loggedOut is AccountEmail gone
+            && _slots.HasTransitFile(await HeldSlotOrAccountFolderAsync(gone, peer.Side, cancellationToken)))
         {
-            string goneAccountFolder = _profiles.FolderPathFor(gone);
-            string goneSlot = await SessionFamilyStore.FindHeldSlotForSideAsync(goneAccountFolder, peer.Side, fingerprint: null, cancellationToken, _slots.LocalMachine)
-                ?? goneAccountFolder;
-            if (_slots.HasTransitFile(goneSlot))
-            {
-                return Refuse(SwitchRefusal.SlotInTransit);
-            }
+            return Refuse(SwitchRefusal.SlotInTransit);
         }
 
         string? outgoingFolder = null;
@@ -933,6 +924,13 @@ internal sealed partial class WslSwitch : IDisposable
             loggedOut));
     }
 
+    private async Task<string> HeldSlotOrAccountFolderAsync(AccountEmail account, SideName side, CancellationToken cancellationToken)
+    {
+        string accountFolder = _profiles.FolderPathFor(account);
+        return await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, side, fingerprint: null, cancellationToken, _slots.LocalMachine)
+            ?? accountFolder;
+    }
+
     /// <summary>
     /// L3a to L4, entered at whatever step the journal names. One method for
     /// the first run and for every resumption, so the crash table and the happy
@@ -982,7 +980,7 @@ internal sealed partial class WslSwitch : IDisposable
         else
         {
             LogRefused(peer.Side.Value, entry.Subject.Value, SwitchRefusal.LiveIdentityUnverified);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
+            return RefuseSwitch(SwitchRefusal.LiveIdentityUnverified);
         }
 
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1000,7 +998,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (answered.IsFailure)
         {
             LogHandOffStalled(peer.Side.Value, entry.Subject.Value, answered.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         ImportAnswer answer = answered.Value;
@@ -1010,8 +1008,8 @@ internal sealed partial class WslSwitch : IDisposable
         {
             LogOutgoingChanged(peer.Side.Value, entry.Outgoing?.Value ?? "none", answered_outgoing?.Value ?? "none");
             return answer.AlreadyImported
-                ? Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.ExportNotVerified)
-                : await AbortAndUnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, CancellationToken.None);
+                ? RefuseSwitch(SwitchRefusal.ExportNotVerified)
+                : await AbortAndUnclaimAsync(peer, entry, CancellationToken.None);
         }
 
         if (answer.AlreadyImported && answer.Result is ImportResult done)
@@ -1024,7 +1022,7 @@ internal sealed partial class WslSwitch : IDisposable
             if (entry.OutgoingFolderPath is not string outgoingFolder)
             {
                 LogGateRefused(peer.Side.Value, entry.Subject.Value, "the side exported a pair but named no outgoing account at plan time");
-                return await AbortAndUnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, CancellationToken.None);
+                return await AbortAndUnclaimAsync(peer, entry, CancellationToken.None);
             }
 
             CrashInjection.CorruptIfConfigured(_options.CorruptExportBeforeGate, _pairs.ExportPathFor(outgoingFolder, peer.Side));
@@ -1035,7 +1033,7 @@ internal sealed partial class WslSwitch : IDisposable
                     peer.Side.Value,
                     entry.Subject.Value,
                     native.IsFailure ? native.Error : "the export reads " + native.Value.Sha256Hex[..12] + " natively but the side named " + exported.Sha256Hex[..12]);
-                return await AbortAndUnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, CancellationToken.None);
+                return await AbortAndUnclaimAsync(peer, entry, CancellationToken.None);
             }
 
             LogGatePassed(peer.Side.Value, exported.Sha256Hex[..12]);
@@ -1069,7 +1067,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (answered.IsFailure)
         {
             LogHandOffStalled(peer.Side.Value, entry.Subject.Value, answered.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         if (!answered.Value.LoggedOut)
@@ -1135,7 +1133,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (asked.IsFailure)
         {
             LogHandOffStalled(peer.Side.Value, entry.Subject.Value, asked.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         ImportStatus status = asked.Value;
@@ -1150,7 +1148,7 @@ internal sealed partial class WslSwitch : IDisposable
         {
             return mayCommit
                 ? await CommitAsync(peer, entry, cancellationToken)
-                : Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+                : RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
         LogNotImported(peer.Side.Value, entry.Subject.Value, status.Detail);
@@ -1172,8 +1170,7 @@ internal sealed partial class WslSwitch : IDisposable
             if (!File.Exists(_pairs.ExportPathFor(folder, peer.Side)) && File.Exists(quarantined))
             {
                 await _slots.ClearSupersededAsync(folder, cancellationToken);
-                await JournalAsync(entry with { StepReached = WslSwitchStep.Parked }, cancellationToken);
-                await _journal.ClearAsync(cancellationToken);
+                await FinishJournalAsync(entry, cancellationToken);
                 LogQuarantineAlreadyDone(outgoing.Value, quarantined);
                 return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry) with { ParkedAs = null, QuarantinedAt = quarantined });
             }
@@ -1198,7 +1195,7 @@ internal sealed partial class WslSwitch : IDisposable
                 if (promoted.IsFailure)
                 {
                     LogParkRefused(outgoing.Value, promoted.Error);
-                    return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
+                    return RefuseSwitch(SwitchRefusal.LiveIdentityUnverified);
                 }
             }
 
@@ -1207,17 +1204,14 @@ internal sealed partial class WslSwitch : IDisposable
 
         if (entry.LoggedOut is AccountEmail loggedOut)
         {
-            string loggedOutAccountFolder = _profiles.FolderPathFor(loggedOut);
-            string loggedOutFolder = await SessionFamilyStore.FindHeldSlotForSideAsync(loggedOutAccountFolder, entry.Side, fingerprint: null, cancellationToken, _slots.LocalMachine)
-                ?? loggedOutAccountFolder;
+            string loggedOutFolder = await HeldSlotOrAccountFolderAsync(loggedOut, entry.Side, cancellationToken);
             if (_slots.IsLocalSideHolder(await HolderRecordFile.ReadAsync(loggedOutFolder, cancellationToken), entry.Side))
             {
                 await _slots.ReleaseAsync(loggedOutFolder, cancellationToken);
             }
         }
 
-        await JournalAsync(entry with { StepReached = WslSwitchStep.Parked }, cancellationToken);
-        await _journal.ClearAsync(cancellationToken);
+        await FinishJournalAsync(entry, cancellationToken);
         LogSwitched(peer.Side.Value, entry.Subject.Value, entry.Outgoing?.Value ?? "none");
         return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry));
     }
@@ -1255,12 +1249,11 @@ internal sealed partial class WslSwitch : IDisposable
         if (quarantined.IsFailure)
         {
             LogParkRefused(outgoing.Value, quarantined.Error);
-            return Result<WslSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
+            return RefuseSwitch(SwitchRefusal.LiveIdentityUnverified);
         }
 
         await _slots.ClearSupersededAsync(folder, cancellationToken);
-        await JournalAsync(entry with { StepReached = WslSwitchStep.Parked }, cancellationToken);
-        await _journal.ClearAsync(cancellationToken);
+        await FinishJournalAsync(entry, cancellationToken);
         LogFamilyQuarantined(peer.Side.Value, outgoing.Value, quarantined.Value);
         return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry) with { ParkedAs = null, QuarantinedAt = quarantined.Value });
     }
@@ -1269,7 +1262,6 @@ internal sealed partial class WslSwitch : IDisposable
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> AbortAndUnclaimAsync(
         Peer peer,
         WslSwitchJournalEntry entry,
-        SwitchRefusal refusal,
         CancellationToken cancellationToken)
     {
         Result<Unit, string> aborted = await peer.Instance.AbortImportAsync(entry.Subject, cancellationToken);
@@ -1281,7 +1273,7 @@ internal sealed partial class WslSwitch : IDisposable
             return await ResumeAfterVerificationAsync(peer, verified, mayCommit: true, cancellationToken);
         }
 
-        return await UnclaimAsync(peer, entry, refusal, cancellationToken);
+        return await UnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, cancellationToken);
     }
 
     /// <summary>
@@ -1312,7 +1304,7 @@ internal sealed partial class WslSwitch : IDisposable
 
         await _journal.ClearAsync(cancellationToken);
         LogUnclaimed(peer.Side.Value, entry.Subject.Value);
-        return Result<WslSwitchOutcome, SwitchRefusal>.Failure(refusal);
+        return RefuseSwitch(refusal);
     }
 
     /// <summary>
@@ -1362,9 +1354,7 @@ internal sealed partial class WslSwitch : IDisposable
         RefreshTokenFingerprint fingerprint)
     {
         string lineage = fingerprint.Sha256Hex[..12];
-        string destination = Path.Combine(
-            _options.SupersededQuarantineDirectory,
-            SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder) + "-" + lineage + DeadLoginSuffix);
+        string destination = _options.SupersededDirectoryFor(folder, fingerprint) + DeadLoginSuffix;
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(folder, destination, CancellationToken.None);
@@ -1400,8 +1390,7 @@ internal sealed partial class WslSwitch : IDisposable
     /// </para>
     /// </summary>
     private string QuarantinePathFor(string folder, RefreshTokenFingerprint fingerprint) => Path.Combine(
-        _options.SupersededQuarantineDirectory,
-        SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder) + "-" + fingerprint.Sha256Hex[..12],
+        _options.SupersededDirectoryFor(folder, fingerprint),
         FileSystemCredentialPairStore.FileName);
 
     /// <summary>
@@ -1435,38 +1424,31 @@ internal sealed partial class WslSwitch : IDisposable
             return false;
         }
 
+        _ = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
+        return _cliLogout.LoggedOutAt is not null;
+    }
+
+    private async Task<CredentialPair?> ReadLiveUnlessLoggedOutAsync(CancellationToken cancellationToken)
+    {
         try
         {
-            _ = await _pairs.ReadLiveAsync(cancellationToken);
+            return await _pairs.ReadLiveAsync(cancellationToken);
         }
-        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout.LoggedOutAt is not null)
+        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout?.LoggedOutAt is not null)
         {
-            _ = exception;
+            return null;
         }
-
-        return _cliLogout.LoggedOutAt is not null;
     }
 
     private async Task<WindowsHold> WindowsHoldAsync(CancellationToken cancellationToken)
     {
-        CredentialPair? live;
-        try
-        {
-            live = await _pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout?.LoggedOutAt is not null)
-        {
-            live = null;
-        }
-
+        CredentialPair? live = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, cancellationToken, _slots.LocalMachine);
     }
 
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>
-        entry.OutgoingFolderPath is string folder
-            ? _pairs.ExportPathFor(folder, side)
-            : _pairs.ExportPathFor(entry.IncomingFolderPath!, side);
+        _pairs.ExportPathFor(entry.OutgoingFolderPath ?? entry.IncomingFolderPath!, side);
 
     /// <summary>
     /// One journal write with the crash hook on both sides of it. The
@@ -1479,6 +1461,12 @@ internal sealed partial class WslSwitch : IDisposable
         CrashInjection.KillIfConfigured(_options.FailAfterStep, entry.StepReached, beforeJournal: true);
         await _journal.WriteAsync(entry, cancellationToken);
         CrashInjection.KillIfConfigured(_options.FailAfterStep, entry.StepReached, beforeJournal: false);
+    }
+
+    private async Task FinishJournalAsync(WslSwitchJournalEntry entry, CancellationToken cancellationToken)
+    {
+        await JournalAsync(entry with { StepReached = WslSwitchStep.Parked }, cancellationToken);
+        await _journal.ClearAsync(cancellationToken);
     }
 
     /// <summary>
@@ -1510,6 +1498,9 @@ internal sealed partial class WslSwitch : IDisposable
 
     private static Result<WslSwitchJournalEntry, SwitchRefusal> Refuse(SwitchRefusal refusal) =>
         Result<WslSwitchJournalEntry, SwitchRefusal>.Failure(refusal);
+
+    private static Result<WslSwitchOutcome, SwitchRefusal> RefuseSwitch(SwitchRefusal refusal) =>
+        Result<WslSwitchOutcome, SwitchRefusal>.Failure(refusal);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side names {Named} as live, but its pair {Fingerprint} is the one this store handed it for {Holder}, which is taken as live there")]
     private partial void LogSideNameStale(string side, string named, string holder, string fingerprint);

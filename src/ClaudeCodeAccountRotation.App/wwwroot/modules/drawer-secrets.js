@@ -48,6 +48,44 @@ function keyKind(admin) {
   };
 }
 
+function submitRow(form, label, onCancel) {
+  const actions = el("div", "form-actions");
+  const submit = el("button", "btn primary sm", label);
+  submit.type = "submit";
+  actions.appendChild(submit);
+  actions.appendChild(actionButton("Cancel", "btn quiet sm", onCancel));
+  form.appendChild(actions);
+  return submit;
+}
+
+function signInNodes(session) {
+  const link = el("a", "drawer-link", "Open the sign-in page");
+  link.href = session.signInUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  if (!session.browserError) {
+    return [link];
+  }
+  return [
+    link,
+    el(
+      "p",
+      "muted",
+      `The mapped browser did not open: ${session.browserError} Use the link above.`,
+    ),
+  ];
+}
+
+function buildCodeForm(onCancel) {
+  const form = el("form", "roster-form");
+  const code = el("input");
+  code.type = "text";
+  code.autocomplete = "off";
+  code.placeholder = "Paste the code here";
+  labeled(form, "Sign-in code", code);
+  return { form, code, submit: submitRow(form, "Submit code", onCancel) };
+}
+
 export function buildLoginCodePanel(email, session, api, onDone) {
   const panel = el("section", "drawer-subpanel");
   const title = session.sessionFamily
@@ -55,20 +93,8 @@ export function buildLoginCodePanel(email, session, api, onDone) {
     : `Signing ${email} in`;
   panel.appendChild(el("h3", "subpanel-title", title));
 
-  const link = el("a", "drawer-link", "Open the sign-in page");
-  link.href = session.signInUrl;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  panel.appendChild(link);
-
-  if (session.browserError) {
-    panel.appendChild(
-      el(
-        "p",
-        "muted",
-        `The mapped browser did not open: ${session.browserError} Use the link above.`,
-      ),
-    );
+  for (const node of signInNodes(session)) {
+    panel.appendChild(node);
   }
 
   const status = el(
@@ -78,20 +104,7 @@ export function buildLoginCodePanel(email, session, api, onDone) {
   );
   panel.appendChild(status);
 
-  const form = el("form", "roster-form");
-  const code = el("input");
-  code.type = "text";
-  code.autocomplete = "off";
-  code.placeholder = "Paste the code here";
-  labeled(form, "Sign-in code", code);
-
-  const actions = el("div", "form-actions");
-  const submit = el("button", "btn primary sm", "Submit code");
-  submit.type = "submit";
-  actions.appendChild(submit);
-  actions.appendChild(actionButton("Cancel", "btn quiet sm", onDone));
-  form.appendChild(actions);
-
+  const { form, code, submit } = buildCodeForm(onDone);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const trimmed = code.value.trim();
@@ -199,7 +212,7 @@ async function resolveGenerateCiPayload(options) {
     dashboard.tokenOnlyRolePrefixes,
   );
   if (created?.error) {
-    return { cancelled: false, error: created.error };
+    return { error: created.error };
   }
   if (created) {
     const ask = api.confirm || confirmAction;
@@ -209,25 +222,25 @@ async function resolveGenerateCiPayload(options) {
       confirmLabel: "Create role",
     });
     if (!ok) {
-      return { cancelled: true, error: null };
+      return null;
     }
     picked.push(created.item);
   }
   if (!picked.length) {
-    return { cancelled: false, error: "Pick at least one role." };
+    return { error: "Pick at least one role." };
   }
   const body = { roles: picked };
   if (cost && (keyedPicked || created)) {
     const reading = cost.read();
     const answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
     if (answered.error && keyedPicked) {
-      return { cancelled: false, error: answered.error };
+      return { error: answered.error };
     }
     if (!answered.error) {
       body.costSettings = answered.costSettings;
     }
   }
-  return { cancelled: false, error: null, body, picked };
+  return { body, picked };
 }
 
 function runWithLimitStopCheck(options) {
@@ -241,41 +254,18 @@ function runWithLimitStopCheck(options) {
 
 function mountCiTokenCodeStage(options) {
   const { panel, status, session, account, api, onSettle, onClose } = options;
-  const link = el("a", "drawer-link", "Open the sign-in page");
-  link.href = session.signInUrl;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  panel.insertBefore(link, status);
-  if (session.browserError) {
-    panel.insertBefore(
-      el(
-        "p",
-        "muted",
-        `The mapped browser did not open: ${session.browserError} Use the link above.`,
-      ),
-      status,
-    );
+  for (const node of signInNodes(session)) {
+    panel.insertBefore(node, status);
   }
   status.textContent = `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`;
-  const codeForm = el("form", "roster-form");
-  const codeInput = el("input");
-  codeInput.type = "text";
-  codeInput.autocomplete = "off";
-  codeInput.placeholder = "Paste the code here";
-  labeled(codeForm, "Sign-in code", codeInput);
-  const actions = el("div", "form-actions");
-  const submitBtn = el("button", "btn primary sm", "Submit code");
-  submitBtn.type = "submit";
-  actions.appendChild(submitBtn);
-  actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
-  codeForm.appendChild(actions);
-  codeForm.addEventListener("submit", async (ev) => {
+  const { form, code, submit } = buildCodeForm(onClose);
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const trimmed = codeInput.value.trim();
+    const trimmed = code.value.trim();
     if (!trimmed) {
       return;
     }
-    submitBtn.disabled = true;
+    submit.disabled = true;
     status.textContent = "Checking that code and setting the secret...";
     try {
       const codeRes = await api.send(
@@ -283,21 +273,21 @@ function mountCiTokenCodeStage(options) {
         "POST",
         { code: trimmed },
       );
-      codeInput.value = "";
+      code.value = "";
       if (!codeRes.ok) {
         status.textContent = refused(codeRes.body);
         return;
       }
-      codeForm.remove();
+      form.remove();
       await onSettle(session.id, codeRes.body);
     } catch (err) {
       status.textContent = `Request failed: ${err}`;
     } finally {
-      submitBtn.disabled = false;
+      submit.disabled = false;
     }
   });
-  panel.appendChild(codeForm);
-  codeInput.focus();
+  panel.appendChild(form);
+  code.focus();
 }
 
 export function buildGenerateCiTokenPanel(ctx) {
@@ -349,8 +339,7 @@ export function buildGenerateCiTokenPanel(ctx) {
 
   const needsCostCheck = roles.some((role) => role.keyed) || !cataloged;
   const cost = needsCostCheck ? costQuestions(form, account) : null;
-  const start = el("button", "btn primary sm", words.start);
-  start.type = "submit";
+  const start = submitRow(form, words.start, onClose);
 
   function syncCost() {
     if (!cost) {
@@ -364,11 +353,6 @@ export function buildGenerateCiTokenPanel(ctx) {
     cost.container.hidden = !needsKey;
     start.disabled = needsKey && cost.blocked;
   }
-
-  const actions = el("div", "form-actions");
-  actions.appendChild(start);
-  actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
-  form.appendChild(actions);
 
   for (const box of boxes) {
     box.addEventListener("change", syncCost);
@@ -446,7 +430,7 @@ export function buildGenerateCiTokenPanel(ctx) {
       dashboard,
       api,
     });
-    if (resolved.cancelled) {
+    if (!resolved) {
       return;
     }
     if (resolved.error) {
@@ -500,12 +484,7 @@ export function buildStoreCiTokenPanel(account, api, onClose) {
   field.autocomplete = "off";
   field.spellcheck = false;
   labeled(form, "CI token", field);
-  const actions = el("div", "form-actions");
-  const save = el("button", "btn primary sm", "Store");
-  save.type = "submit";
-  actions.appendChild(save);
-  actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
-  form.appendChild(actions);
+  const save = submitRow(form, "Store", onClose);
   const status = el("p", "muted panel-status");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -796,12 +775,7 @@ export function buildQuickAssignPanel(ctx) {
   form.appendChild(note);
 
   const cost = costQuestions(form, account);
-  const actions = el("div", "form-actions");
-  const assignBtn = el("button", "btn primary sm", "Assign");
-  assignBtn.type = "submit";
-  actions.appendChild(assignBtn);
-  actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
-  form.appendChild(actions);
+  const assignBtn = submitRow(form, "Assign", onClose);
 
   const status = el("p", "muted panel-status");
   let running = false;
@@ -878,11 +852,7 @@ export function buildQuickAssignPanel(ctx) {
       }
     };
     const sources = limitStopSources([role.item], dashboard.accounts, account.email);
-    if (!sources.length) {
-      void go();
-      return;
-    }
-    void checkLimitStops({
+    runWithLimitStopCheck({
       sources,
       accounts: dashboard.accounts,
       host: panel,

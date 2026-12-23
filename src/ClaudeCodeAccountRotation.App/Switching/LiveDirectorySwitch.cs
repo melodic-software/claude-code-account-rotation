@@ -480,9 +480,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
         string lineage = fingerprint.Sha256Hex[..12];
-        string destinationDirectory = Path.Combine(
-            _options.SupersededQuarantineDirectory,
-            SessionFamilyStore.SlotKey(_options.ProfilesRoot, slot) + "-" + lineage);
+        string destinationDirectory = _options.SupersededDirectoryFor(slot, fingerprint);
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(slot, destinationDirectory, cancellationToken);
