@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
 /// <summary>
@@ -24,7 +27,26 @@ internal static class SharedFileReader
         {
             using MemoryStream buffer = new(stream.CanSeek && stream.Length <= int.MaxValue ? (int)stream.Length : 0);
             await stream.CopyToAsync(buffer, cancellationToken);
-            return buffer.Length == buffer.Capacity ? buffer.GetBuffer() : buffer.ToArray();
+            return buffer.ToArray();
+        }
+    }
+
+    /// <summary>The file's JSON object, or null when it is missing, cannot be read, or holds anything else.</summary>
+    public static async Task<JsonObject?> TryReadJsonObjectAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            byte[] bytes = await ReadAllBytesAsync(path, cancellationToken);
+            return JsonNode.Parse(bytes) as JsonObject;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
         }
     }
 }
