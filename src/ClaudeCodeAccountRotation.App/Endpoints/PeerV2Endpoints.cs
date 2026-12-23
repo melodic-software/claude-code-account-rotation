@@ -356,22 +356,24 @@ internal static class PeerV2Endpoints
         peer.MapPost("/accounts/{email}/assign", static async (
             string email,
             HttpContext http,
+            [AsParameters] AssignEndpoints.Services services,
             CancellationToken cancellationToken) =>
         {
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return body is null
                 ? Results.BadRequest(new { error = "invalid assign request body" })
-                : await AssignEndpoints.AssignSingleFromPeerAsync(email, body, http.RequestServices, cancellationToken);
+                : await AssignEndpoints.AssignAsync(email, body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
 
         peer.MapPost("/assign", static async (
             HttpContext http,
+            [AsParameters] AssignEndpoints.Services services,
             CancellationToken cancellationToken) =>
         {
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
             return body is null
                 ? Results.BadRequest(new { error = "invalid assign request body" })
-                : await AssignEndpoints.AssignBatchFromPeerAsync(body, http.RequestServices, cancellationToken);
+                : await AssignEndpoints.AssignBatchAsync(body, services, cancellationToken);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
 
         peer.MapGet("/assign/{id}", static (

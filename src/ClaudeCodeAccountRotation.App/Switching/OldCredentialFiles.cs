@@ -60,7 +60,7 @@ internal sealed partial class OldCredentialFiles(
     public async Task<Result<OldCredentialDeletion, string>> DeleteAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
-        using IDisposable? permit = await TryAcquireAsync(cancellationToken);
+        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
             return Result<OldCredentialDeletion, string>.Failure(MutationInProgress);
@@ -125,18 +125,6 @@ internal sealed partial class OldCredentialFiles(
         }
 
         return Result<OldCredentialDeletion, string>.Success(new OldCredentialDeletion(deleted, refused));
-    }
-
-    private async Task<IDisposable?> TryAcquireAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-        }
-        catch (TimeoutException)
-        {
-            return null;
-        }
     }
 
     private IEnumerable<(string Area, string Root)> Areas() =>

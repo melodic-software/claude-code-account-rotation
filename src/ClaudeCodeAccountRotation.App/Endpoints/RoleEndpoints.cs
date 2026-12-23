@@ -235,7 +235,7 @@ internal static partial class RoleEndpoints
     private static partial void LogKillSwitchNotSet(ILogger logger, string name, string organization, bool value, string reason);
 
     private static IResult RateLimited(GhApiFailure failure) =>
-        Results.Json(new SwitchRefusalView("RateLimited", failure.Message), statusCode: StatusCodes.Status409Conflict);
+        EndpointRefusals.Refused("RateLimited", failure.Message);
 
     /// <summary>A JSON <c>true</c> or <c>false</c>, or the exact string of one; anything else is null.</summary>
     private static bool? Flag(JsonNode? node)

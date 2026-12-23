@@ -443,7 +443,7 @@ internal static partial class RosterEndpoints
             {
                 if (roster.Find(parsed.Value) is not RosterEntry existing)
                 {
-                    refusal = Results.NotFound(new { error = parsed.Value.Value + " is not on the roster." });
+                    refusal = NotOnRoster(parsed.Value);
                     return roster;
                 }
 

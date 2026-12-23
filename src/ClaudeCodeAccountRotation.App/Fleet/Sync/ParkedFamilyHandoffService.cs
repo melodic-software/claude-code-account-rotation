@@ -336,7 +336,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed", ["reclaimed"] = true });
             }
 
-            JsonObject? meta = await ReadJsonObjectAsync(metadataPath, cancellationToken);
+            JsonObject? meta = await SharedFileReader.TryReadJsonObjectAsync(metadataPath, cancellationToken);
             if (meta is null || PeerSyncJson.Text(meta, "requesterMachine") is not string requesterText
                 || MachineId.Parse(requesterText) is not { IsSuccess: true } requester)
             {
@@ -663,7 +663,7 @@ internal sealed partial class ParkedFamilyHandoffService
             return Result<Unit, string>.Failure("another credential mutation is in progress");
         }
 
-        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
         return await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken)
             ? Result<Unit, string>.Failure(LineageAlreadyHeld)
             : Result<Unit, string>.Success(Unit.Value);
@@ -752,7 +752,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 return Result<SessionFamilyId, string>.Failure("quarantined pulled credential is missing or fingerprint mismatched");
             }
 
-            CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+            CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
             if (await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken))
             {
                 return Result<SessionFamilyId, string>.Failure(LineageAlreadyHeld);
@@ -764,7 +764,7 @@ internal sealed partial class ParkedFamilyHandoffService
             string stagedProfilePath = Path.Combine(stagingDir, "profile.json");
             if (!File.Exists(Path.Combine(accountFolder, "profile.json")))
             {
-                JsonObject? accountBlock = await ReadJsonObjectAsync(stagedProfilePath, cancellationToken);
+                JsonObject? accountBlock = await SharedFileReader.TryReadJsonObjectAsync(stagedProfilePath, cancellationToken);
                 if (accountBlock is not null && TryValidateAccountBlock(accountBlock, email))
                 {
                     await AtomicJsonFile.WriteAsync(Path.Combine(accountFolder, "profile.json"), accountBlock, CancellationToken.None);
@@ -812,7 +812,7 @@ internal sealed partial class ParkedFamilyHandoffService
         }
 
         OAuthAccountBlock? stateBlock = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
         WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
 
         HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
@@ -858,7 +858,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 continue;
             }
 
-            CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, cancellationToken);
+            CredentialPair? pair = await _pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
             if (pair is null
                 || livePair?.Fingerprint == pair.Fingerprint
                 || childLiveFingerprints.Contains(pair.Fingerprint)

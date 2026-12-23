@@ -40,7 +40,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             string metadataPath = Path.Combine(dir, "handoff.json");
-            JsonObject? meta = await ReadJsonObjectAsync(metadataPath, cancellationToken);
+            JsonObject? meta = await SharedFileReader.TryReadJsonObjectAsync(metadataPath, cancellationToken);
             if (meta is null)
             {
                 continue;
@@ -90,7 +90,6 @@ internal sealed partial class ParkedFamilyHandoffService
             return false;
         }
 
-        bool movedBack = false;
         string? failureReason = null;
         string destCredPath = Path.Combine(sourceSlotPath, FileSystemCredentialPairStore.FileName);
         if (!File.Exists(destCredPath))
@@ -99,7 +98,6 @@ internal sealed partial class ParkedFamilyHandoffService
             {
                 Directory.CreateDirectory(sourceSlotPath);
                 Result<string, string> moved = await MoveFileSameVolumeAsync(stagedCredPath, destCredPath, "reclaimed slot", cancellationToken);
-                movedBack = moved.IsSuccess;
                 if (moved.IsFailure)
                 {
                     failureReason = moved.Error;
@@ -112,24 +110,20 @@ internal sealed partial class ParkedFamilyHandoffService
         }
         else
         {
-            CredentialPair? existing = await TryReadParkedPairAsync(sourceSlotPath, cancellationToken);
-            if (existing?.Fingerprint == expectedFingerprint)
-            {
-                movedBack = true;
-            }
-            else
+            CredentialPair? existing = await _pairs.TryReadParkedAsync(sourceSlotPath, cancellationToken);
+            if (existing?.Fingerprint != expectedFingerprint)
             {
                 failureReason = "destination slot already holds a different or unreadable credential pair";
             }
         }
 
-        if (movedBack)
+        if (failureReason is null)
         {
             TryDeleteDirectory(stagingDir);
             return true;
         }
 
-        LogStagedReclaimPreserved(stagingDir, sourceSlotPath, failureReason ?? "reclaim did not move staged credential back");
+        LogStagedReclaimPreserved(stagingDir, sourceSlotPath, failureReason);
         return false;
     }
 
@@ -144,7 +138,7 @@ internal sealed partial class ParkedFamilyHandoffService
         int replayed = 0;
         foreach (string file in Directory.EnumerateFiles(pendingRoot, "*.json"))
         {
-            JsonObject? ack = await ReadJsonObjectAsync(file, cancellationToken);
+            JsonObject? ack = await SharedFileReader.TryReadJsonObjectAsync(file, cancellationToken);
             if (ack is null
                 || PeerSyncJson.Text(ack, "handoffId") is not string handoffId
                 || !IsValidHandoffId(handoffId)
@@ -187,8 +181,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     continue;
                 }
 
-                bool hasInstalled = !hasStaged && await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken);
-                if (!hasStaged && !hasInstalled)
+                if (!hasStaged && !await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken))
                 {
                     Result<int, string> aborted = await SendAckAsync(
                         sourceMachine.Value,
@@ -235,8 +228,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 }
                 else if (IsTerminalAckRejection(sent.Value))
                 {
-                    TryDeleteDirectory(stagingDir);
-                    StagedImportCredentialPairStore.DeleteIfPresent(file);
+                    DiscardPendingAck(file, stagingDir);
                     replayed++;
                 }
             }
@@ -259,42 +251,38 @@ internal sealed partial class ParkedFamilyHandoffService
         bool hasStaged,
         CancellationToken cancellationToken)
     {
-        if (hasStaged)
+        if (!hasStaged || AccountEmail.Parse(email) is not { IsSuccess: true } parsedEmail)
         {
-            if (AccountEmail.Parse(email) is not { IsSuccess: true } parsedEmail)
+            DiscardPendingAck(pendingAckFile, stagingDir);
+            return true;
+        }
+
+        Result<SessionFamilyId, string> promoted = await PromoteStagedFamilyAsync(
+            parsedEmail.Value,
+            stagingDir,
+            expectedFp,
+            CancellationToken.None);
+        if (promoted.IsFailure)
+        {
+            if (await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken))
             {
-                TryDeleteDirectory(stagingDir);
-                StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+                DiscardPendingAck(pendingAckFile, stagingDir);
                 return true;
             }
 
-            Result<SessionFamilyId, string> promoted = await PromoteStagedFamilyAsync(
-                parsedEmail.Value,
-                stagingDir,
-                expectedFp,
-                CancellationToken.None);
-            if (promoted.IsFailure)
-            {
-                if (await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken))
-                {
-                    TryDeleteDirectory(stagingDir);
-                    StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
-                    return true;
-                }
-
-                return false;
-            }
-
-            _syncTrigger.NotifyLocalMutation();
-            LogParkedFamilyInstalled(email, promoted.Value.Value, sourceMachine.Value, handoffId);
-        }
-        else
-        {
-            TryDeleteDirectory(stagingDir);
+            return false;
         }
 
+        _syncTrigger.NotifyLocalMutation();
+        LogParkedFamilyInstalled(email, promoted.Value.Value, sourceMachine.Value, handoffId);
         StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
         return true;
+    }
+
+    private static void DiscardPendingAck(string pendingAckFile, string stagingDir)
+    {
+        TryDeleteDirectory(stagingDir);
+        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
     }
 
     private async Task<Result<int, string>> SendAckAsync(
@@ -337,7 +325,7 @@ internal sealed partial class ParkedFamilyHandoffService
         MachineId sourceMachine,
         string email,
         string fingerprint,
-        string? stagedPath,
+        string stagedPath,
         bool confirmed,
         CancellationToken cancellationToken)
     {
@@ -350,11 +338,8 @@ internal sealed partial class ParkedFamilyHandoffService
             ["email"] = email,
             ["fingerprint"] = fingerprint,
             ["confirmed"] = confirmed,
+            ["stagedPath"] = stagedPath,
         };
-        if (!string.IsNullOrWhiteSpace(stagedPath))
-        {
-            payload["stagedPath"] = stagedPath;
-        }
 
         await AtomicJsonFile.WriteAsync(
             Path.Combine(dir, handoffId + ".json"),
@@ -367,7 +352,7 @@ internal sealed partial class ParkedFamilyHandoffService
         MachineId sourceMachine,
         string email,
         string fingerprint,
-        string? stagedPath)
+        string stagedPath)
     {
         try
         {
@@ -434,7 +419,7 @@ internal sealed partial class ParkedFamilyHandoffService
             {
                 foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
                 {
-                    CredentialPair? slotPair = await TryReadParkedPairAsync(slotPath, cancellationToken);
+                    CredentialPair? slotPair = await _pairs.TryReadParkedAsync(slotPath, cancellationToken);
                     if (slotPair?.Fingerprint == expectedFingerprint)
                     {
                         return true;
@@ -443,7 +428,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
         }
 
-        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
         return livePair?.Fingerprint == expectedFingerprint;
     }
 
@@ -627,48 +612,6 @@ internal sealed partial class ParkedFamilyHandoffService
         }
     }
 
-    private static async Task<JsonObject?> ReadJsonObjectAsync(string path, CancellationToken cancellationToken)
-    {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
-            return JsonNode.Parse(bytes) as JsonObject;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return null;
-        }
-    }
-
-    private async Task<CredentialPair?> TryReadLivePairAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private async Task<CredentialPair?> TryReadParkedPairAsync(string slotPath, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _pairs.ReadParkedAsync(slotPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
     private static async Task<Result<string, string>> MoveFileSameVolumeAsync(
         string sourcePath,
         string destinationPath,
@@ -708,11 +651,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 File.Delete(path);
             }
         }
-        catch (IOException exception)
-        {
-            _ = exception;
-        }
-        catch (UnauthorizedAccessException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _ = exception;
         }
@@ -727,11 +666,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch (IOException exception)
-        {
-            _ = exception;
-        }
-        catch (UnauthorizedAccessException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _ = exception;
         }

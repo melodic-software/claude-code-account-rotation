@@ -117,7 +117,7 @@ internal sealed partial class PeerSyncService : IDisposable
         Roster roster = await _rosterFile.ReadAsync(cancellationToken);
 
         OAuthAccountBlock? stateBlock = await _localSources.StateFile.ReadAccountBlockAsync(cancellationToken);
-        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        CredentialPair? livePair = await _localSources.Pairs.TryReadLiveAsync(cancellationToken);
         LiveOwner? resolvedOwner = livePair is null
             ? null
             : await new LiveOwnerRecord(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance)
@@ -238,7 +238,7 @@ internal sealed partial class PeerSyncService : IDisposable
                     && !_localSources.SessionFamilies.HasTransitFile(slot.SlotPath)
                     && await HolderRecordFile.ReadAsync(slot.SlotPath, cancellationToken) is null)
                 {
-                    CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, cancellationToken);
+                    CredentialPair? pair = await _localSources.Pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
                     if (pair is not null
                         && livePair?.Fingerprint != pair.Fingerprint
                         && !childLiveFingerprints.Contains(pair.Fingerprint)
@@ -371,6 +371,21 @@ internal sealed partial class PeerSyncService : IDisposable
             });
 
         return outcomes;
+    }
+
+    /// <summary>One sync after a mutation already done on <paramref name="machine"/>, whose failure must not fail the mutation.</summary>
+    public async Task SyncPeerBestEffortAsync(MachineId machine, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await SyncPeerAsync(machine, cancellationToken);
+        }
+#pragma warning disable CA1031 // Best-effort: a failed sync must not turn a completed remote mutation into an error.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            _ = exception;
+        }
     }
 
     public async Task<PeerSyncOutcome> SyncPeerAsync(MachineId machine, CancellationToken cancellationToken)
@@ -795,30 +810,6 @@ internal sealed partial class PeerSyncService : IDisposable
             ? "offline"
             : side.Detail,
     };
-
-    private async Task<CredentialPair?> TryReadLivePairAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _localSources.Pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private async Task<CredentialPair?> TryReadParkedPairAsync(string slotPath, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _localSources.Pairs.ReadParkedAsync(slotPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
 
     private static string ExtractErrorMessage(ReadOnlySpan<byte> body, int statusCode)
     {
