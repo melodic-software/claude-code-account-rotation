@@ -152,7 +152,7 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         }
 
         int byNumber = leftNumber.CompareTo(rightNumber);
-        return byNumber != 0 ? byNumber : string.CompareOrdinal(left, right);
+        return byNumber == 0 ? string.CompareOrdinal(left, right) : byNumber;
     }
 
     private static (int Rank, int Number) Rank(string directory)

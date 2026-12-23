@@ -52,13 +52,13 @@ internal sealed partial class RemotePeerSwitch
             if (File.Exists(exportPath))
             {
                 CredentialPair? exported = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
-                if (exported is not null)
+                if (exported is null)
                 {
-                    await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
+                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
                 }
                 else
                 {
-                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+                    await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
                 }
             }
 

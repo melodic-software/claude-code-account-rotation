@@ -381,13 +381,13 @@ public sealed class WslSwitchTests
         await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
 
         WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
-        if (open is not null)
+        if (open is null)
         {
-            open.OutgoingFingerprint.ShouldBe(rotated);
+            (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(rotated);
         }
         else
         {
-            (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(rotated);
+            open.OutgoingFingerprint.ShouldBe(rotated);
         }
     }
 

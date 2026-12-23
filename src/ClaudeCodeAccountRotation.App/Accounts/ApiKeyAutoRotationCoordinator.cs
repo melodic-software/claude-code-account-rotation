@@ -234,7 +234,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 else
                 {
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
-                    if (!anyUnexhaustedHolder)
+                    if (anyUnexhaustedHolder)
+                    {
+                        string note = $"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.";
+                        notes.Add(note);
+                    }
+                    else
                     {
                         CostGateWrite write = await TrySetCostGateAsync(organization, costGateRead.Value, running: false, errors, cancellationToken);
                         if (write is CostGateWrite.Written or CostGateWrite.WrittenWithoutRecord)
@@ -258,11 +263,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             rateLimited = true;
                             break;
                         }
-                    }
-                    else
-                    {
-                        string note = $"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.";
-                        notes.Add(note);
                     }
                 }
             }

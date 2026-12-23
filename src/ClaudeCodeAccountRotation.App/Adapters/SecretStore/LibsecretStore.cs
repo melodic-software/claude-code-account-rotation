@@ -63,9 +63,9 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                     return Result<Unit, string>.Failure(read.Error);
                 }
 
-                return read.Value != token
-                    ? Result<Unit, string>.Failure("the Secret Service did not return the item it was given")
-                    : cleared;
+                return read.Value == token
+                    ? cleared
+                    : Result<Unit, string>.Failure("the Secret Service did not return the item it was given");
             },
             cancellationToken);
     }

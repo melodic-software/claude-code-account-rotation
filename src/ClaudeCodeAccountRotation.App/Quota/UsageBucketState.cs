@@ -28,7 +28,7 @@ internal sealed record UsageBucketState(
             snapshot with { Limits = limits },
             buckets,
             IsSessionlessRead(snapshot) ? snapshot.CapturedAt : null,
-            snapshot.ExtraUsage is not null ? snapshot.CapturedAt : null);
+            snapshot.ExtraUsage is null ? null : snapshot.CapturedAt);
     }
 
     /// <summary>Whether this is an on-demand read that lists no session window, as an Ultra account's does.</summary>

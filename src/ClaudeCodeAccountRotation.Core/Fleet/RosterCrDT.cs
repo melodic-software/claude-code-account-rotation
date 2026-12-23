@@ -127,8 +127,8 @@ public static partial class RosterCrDT
             mergedTombstones.TryGetValue(email, out AccountTombstone? tombstone);
             FieldStamp effectiveDeletion = ResolveEffectiveDeletion(
                 tombstone,
-                localEntry is not null ? localMeta.DeletedBefore : FieldStamp.Zero,
-                remoteEntry is not null ? remoteMeta.DeletedBefore : FieldStamp.Zero,
+                localEntry is null ? FieldStamp.Zero : localMeta.DeletedBefore,
+                remoteEntry is null ? FieldStamp.Zero : remoteMeta.DeletedBefore,
                 now);
 
             bool localAlive = localEntry is not null && (effectiveDeletion.IsZero || localMeta.CreatedAt > effectiveDeletion);
@@ -233,13 +233,13 @@ public static partial class RosterCrDT
 
         return new RosterEntrySyncMetadata(
             CreatedAt: stamp,
-            Alias: entry.Alias is not null ? stamp : FieldStamp.Zero,
+            Alias: entry.Alias is null ? FieldStamp.Zero : stamp,
             Paused: entry.Paused ? stamp : FieldStamp.Zero,
-            Notes: entry.Notes is not null ? stamp : FieldStamp.Zero,
+            Notes: entry.Notes is null ? FieldStamp.Zero : stamp,
             CiTokenGeneratedOn: !entry.HasTokenHalf && entry.CiTokenGeneratedOn is not null ? stamp : FieldStamp.Zero,
-            CostSettingsConfirmedOn: entry.CostSettingsConfirmedOn is not null ? stamp : FieldStamp.Zero,
-            ApiCreditResetDay: entry.ApiCreditResetDay is not null ? stamp : FieldStamp.Zero,
-            ApiCreditExhaustedAt: entry.ApiCreditExhaustedAt is not null ? stamp : FieldStamp.Zero,
+            CostSettingsConfirmedOn: entry.CostSettingsConfirmedOn is null ? FieldStamp.Zero : stamp,
+            ApiCreditResetDay: entry.ApiCreditResetDay is null ? FieldStamp.Zero : stamp,
+            ApiCreditExhaustedAt: entry.ApiCreditExhaustedAt is null ? FieldStamp.Zero : stamp,
             CiRoleHalves: halves.ToImmutable())
         {
             DeletedBefore = deletedBefore,

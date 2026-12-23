@@ -208,9 +208,9 @@ internal static class ConfigurationFile
         string? configuredLive = Text(raw, "liveConfigDirectory");
         string liveConfigDirectory = configuredLive ?? defaults.LiveConfigDirectory;
         string stateFilePath = Text(raw, "stateFilePath")
-            ?? (configuredLive is not null
-                ? Path.Combine(liveConfigDirectory, ".claude.json")
-                : defaults.StateFilePath);
+            ?? (configuredLive is null
+                ? defaults.StateFilePath
+                : Path.Combine(liveConfigDirectory, ".claude.json"));
         return new ClaudeCodeAccountRotationConfiguration(
             liveConfigDirectory,
             stateFilePath,

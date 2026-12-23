@@ -340,12 +340,12 @@ internal sealed partial class StartupReconciliation(
 
         string slotKey = SessionFamilyStore.SlotKey(profilesRoot, slotFolder);
         CredentialPair? parsed = await StagedImportCredentialPairStore.ReadFreshAsync(sourcePath, cancellationToken);
-        string quarantineDir = parsed is not null
-            ? Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, parsed.Fingerprint.Sha256Hex[..12])
-            : Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, "legacy-reserve");
+        string quarantineDir = parsed is null
+            ? Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, "legacy-reserve")
+            : Path.Combine(services.Options.SupersededQuarantineDirectory, slotKey, parsed.Fingerprint.Sha256Hex[..12]);
         string destination = Path.Combine(
             quarantineDir,
-            parsed is not null ? FileSystemCredentialPairStore.FileName : Path.GetFileName(sourcePath));
+            parsed is null ? Path.GetFileName(sourcePath) : FileSystemCredentialPairStore.FileName);
 
         if (File.Exists(destination))
         {

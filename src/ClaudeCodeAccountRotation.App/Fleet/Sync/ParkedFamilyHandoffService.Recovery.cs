@@ -92,7 +92,15 @@ internal sealed partial class ParkedFamilyHandoffService
 
         string? failureReason = null;
         string destCredPath = Path.Combine(sourceSlotPath, FileSystemCredentialPairStore.FileName);
-        if (!File.Exists(destCredPath))
+        if (File.Exists(destCredPath))
+        {
+            CredentialPair? existing = await _pairs.TryReadParkedAsync(sourceSlotPath, cancellationToken);
+            if (existing?.Fingerprint != expectedFingerprint)
+            {
+                failureReason = "destination slot already holds a different or unreadable credential pair";
+            }
+        }
+        else
         {
             try
             {
@@ -106,14 +114,6 @@ internal sealed partial class ParkedFamilyHandoffService
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 failureReason = exception.Message;
-            }
-        }
-        else
-        {
-            CredentialPair? existing = await _pairs.TryReadParkedAsync(sourceSlotPath, cancellationToken);
-            if (existing?.Fingerprint != expectedFingerprint)
-            {
-                failureReason = "destination slot already holds a different or unreadable credential pair";
             }
         }
 
