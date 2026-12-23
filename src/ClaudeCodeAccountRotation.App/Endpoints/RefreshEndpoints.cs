@@ -14,7 +14,7 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>Waits out <see cref="RefreshEndpoints.CiRoleWait"/>. Its own type, so a test can end the wait without moving the schedule's.</summary>
+/// <summary>Waits out <see cref="RefreshEndpoints.CiRoleWait"/>. Its own type, so a test can end the wait.</summary>
 internal delegate Task CiRoleWaitDelay(TimeSpan ceiling, CancellationToken cancellationToken);
 
 /// <summary>

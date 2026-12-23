@@ -38,6 +38,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 3. **Security Headers** ([SecurityHeadersMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/SecurityHeadersMiddleware.cs)): Responses include `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'`.
 4. **No Token Exposure on Dashboard Views** ([DashboardViews.cs](src/ClaudeCodeAccountRotation.App/Dashboard/DashboardViews.cs)): Dashboard payloads carry account metadata and refresh telemetry without raw secret tokens.
 5. **Bounded Loopback Latency**: Loopback `/healthz` and read API probes complete within `--max-latency-ms` (default `2000` ms).
+6. **No Timed Usage Reads or Token Refreshes** ([RefreshRequest.cs](src/ClaudeCodeAccountRotation.App/Quota/RefreshRequest.cs)): Only a request route starts a refresh pass. No background service reads usage or refreshes a parked login, so a usage alert comes only after a read that someone started.
 
 ## Live Verification Gate
 
