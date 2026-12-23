@@ -293,7 +293,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         {
             return;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed wait must not fault the shutdown that awaits it; the failure is logged here.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -374,7 +374,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         {
             _ = exception;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed start must not fault the shutdown that awaits it; the failure is logged here.
         catch (Exception exception)
 #pragma warning restore CA1031
         {

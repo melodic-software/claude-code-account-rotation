@@ -67,9 +67,7 @@ internal static partial class LiveUsageRead
         {
             answer = await cli.ReadAsync(cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             return Result<LiveRead, string>.Failure("the CLI read failed unexpectedly (" + exception.GetType().Name + ")");
         }

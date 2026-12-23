@@ -14,8 +14,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
 /// <summary>
-/// The kill switches: read on the Check roles click, seven organization
-/// switches the page may flip and eight repository switches it only shows, and a
+/// The kill switches: read on the Check roles click, organization
+/// switches the page may flip and repository switches it only shows, and a
 /// toggle that sends only the value of an organization variable that exists.
 /// </summary>
 public sealed class KillSwitchEndpointTests
@@ -83,6 +83,11 @@ public sealed class KillSwitchEndpointTests
             item["writable"]!.GetValue<bool>(),
             item["toggleValue"]?.GetValue<string>()))];
 
+    private static void ShouldShow(
+        List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> shown,
+        (string Name, string Owner, string? State, bool Writable, string? ToggleValue)[] expected) =>
+        shown.Where(row => expected.Any(known => known.Name == row.Name)).ShouldBe(expected);
+
     [Fact]
     public async Task TheCheckReadsTheOrganizationSwitchesAndEachLaneRepositorySwitch()
     {
@@ -109,7 +114,9 @@ public sealed class KillSwitchEndpointTests
             .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/lanes")),
             .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/other")),
         ]);
-        Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!).ShouldBe([
+        List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> shown = Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!);
+        shown.Count.ShouldBe(reader.Paths.Count - 1);
+        ShouldShow(shown, [
             ("AUTOMATION_LANES_ENABLED", "octo", "running", true, "false"),
             ("METERED_API_KEYS_ENABLED", "octo", "stopped", true, "true"),
             ("PR_REVIEW_DISABLED", "octo", "stopped", true, "false"),
@@ -141,12 +148,8 @@ public sealed class KillSwitchEndpointTests
     {
         (string Name, string StopValue)[] stops =
         [
-            ("AUTOMATION_LANES_ENABLED", "false"),
-            ("METERED_API_KEYS_ENABLED", "false"),
-            ("PR_REVIEW_DISABLED", "true"),
-            ("SECURITY_REVIEW_DISABLED", "true"),
-            ("ANTHROPIC_PROVIDER_DISABLED", "true"),
-            ("OPENAI_PROVIDER_DISABLED", "true"),
+            .. KillSwitches.ForScope(KillSwitchScope.Organization)
+                .Select(static kill => (kill.Name, kill.Name.EndsWith("_ENABLED", StringComparison.Ordinal) ? "false" : "true")),
         ];
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;

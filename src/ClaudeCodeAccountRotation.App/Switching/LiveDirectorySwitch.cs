@@ -722,9 +722,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 ? await _pairs.ReadLiveAsync(cancellationToken)
                 : await _pairs.ReadParkedAsync(folder, cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             if (!live || !CliLogoutMonitor.IsTokenAbsence(exception))
             {

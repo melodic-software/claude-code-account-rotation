@@ -194,7 +194,7 @@ internal sealed partial class QuotaRefresh
         {
             _ = exception;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed pass must still record its summary and leave the worker running; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -472,9 +472,7 @@ internal sealed partial class QuotaRefresh
 
             return await ReadAsync(candidate, pair, sentRead, retried: false, stopping);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             LogTurnFailed(candidate.Email.Value, exception.GetType().Name);
             LogTurnFailedDetail(candidate.Email.Value, exception);
@@ -786,7 +784,7 @@ internal sealed partial class QuotaRefresh
                 {
                     return await WriteBackAsync(folder, current, rotated);
                 }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The old refresh token is already spent, so any failure must still save the rotated pair; it is logged here.
                 catch (Exception exception)
 #pragma warning restore CA1031
                 {
@@ -850,6 +848,7 @@ internal sealed partial class QuotaRefresh
     /// </summary>
     private async Task<GatedRefresh> WriteBackAsync(string folder, CredentialPair current, CredentialPair rotated)
     {
+        string name = FolderName(folder);
         for (int attempt = 1; attempt <= _writeBackBackoff.Length; attempt++)
         {
             Exception transient;
@@ -860,17 +859,13 @@ internal sealed partial class QuotaRefresh
                 {
                     if (_logger.IsEnabled(LogLevel.Information))
                     {
-                        // CA1873 does not see through the guard to a source-generated instance log method:
-                        // https://github.com/dotnet/roslyn-analyzers/issues/7690
-#pragma warning disable CA1873 // Evaluation of this argument may be expensive
-                        LogRotated(FolderName(folder), current.Fingerprint.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
-#pragma warning restore CA1873
+                        LogRotated(name, current.Fingerprint.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
                     }
 
                     return new GatedRefresh(Outcome: null, rotated);
                 }
 
-                LogWriteBackRefused(FolderName(folder), written.Error);
+                LogWriteBackRefused(name, written.Error);
                 return await StrandAsync(folder, current.Fingerprint, rotated);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
@@ -878,7 +873,6 @@ internal sealed partial class QuotaRefresh
                 transient = exception;
             }
 
-            string name = FolderName(folder);
             LogWriteBackRetried(name, attempt, transient.GetType().Name);
             LogWriteBackRetriedDetail(name, attempt, transient);
             await _pace(Jittered(_writeBackBackoff[attempt - 1]), CancellationToken.None);

@@ -208,11 +208,7 @@ internal sealed partial class RecoveryFiles
             _state.ClearRecoveryWarning(folder);
             if (_logger.IsEnabled(LogLevel.Information))
             {
-                // CA1873 does not see through the guard to a source-generated instance log method:
-                // https://github.com/dotnet/roslyn-analyzers/issues/7690
-#pragma warning disable CA1873 // Evaluation of this argument may be expensive
-                LogRestored(FolderName(envelope.Folder), envelope.Expected.Sha256Hex[..12], envelope.Pair.Fingerprint.Sha256Hex[..12]);
-#pragma warning restore CA1873
+                LogRestored(folder, envelope.Expected.Sha256Hex[..12], envelope.Pair.Fingerprint.Sha256Hex[..12]);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or JsonException)

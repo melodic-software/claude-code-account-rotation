@@ -30,10 +30,7 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
     private readonly QuotaState _state;
     private readonly ILogger<QuotaRefreshWorker> _logger;
     private readonly Lock _yieldMutex = new();
-    // Borrowed, never owned: the pass that created it disposes it.
-#pragma warning disable CA2213 // Disposable fields should be disposed
-    private CancellationTokenSource? _run;
-#pragma warning restore CA2213
+    private Func<Task>? _cancelRun;
     private bool _yieldRequested;
 
     public QuotaRefreshWorker(QuotaRefresh refresh, QuotaState state, ILogger<QuotaRefreshWorker> logger)
@@ -86,18 +83,18 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             return;
         }
 
-        CancellationTokenSource? run;
+        Func<Task>? cancelRun;
         lock (_yieldMutex)
         {
             _yieldRequested = true;
-            run = _run;
+            cancelRun = _cancelRun;
         }
 
-        if (run is not null)
+        if (cancelRun is not null)
         {
             try
             {
-                await run.CancelAsync();
+                await cancelRun();
             }
             catch (ObjectDisposedException exception)
             {
@@ -143,7 +140,7 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             bool yielded;
             lock (_yieldMutex)
             {
-                _run = run;
+                _cancelRun = run.CancelAsync;
                 yielded = _yieldRequested;
             }
 
@@ -156,7 +153,7 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             {
                 await _refresh.RunAsync(request, run.Token);
             }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The worker loop must survive a failed pass and take the next request; the failure is logged.
             catch (Exception exception)
 #pragma warning restore CA1031
             {
@@ -167,7 +164,7 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
             {
                 lock (_yieldMutex)
                 {
-                    _run = null;
+                    _cancelRun = null;
                     _yieldRequested = false;
                 }
 

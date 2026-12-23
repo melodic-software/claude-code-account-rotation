@@ -651,14 +651,7 @@ public sealed class RefreshEndpointTests
         return factory;
     }
 
-    /// <summary>
-    /// One scripted answer for the socket under both outbound clients, in the
-    /// order the pass will send. The response belongs to whoever dequeues it: the
-    /// handler returns it and the adapter reads and disposes it. CA2000 cannot see
-    /// that hand-off across the queue, and disposing it here would dispose a
-    /// response the pass has not been given yet.
-    /// </summary>
-#pragma warning disable CA2000 // Dispose objects before losing scope
+#pragma warning disable CA2000 // The adapter that dequeues the response disposes it.
     private static void Script(AppFactory factory, string body) =>
         factory.Outbound.Enqueue(RecordingHandler.Json(HttpStatusCode.OK, body));
 #pragma warning restore CA2000
