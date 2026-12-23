@@ -118,16 +118,16 @@ internal sealed partial class PeerSyncService : IDisposable
 
         OAuthAccountBlock? stateBlock = await _localSources.StateFile.ReadAccountBlockAsync(cancellationToken);
         CredentialPair? livePair = await _localSources.Pairs.TryReadLiveAsync(cancellationToken);
+        LiveOwnerRecord ownerRecord = new(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance);
         LiveOwner? resolvedOwner = livePair is null
             ? null
-            : await new LiveOwnerRecord(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance)
-                .ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
+            : await ownerRecord.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
         AccountEmail? liveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
         WindowsHold liveHold = await WindowsHoldResolver.ResolveAsync(
             stateBlock,
             livePair?.Fingerprint,
             _localSources.Profiles,
-            new LiveOwnerRecord(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance),
+            ownerRecord,
             cancellationToken,
             _localSources.Slots.LocalMachine);
 
@@ -142,7 +142,12 @@ internal sealed partial class PeerSyncService : IDisposable
                 CanRelease: false),
         ];
 
-        HashSet<AccountEmail> childLiveAccounts = [];
+        HashSet<string> loggedIn = new(StringComparer.OrdinalIgnoreCase);
+        if (liveEmail is AccountEmail live && livePair is not null)
+        {
+            loggedIn.Add(live.Value);
+        }
+
         HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
         foreach (Peer child in _localSources.LocalPeers.All)
         {
@@ -155,7 +160,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 {
                     if (childView.Value.LiveAccount is AccountEmail childLive)
                     {
-                        childLiveAccounts.Add(childLive);
+                        loggedIn.Add(childLive.Value);
                     }
 
                     if (childView.Value.LiveFingerprint is RefreshTokenFingerprint childFp)
@@ -189,18 +194,7 @@ internal sealed partial class PeerSyncService : IDisposable
         }
 
         IReadOnlyList<ParkedProfile> parkedProfiles = await _localSources.Profiles.ListAsync(cancellationToken);
-        HashSet<string> loggedIn = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> parkedPullable = new(StringComparer.OrdinalIgnoreCase);
-
-        if (liveEmail is AccountEmail live && livePair is not null)
-        {
-            loggedIn.Add(live.Value);
-        }
-
-        foreach (AccountEmail childLive in childLiveAccounts)
-        {
-            loggedIn.Add(childLive.Value);
-        }
 
         HashSet<AccountEmail> candidateEmails = [.. parkedProfiles.Select(static p => p.Email)];
         foreach (RosterEntry entry in roster.Entries)
@@ -434,7 +428,7 @@ internal sealed partial class PeerSyncService : IDisposable
                     return await RecordSyncFailureAsync(peer, "outbound sync payload failed sanitization check", pages, stopwatch, cancellationToken);
                 }
 
-                byte[] payloadBytes = Encoding.UTF8.GetBytes(requestObj.ToJsonString());
+                byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(requestObj);
                 if (payloadBytes.Length > PeerRequestAuthenticator.MaxBodyBytes)
                 {
                     return await RecordSyncFailureAsync(peer, "outbound sync payload exceeded 256 KiB cap", pages, stopwatch, cancellationToken);

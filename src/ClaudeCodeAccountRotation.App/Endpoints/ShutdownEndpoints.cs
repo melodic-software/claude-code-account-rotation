@@ -164,16 +164,12 @@ internal static class ShutdownEndpoints
             return await services.GetRequiredService<ImportJournal>().ReadOpenAsync(cancellationToken) is not null;
         }
 
-        if (await services.GetRequiredService<SwitchJournal>().ReadOpenAsync(cancellationToken) is not null)
-        {
-            return true;
-        }
-
-        if (await services.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(cancellationToken) is not null)
-        {
-            return true;
-        }
-
-        return await services.GetRequiredService<RemoteSwitchJournal>().ReadOpenAsync(cancellationToken) is not null;
+        return await LeaderJournalOpenAsync(services, cancellationToken);
     }
+
+    /// <summary>Whether any of the leader's switch journals is open.</summary>
+    internal static async Task<bool> LeaderJournalOpenAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        await services.GetRequiredService<SwitchJournal>().ReadOpenAsync(cancellationToken) is not null
+        || await services.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(cancellationToken) is not null
+        || await services.GetRequiredService<RemoteSwitchJournal>().ReadOpenAsync(cancellationToken) is not null;
 }

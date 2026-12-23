@@ -511,11 +511,7 @@
     margin-block-end: 0;
   }
 
-  .roster-form {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
+  .roster-form,
   .fields {
     display: flex;
     flex-direction: column;
@@ -674,7 +670,6 @@
   }
   .skeleton-card {
     block-size: 70px;
-    border-radius: var(--radius-md);
   }
   .skeleton-row {
     block-size: 44px;

@@ -298,11 +298,6 @@ else
   app_data=$(default_app_data)
 fi
 
-if [ -z "$app_data" ]; then
-  printf '%s\n' "follower-log: appDataDirectory is not a string" >&2
-  exit 1
-fi
-
 rotate_follower_log() {
   current=$1
   previous1=$1.1
