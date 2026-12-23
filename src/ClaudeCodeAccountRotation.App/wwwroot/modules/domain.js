@@ -183,7 +183,7 @@ export function activeSessionsForceQuestion(body, name) {
     count > 0
       ? `${pluralize(count, "active Claude Code session")} ${count === 1 ? "is" : "are"} running on this machine.`
       : body.message || "Active Claude Code sessions are running on this machine.";
-  return `${countLine}\n\nSwitching to ${name} mid-workflow invalidates the live credentials under those sessions. Wait for active workflows to drain, or force the switch anyway?`;
+  return `${countLine}\n\nSwitching to ${name} mid-workflow moves running sessions to the new account on their next request and can disrupt in-flight runs. Let active workflows drain, or force the switch anyway?`;
 }
 
 export function switchedToast(body) {

@@ -6,18 +6,12 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>No-op detector for platforms or tests that do not inspect local processes.</summary>
 internal sealed class NoActiveClaudeSessionDetector : IActiveClaudeSessionDetector
 {
     public Task<ActiveClaudeSessionsSnapshot> DetectAsync(CancellationToken cancellationToken) =>
         Task.FromResult(ActiveClaudeSessionsSnapshot.Empty);
 }
 
-/// <summary>
-/// Inspects the local process table to detect running Claude Code sessions before
-/// switching live credentials. Fails open with <see cref="ActiveClaudeSessionsSnapshot.ProbeError"/>
-/// when process enumeration fails so restricted environments are never bricked.
-/// </summary>
 internal sealed partial class ProcessActiveClaudeSessionDetector(
     ProcessLister listProcesses,
     Func<int> currentProcessId,
@@ -47,10 +41,6 @@ internal sealed partial class ProcessActiveClaudeSessionDetector(
         return new ActiveClaudeSessionsSnapshot(sessions);
     }
 
-    /// <summary>
-    /// Reads numeric PID directories from <paramref name="procRoot"/> (<c>/proc</c> on Linux)
-    /// without spawning a child process. Vanished or unreadable PIDs are skipped cleanly.
-    /// </summary>
     public static ProcessLister LinuxProcProcessLister(string procRoot = "/proc") =>
         cancellationToken =>
         {
@@ -108,12 +98,31 @@ internal sealed partial class ProcessActiveClaudeSessionDetector(
             }
 
             string? commandLine = TryReadLinuxCmdline(Path.Combine(pidDirectory, "cmdline"));
-            return new ProcessEntry(pid, ParentId: 0, name, commandLine);
+            int parentId = TryReadLinuxParentPid(Path.Combine(pidDirectory, "status"));
+            return new ProcessEntry(pid, parentId, name, commandLine);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    private static int TryReadLinuxParentPid(string statusPath)
+    {
+        if (!File.Exists(statusPath))
+        {
+            return 0;
+        }
+
+        string? line = File.ReadLines(statusPath)
+            .FirstOrDefault(static entry => entry.StartsWith("PPid:", StringComparison.Ordinal));
+        if (line is null)
+        {
+            return 0;
+        }
+
+        string raw = line["PPid:".Length..].Trim();
+        return int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int ppid) ? ppid : 0;
     }
 
     private static string? TryReadLinuxCmdline(string cmdlinePath)

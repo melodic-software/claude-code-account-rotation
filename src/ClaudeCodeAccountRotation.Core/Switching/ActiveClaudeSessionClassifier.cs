@@ -6,9 +6,9 @@ namespace ClaudeCodeAccountRotation.Core.Switching;
 public sealed record ProcessDescriptor(int Id, int ParentId, string Name, string? CommandLine);
 
 /// <summary>
-/// Pure classifier identifying active Claude Code sessions from a process list.
-/// Excludes this tool, its own read-only auth/login helper invocations, and the
-/// Remote Control server (which <see cref="IRemoteControlTask"/> restarts separately).
+/// Pure classifier identifying active Claude Code CLI sessions from a process list.
+/// Excludes this tool, its own child processes, read-only auth/usage helper invocations,
+/// Remote Control server processes, and Windows Claude Desktop Electron processes.
 /// </summary>
 public static class ActiveClaudeSessionClassifier
 {
@@ -23,6 +23,16 @@ public static class ActiveClaudeSessionClassifier
         "-h",
     ];
 
+    private static readonly string[] _desktopPathMarkers =
+    [
+        "\\windowsapps\\",
+        "/windowsapps/",
+        "\\anthropicclaude\\",
+        "/anthropicclaude/",
+        "\\claude\\app-",
+        "/claude/app-",
+    ];
+
     public static IReadOnlyList<ActiveClaudeSession> FindActiveSessions(
         IReadOnlyList<ProcessDescriptor> processes,
         int currentProcessId)
@@ -32,7 +42,9 @@ public static class ActiveClaudeSessionClassifier
         List<ActiveClaudeSession> active = [];
         foreach (ProcessDescriptor process in processes)
         {
-            if (process.Id == currentProcessId || !IsActiveClaudeSession(process))
+            if (process.Id == currentProcessId
+                || (currentProcessId > 0 && process.ParentId == currentProcessId)
+                || !IsActiveClaudeSession(process))
             {
                 continue;
             }
@@ -48,12 +60,6 @@ public static class ActiveClaudeSessionClassifier
         string name = process.Name?.Trim() ?? string.Empty;
         string commandLine = process.CommandLine ?? string.Empty;
 
-        if (name.Contains("claude-code-account-rotation", StringComparison.OrdinalIgnoreCase)
-            || commandLine.Contains("claude-code-account-rotation", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
         bool isClaudeBinary = IsClaudeBinaryName(name);
         bool isClaudeJsEntrypoint = IsRuntimeHost(name) && HasClaudeCodeEntrypoint(commandLine);
         if (!isClaudeBinary && !isClaudeJsEntrypoint)
@@ -61,7 +67,13 @@ public static class ActiveClaudeSessionClassifier
             return false;
         }
 
-        return !IsExcludedHelperCommand(commandLine);
+        string[] tokens = string.IsNullOrWhiteSpace(commandLine) ? [] : Tokenize(commandLine);
+        if (IsClaudeDesktopProcess(tokens))
+        {
+            return false;
+        }
+
+        return !IsExcludedHelperCommand(tokens);
     }
 
     private static bool IsClaudeBinaryName(string name) =>
@@ -79,14 +91,24 @@ public static class ActiveClaudeSessionClassifier
         || commandLine.Contains("claude-code/cli.js", StringComparison.OrdinalIgnoreCase)
         || commandLine.Contains("claude-code\\cli.js", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsExcludedHelperCommand(string commandLine)
+    private static bool IsClaudeDesktopProcess(string[] tokens)
     {
-        if (string.IsNullOrWhiteSpace(commandLine))
+        if (tokens.Length == 0)
         {
             return false;
         }
 
-        string[] tokens = Tokenize(commandLine);
+        string executable = tokens[0];
+        if (_desktopPathMarkers.Any(marker => executable.Contains(marker, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return tokens.Skip(1).Any(static arg => arg.StartsWith("--type=", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsExcludedHelperCommand(string[] tokens)
+    {
         int startIndex = FindFirstArgumentIndex(tokens);
         if (startIndex >= tokens.Length)
         {
@@ -94,7 +116,31 @@ public static class ActiveClaudeSessionClassifier
         }
 
         string firstArg = tokens[startIndex];
-        return _excludedSubcommands.Any(excluded => string.Equals(firstArg, excluded, StringComparison.OrdinalIgnoreCase));
+        if (_excludedSubcommands.Any(excluded => string.Equals(firstArg, excluded, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return IsSafeModeUsageRead(tokens, startIndex);
+    }
+
+    private static bool IsSafeModeUsageRead(string[] tokens, int startIndex)
+    {
+        bool hasSafeMode = false;
+        bool hasNoPersistence = false;
+        for (int i = startIndex; i < tokens.Length; i++)
+        {
+            if (string.Equals(tokens[i], "--safe-mode", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSafeMode = true;
+            }
+            else if (string.Equals(tokens[i], "--no-session-persistence", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoPersistence = true;
+            }
+        }
+
+        return hasSafeMode && hasNoPersistence;
     }
 
     private static int FindFirstArgumentIndex(string[] tokens)

@@ -497,6 +497,13 @@ internal sealed record SwitchOutcomeView(
 /// </summary>
 internal sealed record RemoteControlView(string? Task, bool? Running, string? Error = null);
 
+internal sealed record ActiveClaudeSessionView(int ProcessId, string ProcessName);
+
+internal sealed record ActiveClaudeSessionsView(
+    int Count,
+    IReadOnlyList<ActiveClaudeSessionView> Sessions,
+    string? ProbeError);
+
 /// <summary>
 /// A refused switch as the page reads it: the enum name, which is the stable
 /// handle an operator can search for, and one sentence saying what happened.
@@ -509,13 +516,6 @@ internal sealed record RemoteControlView(string? Task, bool? Running, string? Er
 /// thing this type exists to stop.
 /// </para>
 /// </summary>
-internal sealed record ActiveClaudeSessionView(int ProcessId, string ProcessName);
-
-internal sealed record ActiveClaudeSessionsView(
-    int Count,
-    IReadOnlyList<ActiveClaudeSessionView> Sessions,
-    string? ProbeError);
-
 internal sealed record SwitchRefusalView(
     string Refusal,
     string Message,
@@ -573,7 +573,7 @@ internal sealed record SwitchRefusalView(
         SwitchRefusal.MutationInProgress => "Another credential change is in progress.",
         SwitchRefusal.RefreshInProgress => "A usage refresh is reading this machine's accounts right now; switch again when it finishes.",
         SwitchRefusal.LoginInProgress => "A login is running against one of those folders; finish it or let it expire first.",
-        SwitchRefusal.ActiveSessionsRunning => "Active Claude Code sessions are running on this machine. Wait for active workflows to drain before switching, or retry with force=true to switch anyway.",
+        SwitchRefusal.ActiveSessionsRunning => "Active Claude Code sessions are running on this machine. Let active workflows finish or drain before switching, or retry with force=true to switch anyway.",
         _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
     };
 }

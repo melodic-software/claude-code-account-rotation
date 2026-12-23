@@ -78,6 +78,8 @@ internal static class SwitchEndpoints
                 return Results.BadRequest(new { error = target.Error });
             }
 
+            await worker.YieldAsync(cancellationToken);
+
             if (force != true)
             {
                 ActiveClaudeSessionsSnapshot running = await activeSessions.DetectAsync(cancellationToken);
@@ -86,8 +88,6 @@ internal static class SwitchEndpoints
                     return RefusedActiveSessions(running.Sessions);
                 }
             }
-
-            await worker.YieldAsync(cancellationToken);
 
             Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
             if (retried.IsFailure)

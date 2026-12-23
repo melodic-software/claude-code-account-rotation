@@ -137,7 +137,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     /// <summary>The Remote Control task, doubled so no test reads or restarts this machine's own.</summary>
     public FakeRemoteControlTask RemoteControl { get; } = new();
 
-    /// <summary>Active Claude Code session detector, doubled so tests never observe live host processes.</summary>
     public FakeActiveClaudeSessionDetector ActiveSessions { get; } = new();
 
     /// <summary>The scripted <c>claude setup-token</c> every CI token test drives.</summary>
@@ -492,7 +491,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    /// <summary>Configurable active Claude Code session detector for switch endpoint tests.</summary>
     internal sealed class FakeActiveClaudeSessionDetector : IActiveClaudeSessionDetector
     {
         public IReadOnlyList<ActiveClaudeSession> Sessions { get; set; } = [];

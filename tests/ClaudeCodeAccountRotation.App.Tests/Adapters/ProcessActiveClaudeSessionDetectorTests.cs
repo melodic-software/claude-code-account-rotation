@@ -8,7 +8,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 public sealed class ProcessActiveClaudeSessionDetectorTests
 {
     [Fact]
-    public async Task LinuxProcProcessListerReadsNumericPidDirectoriesAndFiltersHelpers()
+    public async Task LinuxProcProcessListerReadsNumericPidDirectoriesParentPidAndFiltersHelpers()
     {
         string fakeProc = Path.Combine(Path.GetTempPath(), "ccar-proc-test-" + Guid.NewGuid().ToString("N"));
         try
@@ -16,10 +16,16 @@ public sealed class ProcessActiveClaudeSessionDetectorTests
             Directory.CreateDirectory(Path.Combine(fakeProc, "101"));
             await File.WriteAllTextAsync(Path.Combine(fakeProc, "101", "comm"), "claude\n", TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(fakeProc, "101", "cmdline"), "claude\0--print\0hello\0", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fakeProc, "101", "status"), "Name:\tclaude\nPPid:\t1\n", TestContext.Current.CancellationToken);
 
             Directory.CreateDirectory(Path.Combine(fakeProc, "102"));
             await File.WriteAllTextAsync(Path.Combine(fakeProc, "102", "comm"), "claude\n", TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(fakeProc, "102", "cmdline"), "claude\0auth\0status\0", TestContext.Current.CancellationToken);
+
+            Directory.CreateDirectory(Path.Combine(fakeProc, "103"));
+            await File.WriteAllTextAsync(Path.Combine(fakeProc, "103", "comm"), "claude\n", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fakeProc, "103", "cmdline"), "claude\0" + string.Join('\0', ClaudeCliUsageReader.Arguments) + "\0", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fakeProc, "103", "status"), "Name:\tclaude\nPPid:\t9999\n", TestContext.Current.CancellationToken);
 
             Directory.CreateDirectory(Path.Combine(fakeProc, "self"));
 

@@ -17,7 +17,6 @@ internal static class EndpointRefusals
     public static IResult Refused(SwitchRefusal refusal, IReadOnlyList<string>? activeHolders = null) =>
         Results.Json(SwitchRefusalView.Of(refusal, activeHolders), statusCode: StatusCodes.Status409Conflict);
 
-    /// <summary>A 409 when active Claude Code sessions are running and the caller did not pass <c>force=true</c>.</summary>
     public static IResult RefusedActiveSessions(IReadOnlyList<ActiveClaudeSession> sessions) =>
         Results.Json(SwitchRefusalView.OfActiveSessions(sessions), statusCode: StatusCodes.Status409Conflict);
 
