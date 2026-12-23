@@ -38,8 +38,17 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
 
     private static CiTokenRequest Request(CiTokenSecret? secret = null) => new(Email(Account), secret ?? RepoSecret, null, []);
 
-    private ClaudeCliSetupTokenRunner Runner(TimeProvider? clock = null) =>
-        new(_script.Start, _secrets, _roster, clock ?? TimeProvider.System, _logger, TimeSpan.FromSeconds(10));
+    private ClaudeCliSetupTokenRunner Runner(TimeProvider? clock = null, TimeSpan? replyBudget = null) =>
+        new(_script.Start, _secrets, _roster, clock ?? TimeProvider.System, _logger, replyBudget ?? TimeSpan.FromSeconds(10));
+
+    private static async Task<LoginSession> StartAsync(ClaudeCliSetupTokenRunner runner) =>
+        (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+
+    private static async Task<LoginSession> StartAndAnswerAsync(ClaudeCliSetupTokenRunner runner, string code)
+    {
+        LoginSession started = await StartAsync(runner);
+        return (await runner.SubmitCodeAsync(started.Id, code, TestContext.Current.CancellationToken)).Value;
+    }
 
     private async Task OnRosterAsync() =>
         await _roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(Account))), TestContext.Current.CancellationToken);
@@ -77,7 +86,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         await OnRosterAsync();
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         await runner.SubmitCodeAsync(started.Id, "code#state", TestContext.Current.CancellationToken);
         await runner.FinishedAsync(started.Id);
 
@@ -105,9 +114,8 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _script.OnCode = static (child, _) => child.Emit(SetupTokenScript.RetryScreen);
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "bad", TestContext.Current.CancellationToken)).Value;
-        await runner.FinishedAsync(started.Id);
+        LoginSession answered = await StartAndAnswerAsync(runner, "bad");
+        await runner.FinishedAsync(answered.Id);
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("rejected");
@@ -123,7 +131,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task ACodeThatCannotBeTypedIsRefusedAndTheSessionGoesOn(string? code, string why)
     {
         using ClaudeCliSetupTokenRunner runner = Runner();
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
 
         (await runner.SubmitCodeAsync(started.Id, code!, TestContext.Current.CancellationToken)).Error.ShouldBe(why);
         (await runner.SubmitCodeAsync(started.Id, new string('c', 257), TestContext.Current.CancellationToken)).Error
@@ -137,7 +145,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task ScreensRedrawnWhileTheCodeIsAwaitedDoNotChangeTheOutcome()
     {
         using ClaudeCliSetupTokenRunner runner = Runner();
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         for (int redraw = 0; redraw < 20; redraw++)
         {
             _script.Last.Emit("\r\n" + SetupTokenScript.SignInUrl + "&again\r\n Paste code here if prompted > ");
@@ -158,8 +166,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
             SetupTokenScript.SuccessScreen(SetupTokenScript.Token) + SetupTokenScript.SuccessScreen(SetupTokenScript.Token[..^2] + "BB"));
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("more than one token");
@@ -178,7 +185,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         };
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken);
         await runner.FinishedAsync(started.Id);
 
@@ -191,8 +198,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _script.OnCode = static (child, _) => child.Exit();
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("without printing a token");
@@ -206,9 +212,8 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _secrets.SetError = "gh secret set exited with code 1";
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
-        await runner.FinishedAsync(started.Id);
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
+        await runner.FinishedAsync(answered.Id);
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("not kept anywhere");
@@ -221,7 +226,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     {
         _script.PrintsUrl = false;
         _script.OnCode = static (_, _) => { };
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(200));
+        using ClaudeCliSetupTokenRunner runner = Runner(replyBudget: TimeSpan.FromMilliseconds(200));
 
         Result<LoginSession, string> started = await runner.StartAsync(Request(), TestContext.Current.CancellationToken);
 
@@ -247,9 +252,9 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task ASecondCodeIsRefusedWhileTheFirstIsAnswered()
     {
         _script.OnCode = static (_, _) => { };
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(100));
+        using ClaudeCliSetupTokenRunner runner = Runner(replyBudget: TimeSpan.FromMilliseconds(100));
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         await runner.SubmitCodeAsync(started.Id, "first", TestContext.Current.CancellationToken);
         Result<LoginSession, string> second = await runner.SubmitCodeAsync(started.Id, "second", TestContext.Current.CancellationToken);
 
@@ -264,7 +269,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     {
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         Result<LoginSession, string> submitted = await runner.SubmitCodeAsync(started.Id, code, TestContext.Current.CancellationToken);
 
         submitted.IsFailure.ShouldBeTrue();
@@ -278,7 +283,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         TestClock clock = new(DateTimeOffset.UtcNow);
         using ClaudeCliSetupTokenRunner runner = Runner(clock);
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         clock.Advance(ClaudeCliSetupTokenRunner.SessionLifetime);
 
         runner.Status(started.Id)!.State.ShouldBe(LoginSessionState.Expired);
@@ -327,8 +332,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _script.OnCode = (child, _) => child.Emit("Your OAuth token:\r\n\r\n" + token[..60] + "\r\n" + token[60..] + "\r\n\r\nStore this token securely.\r\n");
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("broken across rows");
@@ -363,10 +367,9 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task ACodeThatGetsNoAnswerFailsWithinTheReplyBudgetShowingTheScreen()
     {
         _script.OnCode = static (child, _) => child.Emit("\r\n Paste code here if prompted > ******************ef#state\r\n Still thinking\r\n");
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(300));
+        using ClaudeCliSetupTokenRunner runner = Runner(replyBudget: TimeSpan.FromMilliseconds(300));
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code-abcdef#state", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code-abcdef#state");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("did not answer the code");
@@ -387,9 +390,9 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
             clock.ExpireNewTimers = true;
             child.Emit(SetupTokenScript.SuccessScreen(SetupTokenScript.Token));
         };
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, clock, _logger, TimeSpan.FromSeconds(10));
+        using ClaudeCliSetupTokenRunner runner = Runner(clock);
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken);
         await runner.FinishedAsync(started.Id);
 
@@ -401,10 +404,9 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task TheScreenShownForAStuckSessionNeverCarriesATokenStillArriving()
     {
         _script.OnCode = static (child, _) => child.Emit("\r\n Your OAuth token (valid for 1 year):\r\n\r\n " + SetupTokenScript.Token);
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromMilliseconds(300));
+        using ClaudeCliSetupTokenRunner runner = Runner(replyBudget: TimeSpan.FromMilliseconds(300));
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("Your OAuth token");
@@ -419,10 +421,9 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task AnErrorScreenOtherThanTheRetryOneEndsTheSessionAtOnce(string screen)
     {
         _script.OnCode = (child, _) => child.Emit("\r\n " + screen + "\r\n");
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, TimeProvider.System, _logger, TimeSpan.FromSeconds(5));
+        using ClaudeCliSetupTokenRunner runner = Runner(replyBudget: TimeSpan.FromSeconds(5));
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = await StartAndAnswerAsync(runner, "code");
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("rejected");
@@ -436,7 +437,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _script.OnCode = static (_, _) => throw new IOException("broken pipe");
         using ClaudeCliSetupTokenRunner runner = Runner();
 
-        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        LoginSession started = await StartAsync(runner);
         Result<LoginSession, string> submitted = await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken);
 
         submitted.IsFailure.ShouldBeTrue();

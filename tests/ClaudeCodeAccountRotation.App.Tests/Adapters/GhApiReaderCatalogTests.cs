@@ -25,7 +25,7 @@ public sealed class GhApiReaderCatalogTests
     private static JsonObject File(string text)
     {
         string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
-        string wrapped = string.Join("\n", Enumerable.Range(0, (encoded.Length + 59) / 60).Select(index => encoded.Substring(index * 60, Math.Min(60, encoded.Length - (index * 60)))));
+        string wrapped = string.Join("\n", encoded.Chunk(60).Select(static row => new string(row)));
         return new JsonObject { ["type"] = "file", ["encoding"] = "base64", ["path"] = "lane-funding.json", ["content"] = wrapped + "\n" };
     }
 

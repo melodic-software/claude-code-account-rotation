@@ -11,6 +11,8 @@ public sealed class HolderRecordFileTests : IDisposable
 
     public HolderRecordFileTests() => Directory.CreateDirectory(_folder);
 
+    private string RecordPath => HolderRecordFile.PathIn(_folder);
+
     private static HolderRecord Record(SideName side) =>
         new(side, CredentialFiles.Pair("refresh-a").Fingerprint, new DateTimeOffset(2026, 9, 20, 14, 2, 0, TimeSpan.Zero));
 
@@ -33,7 +35,7 @@ public sealed class HolderRecordFileTests : IDisposable
     [Fact]
     public async Task ARecordThatIsNotJsonReadsAsNoRecordRatherThanThrowing()
     {
-        await File.WriteAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), "{ truncated", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(RecordPath, "{ truncated", TestContext.Current.CancellationToken);
 
         (await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
@@ -41,7 +43,7 @@ public sealed class HolderRecordFileTests : IDisposable
     [Fact]
     public async Task ARecordMissingAFieldReadsAsNoRecord()
     {
-        await File.WriteAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), """{"side":"wsl"}""", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(RecordPath, """{"side":"wsl"}""", TestContext.Current.CancellationToken);
 
         (await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken)).ShouldBeNull();
     }
@@ -63,7 +65,7 @@ public sealed class HolderRecordFileTests : IDisposable
 
         await HolderRecordFile.DeleteAsync(_folder, TestContext.Current.CancellationToken);
 
-        File.Exists(Path.Combine(_folder, HolderRecordFile.FileName)).ShouldBeFalse();
+        File.Exists(RecordPath).ShouldBeFalse();
     }
 
     [Fact]
@@ -71,7 +73,7 @@ public sealed class HolderRecordFileTests : IDisposable
     {
         await HolderRecordFile.DeleteAsync(_folder, TestContext.Current.CancellationToken);
 
-        File.Exists(Path.Combine(_folder, HolderRecordFile.FileName)).ShouldBeFalse();
+        File.Exists(RecordPath).ShouldBeFalse();
     }
 
     [Fact]
@@ -79,7 +81,7 @@ public sealed class HolderRecordFileTests : IDisposable
     {
         await HolderRecordFile.WriteAsync(_folder, Record(SideName.Wsl), TestContext.Current.CancellationToken);
 
-        string written = await File.ReadAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), TestContext.Current.CancellationToken);
+        string written = await File.ReadAllTextAsync(RecordPath, TestContext.Current.CancellationToken);
 
         written.ShouldNotContain("refresh-a");
         written.ShouldContain(CredentialFiles.Pair("refresh-a").Fingerprint.Sha256Hex);
@@ -94,7 +96,7 @@ public sealed class HolderRecordFileTests : IDisposable
 
         await HolderRecordFile.WriteAsync(_folder, written, TestContext.Current.CancellationToken);
 
-        string json = await File.ReadAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), TestContext.Current.CancellationToken);
+        string json = await File.ReadAllTextAsync(RecordPath, TestContext.Current.CancellationToken);
         json.ShouldContain("\"machine\"");
         json.ShouldContain("workstation-01");
         HolderRecord? read = await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken);
@@ -107,7 +109,7 @@ public sealed class HolderRecordFileTests : IDisposable
     {
         string fingerprint = CredentialFiles.Pair("refresh-a").Fingerprint.Sha256Hex;
         string legacyJson = $$"""{"side":"wsl","fingerprint":"{{fingerprint}}","since":"2026-09-20T14:02:00.0000000+00:00"}""";
-        await File.WriteAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), legacyJson, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(RecordPath, legacyJson, TestContext.Current.CancellationToken);
 
         HolderRecord? read = await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken);
 
@@ -123,7 +125,7 @@ public sealed class HolderRecordFileTests : IDisposable
     [InlineData("""{"side":"wsl","fingerprint":"1111111111111111111111111111111111111111111111111111111111111111","since":"2026-09-20T14:02:00Z","machine":42}""")]
     public async Task ARecordWithMalformedMachineReadsAsNoRecordRatherThanThrowing(string json)
     {
-        await File.WriteAllTextAsync(Path.Combine(_folder, HolderRecordFile.FileName), json, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(RecordPath, json, TestContext.Current.CancellationToken);
 
         (await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken)).ShouldBeNull();
     }

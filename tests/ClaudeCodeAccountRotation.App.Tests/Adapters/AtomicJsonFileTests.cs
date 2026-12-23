@@ -121,37 +121,28 @@ public sealed class AtomicJsonFileTests : IDisposable
     /// by their owner and by nobody else. One leg runs per machine; CI runs both.
     /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "File modes are a Unix behavior")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task CreatesOwnerOnlyFilesOnUnix()
     {
         string path = Path.Combine(_directory, "state.json");
 
         await AtomicJsonFile.WriteAsync(path, new JsonObject { ["a"] = 1 }, TestContext.Current.CancellationToken);
 
-        if (!OperatingSystem.IsWindows())
-        {
-            UnixMode(path).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-
+        File.GetUnixFileMode(path).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
         Directory.GetFiles(_directory).ShouldBe([path]);
     }
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Access control lists are a Windows behavior")]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public async Task CreatesOwnerOnlyFilesOnWindows()
     {
         string path = Path.Combine(_directory, "state.json");
 
         await AtomicJsonFile.WriteAsync(path, new JsonObject { ["a"] = 1 }, TestContext.Current.CancellationToken);
 
-        if (OperatingSystem.IsWindows())
-        {
-            GrantedIdentities(path).ShouldBe([CurrentUserSid()]);
-        }
-
+        GrantedIdentities(path).ShouldBe([CurrentUserSid()]);
         Directory.GetFiles(_directory).ShouldBe([path]);
     }
-
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private static UnixFileMode UnixMode(string path) => File.GetUnixFileMode(path);
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string CurrentUserSid() => WindowsIdentity.GetCurrent().User!.Value;

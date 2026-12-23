@@ -58,6 +58,16 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         clock ?? TimeProvider.System,
         logger ?? NullLogger<ClaudeCliLoginSessionRunner>.Instance);
 
+    private async Task<LoginSession> StartParkedAsync(ClaudeCliLoginSessionRunner runner)
+    {
+        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
+        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        return started.Value;
+    }
+
+    private static Task FinishAsync(ClaudeCliLoginSessionRunner runner, LoginSessionId sessionId) =>
+        runner.FinishedAsync(sessionId).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
     /// <summary>
     /// Probes the gate without waiting: a zero timeout settles the acquire before
     /// it returns, so the answer reflects the gate at the moment of the call.
@@ -125,9 +135,8 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
             return _script.Start(arguments, folder);
         });
 
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
+        await StartParkedAsync(runner);
 
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
         bool gateWasHeld = !await gateFreeAtSpawn.ShouldNotBeNull();
         gateWasHeld.ShouldBeTrue();
     }
@@ -143,12 +152,11 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         ProbingLogger logger = new();
         using ClaudeCliLoginSessionRunner runner = Runner(logger: logger);
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
         Task<bool>? gateFreeProbe = null;
         logger.OnLog = () =>
         {
-            if (gateFreeProbe is not null || runner.Status(started.Value.Id)?.State != LoginSessionState.Failed)
+            if (gateFreeProbe is not null || runner.Status(started.Id)?.State != LoginSessionState.Failed)
             {
                 return;
             }
@@ -157,7 +165,7 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         };
 
         _script.Last.Exit();
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await FinishAsync(runner, started.Id);
 
         bool gateFreeAtOutcome = await gateFreeProbe.ShouldNotBeNull("the session never showed Failed while logging");
         gateFreeAtOutcome.ShouldBeTrue("the gate was still held when the session first showed Failed");
@@ -182,10 +190,8 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         await WriteStateFileAsync(LiveEmail);
         using ClaudeCliLoginSessionRunner runner = Runner();
 
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
-        started.Value.SignInUrl!.Query.ShouldEndWith("&login_hint=parked%40example.com");
+        LoginSession started = await StartParkedAsync(runner);
+        started.SignInUrl!.Query.ShouldEndWith("&login_hint=parked%40example.com");
         runner.IsRunningAgainst(Folder(ParkedEmail)).ShouldBeTrue();
         runner.IsRunningAgainst(Folder(LiveEmail)).ShouldBeFalse();
     }
@@ -203,7 +209,7 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
             return Task.CompletedTask;
         };
         using ClaudeCliLoginSessionRunner runner = Runner();
-        LoginSession session = (await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken)).Value;
+        LoginSession session = await StartParkedAsync(runner);
 
         Task<Result<LoginSession, string>> first = Task.Run(
             () => runner.SubmitCodeAsync(session.Id, "111111", TestContext.Current.CancellationToken),
@@ -229,13 +235,10 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
             (_, _) => Result<ILoginChild, string>.Success(new FaultingLoginChild()),
             clock,
             logger);
-        string folder = Folder(ParkedEmail);
 
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), folder, TestContext.Current.CancellationToken);
-
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        LoginSession status = runner.Status(started.Value.Id).ShouldNotBeNull();
+        LoginSession started = await StartParkedAsync(runner);
+        await FinishAsync(runner, started.Id);
+        LoginSession status = runner.Status(started.Id).ShouldNotBeNull();
         status.State.ShouldBe(LoginSessionState.Failed);
         status.ExpiresAt.ShouldBeGreaterThan(clock.GetUtcNow());
         status.Message.ShouldNotBeNull().ShouldContain("credential file");
@@ -247,10 +250,9 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     public async Task DisposeAfterThePumpHasFinishedDoesNotThrowAndCanBeCalledTwice()
     {
         using ClaudeCliLoginSessionRunner runner = Runner();
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
         _script.Last.Exit();
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await FinishAsync(runner, started.Id);
 
         var watch = Stopwatch.StartNew();
         runner.Dispose();
@@ -264,8 +266,7 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         using var child = new HungLoginChild();
         using ClaudeCliLoginSessionRunner runner = Runner((_, _) => Result<ILoginChild, string>.Success(child));
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
 
         var watch = Stopwatch.StartNew();
         runner.Dispose();
@@ -282,19 +283,18 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
         _script.Last.Exit();
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        runner.Status(started.Value.Id).ShouldNotBeNull().State.ShouldBe(LoginSessionState.Failed);
+        await FinishAsync(runner, started.Id);
+        runner.Status(started.Id).ShouldNotBeNull().State.ShouldBe(LoginSessionState.Failed);
 
         clock.Advance(ClaudeCliLoginSessionRunner.CompletedSessionRetention - TimeSpan.FromTicks(1));
         runner.EvictFinishedSessions();
-        runner.Status(started.Value.Id).ShouldNotBeNull();
+        runner.Status(started.Id).ShouldNotBeNull();
 
         clock.Advance(TimeSpan.FromTicks(1));
         runner.EvictFinishedSessions();
-        runner.Status(started.Value.Id).ShouldBeNull();
+        runner.Status(started.Id).ShouldBeNull();
     }
 
     [Fact]
@@ -302,11 +302,10 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         var clock = new CapturingClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
         int timersAtStart = clock.Created.Count;
         _script.Last.Exit();
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await FinishAsync(runner, started.Id);
 
         runner.SessionCount.ShouldBe(1);
         clock.Created.Count.ShouldBe(timersAtStart + 1);
@@ -327,12 +326,11 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
 
         clock.Advance(ClaudeCliLoginSessionRunner.SessionLifetime + ClaudeCliLoginSessionRunner.CompletedSessionRetention);
         runner.EvictFinishedSessions();
-        LoginSession status = runner.Status(started.Value.Id).ShouldNotBeNull();
+        LoginSession status = runner.Status(started.Id).ShouldNotBeNull();
         status.State.ShouldBe(LoginSessionState.Expired);
     }
 
@@ -341,20 +339,19 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         var clock = new TestClock(new DateTimeOffset(2026, 9, 22, 0, 0, 0, TimeSpan.Zero));
         using ClaudeCliLoginSessionRunner runner = Runner(clock: clock);
-        Result<LoginSession, string> started = await runner.StartAsync(Email(ParkedEmail), Folder(ParkedEmail), TestContext.Current.CancellationToken);
-        started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : "");
+        LoginSession started = await StartParkedAsync(runner);
         using IDisposable hold = await _gate.AcquireAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         clock.Advance(ClaudeCliLoginSessionRunner.SessionLifetime);
-        runner.Status(started.Value.Id).ShouldNotBeNull().State.ShouldBe(LoginSessionState.Expired);
+        runner.Status(started.Id).ShouldNotBeNull().State.ShouldBe(LoginSessionState.Expired);
         clock.Advance(ClaudeCliLoginSessionRunner.CompletedSessionRetention);
         runner.EvictFinishedSessions();
-        runner.Status(started.Value.Id).ShouldNotBeNull();
+        runner.Status(started.Id).ShouldNotBeNull();
 
         hold.Dispose();
-        await runner.FinishedAsync(started.Value.Id).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await FinishAsync(runner, started.Id);
         runner.EvictFinishedSessions();
-        runner.Status(started.Value.Id).ShouldBeNull();
+        runner.Status(started.Id).ShouldBeNull();
     }
 
     public void Dispose()

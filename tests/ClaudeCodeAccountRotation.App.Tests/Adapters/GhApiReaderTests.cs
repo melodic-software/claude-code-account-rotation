@@ -85,14 +85,10 @@ public sealed class GhApiReaderTests : IDisposable
     public async Task AStandInGhIsRunWithTheReadsArgumentsAndItsAnswerRead()
     {
         string recorded = Path.Combine(_root, "recorded");
-        string gh = Path.Combine(_root, "gh");
-        await File.WriteAllTextAsync(
-            gh,
-            "#!/bin/sh\n"
-            + "echo \"$*\" > '" + recorded + ".args'\n"
-            + "printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n{\"total_count\":0,\"secrets\":[]}'\n",
-            TestContext.Current.CancellationToken);
-        File.SetUnixFileMode(gh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string gh = StandInScripts.WriteShell(
+            Path.Combine(_root, "gh"),
+            "echo \"$*\" > '" + recorded + ".args'\n"
+            + "printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n{\"total_count\":0,\"secrets\":[]}'\n");
 
         Result<JsonNode, GhApiFailure> read = await new GhApiReader(gh, TimeSpan.FromSeconds(30))
             .GetAsync("orgs/octo/actions/secrets?per_page=100&page=1", TestContext.Current.CancellationToken);

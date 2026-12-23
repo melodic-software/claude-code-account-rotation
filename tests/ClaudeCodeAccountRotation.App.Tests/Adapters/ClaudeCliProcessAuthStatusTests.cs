@@ -40,17 +40,20 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
             return FakeCli(windowsBody);
         }
 
-        string path = Path.Combine(_root, "claude.sh");
-        File.WriteAllText(path, "#!/bin/sh\n" + unixBody + "\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new ClaudeExecutable(path, []);
+        return new ClaudeExecutable(StandInScripts.WriteShell(Path.Combine(_root, "claude.sh"), unixBody + "\n"), []);
     }
+
+    private static ClaudeCliProcessAuthStatus Reader(
+        ClaudeExecutable cli,
+        RecordingLogger<ClaudeCliProcessAuthStatus>? logger = null,
+        TimeSpan? timeout = null) =>
+        new(cli, _defaultLayout, timeout ?? TimeSpan.FromSeconds(30), logger ?? new RecordingLogger<ClaudeCliProcessAuthStatus>());
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "The fake CLI is a Windows batch file")]
     public async Task AShimPathHoldingACommandSeparatorIsRunAsOneOperand()
     {
         ClaudeExecutable cli = FakeCli("echo {\"loggedIn\":true,\"email\":\"a@example.com\"}", Path.Combine(_root, "npm&tools"));
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        ClaudeCliProcessAuthStatus reader = Reader(cli);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -81,7 +84,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     public async Task ParsesTheStatusJsonAndPassesTheConfigDirectory()
     {
         ClaudeExecutable cli = FakeCli("set \"dir=%CLAUDE_CONFIG_DIR:\\=/%\"\r\necho {\"loggedIn\":true,\"email\":\"a@example.com\",\"authMethod\":\"claude.ai\",\"orgName\":\"Personal\",\"subscriptionType\":\"max\",\"projectsDirectory\":\"%dir%/projects\"}");
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        ClaudeCliProcessAuthStatus reader = Reader(cli);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(_root, TestContext.Current.CancellationToken);
 
@@ -97,7 +100,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         ClaudeExecutable cli = FakeCli("echo not logged in 1>&2\r\nexit /b 3");
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -112,7 +115,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         ClaudeExecutable cli = FakeCli("echo sk-ant-secret-looking-text 1>&2\r\nexit /b 1");
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<Unit, string> result = await reader.LogoutAsync(_root, TestContext.Current.CancellationToken);
 
@@ -125,7 +128,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     public async Task AHungProcessIsKilledAtTheTimeout()
     {
         ClaudeExecutable cli = FakeCli("ping -n 30 127.0.0.1 >nul");
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromMilliseconds(500), new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        ClaudeCliProcessAuthStatus reader = Reader(cli, timeout: TimeSpan.FromMilliseconds(500));
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -144,7 +147,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
             "cat '" + payloadPath + "' >&2\nexit 3",
             "type \"" + payloadPath + "\" 1>&2\r\nexit /b 3");
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -165,11 +168,10 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         const string sentinel = "TIMEOUT_STDERR_SENTINEL_9f2e";
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(
+        ClaudeCliProcessAuthStatus reader = Reader(
             ShellCli("echo " + sentinel + " >&2\nsleep 30", "echo " + sentinel + " 1>&2\r\nping -n 30 127.0.0.1 >nul"),
-            _defaultLayout,
-            TimeSpan.FromSeconds(1),
-            logger);
+            logger,
+            TimeSpan.FromSeconds(1));
         int unobservedReads = 0;
         void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
         {
@@ -207,11 +209,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     [Fact]
     public async Task ACallerCancellationStillThrowsAfterTheChildIsKilled()
     {
-        ClaudeCliProcessAuthStatus reader = new(
-            ShellCli("sleep 30", "ping -n 30 127.0.0.1 >nul"),
-            _defaultLayout,
-            TimeSpan.FromSeconds(30),
-            new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        ClaudeCliProcessAuthStatus reader = Reader(ShellCli("sleep 30", "ping -n 30 127.0.0.1 >nul"));
         using CancellationTokenSource caller = new(TimeSpan.FromMilliseconds(300));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, TestContext.Current.CancellationToken);
 
@@ -223,6 +221,10 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         "printf '%s\\n' '" + json + "'\nexit " + exitCode,
         "echo " + json + "\r\nexit /b " + exitCode);
 
+    private ClaudeExecutable ConfigDirectoryRecordingCli(string seenPath) => ShellCli(
+        "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
+        "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
+
     /// <summary>The documented exit code for a folder with no login is 1: https://code.claude.com/docs/en/cli-reference</summary>
     [Theory]
     [InlineData(1)]
@@ -231,7 +233,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         ClaudeExecutable cli = PrintingCli("{\"loggedIn\":false}", exitCode);
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -251,7 +253,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     {
         ClaudeExecutable cli = PrintingCli(printed, exitCode);
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -266,7 +268,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     public async Task AStatusThatIsNotAJsonObjectIsAFailure(string printed)
     {
         RecordingLogger<ClaudeCliProcessAuthStatus> logger = new();
-        ClaudeCliProcessAuthStatus reader = new(PrintingCli(printed, exitCode: 0), _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(PrintingCli(printed, exitCode: 0), logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
@@ -284,9 +286,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         string seenPath = Path.Combine(_root, "seen.txt");
         string liveDirectory = Path.Combine(_root, ".claude");
         string stateFilePath = Path.Combine(stateFileInsideLiveFolder ? liveDirectory : _root, ".claude.json");
-        ClaudeExecutable cli = ShellCli(
-            "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
-            "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
+        ClaudeExecutable cli = ConfigDirectoryRecordingCli(seenPath);
         ClaudeCliProcessAuthStatus reader = new(
             cli,
             ClaudeCliUsageReader.ConfigDirectoryFor(liveDirectory, stateFilePath, homeDirectory: _root),
@@ -308,9 +308,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     public async Task TheCompositionGivesTheStatusReaderTheConfiguredLiveFolder()
     {
         string seenPath = Path.Combine(_root, "seen.txt");
-        ClaudeExecutable cli = ShellCli(
-            "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
-            "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
+        ClaudeExecutable cli = ConfigDirectoryRecordingCli(seenPath);
         await using AppFactory factory = new();
         JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
         configuration["claudeExecutable"] = cli.Shim ?? cli.FileName;
@@ -345,7 +343,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
     public async Task ALogoutThatExitsOneIsAFailureWhateverItPrints()
     {
         ClaudeExecutable cli = PrintingCli("{\"loggedIn\":false}", exitCode: 1);
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), new RecordingLogger<ClaudeCliProcessAuthStatus>());
+        ClaudeCliProcessAuthStatus reader = Reader(cli);
 
         Result<Unit, string> result = await reader.LogoutAsync(_root, TestContext.Current.CancellationToken);
 
@@ -438,7 +436,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         ClaudeExecutable cli = ShellCli(
             "printf '%s\\n' '" + sentinel + " is not json'",
             "echo " + sentinel + " is not json");
-        ClaudeCliProcessAuthStatus reader = new(cli, _defaultLayout, TimeSpan.FromSeconds(30), logger);
+        ClaudeCliProcessAuthStatus reader = Reader(cli, logger);
 
         Result<ClaudeAuthStatus, string> result = await reader.ReadAsync(null, TestContext.Current.CancellationToken);
 
