@@ -12,7 +12,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Logging;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -57,12 +57,10 @@ internal static class SwitchEndpoints
             ClaudeStateFile stateFile,
             ICredentialPairStore pairs,
             SharedStoreSlots slots,
-            SwitchOptions options,
+            LiveOwnerRecord liveOwner,
             RosterFile rosterFile,
             ParkedFamilyHandoffService handoffService,
             PeerSyncTrigger syncTrigger,
-            TimeProvider timeProvider,
-            ILoggerFactory loggers,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -76,12 +74,12 @@ internal static class SwitchEndpoints
             Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
             if (retried.IsFailure)
             {
-                return Results.Json(SwitchRefusalView.Of(retried.Error), statusCode: StatusCodes.Status409Conflict);
+                return Refused(retried.Error);
             }
 
             if (!restartLock.TryEnter())
             {
-                return Results.Json(SwitchRefusalView.Of(SwitchRefusal.MutationInProgress), statusCode: StatusCodes.Status409Conflict);
+                return Refused(SwitchRefusal.MutationInProgress);
             }
 
             try
@@ -96,7 +94,7 @@ internal static class SwitchEndpoints
                     handoffService,
                     syncTrigger,
                     () => SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                        target.Value, profiles, stateFile, pairs, slots, options, timeProvider, loggers, cancellationToken),
+                        target.Value, profiles, stateFile, pairs, slots, liveOwner, cancellationToken),
                     cancellationToken);
             }
             finally
@@ -148,7 +146,7 @@ internal static class SwitchEndpoints
             IReadOnlyList<string>? holders = outcome.Error == SwitchRefusal.NoFreeSessionFamily
                 ? await readActiveHolders()
                 : null;
-            return Results.Json(SwitchRefusalView.Of(outcome.Error, holders), statusCode: StatusCodes.Status409Conflict);
+            return Refused(outcome.Error, holders);
         }
 
         SwitchOutcome done = outcome.Value;
