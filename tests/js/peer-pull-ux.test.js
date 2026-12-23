@@ -11,58 +11,9 @@ import {
 import { renderLedgerGrid } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/ledger-grid.js";
 import { needsAttention } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/roles.js";
 import { DEFAULT_VIEW_V2 } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js";
+import { withFakeDom } from "./fleet-test-harness.js";
 
 const NOW = Date.parse("2026-12-21T10:00:00Z");
-
-class FakeNode {
-  constructor(tag, text = "") {
-    this.tagName = tag.toUpperCase();
-    this.className = "";
-    this.textContent = text;
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.style = {};
-    this.disabled = false;
-    this.title = "";
-    this.listeners = new Map();
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes.set(name, String(value));
-  }
-  addEventListener(name, fn) {
-    this.listeners.set(name, fn);
-  }
-  findAll(predicate, out = []) {
-    if (predicate(this)) {
-      out.push(this);
-    }
-    for (const child of this.children) {
-      if (child instanceof FakeNode) {
-        child.findAll(predicate, out);
-      }
-    }
-    return out;
-  }
-}
-
-function withFakeDocument(fn) {
-  const previous = globalThis.document;
-  globalThis.document = {
-    createElement: (tag) => new FakeNode(tag),
-    createElementNS: (_ns, tag) => new FakeNode(tag),
-    createTextNode: (text) => new FakeNode("#text", text),
-  };
-  try {
-    return fn();
-  } finally {
-    globalThis.document = previous;
-  }
-}
 
 function makePullableAccount(peerLabel) {
   return {
@@ -123,7 +74,7 @@ test("peer-pullable accounts count as ready and avoid false needs-login warnings
   assert.equal(fleetSummary([offline], NOW).usable, 0);
 });
 
-test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullable accounts", () => {
+test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullable accounts", async () => {
   const pullable = makePullableAccount("Desktop");
   const dashboard = {
     capturedAt: new Date(NOW).toISOString(),
@@ -149,7 +100,7 @@ test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullabl
     startLogin: () => {},
   };
 
-  withFakeDocument(() => {
+  await withFakeDom(() => {
     const grid = renderLedgerGrid({
       items: [{ account: pullable, hidden: false, resetAt: null, groupHeading: null }],
       dashboard,
