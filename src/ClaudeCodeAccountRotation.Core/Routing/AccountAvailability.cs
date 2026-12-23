@@ -145,18 +145,10 @@ public static class AccountAvailability
             return new AvailabilityKey(AvailabilityStanding.Limited, session?.ResetsAt, standing.Email);
         }
 
-        List<DateTimeOffset?> frees = [];
-        if (sessionSpent)
-        {
-            frees.Add(session?.ResetsAt);
-        }
-
-        if (weeklySpent)
-        {
-            frees.Add(weekly?.ResetsAt);
-        }
-
-        return new AvailabilityKey(AvailabilityStanding.Exhausted, LatestOrUnknown(frees), standing.Email);
+        return new AvailabilityKey(
+            AvailabilityStanding.Exhausted,
+            LatestOrUnknown(sessionSpent ? [session?.ResetsAt, weekly?.ResetsAt] : [weekly?.ResetsAt]),
+            standing.Email);
     }
 
     private static DateTimeOffset? LatestOrUnknown(IEnumerable<DateTimeOffset?> resets)

@@ -10,7 +10,7 @@ internal sealed class PeerNonceReplayCache
     public const int DefaultMaxEntries = 10_000;
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly Queue<(string Key, DateTimeOffset ExpiresAt)> _expiryOrder = new();
     private readonly int _maxEntries;
 
@@ -34,12 +34,12 @@ internal sealed class PeerNonceReplayCache
         lock (_gate)
         {
             EvictExpired(now);
-            if (_seen.ContainsKey(composite) || _seen.Count >= _maxEntries)
+            if (_seen.Contains(composite) || _seen.Count >= _maxEntries)
             {
                 return false;
             }
 
-            _seen.Add(composite, expiresAt);
+            _seen.Add(composite);
             _expiryOrder.Enqueue((composite, expiresAt));
             return true;
         }
@@ -49,11 +49,7 @@ internal sealed class PeerNonceReplayCache
     {
         while (_expiryOrder.Count > 0 && _expiryOrder.Peek().ExpiresAt <= now)
         {
-            (string key, DateTimeOffset expiresAt) = _expiryOrder.Dequeue();
-            if (_seen.TryGetValue(key, out DateTimeOffset recorded) && recorded == expiresAt)
-            {
-                _seen.Remove(key);
-            }
+            _seen.Remove(_expiryOrder.Dequeue().Key);
         }
     }
 }

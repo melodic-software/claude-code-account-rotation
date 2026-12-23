@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -268,7 +269,7 @@ internal static partial class RosterEndpoints
             foreach (SessionFamilyId familyId in familyIds)
             {
                 string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                bool holdsPair = ProfileFolderStore.HasCredentials(slotPath);
                 if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken, familyId)
                     is { State: SlotState.HeldElsewhere or SlotState.InTransit })
                 {
@@ -281,7 +282,7 @@ internal static partial class RosterEndpoints
             foreach (SessionFamilyId familyId in familyIds)
             {
                 string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                bool holdsPair = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
+                bool holdsPair = ProfileFolderStore.HasCredentials(slotPath);
                 if (await slots.ReadSupersededAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken)
                     is { Stale: false } superseded)
                 {
@@ -317,7 +318,7 @@ internal static partial class RosterEndpoints
             foreach (SessionFamilyId familyId in familyIds)
             {
                 string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                if (!File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName)))
+                if (!ProfileFolderStore.HasCredentials(slotPath))
                 {
                     continue;
                 }
@@ -495,9 +496,6 @@ internal static partial class RosterEndpoints
         return await ParkedFolderAdmission.JudgeAsync(folder, context.Profiles, context.Cli, context.Policy, cancellationToken);
     }
 
-    private static IResult Refused(string refusal, string message) =>
-        Results.Json(new SwitchRefusalView(refusal, message), statusCode: StatusCodes.Status409Conflict);
-
     /// <summary>
     /// What a PATCH leaves of <paramref name="existing"/>, the entry as the roster
     /// holds it at write time, or why it is refused.
@@ -604,24 +602,12 @@ internal static partial class RosterEndpoints
         && (!named.HasToken || (named.TokenSetOn, named.TokenSetAt) == (held.TokenSetOn, held.TokenSetAt))
         && (!named.HasKey || (named.KeySetOn, named.KeySetAt) == (held.KeySetOn, held.KeySetAt));
 
-    private static Result<BrowserFamily?, string> ParseBrowser(JsonObject body, string key)
-    {
-        string invalid = "browser must be one of " + string.Join(", ", Enum.GetNames<BrowserFamily>()).ToLowerInvariant();
-        Result<string?, string> value = RequiredString(body, key, invalid);
-        if (value.IsFailure)
-        {
-            return Result<BrowserFamily?, string>.Failure(value.Error);
-        }
-
-        if (value.Value is not string text)
-        {
-            return Result<BrowserFamily?, string>.Success(null);
-        }
-
-        return Enum.TryParse(text, ignoreCase: true, out BrowserFamily browser)
-            ? Result<BrowserFamily?, string>.Success(browser)
-            : Result<BrowserFamily?, string>.Failure(invalid);
-    }
+    private static Result<BrowserFamily?, string> ParseBrowser(JsonObject body, string key) =>
+        ParseOptional<BrowserFamily>(
+            body,
+            key,
+            "browser must be one of " + string.Join(", ", Enum.GetNames<BrowserFamily>()).ToLowerInvariant(),
+            static text => Enum.TryParse(text, ignoreCase: true, out BrowserFamily browser) ? browser : null);
 
     /// <summary>
     /// The browser-profile directory a body names, or null when it names none.
@@ -863,42 +849,36 @@ internal static partial class RosterEndpoints
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
-    private static Result<DateOnly?, string> ParseDate(JsonObject body, string key)
+    private static Result<DateOnly?, string> ParseDate(JsonObject body, string key) =>
+        ParseOptional<DateOnly>(
+            body,
+            key,
+            key + " must be a date (yyyy-mm-dd)",
+            static text => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed) ? parsed : null);
+
+    private static Result<DateTimeOffset?, string> ParseInstant(JsonObject body, string key) =>
+        ParseOptional<DateTimeOffset>(
+            body,
+            key,
+            key + " must be an ISO 8601 instant with its offset",
+            static text => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed) ? parsed : null);
+
+    /// <summary>The value <paramref name="parse"/> reads from the string a body names, null when it names none, or <paramref name="invalid"/>.</summary>
+    private static Result<T?, string> ParseOptional<T>(JsonObject body, string key, string invalid, Func<string, T?> parse)
+        where T : struct
     {
-        string invalid = key + " must be a date (yyyy-mm-dd)";
         Result<string?, string> value = RequiredString(body, key, invalid);
         if (value.IsFailure)
         {
-            return Result<DateOnly?, string>.Failure(value.Error);
+            return Result<T?, string>.Failure(value.Error);
         }
 
         if (value.Value is not string text)
         {
-            return Result<DateOnly?, string>.Success(null);
+            return Result<T?, string>.Success(null);
         }
 
-        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
-            ? Result<DateOnly?, string>.Success(parsed)
-            : Result<DateOnly?, string>.Failure(invalid);
-    }
-
-    private static Result<DateTimeOffset?, string> ParseInstant(JsonObject body, string key)
-    {
-        string invalid = key + " must be an ISO 8601 instant with its offset";
-        Result<string?, string> value = RequiredString(body, key, invalid);
-        if (value.IsFailure)
-        {
-            return Result<DateTimeOffset?, string>.Failure(value.Error);
-        }
-
-        if (value.Value is not string text)
-        {
-            return Result<DateTimeOffset?, string>.Success(null);
-        }
-
-        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
-            ? Result<DateTimeOffset?, string>.Success(parsed)
-            : Result<DateTimeOffset?, string>.Failure(invalid);
+        return parse(text) is T parsed ? Result<T?, string>.Success(parsed) : Result<T?, string>.Failure(invalid);
     }
 
     /// <summary>

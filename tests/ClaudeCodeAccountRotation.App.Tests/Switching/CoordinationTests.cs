@@ -23,6 +23,20 @@ public sealed class CoordinationTests : IDisposable
     }
 
     [Fact]
+    public async Task ABusyGateAnswersATryWithNoPermitAndAFreeOneWithAPermitThatHoldsIt()
+    {
+        using CredentialMutationGate gate = new();
+        using (IDisposable? first = await gate.TryAcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken))
+        {
+            first.ShouldNotBeNull();
+            (await gate.TryAcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken)).ShouldBeNull();
+        }
+
+        using IDisposable? second = await gate.TryAcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+        second.ShouldNotBeNull();
+    }
+
+    [Fact]
     public void TheInstanceLockRefusesASecondInstanceAndNamesTheRunningUrl()
     {
         Result<InstanceLock, string> first = InstanceLock.TryAcquire(_appData, "http://127.0.0.1:48211");

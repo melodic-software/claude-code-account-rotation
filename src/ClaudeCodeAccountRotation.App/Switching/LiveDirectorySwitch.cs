@@ -321,10 +321,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             : null;
         bool outgoingInTransit = outgoingSlot is not null && _slots.HasTransitFile(outgoingSlot);
 
-        bool targetIsOutgoingSlot = outgoingSlot is not null && string.Equals(
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(outgoingSlot)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(planningTarget.FolderPath)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        bool targetIsOutgoingSlot = outgoingSlot is not null && SwitchPlanner.SameDirectory(outgoingSlot, planningTarget.FolderPath);
         CredentialPair? olderFamily = outgoingSlot is null || targetIsOutgoingSlot ? null : await ReadOutgoingSlotAsync(outgoingSlot, cancellationToken);
         bool setAsideOlderFamily = olderFamily is not null && liveCredentials is not null && olderFamily.Fingerprint != liveCredentials.Fingerprint;
         bool outgoingSlotHoldsPair = outgoingSlot is not null
@@ -480,9 +477,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
         string lineage = fingerprint.Sha256Hex[..12];
-        string destinationDirectory = Path.Combine(
-            _options.SupersededQuarantineDirectory,
-            SessionFamilyStore.SlotKey(_options.ProfilesRoot, slot) + "-" + lineage);
+        string destinationDirectory = _options.SupersededDirectoryFor(slot, fingerprint);
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(slot, destinationDirectory, cancellationToken);

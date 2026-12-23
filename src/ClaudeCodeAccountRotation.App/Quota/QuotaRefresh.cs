@@ -504,15 +504,7 @@ internal sealed partial class QuotaRefresh
 
         if (sentRead)
         {
-            try
-            {
-                await _pace(_spacing, stopping);
-            }
-            catch (OperationCanceledException) when (!reserved)
-            {
-                _budget.Release(candidate.Email);
-                throw;
-            }
+            await PaceReadAsync(candidate.Email, releaseOnCancel: !reserved, stopping);
         }
 
         LiveRead? live = candidate.IsLive
@@ -525,22 +517,55 @@ internal sealed partial class QuotaRefresh
         }
 
         using JsonDocument body = read.Value;
-        Result<IReadOnlyList<UsageLimit>, string> limits = UsageResponseParser.ParseLimits(body.RootElement);
+        return await RecordReadAsync(candidate.Email, body.RootElement, live?.CapturedAt, RefreshMessages.Read);
+    }
+
+    /// <summary>The spacing before a read that follows another, giving an unsent read's reservation back when the wait is cancelled.</summary>
+    private async Task PaceReadAsync(AccountEmail account, bool releaseOnCancel, CancellationToken stopping)
+    {
+        try
+        {
+            await _pace(_spacing, stopping);
+        }
+        catch (OperationCanceledException) when (releaseOnCancel)
+        {
+            _budget.Release(account);
+            throw;
+        }
+    }
+
+    /// <summary>Records and caches one usage answer, captured now unless the reader says when.</summary>
+    private async Task<Turn> RecordReadAsync(AccountEmail account, JsonElement body, DateTimeOffset? capturedAt, string message)
+    {
+        Result<IReadOnlyList<UsageLimit>, string> limits = UsageResponseParser.ParseLimits(body);
         if (limits.IsFailure)
         {
-            LogReadUnparsable(candidate.Email.Value, limits.Error);
+            LogReadUnparsable(account.Value, limits.Error);
             return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedMalformed), SentRead: true);
         }
 
         UsageSnapshot snapshot = new(
-            candidate.Email,
-            live?.CapturedAt ?? _timeProvider.GetUtcNow(),
+            account,
+            capturedAt ?? _timeProvider.GetUtcNow(),
             QuotaSource.OnDemandRefresh,
             limits.Value,
-            UsageResponseParser.ParseExtraUsage(body.RootElement));
+            UsageResponseParser.ParseExtraUsage(body));
         _state.RecordSnapshot(snapshot);
-        await _cache.SaveAsync(candidate.Email, snapshot);
-        return new Turn(Outcome(RefreshOutcomeKind.Read, RefreshMessages.Read), SentRead: true);
+        await _cache.SaveAsync(account, snapshot);
+        return new Turn(Outcome(RefreshOutcomeKind.Read, message), SentRead: true);
+    }
+
+    private Turn RateLimitedTurn(AccountEmail account, TimeSpan? retryAfterHeader)
+    {
+        TimeSpan retryAfter = Lockout(retryAfterHeader);
+        DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
+        _budget.RecordLockout(account, retryAfter);
+        _state.UsageLockedUntil = until;
+        LogRateLimited(account.Value, (int)retryAfter.TotalSeconds);
+        return new Turn(
+            Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
+            EndsPass: true,
+            SentRead: true);
     }
 
     /// <summary>The account this side's state file names as live, which is whose figures the CLI reads.</summary>
@@ -563,15 +588,7 @@ internal sealed partial class QuotaRefresh
 
         if (sentRead)
         {
-            try
-            {
-                await _pace(_spacing, stopping);
-            }
-            catch (OperationCanceledException)
-            {
-                _budget.Release(candidate.Email);
-                throw;
-            }
+            await PaceReadAsync(candidate.Email, releaseOnCancel: true, stopping);
         }
 
         Result<PeerUsageRead, string> asked = await peer.Instance.ReadUsageAsync(candidate.Email, candidate.Expected, stopping);
@@ -588,22 +605,7 @@ internal sealed partial class QuotaRefresh
             case PeerUsageOutcome.Read when read.Body is JsonObject answer:
                 {
                     using var body = JsonDocument.Parse(answer.ToJsonString());
-                    Result<IReadOnlyList<UsageLimit>, string> limits = UsageResponseParser.ParseLimits(body.RootElement);
-                    if (limits.IsFailure)
-                    {
-                        LogReadUnparsable(candidate.Email.Value, limits.Error);
-                        return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedMalformed), SentRead: true);
-                    }
-
-                    UsageSnapshot snapshot = new(
-                        candidate.Email,
-                        _timeProvider.GetUtcNow(),
-                        QuotaSource.OnDemandRefresh,
-                        limits.Value,
-                        UsageResponseParser.ParseExtraUsage(body.RootElement));
-                    _state.RecordSnapshot(snapshot);
-                    await _cache.SaveAsync(candidate.Email, snapshot);
-                    return new Turn(Outcome(RefreshOutcomeKind.Read, RefreshMessages.ReadBy(peer.Side)), SentRead: true);
+                    return await RecordReadAsync(candidate.Email, body.RootElement, capturedAt: null, RefreshMessages.ReadBy(peer.Side));
                 }
 
             case PeerUsageOutcome.SessionWillRefresh:
@@ -618,17 +620,7 @@ internal sealed partial class QuotaRefresh
                     : new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.NotHeldBy(peer.Side)));
 
             case PeerUsageOutcome.RateLimited:
-                {
-                    TimeSpan retryAfter = Lockout(read.RetryAfter);
-                    DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
-                    _budget.RecordLockout(candidate.Email, retryAfter);
-                    _state.UsageLockedUntil = until;
-                    LogRateLimited(candidate.Email.Value, (int)retryAfter.TotalSeconds);
-                    return new Turn(
-                        Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
-                        EndsPass: true,
-                        SentRead: true);
-                }
+                return RateLimitedTurn(candidate.Email, read.RetryAfter);
 
             default:
                 LogReadFailed(candidate.Email.Value, read.Outcome.ToString(), read.Detail);
@@ -665,37 +657,26 @@ internal sealed partial class QuotaRefresh
             return false;
         }
 
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, CancellationToken.None);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
-            }
-            catch (TimeoutException)
-            {
-                return false;
-            }
-
-            if (await HolderRecordFile.ReadAsync(folder, stopping) is not HolderRecord record
-                || !_slots.IsLocalSideHolder(record, peer.Side)
-                || record.Fingerprint != candidate.Expected
-                || File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName))
-                || _slots.HasTransitFile(folder)
-                || _logins.IsRunningAgainst(folder))
-            {
-                return false;
-            }
-
-            await RecordSecondFamilyAcrossSlotsAsync(replacement, replacing, peer.Side, stopping);
-            await _slots.ReleaseAsync(folder, CancellationToken.None);
-            LogReplacedHolderDropped(candidate.Email.Value, peer.Side.Value, replacement.Value);
-            return true;
+            return false;
         }
-        finally
+
+        if (await HolderRecordFile.ReadAsync(folder, stopping) is not HolderRecord record
+            || !_slots.IsLocalSideHolder(record, peer.Side)
+            || record.Fingerprint != candidate.Expected
+            || File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName))
+            || _slots.HasTransitFile(folder)
+            || _logins.IsRunningAgainst(folder))
         {
-            permit?.Dispose();
+            return false;
         }
+
+        await RecordSecondFamilyAcrossSlotsAsync(replacement, replacing, peer.Side, stopping);
+        await _slots.ReleaseAsync(folder, CancellationToken.None);
+        LogReplacedHolderDropped(candidate.Email.Value, peer.Side.Value, replacement.Value);
+        return true;
     }
 
     private async Task<Turn> FailedReadAsync(Candidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
@@ -724,17 +705,7 @@ internal sealed partial class QuotaRefresh
                 return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedUnauthorized), SentRead: true);
 
             case UsageReadFailureKind.RateLimited:
-                {
-                    TimeSpan retryAfter = Lockout(failure.RetryAfter);
-                    DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
-                    _budget.RecordLockout(candidate.Email, retryAfter);
-                    _state.UsageLockedUntil = until;
-                    LogRateLimited(candidate.Email.Value, (int)retryAfter.TotalSeconds);
-                    return new Turn(
-                        Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
-                        EndsPass: true,
-                        SentRead: true);
-                }
+                return RateLimitedTurn(candidate.Email, failure.RetryAfter);
 
             default:
                 LogReadFailed(candidate.Email.Value, failure.Kind.ToString(), failure.Detail);
@@ -762,31 +733,20 @@ internal sealed partial class QuotaRefresh
     /// </returns>
     private async Task<RefreshOutcome?> RestoreUnderGateAsync(string folder)
     {
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, CancellationToken.None);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
-            }
-            catch (TimeoutException)
-            {
-                return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
-            }
-
-            if (_logins.IsRunningAgainst(folder))
-            {
-                return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
-            }
-
-            return await _recovery.RestoreAsync(folder, CancellationToken.None)
-                ? null
-                : Outcome(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
+            return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
         }
-        finally
+
+        if (_logins.IsRunningAgainst(folder))
         {
-            permit?.Dispose();
+            return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
         }
+
+        return await _recovery.RestoreAsync(folder, CancellationToken.None)
+            ? null
+            : Outcome(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
     }
 
     /// <summary>

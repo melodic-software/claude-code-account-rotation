@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.Core.Switching;
@@ -47,7 +48,7 @@ public static class SlotStateRule
             return SlotState.NeverLoggedIn;
         }
 
-        return record.Side == thisSide && IsLocalMachine(record, localMachine)
+        return IsHeldBy(record, thisSide, localMachine)
             ? SlotState.HeldHere
             : SlotState.HeldElsewhere;
     }
@@ -55,7 +56,14 @@ public static class SlotStateRule
     public static bool IsLocalMachine(HolderRecord record, MachineId? localMachine)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return record.Machine is null
-            || (localMachine is MachineId local && record.Machine == local);
+        return record.Machine is null || record.Machine == localMachine;
     }
+
+    /// <summary>
+    /// Whether <paramref name="record"/> names <paramref name="side"/> on this
+    /// machine. A side alone never identifies a machine, so callers use this
+    /// instead of comparing <see cref="HolderRecord.Side"/> themselves.
+    /// </summary>
+    public static bool IsHeldBy([NotNullWhen(true)] HolderRecord? record, SideName side, MachineId? localMachine) =>
+        record is not null && record.Side == side && IsLocalMachine(record, localMachine);
 }

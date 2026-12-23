@@ -129,4 +129,32 @@ public sealed class UsageMergeTests
 
         merged.SessionlessRead.ShouldBeNull();
     }
+
+    [Fact]
+    public void ALimitsOwnCaptureTimeOutranksItsSnapshots()
+    {
+        UsageLimit older = Weekly(10) with { CapturedAt = _noon.AddHours(-2) };
+        UsageLimit newer = Weekly(80) with { CapturedAt = _noon.AddHours(-1) };
+
+        MergedUsage merged = UsageMerge.Merge(
+        [
+            Snapshot(_noon, QuotaSource.OnDemandRefresh, older),
+            Snapshot(_noon.AddMinutes(-90), QuotaSource.Cached, newer),
+        ]).ShouldNotBeNull();
+
+        Row(merged, LimitKind.WeeklyAll).Percent.ShouldBe(80);
+    }
+
+    [Fact]
+    public void ASessionlessReadDropsASessionRowWhoseOwnCaptureTimeIsOlder()
+    {
+        UsageLimit staleSession = Session(40) with { CapturedAt = _noon.AddHours(-1) };
+        UsageSnapshot read = Snapshot(_noon, QuotaSource.OnDemandRefresh, Weekly(10));
+
+        MergedUsage merged = UsageMerge.Merge(
+            [read, Snapshot(_noon.AddMinutes(5), QuotaSource.Cached, staleSession)]).ShouldNotBeNull();
+
+        merged.Rows.ShouldNotContain(static row => row.Limit.Kind == LimitKind.Session);
+        merged.SessionlessRead.ShouldBeSameAs(read);
+    }
 }

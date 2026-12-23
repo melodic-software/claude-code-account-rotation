@@ -1,31 +1,4 @@
-import {
-  apiKeyBadge,
-  apiKeyBody,
-  apiKeyCheckToast,
-  applyState,
-  assignGroups,
-  assignHalves,
-  assignRows,
-  batchBody,
-  changeSummary,
-  ciTokenBadge,
-  ciTokenValueBody,
-  costSettingsBody,
-  jobRowView,
-  jobSummary,
-  keptKeyToast,
-  keyAccounts,
-  killSwitchRows,
-  liveHoldersMap,
-  refused,
-  roleCheckLines,
-  roleTitle,
-  SEND_CHOICES,
-  seededChoices,
-  seedValue,
-  smartFillAssignments,
-  toggleKillSwitch,
-} from "./assign-logic.js";
+import { refused, roleKey } from "./assign-logic.js";
 import {
   ago,
   asOf,
@@ -41,6 +14,7 @@ import {
   meterTone,
   nearestLimit,
   percentText,
+  pluralize,
   refreshState,
   roleWhere,
   STALE_SECONDS,
@@ -74,13 +48,18 @@ export {
   liveHoldersMap,
   refused,
   roleCheckLines,
+  roleKey,
   roleTitle,
   SEND_CHOICES,
   seededChoices,
   seedValue,
   smartFillAssignments,
   toggleKillSwitch,
-};
+} from "./assign-logic.js";
+
+export function toastResult(api, res, okText) {
+  api.showToast?.(res.ok ? okText : refused(res.body), res.ok ? "ok" : "error");
+}
 
 export function ciRoleLabel(role) {
   const base = role.prefix ? role.name.toLowerCase() : role.name;
@@ -242,7 +221,7 @@ export function ciSummary(roster, badges) {
     : badges.some((badge) => badge.kind === "warn")
       ? "warn"
       : "ok";
-  const text = `CI \u00b7 ${count} ${count === 1 ? "role" : "roles"}`;
+  const text = `CI \u00b7 ${pluralize(count, "role")}`;
   return {
     kind,
     text,
@@ -270,16 +249,13 @@ export function changedCiTokenDate(roster, value) {
 }
 
 export function changedApiCreditResetDay(roster, raw) {
-  const trimmed = String(raw == null ? "" : raw).trim();
-  const current = roster?.apiCreditResetDay == null ? null : roster.apiCreditResetDay;
+  const trimmed = String(raw ?? "").trim();
+  const current = roster?.apiCreditResetDay ?? null;
   if (!trimmed) {
     return current === null ? { changed: false } : { changed: true, value: null };
   }
-  if (!/^\d+$/.test(trimmed)) {
-    return { error: "API credit reset day must be a whole number between 1 and 31." };
-  }
   const parsed = Number(trimmed);
-  if (parsed < 1 || parsed > 31) {
+  if (!/^\d+$/.test(trimmed) || parsed < 1 || parsed > 31) {
     return { error: "API credit reset day must be a whole number between 1 and 31." };
   }
   return parsed === current ? { changed: false } : { changed: true, value: parsed };
@@ -310,7 +286,7 @@ export function repairOffers(check, accounts) {
   const held = {};
   for (const account of accounts || []) {
     for (const role of account.roster?.ciRoles || []) {
-      held[`${role.tokenSecret}@${role.repository || role.organization}`.toLowerCase()] = true;
+      held[roleKey(role)] = true;
     }
   }
   return (check?.roles || [])
@@ -374,9 +350,7 @@ export function keyStoredWords(view, admin) {
 function findRoleHolder(accounts, role) {
   const key = `${role.tokenSecret}@${role.organization}`.toLowerCase();
   const backer = (accounts || []).find((account) =>
-    (account.roster?.ciRoles || []).some(
-      (held) => `${held.tokenSecret}@${held.repository || held.organization}`.toLowerCase() === key,
-    ),
+    (account.roster?.ciRoles || []).some((held) => roleKey(held) === key),
   );
   return backer ? backer.email : null;
 }
@@ -393,14 +367,17 @@ function catalogRoleRecord(role) {
   };
 }
 
+function roleItem(role) {
+  return role.repository
+    ? { tokenSecret: role.tokenSecret, repository: role.repository }
+    : { tokenSecret: role.tokenSecret, organization: role.organization };
+}
+
 function buildAssignableRole(role, holder) {
-  const where = role.repository || role.organization;
-  const item = { tokenSecret: role.tokenSecret };
-  item[role.repository ? "repository" : "organization"] = where;
   const kindTag = role.keySecret ? "token+key" : "token only";
   const holderTag = holder ? `backed by ${holder}` : "no holder";
   return {
-    item,
+    item: roleItem(role),
     holder,
     keyed: Boolean(role.keySecret),
     name: ciRoleLabel(role),
@@ -414,8 +391,7 @@ export function assignableRoles(accounts, check, catalog) {
   const seen = {};
   const roles = [];
   function add(role, holder) {
-    const where = role.repository || role.organization;
-    const key = `${role.tokenSecret}@${where}`.toLowerCase();
+    const key = roleKey(role);
     if (seen[key]) {
       return;
     }
@@ -448,11 +424,7 @@ export function assignTargets(accounts, check, catalog) {
   for (const role of cataloged) {
     listed[`${role.tokenSecret}@${role.organization}`.toLowerCase()] = true;
   }
-  return roles.filter(
-    (role) =>
-      !role.item.repository &&
-      listed[`${role.item.tokenSecret}@${role.item.organization}`.toLowerCase()],
-  );
+  return roles.filter((role) => !role.item.repository && listed[roleKey(role.item)]);
 }
 
 export function catalogNotice(catalog, at) {
@@ -534,16 +506,11 @@ export function bestSpareActions(alerts, accounts) {
     }
     return (alerted.roster?.ciRoles || [])
       .filter((role) => role.tokenSetOn)
-      .map((role) => {
-        const item = { tokenSecret: role.tokenSecret };
-        item[role.repository ? "repository" : "organization"] =
-          role.repository || role.organization;
-        return {
-          spare: spare.email,
-          body: { role: item, halves: "token" },
-          label: `Assign ${ciRoleLabel(role)} to best spare ${uniqueName(spare, accounts)}`,
-        };
-      });
+      .map((role) => ({
+        spare: spare.email,
+        body: { role: roleItem(role), halves: "token" },
+        label: `Assign ${ciRoleLabel(role)} to best spare ${uniqueName(spare, accounts)}`,
+      }));
   });
 }
 

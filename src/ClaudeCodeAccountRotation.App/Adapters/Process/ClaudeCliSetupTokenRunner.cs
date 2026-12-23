@@ -76,7 +76,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     internal static readonly string[] Arguments = ["setup-token"];
 
-    private const int MaximumCodeLength = 256;
 
     internal const string ManualFallback =
         " To do it by hand: run `claude setup-token`, sign in as the account, then `gh secret set <name> --org <org>` with the secret's current visibility (`--visibility all`, `--visibility private`, or `--repos a,b` for selected repositories, since gh otherwise makes it private) and paste the token.";
@@ -165,7 +164,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             Result<ILoginChild, string> child = _start(Arguments, configDirectory);
             if (child.IsFailure)
             {
-                DeleteQuietly(configDirectory);
+                SessionFamilyLoginAdmission.CleanupStagingFolder(configDirectory);
                 return Result<LoginSession, string>.Failure(child.Error);
             }
 
@@ -178,7 +177,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         LogStarted(request.Email.Value, secrets);
         try
         {
-            await WaitAsync(session.Started.Task, cancellationToken);
+            await session.Started.Task.WaitForReplyAsync(_replyBudget, _clock, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -212,20 +211,10 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             return Result<LoginSession, string>.Failure("that CI token session is no longer running; start a new one");
         }
 
-        string trimmed = (code ?? string.Empty).Trim();
-        if (trimmed.Length == 0)
+        Result<string, string> typed = LoginChildExtensions.ParseCode(code, "sign-in code");
+        if (typed.IsFailure)
         {
-            return Result<LoginSession, string>.Failure("paste the code from the browser first");
-        }
-
-        if (trimmed.Length > MaximumCodeLength)
-        {
-            return Result<LoginSession, string>.Failure("that is longer than any sign-in code; paste just the code");
-        }
-
-        if (trimmed.Any(char.IsControl))
-        {
-            return Result<LoginSession, string>.Failure("a sign-in code holds no line breaks or control characters");
+            return Result<LoginSession, string>.Failure(typed.Error);
         }
 
         lock (session.Sync)
@@ -236,13 +225,13 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             }
 
             session.CodeSubmitted = true;
-            session.Code = trimmed;
+            session.Code = typed.Value;
             session.Output.Clear();
         }
 
         try
         {
-            await session.Child.WriteCodeAsync(trimmed, cancellationToken);
+            await session.Child.WriteCodeAsync(typed.Value, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
@@ -251,7 +240,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             return Result<LoginSession, string>.Failure(EndedMessage);
         }
 
-        await WaitAsync(session.Finished.Task, cancellationToken);
+        await session.Finished.Task.WaitForReplyAsync(_replyBudget, _clock, cancellationToken);
         bool unanswered;
         lock (session.Sync)
         {
@@ -442,7 +431,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             bool expired = _clock.GetUtcNow() >= session.ExpiresAt;
             Settle(session, expired ? LoginSessionState.Expired : LoginSessionState.Failed, expired ? ExpiredMessage : EndedMessage);
             session.Started.TrySetResult();
-            DeleteQuietly(session.ConfigDirectory);
+            SessionFamilyLoginAdmission.CleanupStagingFolder(session.ConfigDirectory);
         }
     }
 
@@ -473,8 +462,13 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             lock (session.Sync)
             {
                 session.Output.Append(chunk);
-                visible = Visible(session.Output.ToString());
                 codeSubmitted = session.CodeSubmitted;
+                if (!codeSubmitted && session.SignInUrl is not null)
+                {
+                    continue;
+                }
+
+                visible = Visible(session.Output.ToString());
             }
 
             if (session.SignInUrl is null && ExtractAuthorizeUrl(visible) is Uri url)
@@ -855,37 +849,11 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
     }
 
-    private async Task WaitAsync(Task signal, CancellationToken cancellationToken)
-    {
-        using CancellationTokenSource budget = new(_replyBudget, _clock);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
-        try
-        {
-            await signal.WaitAsync(linked.Token);
-        }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            _ = exception;
-        }
-    }
-
     private static LoginSession Snapshot(Session session)
     {
         lock (session.Sync)
         {
             return new LoginSession(session.Id, session.Request.Email, session.SignInUrl, session.State, session.Message, session.ExpiresAt);
-        }
-    }
-
-    private static void DeleteQuietly(string directory)
-    {
-        try
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _ = exception;
         }
     }
 

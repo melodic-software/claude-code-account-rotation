@@ -22,30 +22,6 @@ internal interface IGhVariableWriter
 {
     /// <summary>A 404 comes back as a failure with that status: the variable does not exist and is not created.</summary>
     Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken);
-
-    /// <summary>Updates an existing Actions variable at <paramref name="target"/> without creating it.</summary>
-    Task<Result<Unit, GhApiFailure>> SetVariableAsync(
-        GitHubScopeTarget target,
-        string name,
-        string value,
-        VariableVisibility? visibility,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        if (target.Scope == GitHubScopeKind.Enterprise)
-        {
-            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(
-                new GhApiFailure(GhVariableWriter.EnterpriseVariableRefusal, RateLimited: false)));
-        }
-
-        if (target.Scope == GitHubScopeKind.Organization && visibility is not null)
-        {
-            return SetOrganizationVariableAsync(target.Owner, name, value, visibility, cancellationToken);
-        }
-
-        return Task.FromResult(Result<Unit, GhApiFailure>.Failure(
-            new GhApiFailure("this variable writer supports organization variables only", RateLimited: false)));
-    }
 }
 
 /// <summary>The kill switches' form: a value of exactly <c>true</c> or <c>false</c>.</summary>

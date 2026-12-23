@@ -85,32 +85,29 @@ internal sealed partial class QuotaRefresh
             return new Candidate(profile.Email, usableParked.SlotPath, IsLive: false);
         }
 
-        if (!isPaused
-            && familySlots.FirstOrDefault(slot =>
-                slot.EffectiveState == SlotState.HeldElsewhere
-                && slot.Snapshot?.Record is HolderRecord record
-                && _slots.IsLocalMachineHolder(record)
-                && _peers?.For(record.Side) is not null) is SessionFamilySlotDetail localPeerHeld
-            && localPeerHeld.Snapshot?.Record is HolderRecord localRecord
-            && _peers?.For(localRecord.Side) is Peer peer)
+        if (!isPaused)
         {
-            return new Candidate(profile.Email, localPeerHeld.SlotPath, IsLive: false, peer, localRecord.Fingerprint);
-        }
-
-        if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldElsewhere))
-        {
-            if (fallbackParked is not null)
+            foreach (SessionFamilySlotDetail slot in familySlots)
             {
-                return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);
+                if (slot.EffectiveState == SlotState.HeldElsewhere
+                    && slot.Snapshot?.Record is HolderRecord record
+                    && _slots.IsLocalMachineHolder(record)
+                    && _peers?.For(record.Side) is Peer peer)
+                {
+                    return new Candidate(profile.Email, slot.SlotPath, IsLive: false, peer, record.Fingerprint);
+                }
             }
-
-            Record(profile.Email, Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.HeldElsewhere), summary);
-            return null;
         }
 
         if (fallbackParked is not null)
         {
             return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);
+        }
+
+        if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldElsewhere))
+        {
+            Record(profile.Email, Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.HeldElsewhere), summary);
+            return null;
         }
 
         if (familySlots.Any(static slot => slot.EffectiveState == SlotState.InTransit))

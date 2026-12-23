@@ -5,16 +5,18 @@ Account switching and quota dashboard for Claude Code.
 A single local executable that serves a loopback web page showing every one of your Claude Max
 accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches the
 whole machine to the account you pick, with no browser step. Every open Claude Code session follows
-the switch on its next request.
+the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
 
 - Nothing calls the model API outside the unmodified `claude` binary.
-- Credential pairs are moved between your own files on your own machine, never copied, so each
+- Credential pairs are moved between your own files on your own machines, never copied, so each
   refresh token exists in exactly one place. Handing an account to the other side of the same
   machine (a WSL distribution) crosses a volume, where a rename does not exist: there the pair is
   staged, verified by fingerprint, promoted and deleted under a journal, so at most one *reachable*
-  copy exists at every instant. Nothing is ever copied to another machine.
+  copy exists at every instant. When a Switch finds no usable login on this machine, it may move an
+  idle parked one from a machine you paired with full operator access: the pair is staged out of its
+  slot there, sealed to this machine, and deleted from the source once this machine confirms it.
 - An account's two CI credentials, its Console API key and its `claude setup-token` CI token, are
   kept only in the OS store (Windows Credential Manager, persisted for this computer only, or the
   Secret Service through libsecret on Linux), once per account, so Assign to role can send either
@@ -34,15 +36,13 @@ the switch on its next request.
 - The tool identifies itself honestly on every request it makes.
 - Every subscription switch and OAuth token rotation is a human click; no subscription credential
   rotates on its own. [Usage alerts](#usage-alerts) never act: they only say that an account backing
-  a CI role is near the end of a usage window. Their Assign to best spare button moves a role only
-  when you click it. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
+  a CI role is near the end of a usage window. Their Move buttons move a role only
+  when you click one. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
   applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `METERED_API_KEYS_ENABLED`
-  organization variable: when enabled, the leader polls non-fork `key-credit-stop-<SECRET>` artifacts
-  across `laneRepositories` on a timer (default 15 minutes), rotates exhausted accounts' keyed roles
-  to the soonest-expiring eligible spare whose Console API key is stored and verified zero-billing
-  (`extraUsage: false` on a usage read and `costSettingsConfirmedOn` recorded), sets
-  `METERED_API_KEYS_ENABLED=false` when zero eligible spares remain, and re-enables it on reset only
-  when auto-rotation itself disabled it. Local CLI switches and OAuth tokens remain human-click-only.
+  organization variable: on a timer it moves exhausted accounts' keyed roles to a spare verified
+  zero-billing, and turns that variable off and back on
+  ([rules](#opt-in-ci-api-key-auto-rotation)). Local CLI switches and OAuth tokens remain
+  human-click-only.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -64,7 +64,7 @@ the switch on its next request.
   in resets, at most once a minute per account. No other account is read on a timer. It reads
   GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Load lane catalog, Check roles, Generate CI
-  token, Assign to role (or an alert's Assign to best spare), Assign roles' Apply, Push API key, or a
+  token, Assign to role (or an alert's Move button), Assign roles' Apply, Push API key, or a
   kill switch's Stop or Start, or when the opt-in `apiKeyAutoRotation` described above runs a check.
   Those read the lane catalog, secret names, dates and visibility, never a secret's value, and
   the kill switches' values; an `apiKeyAutoRotation` check also lists `key-credit-stop-*` artifacts.
@@ -84,10 +84,11 @@ the switch on its next request.
   when the hint is missing or fits more than one key. Individual accounts have no Admin API.
 - Open Console, in the Set API key and Set Admin key panels, opens the Console page where that
   kind of key is created in the account's mapped browser profile. Open claude.ai and Open Console,
-  in a card's ··· menu, open claude.ai and the Console's API keys page there. Each only starts the
-  browser: it reads nothing from GitHub or Anthropic, and it opens only the three fixed pages the
-  tool holds (`AnthropicEndpoints.AccountPages`). An account not on the roster, no mapped browser, or a failed
-  launch is a 409 with the reason; a bad page name or email is a 400.
+  in the account's inspector (select its row), open claude.ai and the Console's API keys page there.
+  Each only starts the browser: it reads nothing from GitHub or Anthropic, and it opens only the
+  three fixed pages the tool holds (`AnthropicEndpoints.AccountPages`). An account not on the
+  roster, no mapped browser, or a failed launch is a 409 with the reason; a bad page name or email
+  is a 400.
 - The loop lanes (`work-loop`, `babysit-loop`, `attend-queue`) follow a switch: a lane paused on a
   usage window reads the live account from `.claude.json`, and when it differs from the account the
   pause latched, re-evaluates against the new account's windows and drops the pause when they are
@@ -165,14 +166,9 @@ its terms at any time.
 - [ ] Read usage only inside the read budget the [Posture](#posture) read bullet sets. The usage
   endpoint is undocumented.
 - [ ] CI: role secrets are organization secrets visible to all of the organization's repositories,
-  on purpose: every lane in the organization reads its role's pair. Each account you own makes one
-  `claude setup-token` token, which goes into every role that account backs, and the lane launcher
-  spends the role's API key first and falls back to that token
-  ([run-claude-cli](https://github.com/melodic-software/ci-workflows/blob/main/.github/actions/run-claude-cli/action.yml)).
-  Paste each account's Console API key once per machine; it stays in the OS store. Re-read the
+  on purpose ([Assigning accounts to CI roles](#assigning-accounts-to-ci-roles)). Re-read the
   [GitHub Actions docs](https://code.claude.com/docs/en/github-actions), which advise an API key for
-  a secret shared across repositories: the token "is tied to the subscription of the person who ran
-  `claude setup-token`".
+  a secret shared across repositories.
 - [ ] Use Claude only from a [supported country](https://www.anthropic.com/supported-countries),
   and avoid VPN exits that change your region: account creation from an unsupported location is a
   listed [suspension reason](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
@@ -194,12 +190,12 @@ its terms at any time.
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
 | Background timer for reads, refreshes or switches | Reads: every 15 minutes for CI-role accounts, and once per roster account after each usage window resets. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs), [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
 | Refreshes a parked token | Only during a read (requested, the CI-role accounts' 15-minute one, or a reset read): when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
-| Usage reads | Bounded: at most once a minute per account; on request, every 15 minutes for CI-role accounts, and once per account after each window reset. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
+| Usage reads | Bounded: at most once a minute per account, on request or on the timers above. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
 | Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
-| CI tokens | Only on a click: the unmodified `claude setup-token` makes the token, you sign in on Anthropic's page and paste the code, and the token goes from the CLI's output to `gh secret set` in memory, never to disk, a log, or the page | [Assigning accounts to CI roles](#assigning-accounts-to-ci-roles); [`ClaudeCliSetupTokenRunner.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliSetupTokenRunner.cs) |
+| CI tokens | Only on a click: the unmodified `claude setup-token` makes the token, you sign in on Anthropic's page and paste the code, and the token goes from the CLI's output to the OS store and `gh secret set`, never to a file, a log, or the page | [Assigning accounts to CI roles](#assigning-accounts-to-ci-roles); [`ClaudeCliSetupTokenRunner.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliSetupTokenRunner.cs) |
 | Console API keys | Kept only in the OS store, per machine; read only to hand to `gh secret set` on its standard input | [Posture](#posture); [`ApiKeyEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Endpoints/ApiKeyEndpoints.cs) |
 | GitHub reads | On a click, or on the timer of the opt-in `apiKeyAutoRotation` (off by default), through `gh api`: the lane catalog, secret names, dates and visibility, never a secret's value, the kill switches' values, and, for `apiKeyAutoRotation`, `key-credit-stop-*` artifacts; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
 
@@ -311,8 +307,8 @@ does not stop it. A launcher running inside a job object that kills its processe
 takes the leader down with it; some IDE terminals and Win32-OpenSSH sessions do that. The
 Start-menu shortcut and the logon task are not affected.
 
-Stop the tool with the Stop button in the dashboard header. It stops the WSL side first and then
-the leader, letting a rotation in flight finish. While a switch or import
+Stop the tool with the Stop button in the dashboard's navigation. It stops the WSL side first and
+then the leader, letting a rotation in flight finish. While a switch or import
 is in progress on either side, or an [Assign roles](#assign-roles) job is still sending
 on the leader, it refuses with 409, says why, and keeps the leader running. With more than one
 side in `peers[]` it refuses before stopping anything; stop each process with `POST /api/shutdown`
@@ -325,9 +321,10 @@ shortcut.
 When the leader starts, it brings up every side that has `peers[].launch` set. It leaves a side
 that is on its own version alone. It starts a side that is not running. A side on another
 version is stopped and started again. It moves no account. If a side cannot be brought up, the
-leader logs why and keeps running, and the side reads offline or incompatible. Start WSL side
-on the page tries again. [Upgrading a release](#upgrading-a-release) says how this lets either
-side be installed first.
+leader logs why and keeps running, and the side reads offline, incompatible, or `Version drift`.
+`POST /api/sides/wsl/start` on the leader tries again, as does the page's Start WSL button, which
+appears while the side is not online. [Upgrading a release](#upgrading-a-release) says how this lets
+either side be installed first.
 
 Scripts use routes. `POST /api/shutdown` stops only the process it is sent to, on either side,
 which is what an upgrade that replaces one side's binary wants. `POST /api/stop` on the leader
@@ -345,10 +342,10 @@ Invoke-RestMethod -Method Post -Uri "$($instance[0])/api/shutdown" `
 skips that drain, and a token refresh cut off mid-write can leave an account's rotated
 credentials stranded.
 
-If a card says it is not on the roster, click Adopt. Adopt is only offered for a Max account
-that is already logged in on this machine. Otherwise use Add an account, then Login on the card
-that needs a login. `profilesRoot` is the only hand edit, and the tool has to be restarted after
-it.
+If a row says it is not on the roster, click Adopt. Adopt is only offered for the live account, and
+only an admitted tier (Max or Ultra by default) can join. Otherwise use Add an account, then Sign in
+on the row that needs a login. For switching, `profilesRoot` is the only setting you may need to
+edit in `config.json`; restart the tool after editing it.
 
 ## Rate-limit stop hook
 
@@ -439,23 +436,23 @@ AppUserModelID; on Linux it is `notify-send` when that is on PATH. A notificatio
 shown is logged, and the line on the page still shows.
 
 When the best spare has a CI token stored on this machine, the account's first alert line carries
-an Assign to best spare button for each role whose token half the account holds. A click runs
-[Assign to role](#assign-to-role) on the spare for that role with `halves` set to `token`: the
-alerted windows are the subscription's, which the CI token spends, and a key half would need the
-cost questions. The click is the approval, so it does not ask the limit-stop question; the alert
-line already names the figure. The spare is picked again from the figures the cards show on
+a Move button (for example `Move Issue lane`) for each role whose token half the account holds. A
+click runs [Assign to role](#assign-to-role) on the spare for that role with `halves` set to
+`token`: the alerted windows are the subscription's, which the CI token spends, and a key half would
+need the cost questions. The click is the approval, so it does not ask the limit-stop question; the
+alert line already names the figure. The spare is picked again from the figures the cards show on
 every dashboard poll, so a spare paused since the pass is not offered. With no spare, or a spare
 with no stored CI token, the line has no button.
 
 Each CI-role account's 7-day meter carries a tick at each threshold. Generate CI token in that
-account's menu opens with its roles already ticked, which re-issues its token. To move a role off
-the account instead, open Generate CI token on the account that is to take it.
+account's inspector opens with its roles already ticked, which re-issues its token. To move a role
+off the account instead, open Generate CI token on the account that is to take it.
 
-The alerts are computed at the end of a full refresh pass (page open, Refresh all) and of each
+The alerts are computed at the end of a full refresh pass (page open, Refresh) and of each
 CI-role pass. The 10-second poll only shows the last result and its time, and a card's own
 Refresh usage leaves the alerts as they were. They use the figures the cards show, so a window
 that has reset since it was read raises nothing. No alert switches an account, moves a role, or
-sends anything off this machine by itself; only a click on Assign to best spare moves a role.
+sends anything off this machine by itself; only a click on a Move button moves a role.
 
 ## Remote Control after a switch
 
@@ -508,24 +505,24 @@ account, the tool restarts the task:
 
 ## Arranging the ledger
 
-The bar on the **All accounts** line changes how the page shows the accounts, never which account
+The toolbar above the account list changes how the page shows the accounts, never which account
 is offered next or the order the server keeps:
 
-- **Order**: `Burn order` (the server's order, the default), `7-day reset`, `5-hour reset`,
-  `Most left` or `Name`.
-- **Group by status** (on by default): a header starts each group, such as `Usable · 11 · soonest
-  7-day reset first`. With grouping on, an order other than burn order sorts inside each group,
-  so spent accounts stay last; with it off, the whole list sorts by the chosen order.
-- **Show**: `All`, `Usable`, `Needs attention` (a warning or error on the row), `Spent` or
-  `Paused`, each with its count. A filter only hides rows; `Show all` brings them back.
-- **Compact** (one line per account, warnings kept on the row) or **Detailed** (every line the
-  row has).
+- **Sort**, on the Burn queue view: `Burn queue` (the server's order, the default), `7-day reset`,
+  `5-hour reset`, `Most headroom` or `Name`.
+- **Filters**: Status (`All`, `Usable`, `Needs attention`, `Spent` or `Paused`, each with its
+  count), Location and role, and Machine and readiness. A filter only hides rows; `Reset filters`
+  brings them back.
+- **Group by standing**, under Filters (on by default): a header starts each group, such as
+  `Usable · 11 · soonest 7-day reset first`. With grouping on, a sort other than `Burn queue`
+  applies inside each group, so spent accounts stay last; with it off, the whole list sorts by the
+  chosen order. The other display options there show or hide parts of each row.
 
-The choices are kept in the browser's local storage under `ccar.view.v1`, as these five settings
-and nothing else. `127.0.0.1`, `localhost` and another port are separate origins to the browser,
-so each keeps its own choices. Theme is System, Light or Dark; System follows the operating
-system's setting. `next up`, the Now strips' buttons and the switch prompts always
-follow the server's order, whatever the page shows.
+The choices are kept in the browser's local storage under `ccar.view.v2`; a `ccar.view.v1` value
+from an earlier release is read when there is no newer one. `127.0.0.1`, `localhost` and another
+port are separate origins to the browser, so each keeps its own choices. Theme, under View, is Auto,
+Light or Dark; Auto follows the operating system's setting. `Next up`, the fleet strip's switch
+buttons and the switch prompts always follow the server's order, whatever the page shows.
 
 ## Reading the dashboard from scripts
 
@@ -575,7 +572,8 @@ with a token secret only. A role is keyed (its key half is written and pushed) a
 catalog says, below; with no catalog configured, every role with a key half is keyed except
 `REVIEWS`, `REVIEWS_SECURITY` and `ISSUE_LANE`, whose lanes run on claude-code-action and read no
 key, so the tool neither asks for nor writes a key for them. The lane launcher spends a role's API
-key first and falls back to its token. An organization role's new secrets are created visible to
+key first and falls back to its token
+([run-claude-cli](https://github.com/melodic-software/ci-workflows/blob/main/.github/actions/run-claude-cli/action.yml)). An organization role's new secrets are created visible to
 all repositories, on purpose; existing ones keep their visibility.
 
 The tool never writes a secret to one repository, whatever its name, and no option or setting
@@ -604,36 +602,37 @@ One account backs each role half, and an account can back several roles. Both ha
 come from the same account: the token from that account's `claude setup-token`, the key from that
 account's Console API key, which you paste once per machine with Set API key and which stays in
 the OS store (see [Posture](#posture)); when one half fails to send, the role is split (below). A
-card shows one badge per role it backs, such as `automations · token+key` (hover it for the
-secret names and dates). A token badge warns in the last 30 days of the token's one year and says
-when it has expired, and the card lists, per expiry date, which roles fall back to their API key
-only (any account holds the key half) and which stop. CI draws on that account's 5-hour and 7-day
-limits alongside your interactive sessions on it.
+row shows one `CI · N roles` chip, and the account's inspector shows one badge per role, such as
+`automations · token+key` (hover it for the secret names and dates). A token badge warns in the last
+30 days of the token's one year and says when it has expired, and the page lists, per expiry date,
+which roles fall back to their API key only (any account holds the key half) and which stop. CI
+draws on that account's 5-hour and 7-day limits alongside your interactive sessions on it.
 
 Prerequisite: the GitHub CLI (`gh`) on PATH, signed in (`gh auth login`) as someone who may write
 those secrets (`admin:org` for organization secrets). The tool checks this before a token is made.
 
-1. Pick the card with the most 7-day headroom. If any role you will pick has a key half, store the
-   account's Console API key first (··· menu, Set API key). Before you make the key, turn the
-   account's auto-reload (Console) and extra usage (claude.ai) off. Open Console, in that panel,
-   opens the Console's API keys page in the account's mapped browser profile, so you create the key
-   signed in as that account; name it `github-actions` (the Set Admin key panel opens the Admin keys
-   page). The panel lists the keyed roles, the catalog's when one is read, each with the account
-   that sets its key now. Tick the roles the key is to back, answer Auto-reload and Extra usage,
-   paste the key, and choose Save and send. The key is stored (Credential Manager on Windows, the
-   Secret Service on Linux) and sent to each ticked role's key secret, and that key half moves off
-   the account that set it before, after the limit-stop check below. With a key already stored,
-   leave the field blank to send the stored one; Push API key opens the same panel. With no role
-   ticked, Save only stores the key.
+1. Pick the account with the most 7-day headroom and select its row to open its inspector. If any
+   role you will pick has a key half, store the account's Console API key first (Set API key).
+   Before you make the key, turn the account's auto-reload (Console) and extra usage (claude.ai)
+   off. Open Console, in that panel, opens the Console's API keys page in the account's mapped
+   browser profile, so you create the key signed in as that account; name it `github-actions` (the
+   Set Admin key panel opens the Admin keys page). The panel lists the keyed roles, the catalog's
+   when one is read, each with the account that sets its key now. Tick the roles the key is to back,
+   answer Auto-reload and Extra usage, paste the key, and choose Save and send. The key is stored
+   and sent to each ticked role's key secret, and that key half moves off the account that set it
+   before, after the limit-stop check below. With a key already stored, the button reads API key and
+   roles, and leaving the field blank sends the stored one (Push API key). With no role ticked, Save
+   only stores the key.
 
    The key is sent only when auto-reload and extra usage are both off. When the account's latest
    usage read already confirms extra usage is off, the panel shows that verification instead of
    asking again (and still refuses whenever the read says extra usage is on; turn it off, refresh
    the account's usage, and try again). No API this tool can call reads Console auto-reload, so
-   panels that send a key show a pre-checked auto-reload confirmation (with the date last confirmed
-   off) and hide the billing check whenever no key is being sent. The card's roster records the day
-   you last confirmed both off.
-2. Open its ··· menu, then Generate CI token. Tick the roles it is to back, and for a keyed role
+   panels that send a key show an auto-reload confirmation, ticked in advance only when you
+   confirmed it off before (with that date), and hide the billing check when no key is being sent,
+   except that the API key panel always shows it while `apiKeyAutoRotation` is enabled. The roster
+   records the day you last confirmed both off.
+2. In its inspector, choose Generate CI token. Tick the roles it is to back, and for a keyed role
    answer Auto-reload and Extra usage as above. With a lane catalog
    read, the list holds the catalog's roles, then any other role an account backs. Without one, it
    holds every role an account backs and, after Check roles, every role the organization's
@@ -660,14 +659,14 @@ within 30 seconds of Submit code ends the session then, and the message quotes t
 screen with the code and anything token-shaped replaced by `[redacted]`. The manual commands are:
 `claude setup-token`, then `gh secret set <name> --org <org>`
 with the secret's current visibility (`--visibility all`, `--visibility private`, or `--repos a,b`
-for selected repositories), since gh otherwise makes it private. When some halves are set and others are not, the roster records the halves that were
-set and the message names each one that was not. A role whose token was set but whose key failed,
-or whose key was set but whose token failed, is `split` (token from one account, key from
-another): the account that set the half that failed keeps it, and both cards say `split` and name
-both accounts until that half is re-sent. Every claim moves only the halves it sets. Push API key,
-in the ··· menu, sends the stored key to the key secret of the roles you tick, with no sign-in.
-Use it after replacing a Console key too. The first rate-limit answer from GitHub stops every
-write after it, and nothing retries it.
+for selected repositories). When some halves are set and others are not, the roster records the
+halves that were set and the message names each one that was not. A role whose token was set but
+whose key failed, or whose key was set but whose token failed, is `split` (token from one account,
+key from another): the account that set the half that failed keeps it, and both cards say `split`
+and name both accounts until that half is re-sent. Every claim moves only the halves it sets. Push
+API key (API key and roles in the inspector, with the field left blank) sends the stored key to the
+key secret of the roles you tick, with no sign-in. Use it after replacing a Console key too. The
+first rate-limit answer from GitHub stops every write after it, and nothing retries it.
 
 The same start is `POST /api/accounts/{email}/ci-token` with `{"roles":[{"prefix":"PR_VERIFY",
 "organization":"octo"}],"costSettings":{"autoReload":"off","extraUsage":"off"}}` (`tokenSecret`
@@ -682,7 +681,7 @@ configured. With no `roles`, it sends the key to every keyed role the account ba
 
 ### Assign roles
 
-Assign roles, in the header, opens a dialog that moves several roles at once from the tokens and
+Assign roles, in the navigation, is a view that moves several roles at once from the tokens and
 keys this machine holds (see [Assign to role](#assign-to-role)). Its table lists the roles the
 Assign to role panel lists, grouped into roles that take a token and a key and roles that take a
 token only, with columns Role, Current holder, Move to and Send. Move to starts at Keep current.
@@ -700,9 +699,8 @@ Apply checks every row before anything is sent: the first refusal answers for th
 shown in the panel, and nothing is sent. Once every row passes, the tool sends one secret at a
 time in the background, and each row shows its state as it goes: pending, sending, sent, failed,
 or not sent, with what was set and what was not. A failed row does not stop the rest, except a
-rate limit, or a row the roster cannot record, which leaves every later row not sent. Closing the
-dialog (Close, Cancel, Esc or a click outside it) does not stop the sends, and the dialog shows
-them again when reopened. Leaving the page
+rate limit, or a row the roster cannot record, which leaves every later row not sent. Switching
+to another view does not stop the sends. Leaving the page
 stops the page watching them, not the sends. The Stop button and `/api/shutdown` refuse while a job is
 still sending. Once a stop has passed that check, a new Assign roles request is refused with 409
 `Stopping` and nothing is sent; if the stop is then refused, Assign roles works again.
@@ -727,10 +725,10 @@ after it is done, after which the route answers 404.
 Each account's token and key are stored once, then sent to any role with one action. The card says
 which halves this machine holds for the account (`CI token`, `API key`) and which roles it backs.
 
-- **Store CI token** in the ··· menu pastes a `claude setup-token` token (`sk-ant-oat01-...`) made
+- **Store CI token** in the inspector pastes a `claude setup-token` token (`sk-ant-oat01-...`) made
   by hand; Generate CI token keeps the one it makes. **Delete CI token** removes it from the store.
   Removing the account deletes it too.
-- **Assign to role** in the ··· menu sends the stored token, the stored key, or both, to one
+- **Assign to role** in the inspector sends the stored token, the stored key, or both, to one
   role's secrets, keeping each secret's visibility, and moves those halves to this account. It
   refuses before any write when a half asked for is not stored, when a key is asked for a role
   whose lanes read none, or when the cost questions are not answered off for a key. The panel
@@ -758,12 +756,12 @@ token, matched by its `sk-ant-oat01-` prefix. Exactly one token must appear, sta
 its row. CI runs the real CLI under that host on both Windows and Linux, so a release that
 changes either one fails a check.
 
-Check roles, in the header, lists the Actions secrets of every organization a role on the roster
-names, and of one you type, with `gh api` (the `admin:org` scope reads them). It lists each role
-the secret names imply, with the account that backs it, and judges each half the roster records:
-`ok`; `changed outside the tool` when GitHub's `updated_at` is more than 2 minutes after the
-tool's write, or, for a half recorded with a date only, on a later day in this machine's time
-zone, where the tool records those dates; `unknown` for such a half updated that same day, or
+Check roles, at the bottom of the Assign roles view, lists the Actions secrets of every organization
+a role on the roster names, and of one you type, with `gh api` (the `admin:org` scope reads them).
+It lists each role the secret names imply, with the account that backs it, and judges each half the
+roster records: `ok`; `changed outside the tool` when GitHub's `updated_at` is more than 2 minutes
+after the tool's write, or, for a half recorded with a date only, on a later day in this machine's
+time zone, where the tool records those dates; `unknown` for such a half updated that same day, or
 one GitHub lists as older than the tool's write or with no readable time; and `missing` when the
 secret is gone. A role whose secrets exist but that no account backs is `unclaimed`; Edit's
 "Repair a role record" then offers each unclaimed token to record on a card. It reads only on
@@ -782,17 +780,14 @@ variables `AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`, `PR_REVIEW_DIS
 plus repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, and the three
 `*_PROVIDER_DISABLED` circuit breakers) of each repository listed in
 `laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
-Fail-closed `*_ENABLED` switches (`AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`,
-`LOCAL_CODEX_RUNNER_ENABLED`, and `LOCAL_GEMINI_RUNNER_ENABLED`) show running when `true` and
+Fail-closed `*_ENABLED` switches show running when `true` and
 stopped when `false` or absent (`AUTOMATION_LANES_REPO_ENABLED` shows `not set, or not visible
 to this sign-in` as a warning when GitHub answers 404; set it to `false` to stop a repository).
-Default-on `*_DISABLED` opt-outs and circuit breakers (`PR_REVIEW_DISABLED`,
-`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, `OPENAI_PROVIDER_DISABLED`, and
-`GOOGLE_PROVIDER_DISABLED`) show running when `false` or absent and stopped when `true`.
-Use lowercase `true` or `false`: any other value shows `unexpected value (<value>)`, as a warning.
-Each organization switch that exists has a Stop or Start button that asks first; one with an
-unexpected value has only Stop. The button then reads the variable's visibility (and, when it is `selected`,
-the ids of its repositories), runs `gh api --method PATCH
+Default-on `*_DISABLED` opt-outs and circuit breakers show running when `false` or absent and
+stopped when `true`. Use lowercase `true` or `false`: any other value shows `unexpected value
+(<value>)`, as a warning. Each organization switch that exists has a Stop or Start button that asks
+first; one with an unexpected value has only Stop. The button then reads the variable's visibility
+(and, when it is `selected`, the ids of its repositories), runs `gh api --method PATCH
 orgs/<org>/actions/variables/<name> -f value=<true|false> -f visibility=<as read>` (plus
 `-F selected_repository_ids[]=<id>` per id), and reads the switch back. GitHub's documentation
 marks visibility optional but does not promise an omitted one is kept, so the tool sends back the
@@ -816,7 +811,7 @@ marked. A key set by hand with
 
 Before Start sign-in, Save and send, Assign, or Apply moves a role off other accounts, the page
 checks those accounts' usage from the last dashboard, with no request: the 5-hour and 7-day
-figures the claude binary reads for each account. When one of them is at 90% or more (the
+figures of each one's last usage read. When one of them is at 90% or more (the
 meters' red tier), the panel names the account, the figure and when it resets, with Move anyway
 and Cancel; it never blocks the move. An account with no usage read yet is named as not checked. A Console
 key's credit stop has no such figure, so the panel says credit stops are not checked. Otherwise
@@ -857,17 +852,18 @@ previous account (or null), and the route (`assign`, `push`, `edit` or `delete`)
 and dates only, never a secret value, and a line that does not parse is skipped. Once the file
 reaches 1 MiB, the next change renames it to `lane-history.jsonl.1` (replacing the one before) and
 starts a new file, so the history keeps at most two files and reads cover both.
-`GET /api/lane-history?since=<date or ISO time>` returns the entries, and the page's History
-disclosure reads the last 30 days when you open it, one line per entry naming the role and its
-organization or repository.
+`GET /api/lane-history?since=<date or ISO time>` returns the entries, and the Accounts
+view's Role activity log reads the last 30 days when you press Load history, one line per entry
+naming the role and its organization or repository.
 
 ### Old credentials
 
 The tool sets credentials aside without ever deleting them: `quarantine/` holds duplicate
 lineages and stranded temporaries, `quarantine/superseded/` holds older families and dead parked
 logins, and `recovery/stale/` holds recovery files a folder no longer matched. A file in
-`quarantine/` outside `superseded/` blocks every switch until it is gone. The page's Old
-credentials disclosure lists these files by name, age and size when you open it, and deletes the
+`quarantine/` outside `superseded/` blocks every switch until it is gone. The Accounts
+view's Old credentials cleanup card lists these files by name, age and size when you press Scan
+files, and deletes the
 ones you tick after you confirm. `GET /api/old-credentials` returns the list; each entry has
 `path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt` and `ageSeconds`.
 `POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}` deletes each listed
@@ -885,7 +881,8 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 - **Per-account reset tracking:** Set each account's monthly billing reset day (`1`–`31`,
   `apiCreditResetDay`) in its **Edit** panel. Exhaustion clears on the next occurrence of that day
   plus a 1-day UTC settlement buffer (month-end days clamp to shorter months), or after 31 days when
-  unset. The row `···` menu also offers **Mark API credit spent** and **Clear API credit stop**.
+  unset. The account's inspector also offers **Mark API credit spent** and **Clear API credit
+  stop**.
 - **Detection and promotion:** Every poll interval (or on demand via `POST /api/key-credit/check`),
   the leader clears accounts past their reset instant, checks non-fork `key-credit-stop-<SECRET>`
   artifacts across `laneRepositories` for active keyed roles, marks any hit account exhausted, and
@@ -991,18 +988,17 @@ What happens after each order:
   moment is still the old one, so the old build starts again, but now it knows the new leader's
   version. When the WSL install lands, the follower sees the new build is the leader's version.
   Within about 15 seconds, once no import is in flight, it stops with exit code 75, and the
-  leader starts the new build. Hand-offs are refused between the two installs, because the
-  versions differ.
+  leader starts the new build. Hand-offs keep working between the two installs unless the
+  release changes the wire protocol, which the leader refuses as incompatible.
 - **WSL first.** The follower keeps running the old build, which still matches the old leader,
   so hand-offs keep working. It knows the leader runs the old version, so it does not stop for
   the new build. When the new leader starts, it finds the follower on the old version, stops it,
   and starts the new build.
 
-Either way, a side is stopped only through its own `/api/shutdown`, which refuses while a switch
-or import is in flight, and on the leader while an Assign roles job is still sending. A refused stop leaves that side running on its old version, and the
-page shows it as incompatible. Start WSL side, or `POST /api/sides/wsl/start` on the leader,
-tries again: it stops and starts a side on another version, and starts one that is not running.
-The leader runs one of these passes at a time per side, so its startup, the button, and a
+Either way, a side is stopped only through its own `/api/shutdown`. A refused stop leaves that side
+running on its old version, and the page shows `Version drift`, or incompatible when the wire
+protocol differs. `POST /api/sides/wsl/start` on the leader tries again.
+The leader runs one of these passes at a time per side, so its startup, that request, and a
 follower's exit cannot overlap. Exit code 75 makes the leader start the side again at once.
 Any other exit, such as `wsl --shutdown` taking the distribution down, a crash, or a stop you
 sent to the follower's own `/api/shutdown`, makes the leader wait for the side's distribution
@@ -1012,8 +1008,8 @@ maintenance stays off. The wait ends when the leader stops or the side is starte
 To keep the follower down, stop the leader with the Stop button.
 
 Upgrading Windows first from a release before v2.1.0: the old follower does not stop for a new
-build by itself, so click Start WSL side once after both installs. Installing WSL first needs no
-click.
+build by itself, so send `POST /api/sides/wsl/start` to the leader once after both installs.
+Installing WSL first does not need it.
 
 When both sides are done, `claude-code-account-rotation --version` prints the same version on
 each, and the page shows the WSL side online.
@@ -1028,7 +1024,7 @@ hand, in this order.
    open switch or import journal, and it restores a recovery file. Do this even when you already
    stopped the processes: a journal left behind is what the next start uses to finish a move, and
    deleting it first leaves a parked pair with nothing to put it back.
-3. While they are running, the page must show no blocking banner, the same rule as an upgrade.
+3. While they are running, the page must show no blocking banner.
    No switch or import may be in flight.
 4. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can be the only
    working lineage: the token endpoint has already invalidated the refresh token in the profile
@@ -1045,22 +1041,19 @@ hand, in this order.
    `peers[].launch.configPath` put that file outside the app data directory.
 8. Delete the executables you installed.
 
-`config.json` and the app data directory default to the locations in [Install](#install). Those
-four keys name the directories: delete each `appDataDirectory`, and leave `profilesRoot`,
-`liveConfigDirectory`, and `stateFilePath`. A file that moved them is the authority, not these
-defaults.
-
-Leave the profiles root. That tree holds the parked pairs, `holder.json`, `superseded.json`, and
-`.transit`. Leave the live directory and Claude Code's state file. Parked profiles under
-`~/.claude-profiles` and Claude Code's own `~/.claude` are the defaults those keys name.
+`config.json` and the app data directory default to the locations in [Install](#install); a file
+that moved them is the authority, not these defaults. Leave `profilesRoot` (default
+`~/.claude-profiles`), which holds the parked pairs, `holder.json`, `superseded.json`, and
+`.transit`. Leave `liveConfigDirectory` (default `~/.claude`) and `stateFilePath`, Claude Code's
+state file.
 
 What disappears with the app data directory: the roster alias, notes, pause, and browser
 mapping; the quota cache; the computed queue; and quarantined families.
 
 What survives: the live Claude Code login, and the parked pairs.
 
-Remove on a card is the explicit per-account logout: it runs `claude auth logout` against that
-account's profile folder and deletes the folder. Whether `claude auth logout` revokes a
+Remove account, in the inspector, is the explicit per-account logout: it runs `claude auth logout`
+against that account's profile folder and deletes the folder. Whether `claude auth logout` revokes a
 claude.ai refresh token server-side is not documented, so the token may stay valid until its
 login expires. Uninstall never calls Remove, and never runs `claude auth logout` against the
 live directory.

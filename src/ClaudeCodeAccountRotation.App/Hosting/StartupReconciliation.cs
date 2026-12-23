@@ -44,6 +44,8 @@ internal sealed partial class StartupReconciliation(
     TimeProvider timeProvider,
     ILogger<StartupReconciliation> logger) : IHostedService
 {
+    private const string LegacyReserveSideName = "reserve";
+
     private readonly ILogger<StartupReconciliation> _logger = logger;
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -111,16 +113,11 @@ internal sealed partial class StartupReconciliation(
     private async Task ReconcileLegacyTravelReserveAsync(CancellationToken cancellationToken)
     {
         const string legacyReserveLeaseFileName = "reserve-lease.json";
-        const string legacyReserveSideName = "reserve";
 
-        IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 LogLegacyReserveCleanupDeferred();
                 return;
@@ -133,7 +130,7 @@ internal sealed partial class StartupReconciliation(
             }
 
             (int restoredTransit, HashSet<string> unacknowledgedCheckoutSlots) =
-                await RestoreLegacyReserveTransitFilesAsync(profilesRoot, legacyReserveSideName, cancellationToken);
+                await RestoreLegacyReserveTransitFilesAsync(profilesRoot, cancellationToken);
             int cleanedMarkers = 0;
 
             foreach (string folder in Directory.EnumerateDirectories(profilesRoot))
@@ -167,7 +164,7 @@ internal sealed partial class StartupReconciliation(
                     }
 
                     HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-                    if (holder is not null && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase))
+                    if (holder is not null && string.Equals(holder.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase))
                     {
                         await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
                         cleanedMarkers++;
@@ -187,15 +184,10 @@ internal sealed partial class StartupReconciliation(
             LogLegacyReserveCleanupFailed(exception.GetType().Name);
             LogLegacyReserveCleanupFailedDetail(exception);
         }
-        finally
-        {
-            permit?.Dispose();
-        }
     }
 
     private async Task<(int Restored, HashSet<string> UnacknowledgedCheckoutSlots)> RestoreLegacyReserveTransitFilesAsync(
         string profilesRoot,
-        string legacyReserveSideName,
         CancellationToken cancellationToken)
     {
         StringComparer pathComparer = OperatingSystem.IsWindows()
@@ -210,20 +202,10 @@ internal sealed partial class StartupReconciliation(
         }
 
         List<string> reserveDirs = [];
-        string directReserveDir = Path.Combine(transitRoot, legacyReserveSideName);
-        if (Directory.Exists(directReserveDir) && !DirectoryLinks.ItselfALink(directReserveDir))
+        IEnumerable<string> machineDirs = Directory.EnumerateDirectories(transitRoot).Where(static dir => !DirectoryLinks.ItselfALink(dir));
+        foreach (string parent in machineDirs.Prepend(transitRoot))
         {
-            reserveDirs.Add(directReserveDir);
-        }
-
-        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
-        {
-            if (DirectoryLinks.ItselfALink(machineDir))
-            {
-                continue;
-            }
-
-            string reserveDir = Path.Combine(machineDir, legacyReserveSideName);
+            string reserveDir = Path.Combine(parent, LegacyReserveSideName);
             if (Directory.Exists(reserveDir) && !DirectoryLinks.ItselfALink(reserveDir))
             {
                 reserveDirs.Add(reserveDir);
@@ -268,7 +250,7 @@ internal sealed partial class StartupReconciliation(
 
             HolderRecord? holder = await HolderRecordFile.ReadAsync(slotFolder, cancellationToken);
             bool hasReserveHolder = holder is not null
-                && string.Equals(holder.Side.Value, legacyReserveSideName, StringComparison.OrdinalIgnoreCase);
+                && string.Equals(holder.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase);
 
             List<string> exports = [.. files.Where(static item => item.IsExport).Select(static item => item.Path)];
             List<string> claims = [.. files.Where(static item => !item.IsExport).Select(static item => item.Path)];
@@ -378,14 +360,10 @@ internal sealed partial class StartupReconciliation(
     /// </summary>
     private async Task ReconcileOrphanedLoginStagingAsync(CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 LogStagingSweepDeferred();
                 return;
@@ -407,10 +385,6 @@ internal sealed partial class StartupReconciliation(
             LogStagingSweepFailed(exception.GetType().Name);
             LogStagingSweepFailedDetail(exception);
         }
-        finally
-        {
-            permit?.Dispose();
-        }
     }
 
     /// <summary>
@@ -426,14 +400,10 @@ internal sealed partial class StartupReconciliation(
     /// </summary>
     private async Task RestoreStrandedPairsAsync(CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await services.Gate.AcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 LogRecoveryDeferred();
                 return;
@@ -447,10 +417,6 @@ internal sealed partial class StartupReconciliation(
         {
             LogRestoreSweepFailed(exception.GetType().Name);
             LogRestoreSweepFailedDetail(exception);
-        }
-        finally
-        {
-            permit?.Dispose();
         }
     }
 

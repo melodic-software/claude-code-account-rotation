@@ -1,3 +1,5 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -30,6 +32,10 @@ internal sealed record SwitchOptions(
     /// it does not stop the machine.
     /// </summary>
     public string SupersededQuarantineDirectory => Path.Combine(QuarantineDirectory, "superseded");
+
+    public string SupersededDirectoryFor(string slotPath, RefreshTokenFingerprint fingerprint) => Path.Combine(
+        SupersededQuarantineDirectory,
+        SessionFamilyStore.SlotKey(ProfilesRoot, slotPath) + "-" + fingerprint.Sha256Hex[..12]);
 }
 
 /// <summary>

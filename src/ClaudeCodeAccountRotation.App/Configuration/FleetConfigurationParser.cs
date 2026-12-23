@@ -375,7 +375,7 @@ internal static class FleetConfigurationParser
                 _ => Result<MachineRole, string>.Failure("machine.role must be standalone or peer"),
             };
 
-    private static string ToWireRole(MachineRole role) => role switch
+    internal static string ToWireRole(MachineRole role) => role switch
     {
         MachineRole.Standalone => "standalone",
         MachineRole.Peer or MachineRole.Primary or MachineRole.Edge => "peer",
@@ -413,7 +413,7 @@ internal static class FleetConfigurationParser
         _ => "directMesh",
     };
 
-    private static string ToWireScope(PeerScope scope) => scope switch
+    internal static string ToWireScope(PeerScope scope) => scope switch
     {
         PeerScope.LocalWsl => "localWsl",
         PeerScope.FullOperator => "fullOperator",

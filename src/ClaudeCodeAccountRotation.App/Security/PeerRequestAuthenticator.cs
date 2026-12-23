@@ -96,30 +96,9 @@ internal sealed class RemotePeerRegistry
 
     public void ReplaceAll(IReadOnlyList<RemotePeerConfiguration>? peers)
     {
-        Dictionary<MachineId, RemotePeerConfiguration> byMachine = [];
-        Dictionary<string, RemotePeerConfiguration> byKeyId = new(StringComparer.Ordinal);
-        Dictionary<MachineId, PeerPublicKeyBundle> bundles = [];
-        List<RemotePeerConfiguration> valid = [];
-        foreach (RemotePeerConfiguration peer in peers ?? [])
-        {
-            Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
-            if (parsed.IsFailure)
-            {
-                continue;
-            }
-
-            byMachine[peer.Machine] = peer;
-            byKeyId[parsed.Value.KeyId] = peer;
-            bundles[peer.Machine] = parsed.Value;
-            valid.Add(peer);
-        }
-
         lock (_lock)
         {
-            _byMachine = byMachine;
-            _byKeyId = byKeyId;
-            _bundlesByMachine = bundles;
-            _all = valid;
+            RebuildLocked(peers ?? []);
         }
 
         Changed?.Invoke(null);
@@ -146,7 +125,6 @@ internal sealed class RemotePeerRegistry
 
     public bool Remove(MachineId machine)
     {
-        bool removed;
         lock (_lock)
         {
             if (!_byMachine.ContainsKey(machine))
@@ -156,18 +134,13 @@ internal sealed class RemotePeerRegistry
 
             List<RemotePeerConfiguration> updated = [.. _all.Where(existing => existing.Machine != machine)];
             RebuildLocked(updated);
-            removed = true;
         }
 
-        if (removed)
-        {
-            Changed?.Invoke(machine);
-        }
-
-        return removed;
+        Changed?.Invoke(machine);
+        return true;
     }
 
-    private void RebuildLocked(List<RemotePeerConfiguration> peers)
+    private void RebuildLocked(IReadOnlyList<RemotePeerConfiguration> peers)
     {
         Dictionary<MachineId, RemotePeerConfiguration> byMachine = [];
         Dictionary<string, RemotePeerConfiguration> byKeyId = new(StringComparer.Ordinal);
@@ -258,13 +231,10 @@ internal sealed class PeerRequestAuthenticator
             return Fail(StatusCodes.Status401Unauthorized, "peer request timestamp is outside allowed clock skew");
         }
 
-        Result<byte[], BodyReadFailure> bodyRead = await ReadBodyBytesAsync(httpContext.Request, cancellationToken);
+        Result<byte[], (int StatusCode, string Error)> bodyRead = await ReadBodyBytesAsync(httpContext.Request, cancellationToken);
         if (bodyRead.IsFailure)
         {
-            int status = bodyRead.Error.Kind == BodyReadErrorKind.PayloadTooLarge
-                ? StatusCodes.Status413PayloadTooLarge
-                : StatusCodes.Status400BadRequest;
-            return Fail(status, bodyRead.Error.Message);
+            return Fail(bodyRead.Error.StatusCode, bodyRead.Error.Error);
         }
 
         string pathAndQuery = httpContext.Request.Path.Value + httpContext.Request.QueryString.Value;
@@ -410,12 +380,12 @@ internal sealed class PeerRequestAuthenticator
         return true;
     }
 
-    private static async Task<Result<byte[], BodyReadFailure>> ReadBodyBytesAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<Result<byte[], (int StatusCode, string Error)>> ReadBodyBytesAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (request.ContentLength > MaxBodyBytes)
         {
-            return Result<byte[], BodyReadFailure>.Failure(
-                new BodyReadFailure(BodyReadErrorKind.PayloadTooLarge, "peer request body exceeds maximum size"));
+            return Result<byte[], (int StatusCode, string Error)>.Failure(
+                (StatusCodes.Status413PayloadTooLarge, "peer request body exceeds maximum size"));
         }
 
         request.EnableBuffering(bufferThreshold: MaxBodyBytes, bufferLimit: MaxBodyBytes + BufferHeadroomBytes);
@@ -436,8 +406,8 @@ internal sealed class PeerRequestAuthenticator
                 total += read;
                 if (total > MaxBodyBytes)
                 {
-                    return Result<byte[], BodyReadFailure>.Failure(
-                        new BodyReadFailure(BodyReadErrorKind.PayloadTooLarge, "peer request body exceeds maximum size"));
+                    return Result<byte[], (int StatusCode, string Error)>.Failure(
+                        (StatusCodes.Status413PayloadTooLarge, "peer request body exceeds maximum size"));
                 }
 
                 await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
@@ -445,24 +415,16 @@ internal sealed class PeerRequestAuthenticator
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
-            return Result<byte[], BodyReadFailure>.Failure(
-                new BodyReadFailure(BodyReadErrorKind.UnreadableBody, "peer request body could not be read"));
+            return Result<byte[], (int StatusCode, string Error)>.Failure(
+                (StatusCodes.Status400BadRequest, "peer request body could not be read"));
         }
 
         request.Body.Position = 0;
-        return Result<byte[], BodyReadFailure>.Success(buffer.ToArray());
+        return Result<byte[], (int StatusCode, string Error)>.Success(buffer.ToArray());
     }
 
     private static Result<AuthenticatedPeerContext, (int StatusCode, string Error)> Fail(int statusCode, string error) =>
         Result<AuthenticatedPeerContext, (int StatusCode, string Error)>.Failure((statusCode, error));
-
-    private enum BodyReadErrorKind
-    {
-        PayloadTooLarge,
-        UnreadableBody,
-    }
-
-    private readonly record struct BodyReadFailure(BodyReadErrorKind Kind, string Message);
 
     private readonly record struct RequestSignatureHeaders(
         string KeyId,

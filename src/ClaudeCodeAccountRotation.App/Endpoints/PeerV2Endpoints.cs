@@ -65,7 +65,7 @@ internal static class PeerV2Endpoints
             PeerSyncService syncService,
             CancellationToken cancellationToken) =>
         {
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
             {
                 return pausedRefusal;
@@ -98,7 +98,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid sync request body" });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             IncomingSyncResult result = await syncService.HandleIncomingSyncAsync(caller, body, cancellationToken);
             return Results.Json(result.Body, statusCode: result.StatusCode);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.SyncWrite));
@@ -114,7 +114,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid family pull request body" });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             HandoffEndpointResult result = await handoffService.HandlePullRequestAsync(caller, body, cancellationToken);
             return Results.Json(result.Body, statusCode: result.StatusCode);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.PullParkedFamily));
@@ -130,7 +130,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid family pull ack body" });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             HandoffEndpointResult result = await handoffService.HandlePullAckAsync(caller, body, cancellationToken);
             return Results.Json(result.Body, statusCode: result.StatusCode);
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.PullParkedFamily));
@@ -162,7 +162,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = accountRefusal });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
             if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
@@ -189,7 +189,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid commit request body" });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
             if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
@@ -200,11 +200,7 @@ internal static class PeerV2Endpoints
                 await handler.CommitAsync(caller.Peer.Machine, body, cancellationToken);
             return committed.Match(
                 static done => Results.Ok(done),
-                static error => Results.Json(
-                    new { error },
-                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
-                        ? StatusCodes.Status403Forbidden
-                        : StatusCodes.Status409Conflict));
+                static error => ImportFailure(error, StatusCodes.Status409Conflict));
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
 
         peer.MapPost("/import/abort", static async (
@@ -220,7 +216,7 @@ internal static class PeerV2Endpoints
                 return Results.BadRequest(new { error = "invalid abort request body" });
             }
 
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
             if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
@@ -230,11 +226,7 @@ internal static class PeerV2Endpoints
             Result<Unit, string> aborted = await handler.AbortAsync(caller.Peer.Machine, body, cancellationToken);
             return aborted.Match(
                 static _ => Results.Ok(new { aborted = true }),
-                static error => Results.Json(
-                    new { error },
-                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
-                        ? StatusCodes.Status403Forbidden
-                        : StatusCodes.Status409Conflict));
+                static error => ImportFailure(error, StatusCodes.Status409Conflict));
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
 
         peer.MapGet("/import-status", static async (
@@ -246,7 +238,7 @@ internal static class PeerV2Endpoints
             PeerRegistry localPeers,
             CancellationToken cancellationToken) =>
         {
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(side);
             if (!IsSideAuthorized(caller, targetSide, localPeers))
             {
@@ -273,13 +265,19 @@ internal static class PeerV2Endpoints
                 await handler.StatusAsync(caller.Peer.Machine, parsedEmail, parsedSide, cancellationToken, parsedFingerprint);
             return status.Match(
                 static ok => Results.Ok(ok),
-                static error => Results.Json(
-                    new { error },
-                    statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error)
-                        ? StatusCodes.Status403Forbidden
-                        : StatusCodes.Status503ServiceUnavailable));
+                static error => ImportFailure(error, StatusCodes.Status503ServiceUnavailable));
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
     }
+
+    /// <summary>The peer the group filter authenticated for this request.</summary>
+    private static AuthenticatedPeerContext Caller(HttpContext http) =>
+        (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+
+    /// <summary>403 when the open import belongs to another peer, or <paramref name="otherwise"/> for any other failure.</summary>
+    private static IResult ImportFailure(string error, int otherwise) =>
+        Results.Json(
+            new { error },
+            statusCode: PeerV2ImportHandler.IsOwnershipRefusal(error) ? StatusCodes.Status403Forbidden : otherwise);
 
     private static bool IsSideAuthorized(AuthenticatedPeerContext caller, SideName targetSide, PeerRegistry localPeers)
     {
@@ -467,7 +465,7 @@ internal static class PeerV2Endpoints
             PeerSyncTrigger syncTrigger,
             CancellationToken cancellationToken) =>
         {
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
             {
                 return pausedRefusal;
@@ -569,7 +567,7 @@ internal static class PeerV2Endpoints
             PeerSyncTrigger syncTrigger,
             CancellationToken cancellationToken) =>
         {
-            var caller = (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
+            AuthenticatedPeerContext caller = Caller(http);
             if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
             {
                 return pausedRefusal;
