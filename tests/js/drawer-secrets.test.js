@@ -1,0 +1,258 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const {
+  WWWROOT,
+  makeAccount,
+  createFakeDom,
+  makeStubApi,
+  makeSampleDashboard,
+} = require("./wave4-test-harness.js");
+
+const EMAIL = "alpha@example.com";
+
+async function withPanels(run) {
+  const { fakeDocument } = createFakeDom();
+  const previous = globalThis.document;
+  globalThis.document = fakeDocument;
+  try {
+    const panels = await import(
+      pathToFileURL(path.join(WWWROOT, "modules/drawer-secrets.js")).href
+    );
+    await run(panels, fakeDocument);
+  } finally {
+    globalThis.document = previous;
+  }
+}
+
+async function settle() {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function byTag(node, tagName) {
+  return node.findAll((child) => child.tagName === tagName);
+}
+
+function outline(node) {
+  return node.children.map((child) => [child.tagName, child.className, child.textContent]);
+}
+
+function submit(panel) {
+  byTag(panel, "FORM")[0].dispatch("submit", { preventDefault: () => {} });
+  return settle();
+}
+
+function assertCodeForm(panel, fakeDocument) {
+  const link = byTag(panel, "A")[0];
+  assert.deepEqual(
+    [link.href, link.target, link.rel],
+    ["https://example.com/sign-in", "_blank", "noopener noreferrer"],
+  );
+  const form = byTag(panel, "FORM")[0];
+  assert.equal(form.className, "roster-form");
+  assert.deepEqual(
+    form.children.map((child) => [child.tagName, child.className]),
+    [
+      ["LABEL", "field"],
+      ["DIV", "form-actions"],
+    ],
+  );
+  const code = byTag(form, "INPUT")[0];
+  assert.deepEqual(
+    [code.type, code.autocomplete, code.placeholder],
+    ["text", "off", "Paste the code here"],
+  );
+  assert.equal(form.children[0].children[0].textContent, "Sign-in code");
+  assert.deepEqual(
+    byTag(form, "BUTTON").map((button) => [button.type, button.className, button.textContent]),
+    [
+      ["submit", "btn primary sm", "Submit code"],
+      ["button", "btn quiet sm", "Cancel"],
+    ],
+  );
+  assert.equal(fakeDocument.activeElement, code);
+  return code;
+}
+
+const SESSION = {
+  id: "sess/1",
+  signInUrl: "https://example.com/sign-in",
+  browserError: "no such profile.",
+};
+const BROWSER_NOTE = "The mapped browser did not open: no such profile. Use the link above.";
+
+test("the login panel lays out the sign-in link and sends the pasted code", async () => {
+  await withPanels(async ({ buildLoginCodePanel }, fakeDocument) => {
+    const sent = [];
+    let closed = 0;
+    const api = makeStubApi({
+      send: async (...args) => {
+        sent.push(args);
+        return { ok: true, body: { state: "Completed", message: "signed in" } };
+      },
+    });
+    const panel = buildLoginCodePanel(EMAIL, SESSION, api, () => {
+      closed += 1;
+    });
+    await settle();
+
+    assert.deepEqual(outline(panel), [
+      ["H3", "subpanel-title", `Signing ${EMAIL} in`],
+      ["A", "drawer-link", "Open the sign-in page"],
+      ["P", "muted", BROWSER_NOTE],
+      [
+        "P",
+        "muted panel-status",
+        "Sign in, then paste the code that page shows. This login expires in ten minutes.",
+      ],
+      ["FORM", "roster-form", ""],
+    ]);
+    const code = assertCodeForm(panel, fakeDocument);
+    code.value = "  abc  ";
+    await submit(panel);
+
+    assert.deepEqual(sent, [["/api/login-sessions/sess%2F1/code", "POST", { code: "abc" }]]);
+    assert.equal(code.value, "");
+    assert.deepEqual(api.toasts, [{ text: "signed in", kind: "ok" }]);
+    assert.equal(closed, 1);
+    byTag(panel, "BUTTON")[1].dispatch("click");
+    assert.equal(closed, 2);
+  });
+});
+
+test("a resumed CI token session lays out the same code form and sends its own code", async () => {
+  await withPanels(async ({ buildGenerateCiTokenPanel }, fakeDocument) => {
+    const sent = [];
+    let closed = 0;
+    const api = makeStubApi({
+      send: async (...args) => {
+        sent.push(args);
+        return { ok: true, body: { state: "Completed", message: "token set" } };
+      },
+    });
+    const account = makeAccount(EMAIL);
+    const panel = buildGenerateCiTokenPanel({
+      account,
+      dashboard: makeSampleDashboard([account]),
+      api,
+      activeSession: SESSION,
+      onClose: () => {
+        closed += 1;
+      },
+      onRerender: () => {},
+    });
+
+    assert.deepEqual(outline(panel).slice(-4), [
+      ["A", "drawer-link", "Open the sign-in page"],
+      ["P", "muted", BROWSER_NOTE],
+      [
+        "P",
+        "muted panel-status",
+        `Sign in as ${EMAIL}, then paste the code that page shows. This expires in ten minutes.`,
+      ],
+      ["FORM", "roster-form", ""],
+    ]);
+    const code = assertCodeForm(panel, fakeDocument);
+    byTag(panel, "BUTTON")[1].dispatch("click");
+    assert.equal(closed, 1);
+    code.value = " abc ";
+    await submit(panel);
+
+    assert.deepEqual(sent, [["/api/ci-token-sessions/sess%2F1/code", "POST", { code: "abc" }]]);
+    assert.equal(byTag(panel, "FORM").length, 0);
+    assert.deepEqual(api.toasts, [{ text: "token set", kind: "ok" }]);
+    assert.equal(closed, 2);
+  });
+});
+
+test("declining a new role sends nothing, and a refused pick says why", async () => {
+  await withPanels(async ({ buildGenerateCiTokenPanel }) => {
+    const sent = [];
+    const asked = [];
+    const api = makeStubApi({
+      confirm: async (question) => {
+        asked.push(question.title);
+        return false;
+      },
+      send: async (...args) => {
+        sent.push(args);
+        return { ok: true, body: {} };
+      },
+    });
+    const account = makeAccount(EMAIL);
+    const panel = buildGenerateCiTokenPanel({
+      account,
+      dashboard: { ...makeSampleDashboard([account]), laneCatalog: null },
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    const form = panel.children.find(
+      (child) => child.tagName === "FORM" && child.className === "roster-form",
+    );
+    const status = panel.children.at(-1);
+    const prefix = byTag(form, "INPUT").find((input) => input.placeholder === "INTAKE");
+    const where = byTag(form, "INPUT").find((input) => input.placeholder === "octo-org");
+
+    form.dispatch("submit", { preventDefault: () => {} });
+    await settle();
+    assert.equal(status.textContent, "Pick at least one role.");
+
+    status.textContent = "";
+    prefix.value = "NEWLANE";
+    where.value = "octo";
+    form.dispatch("submit", { preventDefault: () => {} });
+    await settle();
+    assert.deepEqual(asked, ["Create organization role?"]);
+    assert.equal(status.textContent, "");
+    assert.deepEqual(sent, []);
+  });
+});
+
+test("quick assign waits for the limit-stop answer when another account holds the role", async () => {
+  await withPanels(async ({ buildQuickAssignPanel }, fakeDocument) => {
+    const sent = [];
+    const api = makeStubApi({
+      send: async (...args) => {
+        sent.push(args[0]);
+        return { ok: false, body: { message: "no" } };
+      },
+    });
+    const account = makeAccount(EMAIL);
+    const holder = makeAccount("beta@example.com", {
+      usage: { limits: [] },
+      roster: {
+        ciRoles: [
+          {
+            prefix: "REVIEWS",
+            organization: "octo",
+            tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN",
+            tokenSetOn: "2026-11-01",
+          },
+        ],
+      },
+    });
+    const panel = buildQuickAssignPanel({
+      account,
+      dashboard: makeSampleDashboard([account, holder]),
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    fakeDocument.body.appendChild(panel);
+    await submit(panel);
+
+    assert.deepEqual(sent, []);
+    assert.deepEqual(
+      panel.children.slice(-2).map((child) => child.className),
+      ["limit-stops", "muted panel-status"],
+    );
+    const proceed = byTag(panel, "BUTTON").find((b) => b.textContent === "Move anyway");
+    proceed.dispatch("click");
+    await settle();
+    assert.deepEqual(sent, ["/api/assign"]);
+  });
+});
