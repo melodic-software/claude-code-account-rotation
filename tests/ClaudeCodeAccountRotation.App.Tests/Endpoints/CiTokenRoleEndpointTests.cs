@@ -3,11 +3,13 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -29,24 +31,24 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private static readonly CiRole _prUnblock = new("PR_UNBLOCK", CiSecretScope.Organization, "octo");
     private static readonly CiRole _prVerify = new("PR_VERIFY", CiSecretScope.Organization, "octo");
-    private static readonly object _bothRoles = new
-    {
-        roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" }, new { prefix = "PR_VERIFY", organization = "octo" } },
-    };
+    private static readonly CiRole _reviewsRole = new("REVIEWS", CiSecretScope.Organization, "octo");
+    private static readonly CiRole _automationsRole = new("AUTOMATIONS", CiSecretScope.Organization, "octo");
+    private static readonly object _bothRoles = Roles("PR_UNBLOCK", "PR_VERIFY");
+
+    private static object Roles(params string[] prefixes) =>
+        new { roles = prefixes.Select(static prefix => new { prefix, organization = "octo" }).ToArray() };
 
     private static Uri Account(string email, string path) => new("/api/accounts/" + Uri.EscapeDataString(email) + path, UriKind.Relative);
 
     private static AccountEmail Parse(string email) => AccountEmail.Parse(email).Value;
 
     /// <summary>A rostered account with a mapped browser and, when asked, its Console key stored.</summary>
-    private static async Task<(AppFactory Factory, PathReader Reader)> StartAsync(bool withKey, CancellationToken cancellationToken, bool withCatalog = false)
+    private static async Task<(AppFactory Factory, PathReader Reader)> StartAsync(bool withKey, CancellationToken cancellationToken, bool withCatalog = false, IGhVariableWriter? variables = null)
     {
         AppFactory factory = new();
         if (withCatalog)
         {
-            JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, cancellationToken))!.AsObject();
-            configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-            await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), cancellationToken);
+            factory.EditConfiguration(static configuration => configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
         }
 
         PathReader reader = new();
@@ -55,6 +57,10 @@ public sealed partial class CiTokenRoleEndpointTests
         {
             services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
             services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+            if (variables is not null)
+            {
+                services.Replace(ServiceDescriptor.Singleton(variables));
+            }
         };
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage added = await client.PostAsJsonAsync(
@@ -111,6 +117,9 @@ public sealed partial class CiTokenRoleEndpointTests
     private static Task<Roster> SeedAsync(AppFactory factory, RosterEntry entry) =>
         factory.Services.GetRequiredService<RosterFile>().UpdateAsync(roster => roster.With(entry), TestContext.Current.CancellationToken);
 
+    private static Task<Roster> HoldAsync(AppFactory factory, Func<RosterEntry, RosterEntry> claim) =>
+        factory.Services.GetRequiredService<RosterFile>().UpdateAsync(roster => roster.With(claim(roster.Find(Parse(Email))!)), TestContext.Current.CancellationToken);
+
     private const string CatalogPath = "repos/octo/lanes/contents/lane-funding.json";
 
     private const string CatalogJson = """
@@ -122,18 +131,14 @@ public sealed partial class CiTokenRoleEndpointTests
         """;
 
     /// <summary>The catalog as "Get repository content" answers for a file: https://docs.github.com/en/rest/repos/contents#get-repository-content.</summary>
-    private static void AnswerCatalog(PathReader reader) =>
-        reader.Answers[CatalogPath] = Result<JsonNode, GhApiFailure>.Success(new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(CatalogJson)),
-        });
+    private static void AnswerCatalog(PathReader reader, string json = CatalogJson) =>
+        reader.Answers[CatalogPath] = SpyReader.RepositoryFile(json);
 
-    private static readonly object _reviewsAndAutomations = new
-    {
-        roles = new[] { new { prefix = "REVIEWS", organization = "octo" }, new { prefix = "AUTOMATIONS", organization = "octo" } },
-    };
+    private static readonly object _reviewsAndAutomations = Roles("REVIEWS", "AUTOMATIONS");
+
+    private static void RecordExtraUsage(AppFactory factory, bool isEnabled) =>
+        factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(new UsageSnapshot(
+            Parse(Email), factory.Clock.GetUtcNow(), QuotaSource.OnDemandRefresh, [], new ExtraUsageState(isEnabled, null, SpendLimitReached: false)));
 
     [Fact]
     public async Task WithACatalogItDecidesWhichRolesGetAKey()
@@ -163,10 +168,9 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerCatalog(reader);
         AnswerAll(reader, "REVIEWS_CLAUDE_API_KEY", "AUTOMATIONS_CLAUDE_API_KEY");
         DateOnly before = new(2026, 6, 1);
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held
-            .ClaimingToken(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), before, null)
-            .ClaimingToken(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), before, null));
+        await HoldAsync(factory, held => held
+            .ClaimingToken(_reviewsRole, before, null)
+            .ClaimingToken(_automationsRole, before, null));
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage pushed = await PushAsync(client);
@@ -182,11 +186,10 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         reader.Answers[CatalogPath] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 404", RateLimited: false, Status: 404));
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY");
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null));
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }, TestContext.Current.CancellationToken);
+        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), Roles("PR_UNBLOCK"), TestContext.Current.CancellationToken);
         using HttpResponseMessage pushed = await PushAsync(client);
 
         started.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -204,18 +207,13 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         AnswerCatalog(reader);
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "REVIEWS_CLAUDE_API_KEY");
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_reviewsRole, new DateOnly(2026, 6, 1), null));
         using HttpClient client = factory.CreateMutatingClient();
-        Uri refresh = new("/api/lane-catalog/refresh", UriKind.Relative);
-        using (HttpResponseMessage loaded = await client.PostAsync(refresh, content: null, TestContext.Current.CancellationToken))
-        {
-            loaded.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await LoadCatalogAsync(client);
 
-        reader.Answers[CatalogPath] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 502", RateLimited: false, Status: 502));
-        using HttpResponseMessage failed = await client.PostAsync(refresh, content: null, TestContext.Current.CancellationToken);
-        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } }, TestContext.Current.CancellationToken);
+        FailCatalog(reader);
+        using HttpResponseMessage failed = await client.PostAsync(_refresh, content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), Roles("REVIEWS"), TestContext.Current.CancellationToken);
         using HttpResponseMessage pushed = await PushAsync(client);
 
         failed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -232,15 +230,11 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken, withCatalog: true);
         await using AppFactory host = factory;
         AnswerCatalog(reader);
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held
-            .ClaimingToken(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 6, 1), null)
-            .ClaimingToken(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held
+            .ClaimingToken(_reviewsRole, new DateOnly(2026, 6, 1), null)
+            .ClaimingToken(_automationsRole, new DateOnly(2026, 6, 1), null));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage loaded = await client.PostAsync(new Uri("/api/lane-catalog/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken))
-        {
-            loaded.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await LoadCatalogAsync(client);
 
         using HttpResponseMessage patched = await client.PatchAsJsonAsync(Account(Email, string.Empty), new { alias = "renamed" }, TestContext.Current.CancellationToken);
 
@@ -260,7 +254,7 @@ public sealed partial class CiTokenRoleEndpointTests
         Uri catalog = new("/api/lane-catalog", UriKind.Relative);
 
         JsonObject before = (await client.GetFromJsonAsync<JsonObject>(catalog, TestContext.Current.CancellationToken))!;
-        using HttpResponseMessage refreshed = await client.PostAsync(new Uri("/api/lane-catalog/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage refreshed = await client.PostAsync(_refresh, content: null, TestContext.Current.CancellationToken);
         JsonObject after = (await client.GetFromJsonAsync<JsonObject>(catalog, TestContext.Current.CancellationToken))!;
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
 
@@ -283,7 +277,7 @@ public sealed partial class CiTokenRoleEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
 
         JsonObject view = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/lane-catalog", UriKind.Relative), TestContext.Current.CancellationToken))!;
-        using HttpResponseMessage refreshed = await client.PostAsync(new Uri("/api/lane-catalog/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage refreshed = await client.PostAsync(_refresh, content: null, TestContext.Current.CancellationToken);
 
         view["configured"]!.GetValue<bool>().ShouldBeFalse();
         refreshed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -298,12 +292,15 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
+    private static void AnswerBothRoles(PathReader reader) =>
+        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+
     [Fact]
     public async Task TwoRolesRunSetupTokenOnceThenSetEachRolesTokenAndKeyInTurn()
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        AnswerBothRoles(reader);
         using HttpClient client = factory.CreateMutatingClient();
 
         List<string> bodies = await AssignAsync(client, _bothRoles, TestContext.Current.CancellationToken);
@@ -358,7 +355,7 @@ public sealed partial class CiTokenRoleEndpointTests
 
         using HttpResponseMessage started = await client.PostAsJsonAsync(
             Account(Email, "/ci-token"),
-            Confirmed(new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }),
+            Confirmed(Roles("PR_UNBLOCK")),
             TestContext.Current.CancellationToken);
 
         started.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -438,7 +435,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
 
-        await AssignAsync(client, new { roles = new[] { new { prefix = string.Empty, organization = "octo" } } }, TestContext.Current.CancellationToken);
+        await AssignAsync(client, Roles(string.Empty), TestContext.Current.CancellationToken);
 
         (CiTokenSecret secret, OrgSecretVisibility? visibility, _, string value) = factory.Secrets.Sets.Single();
         secret.ShouldBe(new CiTokenSecret("CLAUDE_CODE_OAUTH_TOKEN", CiSecretScope.Organization, "octo"));
@@ -482,7 +479,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, prefix + "_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
 
-        List<string> bodies = await AssignAsync(client, new { roles = new[] { new { prefix, organization = "octo" } } }, TestContext.Current.CancellationToken);
+        List<string> bodies = await AssignAsync(client, Roles(prefix), TestContext.Current.CancellationToken);
 
         JsonNode.Parse(bodies[^1])!["state"]!.GetValue<string>().ShouldBe("Completed");
         factory.Secrets.Sets.Select(static set => (set.Secret.Name, set.Value)).ShouldBe([(prefix + "_CLAUDE_CODE_OAUTH_TOKEN", SetupTokenScript.Token)]);
@@ -496,9 +493,7 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
         DateOnly before = new(2026, 6, 1);
-        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(reviews, before, null).ClaimingKey(reviews, before, null).ClaimingToken(_prUnblock, before, null));
+        await HoldAsync(factory, held => held.ClaimingToken(_reviewsRole, before, null).ClaimingKey(_reviewsRole, before, null).ClaimingToken(_prUnblock, before, null));
         AnswerAll(reader, "REVIEWS_CLAUDE_API_KEY", "PR_UNBLOCK_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -513,8 +508,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_reviewsRole, new DateOnly(2026, 6, 1), null));
         AnswerAll(reader, "REVIEWS_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -534,8 +528,7 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         DateOnly before = new(2026, 6, 1);
         CiRole inRepository = new("PR_UNBLOCK", CiSecretScope.Repository, "octo/one");
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(inRepository, before, null).ClaimingKey(inRepository, before, null).ClaimingToken(_prVerify, before, null));
+        await HoldAsync(factory, held => held.ClaimingToken(inRepository, before, null).ClaimingKey(inRepository, before, null).ClaimingToken(_prVerify, before, null));
         AnswerAll(reader, "PR_VERIFY_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -555,7 +548,7 @@ public sealed partial class CiTokenRoleEndpointTests
         await SeedAsync(factory, new RosterEntry(Parse(Previous))
             .ClaimingToken(_prUnblock, before, null).ClaimingKey(_prUnblock, before, null)
             .ClaimingToken(_prVerify, before, null).ClaimingKey(_prVerify, before, null));
-        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        AnswerBothRoles(reader);
         factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_UNBLOCK_CLAUDE_API_KEY" ? "gh secret set exited with code 1" : null;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -581,7 +574,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
-        await AssignAsync(client, new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }, TestContext.Current.CancellationToken);
+        await AssignAsync(client, Roles("PR_UNBLOCK"), TestContext.Current.CancellationToken);
 
         Roster roster = await RosterAsync(factory);
         roster.Find(Parse(Previous))!.CiRoles.ShouldBeEmpty();
@@ -672,7 +665,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        AnswerBothRoles(reader);
         factory.Secrets.SetError = GhSecretWriter.RateLimitMessage;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -688,9 +681,8 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
         CiRole legacy = new(string.Empty, CiSecretScope.Organization, "octo");
-        await SeedAsync(factory, held.ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null).ClaimingToken(legacy, new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null).ClaimingToken(legacy, new DateOnly(2026, 6, 1), null));
         reader.Answers["orgs/octo/actions/secrets/PR_UNBLOCK_CLAUDE_API_KEY"] = PathReader.Secret("PR_UNBLOCK_CLAUDE_API_KEY", "all");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -728,7 +720,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        AnswerBothRoles(reader);
         using HttpClient client = factory.CreateMutatingClient();
 
         List<string> bodies = await AssignAsync(client, _bothRoles, TestContext.Current.CancellationToken);
@@ -764,8 +756,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null));
         AnswerAll(reader, "PR_VERIFY_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -773,7 +764,7 @@ public sealed partial class CiTokenRoleEndpointTests
         using HttpResponseMessage pushed = await client.PostAsync(Account(Email, "/api-key/push"), content, TestContext.Current.CancellationToken);
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await pushed.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("CostSettingsUnconfirmed");
+        (await RefusalAsync(pushed)).ShouldBe("CostSettingsUnconfirmed");
         factory.Secrets.Sets.ShouldBeEmpty();
         reader.Paths.ShouldBeEmpty();
     }
@@ -786,15 +777,14 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null) with { CostSettingsConfirmedOn = new DateOnly(2026, 8, 1) });
+        await HoldAsync(factory, held => held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null) with { CostSettingsConfirmedOn = new DateOnly(2026, 8, 1) });
         AnswerAll(reader, "PR_VERIFY_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage pushed = await PushAsync(client, new { costSettings = new { autoReload, extraUsage } });
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await pushed.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("CostSettingOn");
+        (await RefusalAsync(pushed)).ShouldBe("CostSettingOn");
         factory.Secrets.Sets.ShouldBeEmpty();
         (await RosterAsync(factory)).Find(Parse(Email))!.CostSettingsConfirmedOn.ShouldBeNull();
     }
@@ -806,17 +796,15 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null));
+        await HoldAsync(factory, held => held.ClaimingToken(_prVerify, new DateOnly(2026, 6, 1), null));
         AnswerAll(reader, "PR_VERIFY_CLAUDE_API_KEY");
-        factory.Services.GetRequiredService<ClaudeCodeAccountRotation.App.Quota.QuotaState>().RecordSnapshot(new ClaudeCodeAccountRotation.Core.Quota.UsageSnapshot(
-            Parse(Email), factory.Clock.GetUtcNow(), ClaudeCodeAccountRotation.Core.Quota.QuotaSource.OnDemandRefresh, [], new ClaudeCodeAccountRotation.Core.Quota.ExtraUsageState(IsEnabled: true, null, SpendLimitReached: false)));
+        RecordExtraUsage(factory, isEnabled: true);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage pushed = await PushAsync(client);
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await pushed.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("ExtraUsageOn");
+        (await RefusalAsync(pushed)).ShouldBe("ExtraUsageOn");
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
@@ -829,11 +817,10 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
         reader.Answers["orgs/octo/actions/secrets/PR_VERIFY_CLAUDE_API_KEY"] = PathReader.NotFound();
-        factory.Services.GetRequiredService<ClaudeCodeAccountRotation.App.Quota.QuotaState>().RecordSnapshot(new ClaudeCodeAccountRotation.Core.Quota.UsageSnapshot(
-            Parse(Email), factory.Clock.GetUtcNow(), ClaudeCodeAccountRotation.Core.Quota.QuotaSource.OnDemandRefresh, [], new ClaudeCodeAccountRotation.Core.Quota.ExtraUsageState(IsEnabled: false, null, SpendLimitReached: false)));
+        RecordExtraUsage(factory, isEnabled: false);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage pushed = await PushAsync(client, new { roles = new[] { new { prefix = "PR_VERIFY", organization = "octo" } } });
+        using HttpResponseMessage pushed = await PushAsync(client, Roles("PR_VERIFY"));
         string body = await pushed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.OK, body);
@@ -858,7 +845,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "PR_VERIFY_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage pushed = await PushAsync(client, new { roles = new[] { new { prefix = "PR_VERIFY", organization = "octo" } } });
+        using HttpResponseMessage pushed = await PushAsync(client, Roles("PR_VERIFY"));
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.OK);
         Roster roster = await RosterAsync(factory);
@@ -900,7 +887,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, prefix + "_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage pushed = await PushAsync(client, new { roles = new[] { new { prefix, organization = "octo" } } });
+        using HttpResponseMessage pushed = await PushAsync(client, Roles(prefix));
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await pushed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldContain(reason);
@@ -916,7 +903,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "REVIEWS_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage pushed = await PushAsync(client, new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } });
+        using HttpResponseMessage pushed = await PushAsync(client, Roles("REVIEWS"));
 
         pushed.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldBe(["REVIEWS_CLAUDE_API_KEY"]);
@@ -931,13 +918,13 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         using HttpClient client = factory.CreateMutatingClient();
         object body = autoReload is null
-            ? new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } } }
+            ? Roles("PR_UNBLOCK")
             : new { roles = new[] { new { prefix = "PR_UNBLOCK", organization = "octo" } }, costSettings = new { autoReload, extraUsage = "off" } };
 
         using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), body, TestContext.Current.CancellationToken);
 
         started.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await started.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>()
+        (await RefusalAsync(started))
             .ShouldBe(autoReload is null ? "CostSettingsUnconfirmed" : "CostSettingOn");
         factory.SetupToken.Children.ShouldBeEmpty();
         reader.Paths.ShouldBeEmpty();
@@ -951,7 +938,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } }, TestContext.Current.CancellationToken);
+        using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), Roles("REVIEWS"), TestContext.Current.CancellationToken);
 
         started.StatusCode.ShouldBe(HttpStatusCode.OK);
     }

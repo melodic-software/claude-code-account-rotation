@@ -124,8 +124,7 @@ public sealed class LoopbackTokenTests
     {
         await using AppFactory factory = new();
         string token = factory.Services.GetRequiredService<InstanceLock>().Token;
-        using HttpClient client = factory.CreateAnonymousClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync(new Uri("/", UriKind.Relative), Token);
         string html = await response.Content.ReadAsStringAsync(Token);
@@ -133,7 +132,7 @@ public sealed class LoopbackTokenTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Headers.CacheControl.ShouldNotBeNull();
         response.Headers.CacheControl.NoStore.ShouldBeTrue();
-        CountOf(html, token).ShouldBe(1);
+        html.AsSpan().Count(token).ShouldBe(1);
         html.ShouldContain("<meta name=\"ccar-instance-token\" content=\"" + token + "\">");
         string setCookie = string.Join('\n', response.Headers.GetValues("Set-Cookie"));
         string lowered = setCookie.ToLowerInvariant();
@@ -216,7 +215,7 @@ public sealed class LoopbackTokenTests
         string html = await response.Content.ReadAsStringAsync(Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        CountOf(html, token).ShouldBe(1);
+        html.AsSpan().Count(token).ShouldBe(1);
         response.Headers.Contains("Set-Cookie").ShouldBeFalse();
     }
 
@@ -295,18 +294,5 @@ public sealed class LoopbackTokenTests
     {
         response.Headers.TryGetValues("WWW-Authenticate", out IEnumerable<string>? values).ShouldBeTrue();
         return string.Join(',', values);
-    }
-
-    private static int CountOf(string text, string value)
-    {
-        int count = 0;
-        int index = 0;
-        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
-        {
-            count++;
-            index += value.Length;
-        }
-
-        return count;
     }
 }

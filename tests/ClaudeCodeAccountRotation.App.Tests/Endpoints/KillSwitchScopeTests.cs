@@ -11,6 +11,9 @@ namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 /// </summary>
 public sealed class KillSwitchScopeTests
 {
+    private static KillSwitch LanesSwitch(KillSwitchScope scope, string name = "AUTOMATION_LANES_ENABLED", bool writable = false) =>
+        new(name, scope, static value => string.Equals(value, "true", StringComparison.Ordinal), writable, RunningValue: true, Kind: "cost-gate");
+
     [Theory]
     [InlineData("Organization", "octo", "AUTOMATION_LANES_ENABLED", "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED")]
     [InlineData("Enterprise", "acme-ent", "AUTOMATION_LANES_ENABLED", "enterprises/acme-ent/actions/variables/AUTOMATION_LANES_ENABLED")]
@@ -18,7 +21,7 @@ public sealed class KillSwitchScopeTests
     public void PathInRoutesEachScopeThroughActionsScopePath(string scopeName, string owner, string name, string expectedPath)
     {
         KillSwitchScope scope = Enum.Parse<KillSwitchScope>(scopeName);
-        KillSwitch kill = new(name, scope, static value => string.Equals(value, "true", StringComparison.Ordinal), Writable: false, RunningValue: true, Kind: "cost-gate");
+        KillSwitch kill = LanesSwitch(scope, name);
 
         string path = kill.PathIn(owner);
 
@@ -34,7 +37,7 @@ public sealed class KillSwitchScopeTests
     {
         KillSwitchScope scope = Enum.Parse<KillSwitchScope>(scopeName);
         GitHubScopeKind expectedKind = Enum.Parse<GitHubScopeKind>(expectedKindName);
-        KillSwitch kill = new("AUTOMATION_LANES_ENABLED", scope, static value => string.Equals(value, "true", StringComparison.Ordinal), Writable: false, RunningValue: true, Kind: "cost-gate");
+        KillSwitch kill = LanesSwitch(scope);
 
         GitHubScopeTarget target = kill.TargetIn(owner);
 
@@ -49,7 +52,7 @@ public sealed class KillSwitchScopeTests
     [InlineData("unexpected", true, "unexpected value")]
     public void KillSwitchViewOfProjectsEnterpriseScopeWithStateAndNoToggle(string? value, bool exists, string expectedState)
     {
-        KillSwitch kill = new("AUTOMATION_LANES_ENABLED", KillSwitchScope.Enterprise, static raw => string.Equals(raw, "true", StringComparison.Ordinal), Writable: true, RunningValue: true, Kind: "cost-gate");
+        KillSwitch kill = LanesSwitch(KillSwitchScope.Enterprise, writable: true);
 
         var view = KillSwitchView.Of(kill, "acme-ent", Result<string?, GhApiFailure>.Success(value));
 
@@ -64,7 +67,7 @@ public sealed class KillSwitchScopeTests
     [Fact]
     public void KillSwitchViewOfReportsEnterpriseReadFailureWithoutState()
     {
-        KillSwitch kill = new("AUTOMATION_LANES_ENABLED", KillSwitchScope.Enterprise, static raw => string.Equals(raw, "true", StringComparison.Ordinal), Writable: false, RunningValue: true, Kind: "cost-gate");
+        KillSwitch kill = LanesSwitch(KillSwitchScope.Enterprise);
         GhApiFailure failure = new("GitHub answered HTTP 403", RateLimited: false, Status: 403);
 
         var view = KillSwitchView.Of(kill, "acme-ent", Result<string?, GhApiFailure>.Failure(failure));

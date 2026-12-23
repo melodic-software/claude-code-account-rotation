@@ -1,6 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 
@@ -18,6 +17,7 @@ public sealed class SecretWritesTests
     private static readonly SecretTarget _first = Target("PR_UNBLOCK_CLAUDE_API_KEY");
     private static readonly SecretTarget _second = Target("PR_VERIFY_CLAUDE_API_KEY");
     private static readonly SecretTarget _third = Target("INTAKE_CLAUDE_API_KEY");
+    private static readonly DateTimeOffset _now = new(2026, 9, 7, 12, 0, 0, TimeSpan.Zero);
 
     private static SecretTarget Target(string name) =>
         new(new CiTokenSecret(name, CiSecretScope.Organization, "octo"), OrgSecretVisibility.All, []);
@@ -25,10 +25,8 @@ public sealed class SecretWritesTests
     [Fact]
     public async Task ContinuesAfterANonRateLimitFailureAndFormatsBothLists()
     {
-        StubWriter writer = new(static secret => secret.Name == _first.Secret.Name
-            ? Result<Unit, string>.Failure("gh secret set exited with code 1")
-            : Result<Unit, string>.Success(Unit.Value));
-        FixedClock clock = new(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
+        RecordingSecretWriter writer = new() { SetErrorFor = static secret => secret.Name == _first.Secret.Name ? "gh secret set exited with code 1" : null };
+        TestClock clock = new(_now);
         List<string> setLogs = [];
         List<string> failedLogs = [];
 
@@ -42,7 +40,7 @@ public sealed class SecretWritesTests
         batch.RateLimited.ShouldBeFalse();
         batch.Sent.Select(static entry => (entry.Item, entry.Secret, entry.SetAt)).ShouldBe([("second", _second, clock.GetUtcNow())]);
         batch.Failed.ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY in org octo: gh secret set exited with code 1"]);
-        writer.Attempted.ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
+        writer.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
         setLogs.ShouldBe(["second"]);
         failedLogs.ShouldBe(["first"]);
         SecretWrites.Describe(batch, _account, "No key secret was set.").ShouldBe(
@@ -52,10 +50,8 @@ public sealed class SecretWritesTests
     [Fact]
     public async Task StopsCallingTheWriterAfterARateLimitAndMarksLaterWritesNotSent()
     {
-        StubWriter writer = new(static secret => secret.Name == _second.Secret.Name
-            ? Result<Unit, string>.Failure(GhSecretWriter.RateLimitMessage)
-            : Result<Unit, string>.Success(Unit.Value));
-        FixedClock clock = new(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
+        RecordingSecretWriter writer = new() { SetErrorFor = static secret => secret.Name == _second.Secret.Name ? GhSecretWriter.RateLimitMessage : null };
+        TestClock clock = new(_now);
         List<string> failedLogs = [];
 
         SecretWriteBatch<string> batch = await SecretWrites.SendAsync(
@@ -72,15 +68,15 @@ public sealed class SecretWritesTests
             "PR_VERIFY_CLAUDE_API_KEY in org octo: " + GhSecretWriter.RateLimitMessage,
             "INTAKE_CLAUDE_API_KEY in org octo: " + SecretWrites.RateLimitStop,
         ]);
-        writer.Attempted.ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
+        writer.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
         failedLogs.ShouldBe(["second", "third"]);
     }
 
     [Fact]
     public async Task UsesTheNothingSetMessageWhenEveryWriteFails()
     {
-        StubWriter writer = new(static _ => Result<Unit, string>.Failure(GhSecretWriter.RateLimitMessage));
-        FixedClock clock = new(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
+        RecordingSecretWriter writer = new() { SetError = GhSecretWriter.RateLimitMessage };
+        TestClock clock = new(_now);
 
         SecretWriteBatch<string> batch = await SecretWrites.SendAsync(
             [("first", _first, "v1")],
@@ -92,29 +88,5 @@ public sealed class SecretWritesTests
         batch.Sent.ShouldBeEmpty();
         SecretWrites.Describe(batch, _account, "Nothing was set.").ShouldBe(
             "Nothing was set. Not set: PR_UNBLOCK_CLAUDE_API_KEY in org octo: " + GhSecretWriter.RateLimitMessage + ".");
-    }
-
-    private sealed class StubWriter(Func<CiTokenSecret, Result<Unit, string>> answer) : ICiSecretWriter
-    {
-        public List<string> Attempted { get; } = [];
-
-        public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> SetAsync(
-            CiTokenSecret secret,
-            OrgSecretVisibility? visibility,
-            IReadOnlyList<string> repositories,
-            string value,
-            CancellationToken cancellationToken)
-        {
-            Attempted.Add(secret.Name);
-            return Task.FromResult(answer(secret));
-        }
-    }
-
-    private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }
