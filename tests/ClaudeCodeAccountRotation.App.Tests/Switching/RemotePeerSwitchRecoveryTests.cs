@@ -37,7 +37,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -72,7 +72,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-real", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
         await new LiveOwnerRecord(laptop.AppData, laptop.Clock, NullLogger.Instance).WriteAsync(
@@ -84,22 +84,12 @@ public sealed class RemotePeerSwitchRecoveryTests
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            bool dropCommit = true;
             using RemoteCoordinatorFixture desktop = new(
                 root,
                 desktopKeys,
                 laptopKeys,
                 laptop,
-                dropOperation: op =>
-                {
-                    if (op == "POST /api/peer/v2/import/commit" && dropCommit)
-                    {
-                        dropCommit = false;
-                        return true;
-                    }
-
-                    return false;
-                });
+                dropOperation: InterceptingTransport.DropOnce("POST /api/peer/v2/import/commit"));
 
             string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
             Directory.CreateDirectory(incomingFolder);
@@ -202,21 +192,7 @@ public sealed class RemotePeerSwitchRecoveryTests
             OAuthAccountBlock.FromJson(AppFactory.AccountJson(ActualOutgoing)),
             Token);
 
-        SideEndpointTests.PeerLink wslLink = new();
-        await using AppFactory laptop = new(sharedStore: true, profilesRoot: laptopWsl.Roots.Store, peerStorePath: laptopWsl.Roots.Store);
-        laptop.ConfigureMachine(_laptopMachine, "Laptop", MachineRole.Edge);
-        HttpClient toWsl = laptopWsl.CreateDefaultClient(wslLink);
-        RemotePeerConfiguration desktopPeer = new(
-            _desktopMachine,
-            "Desktop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://desktop.local/"), desktopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl, RemoteLocalSide], RemotePeerPolicy.DefaultCommitBudget));
-        laptop.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(laptopKeys));
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([desktopPeer])));
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toWsl), null, laptopWsl.Roots.Store)])));
-        };
+        await using AppFactory laptop = RemoteNodes.CreateRelay(laptopKeys, desktopKeys, laptopWsl, new SideEndpointTests.PeerLink());
 
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         try
@@ -258,7 +234,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         using HttpClient http = laptop.CreateAnonymousClient();
         RemotePeerConfiguration laptopPeer = new(
             _laptopMachine,
@@ -269,11 +245,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, registry.PinnedBundles());
         DirectMeshHttpsTransport transport = new(desktopCrypto, http, registry, laptop.Clock);
 
-        byte[] incomingBytes = System.Text.Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-        byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-        PeerV2Protocol.SealedPayloadWire sealedCreds = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value);
-
+        PeerV2Protocol.PeerV2ImportRequestBody body = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
         JsonObject?[] badAccounts =
         [
             null,
@@ -284,14 +256,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         TargetId target = new(_laptopMachine, RemoteLocalSide);
         foreach (JsonObject? badAccount in badAccounts)
         {
-            PeerV2Protocol.PeerV2ImportRequestBody body = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = badAccount,
-                SealedCredentials = sealedCreds,
-            };
+            body.Account = badAccount;
             byte[] payload = JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
             Result<PeerTransportResponse, string> response = await transport.SendAsync(
                 new PeerTransportRequest(target, "POST /api/peer/v2/import", payload, laptop.Clock.GetUtcNow()),
@@ -367,7 +332,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a-superseded", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -472,17 +437,7 @@ public sealed class RemotePeerSwitchRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = System.Text.Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> refused = await handler.ImportAsync(_desktopMachine, importBody, Token);
 
@@ -505,19 +460,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = new();
-        laptop.ConfigureMachine(_laptopMachine, "Laptop", MachineRole.Edge);
-        RemotePeerConfiguration callerPeer = new(
-            _desktopMachine,
-            "Desktop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://desktop.local/"), desktopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl, RemoteLocalSide], TimeSpan.FromSeconds(5)));
-        laptop.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(laptopKeys));
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([callerPeer])));
-        };
-
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys, TimeSpan.FromSeconds(5));
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -531,17 +474,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, desktopRegistry.PinnedBundles());
         DirectMeshHttpsTransport transport = new(desktopCrypto, http, desktopRegistry, laptop.Clock);
 
-        byte[] incomingBytes = System.Text.Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-        byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-        PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-        {
-            Email = Incoming,
-            TargetSide = RemoteLocalSide.Value,
-            Fingerprint = incomingFp.Sha256Hex,
-            Account = AppFactory.AccountJson(Incoming),
-            SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-        };
+        PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
         TargetId target = new(_laptopMachine, RemoteLocalSide);
         Result<PeerTransportResponse, string> imported = await transport.SendAsync(
@@ -574,7 +507,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -644,17 +577,7 @@ public sealed class RemotePeerSwitchRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = System.Text.Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             (await handler.ImportAsync(_desktopMachine, importBody, Token, TimeSpan.FromSeconds(5))).IsSuccess.ShouldBeTrue();
 
@@ -701,21 +624,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         await using FollowerAppFactory laptopWsl = new();
         await laptopWsl.Roots.WriteLiveAsync(Outgoing, "refresh-wsl-a", Token);
 
-        SideEndpointTests.PeerLink wslLink = new();
-        await using AppFactory laptop = new(sharedStore: true, profilesRoot: laptopWsl.Roots.Store, peerStorePath: laptopWsl.Roots.Store);
-        laptop.ConfigureMachine(_laptopMachine, "Laptop", MachineRole.Edge);
-        HttpClient toWsl = laptopWsl.CreateDefaultClient(wslLink);
-        RemotePeerConfiguration desktopPeer = new(
-            _desktopMachine,
-            "Desktop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://desktop.local/"), desktopKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl, RemoteLocalSide], TimeSpan.FromSeconds(120)));
-        laptop.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(laptopKeys));
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([desktopPeer])));
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toWsl), null, laptopWsl.Roots.Store)])));
-        };
+        await using AppFactory laptop = RemoteNodes.CreateRelay(laptopKeys, desktopKeys, laptopWsl, new SideEndpointTests.PeerLink(), TimeSpan.FromSeconds(120));
 
         using HttpClient http = laptop.CreateAnonymousClient();
         RemotePeerConfiguration laptopPeer = new(
@@ -727,17 +636,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, desktopRegistry.PinnedBundles());
         DirectMeshHttpsTransport transport = new(desktopCrypto, http, desktopRegistry, laptop.Clock);
 
-        byte[] incomingBytes = System.Text.Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-        byte[] aad = PeerV2Protocol.ImportAad(Incoming, SideName.Wsl.Value, incomingFp.Sha256Hex);
-        PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-        {
-            Email = Incoming,
-            TargetSide = SideName.Wsl.Value,
-            Fingerprint = incomingFp.Sha256Hex,
-            Account = AppFactory.AccountJson(Incoming),
-            SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-        };
+        PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, SideName.Wsl, "refresh-b");
 
         TargetId target = new(_laptopMachine, SideName.Wsl);
         Result<PeerTransportResponse, string> imported = await transport.SendAsync(
@@ -770,7 +669,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -823,7 +722,7 @@ public sealed class RemotePeerSwitchRecoveryTests
     {
         using var desktopKeys = PeerKeyMaterial.Generate();
         using var laptopKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = CreateRemoteNode(laptopKeys, desktopKeys);
+        await using AppFactory laptop = RemoteNodes.Create(laptopKeys, desktopKeys);
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a-only-copy", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
@@ -861,23 +760,6 @@ public sealed class RemotePeerSwitchRecoveryTests
         }
     }
 
-    private static AppFactory CreateRemoteNode(PeerKeyMaterial serverKeys, PeerKeyMaterial callerKeys)
-    {
-        AppFactory server = new();
-        server.ConfigureMachine(_laptopMachine, "Laptop", MachineRole.Edge);
-        RemotePeerConfiguration callerPeer = new(
-            _desktopMachine,
-            "Desktop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://desktop.local/"), callerKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.SingleSlotLeased, [SideName.Windows, SideName.Wsl, RemoteLocalSide], RemotePeerPolicy.DefaultCommitBudget));
-        server.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(serverKeys));
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([callerPeer])));
-        };
-        return server;
-    }
-
     private sealed class RemoteCoordinatorFixture : IDisposable
     {
         private readonly HttpClient _http;
@@ -906,7 +788,7 @@ public sealed class RemotePeerSwitchRecoveryTests
             RemotePeerRegistry registry = new([remotePeer]);
             EcdsaEcdhPeerCrypto crypto = new(leaderKeys, registry.PinnedBundles());
             IPeerTransport inner = new DirectMeshHttpsTransport(crypto, _http, registry, remote.Clock);
-            IPeerTransport transport = dropOperation is null ? inner : new DroppingTransport(inner, dropOperation);
+            IPeerTransport transport = dropOperation is null ? inner : new InterceptingTransport(inner, dropOperation: dropOperation);
 
             SwitchOptions options = new(live, Path.Combine(root, ".claude.json"), profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
             Pairs = new FileSystemCredentialPairStore(live, profiles, remote.Clock);
@@ -939,18 +821,5 @@ public sealed class RemotePeerSwitchRecoveryTests
             _gate.Dispose();
             _http.Dispose();
         }
-    }
-
-    private sealed class DroppingTransport(IPeerTransport inner, Func<string, bool> dropOperation) : IPeerTransport
-    {
-        public PeerTransportKind Kind => inner.Kind;
-
-        public Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken) =>
-            dropOperation(request.Operation)
-                ? Task.FromResult(Result<PeerTransportResponse, string>.Failure("simulated drop"))
-                : inner.SendAsync(request, cancellationToken);
-
-        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
-            inner.ProbeAsync(target, cancellationToken);
     }
 }

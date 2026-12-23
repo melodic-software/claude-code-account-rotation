@@ -23,10 +23,7 @@ public sealed class ReleaseCrashInjectionTests
     private const string HeldEmail = "a@example.com";
 
     /// <summary>One case per <see cref="ImportStep"/> per timing, the same list the import direction uses.</summary>
-    public static IEnumerable<object[]> Cases =>
-        Enum.GetValues<ImportStep>()
-            .SelectMany(step => new[] { step.ToString(), step + ":before-journal" })
-            .Select(injection => new object[] { injection });
+    public static IEnumerable<object[]> Cases => ImportCrashInjectionTests.Cases;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -81,13 +78,7 @@ public sealed class ReleaseCrashInjectionTests
     /// rather than unwind a removal that already happened and delete the only
     /// copy left.
     /// </summary>
-    private static bool RemovalHadLanded(string injection) => injection switch
-    {
-        "Planned" or "Planned:before-journal" => false,
-        "Staged" or "Staged:before-journal" => false,
-        "Exported" or "Exported:before-journal" => false,
-        _ => true,
-    };
+    private static bool RemovalHadLanded(string injection) => ImportCrashInjectionTests.SwapHadLanded(injection);
 
     private static async Task<bool> RunUntilTheCrashAsync(
         FollowerRoots roots,
