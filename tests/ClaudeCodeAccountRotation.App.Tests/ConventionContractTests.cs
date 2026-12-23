@@ -18,18 +18,6 @@ public sealed partial class ConventionContractTests
         match.Groups[1].Value.ShouldBe(expectedSdk);
     }
 
-    [Fact]
-    public void EcosystemRecordsDoNotDuplicateDriftingClaudeCliVersionPin()
-    {
-        string root = LocateRepositoryRoot();
-        using var cliPkg = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "eng", "claude-cli", "package.json")));
-        string cliVersion = cliPkg.RootElement.GetProperty("dependencies").GetProperty("@anthropic-ai/claude-code").GetString()!;
-        cliVersion.ShouldNotBeNullOrWhiteSpace();
-
-        string dotnetYaml = File.ReadAllText(Path.Combine(root, "docs", "conventions", "ecosystems", "dotnet.yaml"));
-        dotnetYaml.ShouldNotContain("claude-code:");
-    }
-
     private static string LocateRepositoryRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

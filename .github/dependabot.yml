@@ -49,28 +49,6 @@ updates:
         patterns:
           - "*"
 
-  - package-ecosystem: npm
-    directory: /eng/claude-cli
-    labels: ["dependencies"]
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: build
-    cooldown:
-      default-days: 3
-      semver-major-days: 7
-      exclude:
-        - "@anthropic-ai/claude-code"
-    groups:
-      npm-minor-patch:
-        patterns:
-          - "*"
-        update-types: [minor, patch]
-      npm-major:
-        patterns:
-          - "*"
-
   - package-ecosystem: nuget
     directory: /
     labels: ["dependencies"]
