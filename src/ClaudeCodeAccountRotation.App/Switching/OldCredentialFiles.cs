@@ -60,7 +60,7 @@ internal sealed partial class OldCredentialFiles(
     public async Task<Result<OldCredentialDeletion, string>> DeleteAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
-        using IDisposable? permit = await TryAcquireAsync(cancellationToken);
+        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
             return Result<OldCredentialDeletion, string>.Failure(MutationInProgress);
@@ -72,9 +72,7 @@ internal sealed partial class OldCredentialFiles(
             return Result<OldCredentialDeletion, string>.Failure(SwitchInFlight);
         }
 
-        IGrouping<string, ListedFile>[] byPath = [.. Listed().GroupBy(static entry => entry.FullPath, _pathComparer)];
-        var listed = byPath.Where(static group => group.Count() == 1).ToDictionary(static group => group.Key, static group => group.First(), _pathComparer);
-        HashSet<string> ambiguous = new(byPath.Where(static group => group.Count() > 1).Select(static group => group.Key), _pathComparer);
+        ILookup<string, ListedFile> listed = Listed().ToLookup(static entry => entry.FullPath, _pathComparer);
 
         List<string> deleted = [];
         HashSet<string> deletedPaths = new(_pathComparer);
@@ -87,18 +85,20 @@ internal sealed partial class OldCredentialFiles(
                 continue;
             }
 
-            if (ambiguous.Contains(resolved))
+            ListedFile[] matches = [.. listed[resolved]];
+            if (matches.Length > 1)
             {
                 refused.Add(new OldCredentialRefusal(name, "Ambiguous"));
                 continue;
             }
 
-            if (!listed.TryGetValue(resolved, out ListedFile? entry))
+            if (matches.Length == 0)
             {
                 refused.Add(new OldCredentialRefusal(name, "NotListed"));
                 continue;
             }
 
+            ListedFile entry = matches[0];
             try
             {
                 long size = new FileInfo(entry.FullPath).Length;
@@ -125,18 +125,6 @@ internal sealed partial class OldCredentialFiles(
         }
 
         return Result<OldCredentialDeletion, string>.Success(new OldCredentialDeletion(deleted, refused));
-    }
-
-    private async Task<IDisposable?> TryAcquireAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-        }
-        catch (TimeoutException)
-        {
-            return null;
-        }
     }
 
     private IEnumerable<(string Area, string Root)> Areas() =>

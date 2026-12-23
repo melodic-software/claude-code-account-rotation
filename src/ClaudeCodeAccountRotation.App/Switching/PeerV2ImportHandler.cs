@@ -42,6 +42,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     private readonly FleetRuntimeConfig? _runtimeConfig;
     private readonly TimeProvider _clock;
     private readonly OAuthRefreshLock _refreshLock;
+    private readonly LiveOwnerRecord _liveOwner;
     private readonly PeerV2PendingPatchStore _pendingPatchStore;
     private readonly PeerV2ImportReceiptStore _receiptStore;
     private readonly SemaphoreSlim _sync = new(1, 1);
@@ -69,6 +70,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         _runtimeConfig = runtimeConfig;
         _clock = clock;
         _refreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock);
+        _liveOwner = new LiveOwnerRecord(storage.Options.AppDataDirectory, clock, NullLogger.Instance);
         _pendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory);
         _receiptStore = new PeerV2ImportReceiptStore(storage.Options.AppDataDirectory);
     }
@@ -95,13 +97,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         List<PeerV2Protocol.PeerV2SideView> sides = [];
 
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-        OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-        LiveOwner? resolvedOwner = livePair is null
-            ? null
-            : await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
-        AccountEmail? effectiveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-        OAuthAccountBlock? effectiveBlock = ResolveEffectiveAccountBlock(resolvedOwner, stateBlock);
+        (AccountEmail? effectiveEmail, OAuthAccountBlock? effectiveBlock) =
+            await ResolveLiveIdentityAsync(livePair?.Fingerprint, cancellationToken);
         sides.Add(new PeerV2Protocol.PeerV2SideView
         {
             Side = LocalSideName.Value,
@@ -216,13 +213,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     && MatchesCompleted(recovered, caller, email.Value, targetSide)
                     && (recovered.IncomingFingerprint == expected || pending.IncomingFingerprint == expected))
                 {
-                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Success(new PeerV2Protocol.PeerV2ImportAnswerView
-                    {
-                        Outgoing = recovered.Outgoing?.Value,
-                        ExportedFingerprint = recovered.OutgoingFingerprint?.Sha256Hex,
-                        OutgoingAccount = recovered.OutgoingAccount?.DeepClone().AsObject(),
-                        AlreadyImported = true,
-                    });
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Success(recovered.ToImportAnswer());
                 }
             }
 
@@ -232,13 +223,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             {
                 if (await IsLastCompletedStillLiveAsync(done, cancellationToken))
                 {
-                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Success(new PeerV2Protocol.PeerV2ImportAnswerView
-                    {
-                        Outgoing = done.Outgoing?.Value,
-                        ExportedFingerprint = done.OutgoingFingerprint?.Sha256Hex,
-                        OutgoingAccount = done.OutgoingAccount?.DeepClone().AsObject(),
-                        AlreadyImported = true,
-                    });
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Success(done.ToImportAnswer());
                 }
 
                 _lastCompleted = null;
@@ -265,8 +250,9 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 {
                     return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(removed.Error);
                 }
-                IncomingImportEnvelope envelope = new(caller, targetSide, email.Value, body, plaintext)
+                IncomingImportEnvelope envelope = new(caller, targetSide, email.Value, expected, plaintext)
                 {
+                    Account = body.Account,
                     CommitBudget = effectiveBudget,
                 };
                 Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = configuredChild is not null
@@ -328,13 +314,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                         return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("open post-swap reconciliation does not match commit target");
                     }
 
-                    return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
-                    {
-                        Outgoing = done.Outgoing?.Value,
-                        OutgoingFingerprint = done.OutgoingFingerprint?.Sha256Hex,
-                        OutgoingAccount = done.OutgoingAccount?.DeepClone().AsObject(),
-                        AlreadyImported = true,
-                    });
+                    return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(done.ToCommitResult(alreadyImported: true));
                 }
             }
 
@@ -344,13 +324,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 {
                     if (await IsLastCompletedStillLiveAsync(done, cancellationToken))
                     {
-                        return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(new PeerV2Protocol.PeerV2CommitResultView
-                        {
-                            Outgoing = done.Outgoing?.Value,
-                            OutgoingFingerprint = done.OutgoingFingerprint?.Sha256Hex,
-                            OutgoingAccount = done.OutgoingAccount?.DeepClone().AsObject(),
-                            AlreadyImported = true,
-                        });
+                        return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Success(done.ToCommitResult(alreadyImported: true));
                     }
 
                     _lastCompleted = null;
@@ -537,13 +511,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             }
 
             CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-            OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-            LiveOwner? resolvedOwner = live is null
-                ? null
-                : await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                    .ResolveAsync(live.Fingerprint, stateBlock, cancellationToken);
-            AccountEmail? effectiveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-            OAuthAccountBlock? effectiveBlock = ResolveEffectiveAccountBlock(resolvedOwner, stateBlock);
+            (AccountEmail? effectiveEmail, OAuthAccountBlock? effectiveBlock) =
+                await ResolveLiveIdentityAsync(live?.Fingerprint, cancellationToken);
             bool matchedCompleted = live is not null
                 && email is AccountEmail completedEmail
                 && _lastCompleted is CompletedImport done
@@ -582,12 +551,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         {
             active.TimeoutTimer?.Dispose();
             StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
-            if (active.RefreshLock is IAsyncDisposable refreshLock)
-            {
-                await refreshLock.DisposeAsync();
-            }
-
-            active.Permit.Dispose();
+            await active.ReleaseLocksAsync();
         }
 
         _sync.Dispose();
@@ -637,11 +601,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         IAsyncDisposable? refreshLock = null;
         try
         {
-            try
-            {
-                permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-            }
-            catch (TimeoutException)
+            permit = await _storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+            if (permit is null)
             {
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure("another credential change is in progress");
             }
@@ -673,41 +634,30 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
             refreshLock = acquiredLock.Value;
 
-            RefreshTokenFingerprint incomingFp = new(envelope.Body.Fingerprint!.Trim());
-            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(LocalStagingPath, envelope.Plaintext, incomingFp, cancellationToken);
+            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(LocalStagingPath, envelope.Plaintext, envelope.IncomingFingerprint, cancellationToken);
             if (staged.IsFailure)
             {
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(staged.Error);
             }
 
             CredentialPair? outgoingPair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-            OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-            LiveOwner? resolvedOwner = await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .ResolveAsync(outgoingPair?.Fingerprint, stateBlock, cancellationToken);
-            AccountEmail? outgoingEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-            OAuthAccountBlock? outgoingBlock = ResolveEffectiveAccountBlock(resolvedOwner, stateBlock);
+            (AccountEmail? outgoingEmail, OAuthAccountBlock? outgoingBlock) =
+                await ResolveLiveIdentityAsync(outgoingPair?.Fingerprint, cancellationToken);
             PeerV2Protocol.SealedPayloadWire? sealedExport = null;
 
             if (outgoingPair is not null)
             {
-                byte[] outgoingBytes = await SharedFileReader.ReadAllBytesAsync(LiveCredentialPath, cancellationToken);
-                try
+                string outgoingLabel = outgoingEmail?.Value ?? envelope.Email.Value;
+                byte[] exportAad = PeerV2Protocol.ExportAad(outgoingLabel, envelope.TargetSide.Value, outgoingPair.Fingerprint.Sha256Hex);
+                Result<PeerV2Protocol.SealedPayloadWire, string> sealedResult =
+                    await SealExportAsync(LiveCredentialPath, envelope.Caller, exportAad, cancellationToken);
+                if (sealedResult.IsFailure)
                 {
-                    string outgoingLabel = outgoingEmail?.Value ?? envelope.Email.Value;
-                    byte[] exportAad = PeerV2Protocol.ExportAad(outgoingLabel, envelope.TargetSide.Value, outgoingPair.Fingerprint.Sha256Hex);
-                    Result<SealedPeerPayload, string> sealedResult = _crypto.Seal(outgoingBytes, envelope.Caller, exportAad);
-                    if (sealedResult.IsFailure)
-                    {
-                        StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
-                        return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(sealedResult.Error);
-                    }
+                    StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(sealedResult.Error);
+                }
 
-                    sealedExport = PeerV2Protocol.ToWire(sealedResult.Value);
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(outgoingBytes);
-                }
+                sealedExport = sealedResult.Value;
             }
 
             var importId = Guid.NewGuid();
@@ -715,8 +665,8 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             ActiveImport installed = new(
                 envelope.Email,
                 envelope.TargetSide,
-                incomingFp,
-                envelope.Body.Account?.DeepClone().AsObject(),
+                envelope.IncomingFingerprint,
+                envelope.Account?.DeepClone().AsObject(),
                 LocalStagingPath)
             {
                 Caller = envelope.Caller,
@@ -780,17 +730,13 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-            }
-            catch (TimeoutException)
+            permit = await _storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+            if (permit is null)
             {
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure("another credential change is in progress");
             }
 
-            RefreshTokenFingerprint incomingFp = new(envelope.Body.Fingerprint!.Trim());
-            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(claimedPath, envelope.Plaintext, incomingFp, cancellationToken);
+            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(claimedPath, envelope.Plaintext, envelope.IncomingFingerprint, cancellationToken);
             if (staged.IsFailure)
             {
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(staged.Error);
@@ -799,7 +745,6 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             Result<PeerDashboard, string> childDash = await child.Instance.ReadDashboardAsync(cancellationToken);
             if (childDash.IsFailure)
             {
-                StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(childDash.Error);
             }
 
@@ -808,14 +753,12 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             ImportRequest childRequest = new(
                 envelope.Email,
                 child.InPeerNamespace(claimedPath),
-                incomingFp,
-                envelope.Body.Account?.DeepClone().AsObject() ?? [],
+                envelope.IncomingFingerprint,
+                envelope.Account?.DeepClone().AsObject() ?? [],
                 child.InPeerNamespace(exportPath));
             Result<ImportAnswer, string> childAnswer = await child.Instance.ImportAsync(childRequest, cancellationToken);
             if (childAnswer.IsFailure)
             {
-                StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
-                StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(childAnswer.Error);
             }
 
@@ -826,41 +769,30 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 if (verifiedExport is null || verifiedExport.Fingerprint != exportedFp)
                 {
                     _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);
-                    StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
-                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
                     return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure("child side export failed native fingerprint verification");
                 }
 
-                byte[] exportBytes = await SharedFileReader.ReadAllBytesAsync(exportPath, cancellationToken);
-                try
+                string outgoingName = childAnswer.Value.Outgoing?.Value ?? childOutgoing?.Value ?? envelope.Email.Value;
+                byte[] exportAad = PeerV2Protocol.ExportAad(outgoingName, child.Side.Value, exportedFp.Sha256Hex);
+                Result<PeerV2Protocol.SealedPayloadWire, string> sealedResult =
+                    await SealExportAsync(exportPath, envelope.Caller, exportAad, cancellationToken);
+                if (sealedResult.IsFailure)
                 {
-                    string outgoingName = childAnswer.Value.Outgoing?.Value ?? childOutgoing?.Value ?? envelope.Email.Value;
-                    byte[] exportAad = PeerV2Protocol.ExportAad(outgoingName, child.Side.Value, exportedFp.Sha256Hex);
-                    Result<SealedPeerPayload, string> sealedResult = _crypto.Seal(exportBytes, envelope.Caller, exportAad);
-                    if (sealedResult.IsFailure)
-                    {
-                        _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);
-                        StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
-                        StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
-                        return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(sealedResult.Error);
-                    }
+                    _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(sealedResult.Error);
+                }
 
-                    sealedExport = PeerV2Protocol.ToWire(sealedResult.Value);
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(exportBytes);
-                }
+                sealedExport = sealedResult.Value;
             }
 
             AccountEmail? resolvedOutgoing = childAnswer.Value.Outgoing ?? childOutgoing;
-            JsonObject? matchedOutgoingAccount = MatchingAccountBlock(childDash.Value.LiveAccountBlock, resolvedOutgoing);
+            JsonObject? matchedOutgoingAccount = PeerV2Protocol.AccountBlockNaming(childDash.Value.LiveAccountBlock, resolvedOutgoing);
             ITimer timeoutTimer = _clock.CreateTimer(OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             ActiveImport installed = new(
                 envelope.Email,
                 child.Side,
-                incomingFp,
-                envelope.Body.Account?.DeepClone().AsObject(),
+                envelope.IncomingFingerprint,
+                envelope.Account?.DeepClone().AsObject(),
                 claimedPath)
             {
                 Caller = envelope.Caller,
@@ -879,8 +811,6 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             {
                 timeoutTimer.Dispose();
                 _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);
-                StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
-                StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
                 return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure("peer import handler is disposed");
             }
 
@@ -895,15 +825,20 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 AlreadyImported = childAnswer.Value.AlreadyImported,
             });
         }
-        catch
-        {
-            StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
-            StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
-            throw;
-        }
         finally
         {
-            permit?.Dispose();
+            try
+            {
+                if (permit is not null)
+                {
+                    StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
+                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+                }
+            }
+            finally
+            {
+                permit?.Dispose();
+            }
         }
     }
 
@@ -932,7 +867,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 active.Outgoing)
             {
                 Caller = active.Caller,
-                OutgoingFingerprint = currentLive?.Fingerprint ?? active.OutgoingFingerprint,
+                OutgoingFingerprint = active.OutgoingFingerprint,
                 OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
                 Swapped = false,
             };
@@ -979,12 +914,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             if (swapped)
             {
                 active.TimeoutTimer?.Dispose();
-                if (active.RefreshLock is IAsyncDisposable refreshLock)
-                {
-                    await refreshLock.DisposeAsync();
-                }
-
-                active.Permit.Dispose();
+                await active.ReleaseLocksAsync();
             }
         }
     }

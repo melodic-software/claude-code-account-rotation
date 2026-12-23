@@ -156,8 +156,7 @@ internal sealed partial class PeerV2ImportHandler
 
         if (receipt.Side == LocalSideName && liveBlock is not null)
         {
-            await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, slot.FamilyId);
+            await _liveOwner.WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, slot.FamilyId);
         }
 
         return true;
@@ -170,13 +169,7 @@ internal sealed partial class PeerV2ImportHandler
         if (side == LocalSideName)
         {
             CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
-            OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(cancellationToken);
-            LiveOwner? owner = livePair is null
-                ? null
-                : await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                    .ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
-            AccountEmail? email = owner?.Email ?? stateBlock?.Email;
-            OAuthAccountBlock? block = ResolveEffectiveAccountBlock(owner, stateBlock);
+            (AccountEmail? email, OAuthAccountBlock? block) = await ResolveLiveIdentityAsync(livePair?.Fingerprint, cancellationToken);
             return (email, livePair?.Fingerprint, block);
         }
 
@@ -311,12 +304,11 @@ internal sealed partial class PeerV2ImportHandler
     {
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
         OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(CancellationToken.None);
-        LiveOwnerRecord liveOwner = new(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance);
         return await WindowsHoldResolver.ResolveAsync(
             stateBlock,
             livePair?.Fingerprint,
             profileStore,
-            liveOwner,
+            _liveOwner,
             CancellationToken.None,
             localMachine);
     }

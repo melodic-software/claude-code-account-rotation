@@ -45,7 +45,7 @@ internal sealed partial class StaleIdentityRepair
         LiveOwnerRecord owner,
         Func<CancellationToken, Task<RefreshTokenFingerprint?>> liveFingerprint,
         Func<AccountEmail, CancellationToken, Task<OAuthAccountBlock?>> storedBlock,
-        Func<CancellationToken, Task<bool>>? transactionOpen,
+        Func<CancellationToken, Task<bool>> transactionOpen,
         ILogger logger)
     {
         _gate = gate;
@@ -53,7 +53,7 @@ internal sealed partial class StaleIdentityRepair
         _owner = owner;
         _liveFingerprint = liveFingerprint;
         _storedBlock = storedBlock;
-        _transactionOpen = transactionOpen ?? (static _ => Task.FromResult(false));
+        _transactionOpen = transactionOpen;
         _logger = logger;
     }
 
@@ -64,24 +64,10 @@ internal sealed partial class StaleIdentityRepair
     /// </summary>
     public async Task<IdentityRepair> RepairAsync(TimeSpan gateWait, CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
-        try
-        {
-            try
-            {
-                permit = await _gate.AcquireAsync(gateWait, cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                return IdentityRepair.Busy;
-            }
-
-            return await RepairUnderGateAsync(cancellationToken);
-        }
-        finally
-        {
-            permit?.Dispose();
-        }
+        using IDisposable? permit = await _gate.TryAcquireAsync(gateWait, cancellationToken);
+        return permit is null
+            ? IdentityRepair.Busy
+            : await RepairUnderGateAsync(cancellationToken);
     }
 
     /// <summary>The repair for a caller that already holds the mutation gate.</summary>
