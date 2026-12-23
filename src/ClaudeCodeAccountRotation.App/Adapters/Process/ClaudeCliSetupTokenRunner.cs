@@ -687,22 +687,8 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
     }
 
     /// <summary>The credential gate, or null when none was given or it stays busy past the timeout.</summary>
-    private async Task<IDisposable?> TryHoldGateAsync()
-    {
-        if (_gate is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await _gate.AcquireAsync(_gateTimeout, CancellationToken.None);
-        }
-        catch (TimeoutException)
-        {
-            return null;
-        }
-    }
+    private async Task<IDisposable?> TryHoldGateAsync() =>
+        _gate is null ? null : await _gate.TryAcquireAsync(_gateTimeout, CancellationToken.None);
 
     /// <summary>
     /// Records the day a token no secret took was kept, so the page shows it.

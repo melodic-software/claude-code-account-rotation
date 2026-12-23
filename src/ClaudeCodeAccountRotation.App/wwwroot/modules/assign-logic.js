@@ -15,7 +15,7 @@ export const SEND_CHOICES = [
 const ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
 
 export function refused(body) {
-  return `Refused: ${body.message || body.error || body.refusal || "unknown reason"}`;
+  return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
 }
 
 export function costSettingsBody(autoReload, extraUsage, email) {

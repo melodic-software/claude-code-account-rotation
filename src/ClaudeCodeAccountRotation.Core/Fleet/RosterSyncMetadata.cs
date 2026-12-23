@@ -138,8 +138,6 @@ public sealed record AccountTombstone(
 
     public DateTimeOffset DeletedAt => Deleted.UpdatedAt;
 
-    public MachineId DeletedBy => Deleted.UpdatedBy;
-
     internal AccountTombstone WithRoleHalvesWhere(Func<FieldStamp, bool> keep) =>
         this with
         {

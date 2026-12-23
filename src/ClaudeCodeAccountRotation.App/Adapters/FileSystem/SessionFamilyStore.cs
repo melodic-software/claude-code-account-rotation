@@ -329,16 +329,18 @@ internal sealed class SessionFamilyStore
     /// disk for <paramref name="slotPath"/>, checked unconditionally regardless
     /// of whether shared-store coordination is enabled.
     /// </summary>
-    public bool HasTransitFile(string slotPath)
+    public bool HasTransitFile(string slotPath) => MailboxHolds(_profilesRoot, slotPath, "*");
+
+    internal static bool MailboxHolds(string profilesRoot, string slotPath, string suffix)
     {
-        string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
+        string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
         if (!Directory.Exists(transitRoot))
         {
             return false;
         }
 
-        string claimed = FileSystemCredentialPairStore.ClaimedFileName(SlotKey(_profilesRoot, slotPath));
-        return Directory.EnumerateFiles(transitRoot, claimed + "*", SearchOption.AllDirectories).Any();
+        string claimed = FileSystemCredentialPairStore.ClaimedFileName(SlotKey(profilesRoot, slotPath));
+        return Directory.EnumerateFiles(transitRoot, claimed + suffix, SearchOption.AllDirectories).Any();
     }
 
     /// <summary>

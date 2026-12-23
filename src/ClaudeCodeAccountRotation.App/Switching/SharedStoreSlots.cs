@@ -309,22 +309,8 @@ internal sealed partial class SharedStoreSlots
     /// </summary>
     public bool HasReturningExport(string folderPath) => MailboxHolds(folderPath, FileSystemCredentialPairStore.IncomingSuffix);
 
-    private bool MailboxHolds(string folderPath, string suffix)
-    {
-        if (!Enabled)
-        {
-            return false;
-        }
-
-        string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot))
-        {
-            return false;
-        }
-
-        string claimed = FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath));
-        return Directory.EnumerateFiles(transitRoot, claimed + suffix, SearchOption.AllDirectories).Any();
-    }
+    private bool MailboxHolds(string folderPath, string suffix) =>
+        Enabled && SessionFamilyStore.MailboxHolds(_profilesRoot, folderPath, suffix);
 
     private bool IsRemoteMachineHolder(HolderRecord? record) =>
         record is not null

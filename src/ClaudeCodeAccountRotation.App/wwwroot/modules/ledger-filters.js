@@ -1,10 +1,10 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, appendFilterChips, el } from "./dom.js";
 import { matchesLocation, matchesSearch } from "./domain.js";
 import { machineFilterLabel, matchesMachineFilter, peerMachineId } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { arrange } from "./roles.js";
+import { FILTER_RESET, MACHINE_FILTER_BUILTINS } from "./store.js";
 
-const BUILTIN_MACHINE_FILTERS = new Set(["all", "local", "ready-here", "needs-login-here"]);
 const MACHINE_DROPDOWN_PEER_THRESHOLD = 4;
 
 export function resolveEffectiveMachineFilter(machineFilter, dashboard) {
@@ -12,7 +12,7 @@ export function resolveEffectiveMachineFilter(machineFilter, dashboard) {
   if (!filter || filter === "all") {
     return "all";
   }
-  if (BUILTIN_MACHINE_FILTERS.has(filter)) {
+  if (MACHINE_FILTER_BUILTINS.includes(filter)) {
     return filter;
   }
   const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
@@ -82,21 +82,27 @@ export function buildMachineFilterControl(dashboard, state, onStateChange) {
     return label;
   }
 
-  const group = el("div", "chip-group");
   const choices = baseChoices.slice();
   for (const peer of peers) {
     const mId = peerMachineId(peer);
     choices.push([mId, peer.label || mId]);
   }
-  for (const [val, label] of choices) {
-    const active = current === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ machineFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    group.appendChild(btn);
-  }
-  return group;
+  return appendFilterChips(el("div", "chip-group"), choices, current, (machineFilter) =>
+    onStateChange({ machineFilter, page: 1 }),
+  );
+}
+
+export function buildStatusChips(state, counts, onStateChange) {
+  const choices = [
+    ["all", "All"],
+    ["usable", "Usable"],
+    ["attention", "Needs attention"],
+    ["spent", "Spent"],
+    ["paused", "Paused"],
+  ].map(([value, label]) => [value, `${label} (${counts[value] ?? 0})`]);
+  return appendFilterChips(el("div", "chip-group"), choices, state.statusFilter, (statusFilter) =>
+    onStateChange({ statusFilter, page: 1 }),
+  );
 }
 
 function appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailToggle) {
@@ -145,42 +151,20 @@ export function buildFiltersFlyout(options) {
 
   const pop = el("div", "flyout-popover");
   pop.appendChild(el("p", "flyout-heading", "Status"));
-  const statusGroup = el("div", "chip-group");
-  const statuses = [
-    ["all", "All"],
-    ["usable", "Usable"],
-    ["attention", "Needs attention"],
-    ["spent", "Spent"],
-    ["paused", "Paused"],
-  ];
-  for (const [val, label] of statuses) {
-    const active = state.statusFilter === val;
-    const btn = actionButton(
-      `${label} (${counts[val] ?? 0})`,
-      `filter-chip${active ? " active" : ""}`,
-      () => onStateChange({ statusFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    statusGroup.appendChild(btn);
-  }
-  pop.appendChild(statusGroup);
+  pop.appendChild(buildStatusChips(state, counts, onStateChange));
 
   pop.appendChild(el("p", "flyout-heading", "Location and role"));
-  const locGroup = el("div", "chip-group");
-  for (const [val, label] of [
+  const locations = [
     ["all", "All"],
     ["live", "Active now"],
     ["parked", "Parked"],
     ["ci", "CI enabled"],
-  ]) {
-    const active = state.locationFilter === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ locationFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    locGroup.appendChild(btn);
-  }
-  pop.appendChild(locGroup);
+  ];
+  pop.appendChild(
+    appendFilterChips(el("div", "chip-group"), locations, state.locationFilter, (locationFilter) =>
+      onStateChange({ locationFilter, page: 1 }),
+    ),
+  );
 
   pop.appendChild(el("p", "flyout-heading", "Machine and readiness"));
   pop.appendChild(buildMachineFilterControl(dashboard, state, onStateChange));
@@ -190,14 +174,7 @@ export function buildFiltersFlyout(options) {
   const resetRow = el("div", "flyout-foot");
   resetRow.appendChild(
     actionButton("Reset filters", "btn quiet sm", () =>
-      onStateChange({
-        statusFilter: "all",
-        locationFilter: "all",
-        machineFilter: "all",
-        search: "",
-        group: true,
-        page: 1,
-      }),
+      onStateChange({ ...FILTER_RESET, group: true }),
     ),
   );
   pop.appendChild(resetRow);
@@ -298,14 +275,7 @@ export function buildActiveFilterPills(state, onStateChange, dashboard) {
   }
   bar.appendChild(
     actionButton("Reset all", "btn quiet sm", () =>
-      onStateChange({
-        statusFilter: "all",
-        locationFilter: "all",
-        machineFilter: "all",
-        search: "",
-        group: true,
-        page: 1,
-      }),
+      onStateChange({ ...FILTER_RESET, group: true }),
     ),
   );
   return bar;

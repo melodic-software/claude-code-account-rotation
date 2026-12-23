@@ -1,6 +1,5 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, el, iconTextButton } from "./dom.js";
 import { MAX_SESSION_FAMILIES, multiActiveBadge } from "./domain.js";
-import { icon } from "./icons.js";
 
 function sessionStateMeta(family) {
   if (family.state === "active") {
@@ -75,16 +74,12 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
 
   if (canAdd) {
     const actions = el("div", "action-grid");
-    const addBtn = el("button", "btn secondary sm icon-inline");
-    addBtn.type = "button";
-    addBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
-    addBtn.appendChild(icon("plus", { size: 14 }));
-    addBtn.appendChild(el("span", null, "Add session login"));
-    addBtn.title =
-      "Create an independent session login so multiple lanes can use this account together";
-    addBtn.addEventListener("click", () =>
+    const addBtn = iconTextButton("Add session login", "plus", "btn secondary sm icon-inline", () =>
       api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session)),
     );
+    addBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
+    addBtn.title =
+      "Create an independent session login so multiple lanes can use this account together";
     actions.appendChild(addBtn);
     sec.appendChild(actions);
   }

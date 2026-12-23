@@ -1,6 +1,7 @@
 import {
   actionButton,
   addOption,
+  appendFilterChips,
   checkLimitStops,
   confirmAction,
   costQuestions,
@@ -437,15 +438,10 @@ export function createAssignView() {
     });
     filterBar.appendChild(searchInput);
 
-    for (const [val, label] of FILTER_CHIPS) {
-      const active = filterMode === val;
-      const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () => {
-        filterMode = val;
-        onRerender();
-      });
-      btn.setAttribute("aria-pressed", String(active));
-      filterBar.appendChild(btn);
-    }
+    appendFilterChips(filterBar, FILTER_CHIPS, filterMode, (value) => {
+      filterMode = value;
+      onRerender();
+    });
     bar.appendChild(filterBar);
     return bar;
   }

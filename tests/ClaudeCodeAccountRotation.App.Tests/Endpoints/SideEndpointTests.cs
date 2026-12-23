@@ -7,7 +7,9 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -89,6 +91,17 @@ public sealed class SideEndpointTests
 
     private static JsonObject Card(JsonObject dashboard, string email) =>
         dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == email)!.AsObject();
+
+    [Fact]
+    public async Task AReadThatFailsBeforeItsBoundNamesTheFailureNotATimeout()
+    {
+        using PeerLink link = new() { Offline = true };
+        using HttpClient client = new(link) { BaseAddress = new Uri("http://127.0.0.1/") };
+
+        Result<PeerDashboard, string> read = await new HttpPeerRotationInstance(SideName.Wsl, client).ReadDashboardAsync(Token);
+
+        read.Error.ShouldBe("/api/dashboard: the distribution is not running");
+    }
 
     [Fact]
     public async Task ASwitchOfTheWslSideThroughTheRouteMovesOnePairEachWay()

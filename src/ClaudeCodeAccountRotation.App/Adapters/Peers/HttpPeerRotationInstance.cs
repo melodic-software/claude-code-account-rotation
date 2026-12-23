@@ -217,7 +217,7 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
         }
         catch (Exception exception) when (Unreachable(exception))
         {
-            return Result<TOut, string>.Failure(cancellationToken.IsCancellationRequested
+            return Result<TOut, string>.Failure(cancellationToken.IsCancellationRequested || !bounded.IsCancellationRequested
                 ? route + ": " + exception.Message
                 : route + " did not answer within " + ReadTimeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " s");
         }
