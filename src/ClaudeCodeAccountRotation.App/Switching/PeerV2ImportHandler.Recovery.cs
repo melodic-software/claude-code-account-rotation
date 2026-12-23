@@ -122,7 +122,7 @@ internal sealed partial class PeerV2ImportHandler
         var completed = CompletedImport.From(pending, pending.IncomingFingerprint);
         try
         {
-            _ = await SyncLocalSlotsOnCommitLockedAsync(pending, pending.IncomingFingerprint);
+            _ = await TrySyncLocalSlotsOnCommitLockedAsync(pending, pending.IncomingFingerprint);
             await RecordReceiptAsync(completed, pending.IncomingFingerprint);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
@@ -143,7 +143,7 @@ internal sealed partial class PeerV2ImportHandler
         var completed = CompletedImport.From(pending, effectiveFingerprint);
         try
         {
-            SessionFamilyId? chosenFamily = await SyncLocalSlotsOnCommitLockedAsync(pending, effectiveFingerprint);
+            SessionFamilyId? chosenFamily = await TrySyncLocalSlotsOnCommitLockedAsync(pending, effectiveFingerprint);
             if (pending.IncomingAccount.Count > 0)
             {
                 var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);

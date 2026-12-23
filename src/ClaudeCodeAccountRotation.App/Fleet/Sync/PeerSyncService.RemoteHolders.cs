@@ -11,6 +11,24 @@ namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 internal sealed partial class PeerSyncService
 {
     /// <summary>
+    /// Captures the local causal lower bound before sending an outbound sync or
+    /// probe to <paramref name="machine"/>. Returns null when a remote hand-off
+    /// journal is already open for <paramref name="machine"/>, so a response
+    /// sampled before that hand-off commits can never delete its newly completed
+    /// holder record after the journal clears.
+    /// </summary>
+    private async Task<DateTimeOffset?> CaptureRemoteHolderObservationBoundAsync(
+        MachineId machine,
+        CancellationToken cancellationToken)
+    {
+        RemoteSwitchJournal remoteJournal = _localSources.RemoteJournal
+            ?? new RemoteSwitchJournal(_localSources.SwitchOptions.AppDataDirectory);
+        return await HasOpenRemoteSwitchForAsync(remoteJournal, machine, cancellationToken)
+            ? null
+            : _clock.GetUtcNow();
+    }
+
+    /// <summary>
     /// Drops stale remote-machine <c>holder.json</c> records whenever fresh
     /// online telemetry collected after the holder was written proves that
     /// remote side is now live on a different account (or holding nothing).

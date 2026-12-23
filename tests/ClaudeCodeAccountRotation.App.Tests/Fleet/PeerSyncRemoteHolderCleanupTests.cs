@@ -137,6 +137,55 @@ public sealed class PeerSyncRemoteHolderCleanupTests
     }
 
     [Fact]
+    public async Task SyncStartedWhileRemoteSwitchJournalIsOpenNeverDropsCompletedHolderAfterJournalClears()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        Directory.CreateDirectory(deskMusicDefault);
+        DateTimeOffset claimTime = mesh.Desktop.Clock.GetUtcNow();
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-claimed").Fingerprint, claimTime, InProcessPeerMesh.LaptopId),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-precommit", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        RemoteSwitchJournal journal = mesh.Desktop.Services.GetRequiredService<RemoteSwitchJournal>();
+        await journal.WriteAsync(
+            new RemoteSwitchJournalEntry(
+                new TargetId(InProcessPeerMesh.LaptopId, PeerV2ImportHandler.LocalSideName),
+                new RemoteSwitchSlotRef(new AccountEmail(MusicEmail), CredentialFiles.Pair("refresh-music-claimed").Fingerprint, deskMusicDefault, null),
+                null,
+                WslSwitchStep.Claimed,
+                claimTime),
+            Token);
+
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(2));
+        string journalPath = Path.Combine(mesh.Desktop.AppData, "state", "remote-switch-journal.json");
+        File.Exists(journalPath).ShouldBeTrue();
+        bool clearedDuringSync = false;
+        mesh.InterceptOperation = (_, op) =>
+        {
+            if (op == "POST /api/peer/v2/sync" && !clearedDuringSync)
+            {
+                clearedDuringSync = true;
+                File.Delete(journalPath);
+            }
+
+            return null;
+        };
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSyncOutcome synced = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
+        synced.Synced.ShouldBeTrue(synced.Error);
+        clearedDuringSync.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token))
+            .ShouldNotBeNull("a sync started while a remote hand-off journal was open must never drop the holder after the journal clears");
+    }
+
+    [Fact]
     public async Task DashboardOffersFleetPullEvenWhenLocalAccountHasHeldAwaySlot()
     {
         await using var mesh = InProcessPeerMesh.Create();

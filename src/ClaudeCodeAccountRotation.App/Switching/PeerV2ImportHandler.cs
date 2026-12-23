@@ -245,6 +245,11 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(parsedPair.Error);
                 }
 
+                if (ValidateIncomingProfilePath(email.Value) is string pathRefusal)
+                {
+                    return Result<PeerV2Protocol.PeerV2ImportAnswerView, string>.Failure(pathRefusal);
+                }
+
                 Result<Unit, string> removed = await _receiptStore.RemoveAsync(caller, email.Value, targetSide, expected, cancellationToken);
                 if (removed.IsFailure)
                 {
