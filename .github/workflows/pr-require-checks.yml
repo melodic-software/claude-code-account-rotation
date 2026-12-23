@@ -43,10 +43,7 @@ jobs:
       - name: Build
         run: dotnet build ClaudeCodeAccountRotation.slnx -c Release --no-restore
       - name: Install the Claude Code CLI for the pseudo-terminal contract test
-        shell: bash
-        run: |
-          npm install --prefix "$RUNNER_TEMP/claude-cli" @anthropic-ai/claude-code@latest
-          echo "$RUNNER_TEMP/claude-cli/node_modules/.bin" >> "$GITHUB_PATH"
+        uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
       - name: Test
         run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
         env:
