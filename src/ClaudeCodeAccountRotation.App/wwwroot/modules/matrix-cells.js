@@ -89,8 +89,8 @@ function addSessionCell(laneTitle, name, dashboard, isBusy) {
     prefix: "plus",
     title: dashboard.banner
       ? "Switching is off"
-      : `Add session login to use ${name} on ${laneTitle} at the same time`,
-    ariaLabel: `Add session login for ${name} on ${laneTitle}`,
+      : `Add a token family to use ${name} on ${laneTitle} at the same time`,
+    ariaLabel: `Add a token family for ${name} on ${laneTitle}`,
     action: "add-session",
   };
 }
@@ -103,7 +103,7 @@ function readyLocalCell(account, laneTitle, name, action) {
     disabled: false,
     prefix: isHandoff ? "handoff" : null,
     title: isHandoff
-      ? `Pull spare login from ${account.peerPullAvailableFrom} and switch ${laneTitle}`
+      ? `Pull a parked token family from ${account.peerPullAvailableFrom} and switch ${laneTitle}`
       : `Switch ${laneTitle} to ${name}`,
     ariaLabel: `Switch ${laneTitle} to ${name}`,
     action,
@@ -211,14 +211,14 @@ function fallbackRemoteTarget(account, lane, dashboard) {
       state: "handoff",
       canSwitch: true,
       canRelease: false,
-      reason: "Hands off a parked session from this machine",
+      reason: "Hands off a parked token family from this machine",
     };
   }
   return {
     state: "needs-session",
     canSwitch: false,
     canRelease: false,
-    reason: `No free parked session on ${lane.machineLabel} or this machine`,
+    reason: `No free parked token family on ${lane.machineLabel} or this machine`,
   };
 }
 
@@ -276,17 +276,17 @@ function resolveRemoteCell(ctx) {
   if (target.state === "needs-session") {
     const canInspectOrAdd = Boolean(account.roster && !account.cliLoggedOut && !dashboard.banner);
     const nextStep = inDrawer
-      ? "Click to add a session login"
-      : "Open inspector to add a session login or release an active lane";
+      ? "Click to add a token family"
+      : "Open inspector to add a token family or release a side";
     return {
       state: "needs-session",
       canRelease: false,
       disabled: !canInspectOrAdd || isBusy,
       prefix: "plus",
-      title: `${target.reason || "No free parked session"} \u00b7 ${nextStep}`,
+      title: `${target.reason || "No free parked token family"} \u00b7 ${nextStep}`,
       ariaLabel: inDrawer
-        ? `Add session login for ${name} for ${laneTitle}`
-        : `Add session or inspect ${name} for ${laneTitle}`,
+        ? `Add a token family for ${name} for ${laneTitle}`
+        : `Add a token family or inspect ${name} for ${laneTitle}`,
       action: canInspectOrAdd ? "inspect-or-add-session" : null,
     };
   }
@@ -422,7 +422,7 @@ function buildLaneSegment(group, cellOptions) {
   const laneCount = String(group.lanes.length);
   seg.setAttribute("data-lanes", laneCount);
   seg.setAttribute("role", "group");
-  seg.setAttribute("aria-label", `${group.machineLabel} lanes`);
+  seg.setAttribute("aria-label", `${group.machineLabel} sides`);
   for (const lane of group.lanes) {
     seg.appendChild(buildMatrixCellButton({ ...cellOptions, lane }));
   }
@@ -466,7 +466,7 @@ export function buildDrawerFleetLanes(options) {
     row.appendChild(labelWrap);
 
     if (!group.lanes.length) {
-      row.appendChild(el("span", "muted drawer-lane-empty", "No lanes synced yet"));
+      row.appendChild(el("span", "muted drawer-lane-empty", "No sides synced yet"));
       list.appendChild(row);
       continue;
     }

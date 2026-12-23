@@ -254,4 +254,22 @@ public sealed class LaneHistorySyncTests : IDisposable
             obj.Select(static pair => pair.Key).Order().ShouldBe(["account", "at", "half", "previous", "role", "via"]);
         }
     }
+
+    [Fact]
+    public async Task MergeEntriesAsyncMatchesAStoredEntryAtTheSameInstantWrittenWithAnotherOffset()
+    {
+        string targetDir = Path.Combine(_root, "target");
+        using LaneHistoryFile target = new(targetDir);
+        LaneHistoryEntry older = new(_t0.AddMinutes(-5), _reviews, LaneHistoryEntry.TokenHalf, "bob@example.com", null, LaneVia.Assign);
+        LaneHistoryEntry stored = new(_t0, _automations, LaneHistoryEntry.TokenHalf, "alice@example.com", null, LaneVia.Assign);
+        LaneHistoryEntry sameInstant = stored with { At = _t0.ToOffset(TimeSpan.FromHours(-5)) };
+        LaneHistoryEntry later = stored with { At = _t0.AddMinutes(5), Account = "carol@example.com" };
+        await target.AppendAsync([older, stored], Token);
+
+        int merged = await target.MergeEntriesAsync([later, sameInstant], Token);
+
+        merged.ShouldBe(1);
+        (await target.ReadAsync(null, Token)).Select(static entry => entry.Account)
+            .ShouldBe(["bob@example.com", "alice@example.com", "carol@example.com"]);
+    }
 }

@@ -89,7 +89,7 @@ function buildCodeForm(onCancel) {
 export function buildLoginCodePanel(email, session, api, onDone) {
   const panel = el("section", "drawer-subpanel");
   const title = session.sessionFamily
-    ? `Adding session ${session.sessionFamily} for ${email}`
+    ? `Adding token family ${session.sessionFamily} for ${email}`
     : `Signing ${email} in`;
   panel.appendChild(el("h3", "subpanel-title", title));
 

@@ -266,14 +266,14 @@ public sealed class UnifiedFleetMatrixContractTests
         handoffTarget["state"]!.GetValue<string>().ShouldBe("handoff");
         handoffTarget["canSwitch"]!.GetValue<bool>().ShouldBeTrue();
         handoffTarget["canRelease"]!.GetValue<bool>().ShouldBeFalse();
-        handoffTarget["reason"]!.GetValue<string>().ShouldBe("Hands off a parked session from this machine");
+        handoffTarget["reason"]!.GetValue<string>().ShouldBe("Hands off a parked token family from this machine");
 
         JsonObject needsSessionCard = FindCard(dashboard, "needs-session@example.com");
         JsonObject needsTarget = FindTarget(needsSessionCard, "laptop-01", "windows");
         needsTarget["state"]!.GetValue<string>().ShouldBe("needs-session");
         needsTarget["canSwitch"]!.GetValue<bool>().ShouldBeFalse();
         needsTarget["canRelease"]!.GetValue<bool>().ShouldBeFalse();
-        needsTarget["reason"]!.GetValue<string>().ShouldBe("No free parked session on Laptop or this machine");
+        needsTarget["reason"]!.GetValue<string>().ShouldBe("No free parked token family on Laptop or this machine");
 
         JsonObject deadCard = FindCard(dashboard, "dead-login@example.com");
         FindTarget(deadCard, "laptop-01", "windows")["state"]!.GetValue<string>().ShouldBe("disabled");

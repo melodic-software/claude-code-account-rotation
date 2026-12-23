@@ -156,6 +156,96 @@ internal static class DirectoryLinks
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
+        Result<string, string> checkedPath = RelativeToRoot(profilesRoot, folderPath);
+        if (checkedPath.IsFailure)
+        {
+            return checkedPath;
+        }
+
+        string relative = checkedPath.Value;
+        if (relative.StartsWith("..", StringComparison.Ordinal)
+            || Path.IsPathRooted(relative)
+            || relative == "."
+            || relative.Contains(Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            return Result<string, string>.Failure("A profile folder must sit directly under the profiles root.");
+        }
+
+        return Result<string, string>.Success(Path.GetFullPath(folderPath));
+    }
+
+    /// <summary>
+    /// Validates that <paramref name="slotPath"/> is either a direct profile
+    /// folder under <paramref name="profilesRoot"/> or a valid secondary session
+    /// family slot at <c>&lt;profile&gt;/sessions/&lt;familyId&gt;</c>, with no
+    /// junction or symbolic link at any segment.
+    /// </summary>
+    public static Result<string, string> ProfileOrSessionSlot(string profilesRoot, string slotPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(slotPath);
+        Result<string, string> checkedPath = RelativeToRoot(profilesRoot, slotPath);
+        if (checkedPath.IsFailure)
+        {
+            return checkedPath;
+        }
+
+        string relative = checkedPath.Value;
+        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) || relative == ".")
+        {
+            return Result<string, string>.Failure("A profile folder must sit under the profiles root.");
+        }
+
+        string fullRoot = Normalize(profilesRoot);
+        string fullSlot = Normalize(slotPath);
+
+        string[] segments = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 1)
+        {
+            string? rawParent = Path.GetDirectoryName(fullSlot);
+            if (rawParent is null || !string.Equals(rawParent, fullRoot, Comparison))
+            {
+                return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
+            }
+
+            return Result<string, string>.Success(fullSlot);
+        }
+
+        bool validSecondary = segments.Length == 3
+            && string.Equals(segments[1], SessionFamilyStore.SessionsDirectoryName, StringComparison.Ordinal)
+            && SessionFamilyId.Parse(segments[2]) is { IsSuccess: true } family
+            && !family.Value.IsDefault;
+        if (!validSecondary)
+        {
+            return Result<string, string>.Failure("A profile folder must sit directly under the profiles root or under its sessions directory.");
+        }
+
+        string? rawSessionsRoot = Path.GetDirectoryName(fullSlot);
+        string? rawAccountFolder = rawSessionsRoot is null ? null : Path.GetDirectoryName(rawSessionsRoot);
+        if (rawSessionsRoot is null
+            || rawAccountFolder is null
+            || ItselfALink(rawSessionsRoot)
+            || ItselfALink(rawAccountFolder))
+        {
+            return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
+        }
+
+        string? rawRoot = Path.GetDirectoryName(rawAccountFolder);
+        if (rawRoot is null || !string.Equals(rawRoot, fullRoot, Comparison))
+        {
+            return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
+        }
+
+        return Result<string, string>.Success(fullSlot);
+    }
+
+    /// <summary>
+    /// The path from the canonical <paramref name="profilesRoot"/> to the canonical
+    /// <paramref name="folderPath"/>, once neither is itself a link and every link
+    /// above them resolves. The caller judges the shape of that path.
+    /// </summary>
+    private static Result<string, string> RelativeToRoot(string profilesRoot, string folderPath)
+    {
         if (ItselfALink(profilesRoot))
         {
             return Result<string, string>.Failure("The profiles root is a junction or symbolic link; credentials are not stored through one.");
@@ -188,100 +278,7 @@ internal static class DirectoryLinks
             return Result<string, string>.Failure("A profile folder has a junction or symbolic link whose target is missing.");
         }
 
-        string relative = Path.GetRelativePath(root.Value.Path, folder.Value.Path);
-        if (relative.StartsWith("..", StringComparison.Ordinal)
-            || Path.IsPathRooted(relative)
-            || relative == "."
-            || relative.Contains(Path.DirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            return Result<string, string>.Failure("A profile folder must sit directly under the profiles root.");
-        }
-
-        return Result<string, string>.Success(Path.GetFullPath(folderPath));
-    }
-
-    /// <summary>
-    /// Validates that <paramref name="slotPath"/> is either a direct profile
-    /// folder under <paramref name="profilesRoot"/> or a valid secondary session
-    /// family slot at <c>&lt;profile&gt;/sessions/&lt;familyId&gt;</c>, with no
-    /// junction or symbolic link at any segment.
-    /// </summary>
-    public static Result<string, string> ProfileOrSessionSlot(string profilesRoot, string slotPath)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(slotPath);
-        if (ItselfALink(profilesRoot))
-        {
-            return Result<string, string>.Failure("The profiles root is a junction or symbolic link; credentials are not stored through one.");
-        }
-
-        if (ItselfALink(slotPath))
-        {
-            return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
-        }
-
-        Result<CanonicalPath, string> root = Canonicalize(profilesRoot);
-        if (root.IsFailure || root.Value.TargetMissing)
-        {
-            return Result<string, string>.Failure(
-                root.IsFailure ? "The profiles root " + root.Error + "." : "The profiles root has a junction or symbolic link whose target is missing.");
-        }
-
-        Result<CanonicalPath, string> slot = Canonicalize(slotPath);
-        if (slot.IsFailure || slot.Value.TargetMissing)
-        {
-            return Result<string, string>.Failure(
-                slot.IsFailure ? "A profile folder " + slot.Error + "." : "A profile folder has a junction or symbolic link whose target is missing.");
-        }
-
-        string relative = Path.GetRelativePath(root.Value.Path, slot.Value.Path);
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) || relative == ".")
-        {
-            return Result<string, string>.Failure("A profile folder must sit under the profiles root.");
-        }
-
-        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilesRoot));
-        string fullSlot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(slotPath));
-        StringComparison pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-        string[] segments = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 1)
-        {
-            string? rawParent = Path.GetDirectoryName(fullSlot);
-            if (rawParent is null || !string.Equals(rawParent, fullRoot, pathComparison))
-            {
-                return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
-            }
-
-            return Result<string, string>.Success(fullSlot);
-        }
-
-        bool validSecondary = segments.Length == 3
-            && string.Equals(segments[1], SessionFamilyStore.SessionsDirectoryName, StringComparison.Ordinal)
-            && SessionFamilyId.Parse(segments[2]) is { IsSuccess: true } family
-            && !family.Value.IsDefault;
-        if (!validSecondary)
-        {
-            return Result<string, string>.Failure("A profile folder must sit directly under the profiles root or under its sessions directory.");
-        }
-
-        string? rawSessionsRoot = Path.GetDirectoryName(fullSlot);
-        string? rawAccountFolder = rawSessionsRoot is null ? null : Path.GetDirectoryName(rawSessionsRoot);
-        if (rawSessionsRoot is null
-            || rawAccountFolder is null
-            || ItselfALink(rawSessionsRoot)
-            || ItselfALink(rawAccountFolder))
-        {
-            return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
-        }
-
-        string? rawRoot = Path.GetDirectoryName(rawAccountFolder);
-        if (rawRoot is null || !string.Equals(rawRoot, fullRoot, pathComparison))
-        {
-            return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
-        }
-
-        return Result<string, string>.Success(fullSlot);
+        return Result<string, string>.Success(Path.GetRelativePath(root.Value.Path, folder.Value.Path));
     }
 
     /// <summary>Whether any component of <paramref name="path"/> is itself a link. A missing component ends the scan.</summary>

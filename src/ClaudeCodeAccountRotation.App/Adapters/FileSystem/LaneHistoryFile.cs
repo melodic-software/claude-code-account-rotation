@@ -34,28 +34,15 @@ internal sealed record LaneHistoryEntry(
         CultureInfo.InvariantCulture,
         $"{At.UtcDateTime:O}|{Role.Scope}|{Role.Owner.ToUpperInvariant()}|{Role.Prefix.ToUpperInvariant()}|{(Role.TokenSecretOverride ?? string.Empty).ToUpperInvariant()}|{Half.ToLowerInvariant()}|{(Account ?? string.Empty).ToLowerInvariant()}|{(Previous ?? string.Empty).ToLowerInvariant()}|{Via.ToLowerInvariant()}");
 
-    public JsonObject ToJson()
+    public JsonObject ToJson() => new()
     {
-        JsonObject role = new()
-        {
-            ["prefix"] = Role.Prefix,
-            [Role.Scope == CiSecretScope.Repository ? "repository" : "organization"] = Role.Owner,
-        };
-        if (Role.TokenSecretOverride is not null)
-        {
-            role["tokenSecret"] = Role.TokenSecretOverride;
-        }
-
-        return new JsonObject
-        {
-            ["at"] = At.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-            ["role"] = role,
-            ["half"] = Half,
-            ["account"] = Account,
-            ["previous"] = Previous,
-            ["via"] = Via,
-        };
-    }
+        ["at"] = At.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+        ["role"] = CiRoleJson.Write(Role),
+        ["half"] = Half,
+        ["account"] = Account,
+        ["previous"] = Previous,
+        ["via"] = Via,
+    };
 }
 
 /// <summary>The routes a role half can change by; a line naming any other is skipped on read.</summary>
@@ -332,7 +319,7 @@ internal sealed partial class LaneHistoryFile : IDisposable
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            IReadOnlyList<LaneHistoryEntry> existing = await ReadUnguardedAsync(since: null, cancellationToken);
+            IReadOnlyList<LaneHistoryEntry> existing = await ReadUnguardedAsync(incoming.Min(static entry => entry.At), cancellationToken);
             HashSet<string> existingKeys = new(existing.Select(static item => item.DeduplicationKey()), StringComparer.Ordinal);
             List<LaneHistoryEntry> toAdd = [];
 
@@ -374,19 +361,19 @@ internal sealed partial class LaneHistoryFile : IDisposable
             return null;
         }
 
-        string? half = Text(entry, "half");
-        string? via = Text(entry, "via");
+        string? half = JsonText.NonBlank(entry, "half");
+        string? via = JsonText.NonBlank(entry, "via");
         if (half is not (LaneHistoryEntry.TokenHalf or LaneHistoryEntry.KeyHalf)
             || !LaneVia.IsKnown(via)
-            || !DateTimeOffset.TryParse(Text(entry, "at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
+            || !DateTimeOffset.TryParse(JsonText.NonBlank(entry, "at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
         {
             return null;
         }
 
-        Result<CiRole, string> parsed = CiRole.Parse(Text(role, "prefix") ?? string.Empty, Text(role, "tokenSecret"), Text(role, "repository"), Text(role, "organization"));
+        Result<CiRole, string> parsed = CiRoleJson.Read(role);
         return parsed.IsFailure
             ? null
-            : new LaneHistoryEntry(at, parsed.Value, half, Text(entry, "account"), Text(entry, "previous"), via!);
+            : new LaneHistoryEntry(at, parsed.Value, half, JsonText.NonBlank(entry, "account"), JsonText.NonBlank(entry, "previous"), via!);
     }
 
     private async Task AppendUnguardedAsync(IReadOnlyList<LaneHistoryEntry> entries, CancellationToken cancellationToken)
@@ -505,7 +492,4 @@ internal sealed partial class LaneHistoryFile : IDisposable
             return null;
         }
     }
-
-    private static string? Text(JsonObject node, string key) =>
-        node[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 }

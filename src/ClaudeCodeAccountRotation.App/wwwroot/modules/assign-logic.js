@@ -378,7 +378,7 @@ export function roleCheckLines(view) {
   for (const role of view.released || []) {
     lines.push({
       kind: "ok",
-      text: `Released ${role} from the roster: the lane catalog no longer lists it and neither of its secrets is left.`,
+      text: `Removed ${role} from the roster: the lane catalog no longer lists it and neither of its secrets is left.`,
       title: "",
     });
   }
