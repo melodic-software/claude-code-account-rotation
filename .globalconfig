@@ -7,5 +7,5 @@ is_global = true
 
 # CA2007 (ConfigureAwait): an ASP.NET Core host and a console entry point have
 # no synchronization context to capture, so the call is noise everywhere in
-# this solution. The org's medley application records the same relaxation.
+# this solution.
 dotnet_diagnostic.CA2007.severity = none
