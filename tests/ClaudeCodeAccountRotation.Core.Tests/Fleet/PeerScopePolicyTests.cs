@@ -4,17 +4,19 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
 
 public sealed class PeerScopePolicyTests
 {
-    [Fact]
-    public void LocalWslCanOnlyExchangeSingleSlotAndReportTelemetry()
+    [Theory]
+    [InlineData(PeerScope.LocalWsl)]
+    [InlineData(PeerScope.SingleSlotLeased)]
+    public void SingleSlotScopesCanOnlyExchangeSingleSlotAndReportTelemetry(PeerScope scope)
     {
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanReadRoster(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.LocalWsl).ShouldBeTrue();
-        PeerScopePolicy.CanSyncRead(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanSyncWrite(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.LocalWsl).ShouldBeTrue();
+        PeerScopePolicy.CanMutateControlPlane(scope).ShouldBeFalse();
+        PeerScopePolicy.CanReadRoster(scope).ShouldBeFalse();
+        PeerScopePolicy.CanAccessCiSecrets(scope).ShouldBeFalse();
+        PeerScopePolicy.CanExchangeSingleSlot(scope).ShouldBeTrue();
+        PeerScopePolicy.CanSyncRead(scope).ShouldBeFalse();
+        PeerScopePolicy.CanSyncWrite(scope).ShouldBeFalse();
+        PeerScopePolicy.CanPullParkedFamily(scope).ShouldBeFalse();
+        PeerScopePolicy.CanReportTelemetry(scope).ShouldBeTrue();
     }
 
     [Fact]
@@ -28,19 +30,6 @@ public sealed class PeerScopePolicyTests
         PeerScopePolicy.CanSyncWrite(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanPullParkedFamily(PeerScope.FullOperator).ShouldBeTrue();
         PeerScopePolicy.CanReportTelemetry(PeerScope.FullOperator).ShouldBeTrue();
-    }
-
-    [Fact]
-    public void SingleSlotLeasedCanOnlyExchangeSingleSlotAndReportTelemetry()
-    {
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanReadRoster(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.SingleSlotLeased).ShouldBeTrue();
-        PeerScopePolicy.CanSyncRead(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanSyncWrite(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.SingleSlotLeased).ShouldBeTrue();
     }
 
     [Fact]
