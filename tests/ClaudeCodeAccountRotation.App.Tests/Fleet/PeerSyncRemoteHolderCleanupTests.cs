@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -183,6 +184,76 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         clearedDuringSync.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token))
             .ShouldNotBeNull("a sync started while a remote hand-off journal was open must never drop the holder after the journal clears");
+    }
+
+    [Fact]
+    public async Task ProbePeerContinuesAndSkipsRemoteHolderReconciliationWhenRemoteSwitchJournalIsCorrupt()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        Directory.CreateDirectory(deskMusicDefault);
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-held").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-live", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
+        string stateDir = Path.Combine(mesh.Desktop.AppData, "state");
+        Directory.CreateDirectory(stateDir);
+        await File.WriteAllTextAsync(Path.Combine(stateDir, "remote-switch-journal.json"), "{corrupt-json", Token);
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerProbeOutcome probed = await desktopSync.ProbePeerAsync(InProcessPeerMesh.LaptopId, Token);
+
+        probed.Reachable.ShouldBeTrue(probed.Error);
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token))
+            .ShouldNotBeNull("corrupt remote-switch-journal.json must fail closed for holder cleanup while still letting probes succeed");
+    }
+
+    [Fact]
+    public async Task RemoteHandOffRestampsIncomingHolderSinceAtCompletion()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        await mesh.Desktop.ParkedProfileAsync(MusicEmail, "refresh-music-parked", Token);
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-live", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        DateTimeOffset claimTime = mesh.Desktop.Clock.GetUtcNow();
+        DateTimeOffset? completionTime = null;
+        mesh.BeforeOperationAsync = (_, op, _) =>
+        {
+            if (op == "POST /api/peer/v2/import/commit")
+            {
+                mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
+                completionTime = mesh.Desktop.Clock.GetUtcNow();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        RemotePeerSwitch coordinator = mesh.Desktop.Services.GetRequiredService<RemotePeerSwitch>();
+        Result<RemoteSwitchOutcome, SwitchRefusal> switched = await coordinator.SwitchToAsync(
+            new TargetId(InProcessPeerMesh.LaptopId, InProcessPeerMesh.LocalSide),
+            new AccountEmail(MusicEmail),
+            Token);
+
+        switched.IsSuccess.ShouldBeTrue(switched.IsFailure ? switched.Error.ToString() : null);
+        completionTime.ShouldNotBeNull();
+        completionTime.Value.ShouldBeGreaterThan(claimTime);
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        HolderRecord? holder = await HolderRecordFile.ReadAsync(deskMusicDefault, Token);
+        holder.ShouldNotBeNull();
+        holder.Since.ShouldBe(completionTime.Value);
+        holder.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-music-parked").Fingerprint);
+        holder.Machine.ShouldBe(InProcessPeerMesh.LaptopId);
+        holder.Side.ShouldBe(InProcessPeerMesh.LocalSide);
+        holder.SessionFamily.ShouldBeNull();
     }
 
     [Fact]

@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -62,11 +63,6 @@ internal sealed partial class PeerV2ImportHandler
 
     private string? ValidateIncomingProfilePath(AccountEmail incoming)
     {
-        if (!IsSharedStoreEnabled())
-        {
-            return null;
-        }
-
         string profilesRoot = _storage.Options.ProfilesRoot;
         if (string.IsNullOrWhiteSpace(profilesRoot))
         {
@@ -76,20 +72,6 @@ internal sealed partial class PeerV2ImportHandler
         string accountFolder = Path.Combine(Path.GetFullPath(profilesRoot), ProfileFolderName.FromEmail(incoming));
         Result<string, string> validated = DirectoryLinks.DirectChild(profilesRoot, accountFolder);
         return validated.IsFailure ? validated.Error : null;
-    }
-
-    private async Task<SessionFamilyId?> TrySyncLocalSlotsOnCommitLockedAsync(
-        PeerV2PendingPatch pending,
-        RefreshTokenFingerprint effectiveFingerprint)
-    {
-        try
-        {
-            return await SyncLocalSlotsOnCommitLockedAsync(pending, effectiveFingerprint);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
     }
 
     private async Task<SessionFamilyId?> SyncLocalSlotsOnCommitLockedAsync(
@@ -108,11 +90,16 @@ internal sealed partial class PeerV2ImportHandler
         if (pending.Outgoing is AccountEmail outgoing)
         {
             await ReleaseOutgoingLocalHolderLockedAsync(
-                stores.Families,
+                stores,
                 outgoing,
                 localSlotSide,
-                pending.OutgoingFingerprint,
-                LocalMachineId);
+                pending.OutgoingFingerprint);
+        }
+
+        if (ValidateIncomingProfilePath(pending.Email) is string pathRefusal)
+        {
+            LogSlotTrackingSkippedForLinkedPath(pending.Email.Value, localSlotSide.Value, pathRefusal);
+            return null;
         }
 
         await EnsureIncomingProfileAsync(stores.Profiles, pending.Email, pending.IncomingAccount);
@@ -222,14 +209,19 @@ internal sealed partial class PeerV2ImportHandler
         return (childDash.Value.LiveAccount, childDash.Value.LiveFingerprint, childBlock);
     }
 
-    private static async Task ReleaseOutgoingLocalHolderLockedAsync(
-        SessionFamilyStore familyStore,
+    private async Task ReleaseOutgoingLocalHolderLockedAsync(
+        LocalSlotStores stores,
         AccountEmail outgoing,
         SideName localSlotSide,
-        RefreshTokenFingerprint? outgoingFingerprint,
-        MachineId? localMachine)
+        RefreshTokenFingerprint? outgoingFingerprint)
     {
-        string outgoingAccountFolder = familyStore.SlotPathFor(outgoing, SessionFamilyId.Default);
+        string outgoingAccountFolder = stores.Families.SlotPathFor(outgoing, SessionFamilyId.Default);
+        if (DirectoryLinks.DirectChild(stores.ProfilesRoot, outgoingAccountFolder) is { IsFailure: true } linkCheck)
+        {
+            LogSlotTrackingSkippedForLinkedPath(outgoing.Value, localSlotSide.Value, linkCheck.Error);
+            return;
+        }
+
         if (!Directory.Exists(outgoingAccountFolder))
         {
             return;
@@ -240,14 +232,14 @@ internal sealed partial class PeerV2ImportHandler
             localSlotSide,
             outgoingFingerprint,
             CancellationToken.None,
-            localMachine);
+            LocalMachineId);
         if (heldSlot is null)
         {
             return;
         }
 
         if (File.Exists(Path.Combine(heldSlot, FileSystemCredentialPairStore.FileName))
-            || familyStore.HasTransitFile(heldSlot))
+            || stores.Families.HasTransitFile(heldSlot))
         {
             return;
         }
@@ -386,4 +378,7 @@ internal sealed partial class PeerV2ImportHandler
         string ProfilesRoot,
         SessionFamilyStore Families,
         ProfileFolderStore Profiles);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipped local peer-import slot tracking for {Account} ({Side}): {Reason}")]
+    private partial void LogSlotTrackingSkippedForLinkedPath(string account, string side, string reason);
 }

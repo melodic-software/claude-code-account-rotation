@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -24,6 +25,8 @@ internal sealed record PeerV2ImportStorage(
     public ManagedLoginPolicyReader? PolicyReader { get; init; }
 
     public ILoginSessionRunner? Logins { get; init; }
+
+    public ILogger? Logger { get; init; }
 }
 
 /// <summary>
@@ -41,6 +44,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     private readonly ClaudeCodeAccountRotationConfiguration _configuration;
     private readonly FleetRuntimeConfig? _runtimeConfig;
     private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
     private readonly OAuthRefreshLock _refreshLock;
     private readonly LiveOwnerRecord _liveOwner;
     private readonly PeerV2PendingPatchStore _pendingPatchStore;
@@ -69,6 +73,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         _configuration = configuration;
         _runtimeConfig = runtimeConfig;
         _clock = clock;
+        _logger = storage.Logger ?? NullLogger.Instance;
         _refreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock);
         _liveOwner = new LiveOwnerRecord(storage.Options.AppDataDirectory, clock, NullLogger.Instance);
         _pendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory);
