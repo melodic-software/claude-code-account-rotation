@@ -623,6 +623,41 @@ public sealed class ParkedFamilyHandoffHardeningTests
         SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task StartupStopsWaitingForASourceThatDoesNotAnswerAndKeepsItsPendingAcks()
+    {
+        SilentPeerTransport silent = new(TimeSpan.FromSeconds(20));
+        AppFactory laptop = new();
+        await WritePendingAckForDesktopAsync(laptop, "silentsource0001");
+        await WritePendingAckForDesktopAsync(laptop, "silentsource0002");
+
+        await using var mesh = InProcessPeerMesh.Create(
+            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(silent)),
+            laptopFactory: laptop);
+
+        silent.Asked.ShouldBeGreaterThan(0);
+        silent.WaitedOut.ShouldBe(0);
+        Directory.GetFiles(PendingAcksDirectory(laptop), "*.json").Length.ShouldBe(2);
+    }
+
+    private static string PendingAcksDirectory(AppFactory factory) =>
+        Path.Combine(factory.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+
+    private static async Task WritePendingAckForDesktopAsync(AppFactory factory, string handoffId)
+    {
+        Directory.CreateDirectory(PendingAcksDirectory(factory));
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(PendingAcksDirectory(factory), handoffId + ".json"),
+            new JsonObject
+            {
+                ["handoffId"] = handoffId,
+                ["sourceMachine"] = InProcessPeerMesh.DesktopId.Value,
+                ["email"] = BetaEmail,
+                ["fingerprint"] = CredentialFiles.Pair("refresh-" + handoffId).Fingerprint.Sha256Hex,
+            },
+            Token);
+    }
+
     private static async Task<AccountEmail> ArrangeSpareBetaOnDesktopAsync(InProcessPeerMesh mesh, string refreshToken)
     {
         AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
@@ -664,4 +699,28 @@ public sealed class ParkedFamilyHandoffHardeningTests
 
     private static JsonObject SingleAck(InProcessPeerMesh mesh) =>
         JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack").Payload)!.AsObject();
+
+    /// <summary>A source that never answers: each send ends when the caller gives up, or fails after <paramref name="timeout"/>.</summary>
+    private sealed class SilentPeerTransport(TimeSpan timeout) : IPeerTransport
+    {
+        private int _asked;
+        private int _waitedOut;
+
+        public int Asked => Volatile.Read(ref _asked);
+
+        public int WaitedOut => Volatile.Read(ref _waitedOut);
+
+        public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+        public async Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _asked);
+            await Task.Delay(timeout, cancellationToken);
+            Interlocked.Increment(ref _waitedOut);
+            return Result<PeerTransportResponse, string>.Failure("the source did not answer");
+        }
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Failure("the source did not answer"));
+    }
 }

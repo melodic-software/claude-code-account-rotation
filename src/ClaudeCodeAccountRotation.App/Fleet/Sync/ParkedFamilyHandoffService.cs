@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -42,6 +43,13 @@ internal sealed partial class ParkedFamilyHandoffService
     public const string PendingAcksDirectoryName = "pending-handoff-acks";
     public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How long all ack sends together may hold up startup. The page is not served until
+    /// startup reconciliation ends, and <c>--open</c> gives up after <see cref="Hosting.DetachedLeader.StartBound"/>.
+    /// </summary>
+    public static readonly TimeSpan StartupAckSendLimit = RemotePeerHttpClientPool.SyncProbeTimeout;
+
     private const string LineageAlreadyHeld = "this machine already holds a credential pair with that refresh-token lineage";
     private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
 
@@ -429,7 +437,15 @@ internal sealed partial class ParkedFamilyHandoffService
     /// Reclaims expired staged handoffs on this source peer and replays any pending
     /// acks left by a crash between local install and ack delivery.
     /// </summary>
-    public async Task<(int Reclaimed, int AcksReplayed)> ReconcileAsync(CancellationToken cancellationToken)
+    public Task<(int Reclaimed, int AcksReplayed)> ReconcileAsync(CancellationToken cancellationToken) =>
+        ReconcileAsync(Timeout.InfiniteTimeSpan, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="ReconcileAsync(CancellationToken)"/>, but stops sending acks once
+    /// <paramref name="ackSendLimit"/> has passed. An ack that was not delivered stays on
+    /// disk for the next pass.
+    /// </summary>
+    public async Task<(int Reclaimed, int AcksReplayed)> ReconcileAsync(TimeSpan ackSendLimit, CancellationToken cancellationToken)
     {
         int reclaimed = 0;
         IDisposable? permit = null;
@@ -450,7 +466,7 @@ internal sealed partial class ParkedFamilyHandoffService
             permit?.Dispose();
         }
 
-        int acksReplayed = await ReplayPendingAcksAsync(cancellationToken);
+        int acksReplayed = await ReplayPendingAcksAsync(ackSendLimit, cancellationToken);
         return (reclaimed, acksReplayed);
     }
 

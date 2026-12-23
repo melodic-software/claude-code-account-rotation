@@ -127,7 +127,7 @@ internal sealed partial class ParkedFamilyHandoffService
         return false;
     }
 
-    private async Task<int> ReplayPendingAcksAsync(CancellationToken cancellationToken)
+    private async Task<int> ReplayPendingAcksAsync(TimeSpan sendLimit, CancellationToken cancellationToken)
     {
         string pendingRoot = PendingAcksRootDirectory();
         if (!Directory.Exists(pendingRoot))
@@ -135,6 +135,8 @@ internal sealed partial class ParkedFamilyHandoffService
             return 0;
         }
 
+        using var sends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        sends.CancelAfter(sendLimit);
         int replayed = 0;
         foreach (string file in Directory.EnumerateFiles(pendingRoot, "*.json"))
         {
@@ -189,7 +191,7 @@ internal sealed partial class ParkedFamilyHandoffService
                         email,
                         expectedFp.Sha256Hex,
                         accepted: false,
-                        cancellationToken);
+                        sends.Token);
                     TryDeleteDirectory(stagingDir);
                     if (aborted.IsSuccess && (aborted.Value is >= 200 and < 300 || IsTerminalAckRejection(aborted.Value)))
                     {
@@ -206,7 +208,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     email,
                     expectedFp.Sha256Hex,
                     accepted: true,
-                    cancellationToken);
+                    sends.Token);
                 if (sent.IsFailure)
                 {
                     continue;
@@ -231,6 +233,10 @@ internal sealed partial class ParkedFamilyHandoffService
                     DiscardPendingAck(file, stagingDir);
                     replayed++;
                 }
+            }
+            catch (OperationCanceledException) when (sends.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                continue;
             }
             finally
             {

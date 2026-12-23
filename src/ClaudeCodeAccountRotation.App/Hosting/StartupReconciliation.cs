@@ -472,7 +472,9 @@ internal sealed partial class StartupReconciliation(
 
         try
         {
-            (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(cancellationToken);
+            (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(
+                ParkedFamilyHandoffService.StartupAckSendLimit,
+                cancellationToken);
             if (reclaimed > 0 || acksReplayed > 0)
             {
                 LogParkedHandoffsReconciled(reclaimed, acksReplayed);
