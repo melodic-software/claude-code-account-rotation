@@ -55,19 +55,15 @@ public static class UsageMerge
         {
             foreach (UsageLimit limit in source.Limits)
             {
-                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? source.CapturedAt;
+                MergedLimit candidate = new(limit, source);
                 int existing = rows.FindIndex(row => SameBucket(row.Limit, limit));
                 if (existing < 0)
                 {
-                    rows.Add(new MergedLimit(limit, source));
+                    rows.Add(candidate);
                 }
-                else
+                else if (CapturedAt(candidate) > CapturedAt(rows[existing]))
                 {
-                    DateTimeOffset existingCapturedAt = rows[existing].Limit.CapturedAt ?? rows[existing].Source.CapturedAt;
-                    if (limitCapturedAt > existingCapturedAt)
-                    {
-                        rows[existing] = new MergedLimit(limit, source);
-                    }
+                    rows[existing] = candidate;
                 }
             }
         }
@@ -80,7 +76,7 @@ public static class UsageMerge
         {
             _ = rows.RemoveAll(row =>
                 row.Limit.Kind == LimitKind.Session
-                && (row.Limit.CapturedAt ?? row.Source.CapturedAt) < read.CapturedAt);
+                && CapturedAt(row) < read.CapturedAt);
             sessionless = rows.Exists(static row => row.Limit.Kind == LimitKind.Session) ? null : read;
         }
 
@@ -98,6 +94,8 @@ public static class UsageMerge
             rows,
             sessionless);
     }
+
+    private static DateTimeOffset CapturedAt(MergedLimit row) => row.Limit.CapturedAt ?? row.Source.CapturedAt;
 
     /// <summary>
     /// Whether two limits measure the same window. The two named buckets are

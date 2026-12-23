@@ -49,7 +49,7 @@ internal sealed partial class SharedStoreSlots
         SlotStateRule.IsLocalMachine(record, LocalMachine);
 
     internal bool IsLocalSideHolder(HolderRecord? record, SideName side) =>
-        record is not null && record.Side == side && IsLocalMachineHolder(record);
+        SlotStateRule.IsHeldBy(record, side, LocalMachine);
 
     /// <summary>
     /// This slot's state and whether its record is one reconciliation should

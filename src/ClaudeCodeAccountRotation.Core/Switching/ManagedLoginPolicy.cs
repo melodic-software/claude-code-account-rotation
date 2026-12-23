@@ -13,4 +13,18 @@ public sealed record ManagedLoginPolicy(string? ForceLoginOrgUuid, string Source
     public static ManagedLoginPolicy None { get; } = new(null, "no managed settings found");
 
     public bool BlocksSwitching => !string.IsNullOrEmpty(ForceLoginOrgUuid) || Unreadable;
+
+    /// <summary>
+    /// The refusal a switch under this policy gets, or null when it may proceed.
+    /// An unreadable source is named as such rather than as an organization pin.
+    /// </summary>
+    public SwitchRefusal? RefusalOrNull()
+    {
+        if (Unreadable)
+        {
+            return SwitchRefusal.ManagedPolicyUnreadable;
+        }
+
+        return BlocksSwitching ? SwitchRefusal.SwitchingBlockedByManagedPolicy : null;
+    }
 }

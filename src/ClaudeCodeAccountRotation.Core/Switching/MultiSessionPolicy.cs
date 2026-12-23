@@ -88,7 +88,8 @@ public static class MultiSessionPolicy
             }
         }
 
-        IReadOnlyList<SideName> holders = OrderHolders(holderSet);
+        IReadOnlyList<SideName> holders = [.. holderSet.OrderBy(static side => side == SideName.Windows ? 0 : 1)
+            .ThenBy(static side => side.Value, StringComparer.Ordinal)];
         IReadOnlyList<SessionFamilySlot> orderedFamilies = [.. populated.OrderBy(static s => s.Id.IsDefault ? 0 : 1)
             .ThenBy(static s => s.Id.Value, StringComparer.Ordinal)];
 
@@ -110,41 +111,26 @@ public static class MultiSessionPolicy
 
         if (summary.ActiveHolders.Contains(targetSide))
         {
-            return new MultiSessionAssignmentDecision(
-                MultiSessionAssignmentKind.AlreadyActiveOnTarget,
-                SelectedFamily: null,
-                summary.ActiveHolders);
+            return Decide(MultiSessionAssignmentKind.AlreadyActiveOnTarget);
         }
 
         SessionFamilySlot? free = summary.Families.FirstOrDefault(static slot => slot.State == SlotState.Parked);
         if (free is not null)
         {
-            return new MultiSessionAssignmentDecision(
-                MultiSessionAssignmentKind.UseParkedFamily,
-                SelectedFamily: free.Id,
-                summary.ActiveHolders);
+            return Decide(MultiSessionAssignmentKind.UseParkedFamily, free.Id);
         }
 
         if (summary.Families.Any(static slot => slot.State == SlotState.InTransit))
         {
-            return new MultiSessionAssignmentDecision(
-                MultiSessionAssignmentKind.BlockedInTransit,
-                SelectedFamily: null,
-                summary.ActiveHolders);
+            return Decide(MultiSessionAssignmentKind.BlockedInTransit);
         }
 
-        if (summary.ActiveHolders.Count > 0)
-        {
-            return new MultiSessionAssignmentDecision(
-                MultiSessionAssignmentKind.NeedsAdditionalSession,
-                SelectedFamily: null,
-                summary.ActiveHolders);
-        }
+        return Decide(summary.ActiveHolders.Count > 0
+            ? MultiSessionAssignmentKind.NeedsAdditionalSession
+            : MultiSessionAssignmentKind.NoCredentials);
 
-        return new MultiSessionAssignmentDecision(
-            MultiSessionAssignmentKind.NoCredentials,
-            SelectedFamily: null,
-            summary.ActiveHolders);
+        MultiSessionAssignmentDecision Decide(MultiSessionAssignmentKind kind, SessionFamilyId? selectedFamily = null) =>
+            new(kind, selectedFamily, summary.ActiveHolders);
     }
 
     /// <summary>
@@ -155,33 +141,24 @@ public static class MultiSessionPolicy
     public static Result<SessionFamilyId, string> AllocateNextFamilyId(IEnumerable<SessionFamilyId> existing)
     {
         ArgumentNullException.ThrowIfNull(existing);
-        HashSet<string> used = new(StringComparer.Ordinal);
-        foreach (SessionFamilyId id in existing)
-        {
-            used.Add(id.Value);
-        }
-
-        int occupiedCount = used.Contains(SessionFamilyId.Default.Value)
-            ? used.Count
-            : used.Count + 1;
-        if (occupiedCount >= MaxFamiliesPerAccount)
+        HashSet<SessionFamilyId> used = [SessionFamilyId.Default, .. existing];
+        if (used.Count >= MaxFamiliesPerAccount)
         {
             return Result<SessionFamilyId, string>.Failure(
                 "An account supports at most " + MaxFamiliesPerAccount.ToString(CultureInfo.InvariantCulture) + " session families.");
         }
 
-        for (int index = 2; index <= MaxFamiliesPerAccount + 1; index++)
+        int index = 2;
+        while (used.Contains(SecondaryFamily(index)))
         {
-            string candidate = "s" + index.ToString(CultureInfo.InvariantCulture);
-            if (!used.Contains(candidate))
-            {
-                return Result<SessionFamilyId, string>.Success(new SessionFamilyId(candidate));
-            }
+            index++;
         }
 
-        return Result<SessionFamilyId, string>.Failure(
-            "An account supports at most " + MaxFamiliesPerAccount.ToString(CultureInfo.InvariantCulture) + " session families.");
+        return Result<SessionFamilyId, string>.Success(SecondaryFamily(index));
     }
+
+    private static SessionFamilyId SecondaryFamily(int index) =>
+        new("s" + index.ToString(CultureInfo.InvariantCulture));
 
     private static SideName? ResolveActiveSide(SessionFamilySlot slot) => slot.State switch
     {
@@ -189,22 +166,4 @@ public static class MultiSessionPolicy
         SlotState.HeldElsewhere => slot.HeldBy,
         _ => null,
     };
-
-    private static List<SideName> OrderHolders(HashSet<SideName> holderSet)
-    {
-        List<SideName> ordered = [];
-        if (holderSet.Contains(SideName.Windows))
-        {
-            ordered.Add(SideName.Windows);
-        }
-
-        foreach (SideName peer in holderSet
-            .Where(static side => side != SideName.Windows)
-            .OrderBy(static side => side.Value, StringComparer.Ordinal))
-        {
-            ordered.Add(peer);
-        }
-
-        return ordered;
-    }
 }

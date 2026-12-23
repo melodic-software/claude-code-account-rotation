@@ -130,4 +130,29 @@ public sealed class MultiSessionPolicyTests
         Result<SessionFamilyId, string> capped = MultiSessionPolicy.AllocateNextFamilyId(full);
         capped.IsFailure.ShouldBeTrue();
     }
+
+    [Fact]
+    public void SummarizeListsWindowsFirstThenOtherHoldersByName()
+    {
+        SideName linux = new("linux");
+        SessionFamilySlot[] slots =
+        [
+            new(SessionFamilyId.Default, SlotState.HeldElsewhere, SideName.Wsl),
+            new(_s2, SlotState.HeldElsewhere, linux),
+            new(_s3, SlotState.HeldHere, SideName.Windows),
+        ];
+
+        MultiSessionPolicy.Summarize(slots).ActiveHolders.ShouldBe([SideName.Windows, linux, SideName.Wsl]);
+    }
+
+    [Fact]
+    public void AllocateNextFamilyIdCountsTheDefaultFamilyWhenItIsNotListed()
+    {
+        SessionFamilyId[] secondaries = [.. Enumerable.Range(2, MultiSessionPolicy.MaxFamiliesPerAccount - 1)
+            .Select(static index => SessionFamilyId.Parse($"s{index}").Value)];
+
+        MultiSessionPolicy.AllocateNextFamilyId([]).Value.Value.ShouldBe("s2");
+        MultiSessionPolicy.AllocateNextFamilyId(secondaries[..^1]).Value.ShouldBe(secondaries[^1]);
+        MultiSessionPolicy.AllocateNextFamilyId(secondaries).Error.ShouldBe("An account supports at most 8 session families.");
+    }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -226,5 +227,30 @@ public sealed class SessionFamilyStoreTests : IDisposable
             staging, accountFolder, s3, TestContext.Current.CancellationToken);
         transitMove.IsFailure.ShouldBeTrue();
         store.DeleteIdleFamily(accountFolder, s3).IsFailure.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FindingASlotForASideSkipsRecordsNamingAnotherSideOrMachine()
+    {
+        MachineId desktop = MachineId.Parse("desktop-01").Value;
+        MachineId laptop = MachineId.Parse("laptop-01").Value;
+        string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
+        string slot = SessionFamilyStore.SlotPathFor(accountFolder, SessionFamilyId.Parse("s2").Value);
+        Directory.CreateDirectory(slot);
+        HolderRecord record = new(SideName.Wsl, CredentialFiles.Pair("refresh-s2").Fingerprint, _clock.GetUtcNow(), desktop);
+
+        await HolderRecordFile.WriteAsync(slot, record, TestContext.Current.CancellationToken);
+        (await FindAsync(SideName.Wsl, desktop)).ShouldBe(slot);
+        (await FindAsync(SideName.Windows, desktop)).ShouldBeNull();
+        (await FindAsync(SideName.Wsl, laptop)).ShouldBeNull();
+
+        await HolderRecordFile.DeleteAsync(slot, TestContext.Current.CancellationToken);
+        await SupersededFamilyFile.WriteAsync(slot, record, TestContext.Current.CancellationToken);
+        (await FindAsync(SideName.Wsl, desktop)).ShouldBe(slot);
+        (await FindAsync(SideName.Windows, desktop)).ShouldBeNull();
+        (await FindAsync(SideName.Wsl, laptop)).ShouldBeNull();
+
+        Task<string?> FindAsync(SideName side, MachineId localMachine) => SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(
+            accountFolder, side, fingerprint: null, TestContext.Current.CancellationToken, localMachine);
     }
 }
