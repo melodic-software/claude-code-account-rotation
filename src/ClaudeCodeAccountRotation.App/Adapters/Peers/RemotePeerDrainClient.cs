@@ -30,64 +30,46 @@ internal sealed class RemotePeerDrainClient : IPeerDrainClient
 
     public string Name => _target.Machine.Value;
 
-    public async Task<Result<PeerDrainPrepareResult, string>> PrepareAsync(CancellationToken cancellationToken)
-    {
-        Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(_target, "POST /api/peer/v2/drain/prepare", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
-            cancellationToken);
-        if (response.IsFailure)
-        {
-            return Result<PeerDrainPrepareResult, string>.Failure(response.Error);
-        }
+    public Task<Result<PeerDrainPrepareResult, string>> PrepareAsync(CancellationToken cancellationToken) =>
+        SendAsync<PeerDrainPrepareResult>("prepare", ReadOnlyMemory<byte>.Empty, cancellationToken);
 
-        if (!IsSuccessStatus(response.Value.StatusCode))
-        {
-            return Result<PeerDrainPrepareResult, string>.Failure(FormatHttpFailure("prepare", response.Value));
-        }
-
-        PeerDrainPrepareResult? parsed = TryDeserialize<PeerDrainPrepareResult>(response.Value.Payload.Span);
-        return parsed is null
-            ? Result<PeerDrainPrepareResult, string>.Failure(FormatHttpFailure("prepare", response.Value))
-            : Result<PeerDrainPrepareResult, string>.Success(parsed);
-    }
-
-    public async Task<Result<PeerDrainCommitResult, string>> CommitAsync(string token, CancellationToken cancellationToken)
-    {
-        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new PeerV2Protocol.PeerV2DrainTokenBody { Token = token }, PeerV2Protocol.JsonOptions);
-        Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(_target, "POST /api/peer/v2/drain/commit", payload, _clock.GetUtcNow()),
-            cancellationToken);
-        if (response.IsFailure)
-        {
-            return Result<PeerDrainCommitResult, string>.Failure(response.Error);
-        }
-
-        if (!IsSuccessStatus(response.Value.StatusCode))
-        {
-            return Result<PeerDrainCommitResult, string>.Failure(FormatHttpFailure("commit", response.Value));
-        }
-
-        PeerDrainCommitResult? parsed = TryDeserialize<PeerDrainCommitResult>(response.Value.Payload.Span);
-        return parsed is null
-            ? Result<PeerDrainCommitResult, string>.Failure(FormatHttpFailure("commit", response.Value))
-            : Result<PeerDrainCommitResult, string>.Success(parsed);
-    }
+    public Task<Result<PeerDrainCommitResult, string>> CommitAsync(string token, CancellationToken cancellationToken) =>
+        SendAsync<PeerDrainCommitResult>("commit", TokenPayload(token), cancellationToken);
 
     public async Task<Result<Unit, string>> CancelAsync(string token, CancellationToken cancellationToken)
     {
-        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new PeerV2Protocol.PeerV2DrainTokenBody { Token = token }, PeerV2Protocol.JsonOptions);
-        Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(_target, "POST /api/peer/v2/drain/cancel", payload, _clock.GetUtcNow()),
-            cancellationToken);
+        Result<PeerTransportResponse, string> response = await SendAsync("cancel", TokenPayload(token), cancellationToken);
+        return response.IsSuccess
+            ? Result<Unit, string>.Success(Unit.Value)
+            : Result<Unit, string>.Failure(response.Error);
+    }
+
+    private async Task<Result<T, string>> SendAsync<T>(string operation, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+        where T : class
+    {
+        Result<PeerTransportResponse, string> response = await SendAsync(operation, payload, cancellationToken);
         if (response.IsFailure)
         {
-            return Result<Unit, string>.Failure(response.Error);
+            return Result<T, string>.Failure(response.Error);
         }
 
-        return IsSuccessStatus(response.Value.StatusCode)
-            ? Result<Unit, string>.Success(Unit.Value)
-            : Result<Unit, string>.Failure(FormatHttpFailure("cancel", response.Value));
+        return TryDeserialize<T>(response.Value.Payload.Span) is T parsed
+            ? Result<T, string>.Success(parsed)
+            : Result<T, string>.Failure(FormatHttpFailure(operation, response.Value));
     }
+
+    private async Task<Result<PeerTransportResponse, string>> SendAsync(string operation, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> response = await _transport.SendAsync(
+            new PeerTransportRequest(_target, "POST /api/peer/v2/drain/" + operation, payload, _clock.GetUtcNow()),
+            cancellationToken);
+        return response.IsFailure || IsSuccessStatus(response.Value.StatusCode)
+            ? response
+            : Result<PeerTransportResponse, string>.Failure(FormatHttpFailure(operation, response.Value));
+    }
+
+    private static byte[] TokenPayload(string token) =>
+        JsonSerializer.SerializeToUtf8Bytes(new PeerV2Protocol.PeerV2DrainTokenBody { Token = token }, PeerV2Protocol.JsonOptions);
 
     private static bool IsSuccessStatus(int statusCode) => statusCode is >= 200 and < 300;
 

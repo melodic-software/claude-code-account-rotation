@@ -90,11 +90,7 @@ internal static class ParkedFolderAdmission
         {
             return await profiles.ReadAccountAsync(folderPath, cancellationToken);
         }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return null;
         }

@@ -42,13 +42,9 @@ internal static class ConfigurationValidator
             return Failure("remoteControlTask must be the name of a task in the Task Scheduler root folder, without a path or wildcard (\\ / * ? [ ]): " + task);
         }
 
-        foreach (string repository in configuration.LaneRepositories ?? [])
+        if (configuration.LaneRepositories?.FirstOrDefault(static entry => !IsRepositoryName(entry)) is string repository)
         {
-            if (CiTokenSecret.Parse(CiTokenSecret.DefaultName, repository, null).IsFailure
-                || repository.Split('/')[1] is "." or "..")
-            {
-                return Failure("laneRepositories entries are written owner/name, as GitHub names a repository: " + repository);
-            }
+            return Failure("laneRepositories entries are written owner/name, as GitHub names a repository: " + repository);
         }
 
         foreach (string name in configuration.ExtraTokenSecrets ?? [])
@@ -61,7 +57,7 @@ internal static class ConfigurationValidator
 
         if (configuration.LaneCatalog is LaneCatalogSource catalog)
         {
-            if (CiTokenSecret.Parse(CiTokenSecret.DefaultName, catalog.Repository, null).IsFailure || catalog.Repository.Split('/')[1] is "." or "..")
+            if (!IsRepositoryName(catalog.Repository))
             {
                 return Failure("laneCatalog.repository is written owner/name, as GitHub names a repository: " + catalog.Repository);
             }
@@ -266,11 +262,7 @@ internal static class ConfigurationValidator
             File.Delete(probe);
             return true;
         }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return false;
         }
@@ -313,15 +305,7 @@ internal static class ConfigurationValidator
 
             return owner;
         }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -381,6 +365,10 @@ internal static class ConfigurationValidator
 
     private static bool Contains(string parent, string child) =>
         child.StartsWith(parent + Path.DirectorySeparatorChar, Comparison);
+
+    private static bool IsRepositoryName(string repository) =>
+        CiTokenSecret.Parse(CiTokenSecret.DefaultName, repository, null).IsSuccess
+        && repository.Split('/')[1] is not ("." or "..");
 
     /// <summary>Slash-separated parts of letters, digits, '.', '_' and '-', none empty, . or ..</summary>
     private static bool SafeSegments(string value) =>

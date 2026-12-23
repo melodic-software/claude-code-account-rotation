@@ -75,6 +75,27 @@ public sealed class MeshListenHostTests
         allowedHosts.ShouldContain("[fd7a:115c:a1e0::1]");
     }
 
+    [Theory]
+    [InlineData("127.0.0.1:48211", 48211, "")]
+    [InlineData("127.0.0.1:48212", 48211, "127.0.0.1:48212")]
+    [InlineData("127.0.0.1:48211", 0, "127.0.0.1:48211")]
+    [InlineData("[::1]:48211", 48211, "")]
+    [InlineData("100.64.0.10:48211", 48211, "100.64.0.10:48211")]
+    [InlineData("localhost:48211", 48211, "")]
+    [InlineData("localhost:48212", 48211, "127.0.0.1:48212")]
+    [InlineData("localhost:48211", 0, "127.0.0.1:48211")]
+    [InlineData("desktop-01.tail.ts.net:48211", 48211, "100.64.0.10:48211")]
+    [InlineData("desktop-01.tail.ts.net:48212", 48211, "127.0.0.1:48212,100.64.0.10:48212")]
+    public void ResolveBindEndpointsSkipsOnlyLoopbackAddressesOnThePagePort(string meshListen, int pagePort, string expected)
+    {
+        IReadOnlyList<IPEndPoint> endpoints = MeshListenEndpoint.ResolveBindEndpoints(
+            pagePort,
+            MeshListenEndpoint.Parse(meshListen).Value,
+            static _ => [IPAddress.Loopback, IPAddress.Parse("100.64.0.10")]);
+
+        string.Join(',', endpoints).ShouldBe(expected);
+    }
+
     [Fact]
     public async Task ConfiguredMeshHostAllowsPeerV2RoutesAndRejectsDashboardAndUnknownHosts()
     {

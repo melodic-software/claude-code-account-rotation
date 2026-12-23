@@ -437,8 +437,9 @@ internal static class FleetConfigurationParser
         return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
     }
 
-    private static bool IsRootOriginUri(Uri uri) =>
-        (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
+    internal static bool IsRootOriginUri(Uri uri) =>
+        uri.IsAbsoluteUri
+        && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
         && string.IsNullOrEmpty(uri.Query)
         && string.IsNullOrEmpty(uri.Fragment);
 

@@ -107,31 +107,6 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
         return Result<HttpClient, string>.Success(useSyncProbeTimeout ? active.ProbeClient : active.DefaultClient);
     }
 
-    public void Invalidate(MachineId? machine = null)
-    {
-        List<PeerClientPair> toDispose = [];
-        lock (_lock)
-        {
-            if (machine is MachineId specific)
-            {
-                if (_clients.Remove(specific, out PeerClientPair? pair))
-                {
-                    toDispose.Add(pair);
-                }
-            }
-            else
-            {
-                toDispose.AddRange(_clients.Values);
-                _clients.Clear();
-            }
-        }
-
-        foreach (PeerClientPair pair in toDispose)
-        {
-            pair.Dispose();
-        }
-    }
-
     public void Dispose()
     {
         List<PeerClientPair> toDispose = [];
@@ -164,34 +139,13 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
                 return;
             }
 
-            if (machine is MachineId specific)
+            foreach ((MachineId id, PeerClientPair existing) in _clients)
             {
-                RemotePeerConfiguration? current = _registry.ForMachine(specific);
-                if (_clients.TryGetValue(specific, out PeerClientPair? existing)
-                    && (current is null
-                        || !string.Equals(existing.PinnedPublicKey, current.Endpoint.PinnedPublicKey, StringComparison.Ordinal)))
-                {
-                    _clients.Remove(specific);
-                    toDispose.Add(existing);
-                }
-            }
-            else
-            {
-                List<MachineId> stale = [];
-                foreach ((MachineId id, PeerClientPair existing) in _clients)
-                {
-                    RemotePeerConfiguration? current = _registry.ForMachine(id);
-                    if (current is null
-                        || !string.Equals(existing.PinnedPublicKey, current.Endpoint.PinnedPublicKey, StringComparison.Ordinal))
-                    {
-                        stale.Add(id);
-                        toDispose.Add(existing);
-                    }
-                }
-
-                foreach (MachineId id in stale)
+                if ((machine is null || id == machine)
+                    && !string.Equals(existing.PinnedPublicKey, _registry.ForMachine(id)?.Endpoint.PinnedPublicKey, StringComparison.Ordinal))
                 {
                     _clients.Remove(id);
+                    toDispose.Add(existing);
                 }
             }
         }

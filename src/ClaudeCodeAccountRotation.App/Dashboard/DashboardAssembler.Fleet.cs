@@ -13,13 +13,7 @@ internal sealed partial class DashboardAssembler
 {
     private FleetDashboardSnapshot ReadFleetDashboardSnapshot()
     {
-        string localMachineId = (fleetRuntimeConfig?.Machine ?? configuration?.Machine ?? MachineConfiguration.Default).Id.Value;
-        string localMachineLabel = fleetRuntimeConfig is not null
-            ? fleetRuntimeConfig.DashboardMachineLabel
-            : FleetRuntimeConfig.ResolveDisplayLabel(configuration?.Machine?.Label);
-        bool syncPaused = fleetRuntimeConfig?.SyncPaused ?? configuration?.Machine?.SyncPaused ?? false;
-
-        List<RemotePeerDashboardView> remotePeers = [];
+        MachineConfiguration? machine = fleetRuntimeConfig?.Machine ?? configuration?.Machine;
         List<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
 
         if (remotePeerRegistry is not null)
@@ -27,17 +21,13 @@ internal sealed partial class DashboardAssembler
             foreach (RemotePeerConfiguration peer in remotePeerRegistry.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
             {
                 PeerTelemetrySnapshot? telemetry = peerTelemetryCache?.TryGet(peer.Machine);
-                RemotePeerDashboardView view = BuildRemotePeerView(peer, telemetry);
-                peerEntries.Add((peer, telemetry, view));
-                remotePeers.Add(view);
+                peerEntries.Add((peer, telemetry, BuildRemotePeerView(peer, telemetry)));
             }
         }
         else if (peerTelemetryCache is not null)
         {
             foreach (PeerTelemetrySnapshot telemetry in peerTelemetryCache.SnapshotAll())
             {
-                bool drift = !string.IsNullOrWhiteSpace(telemetry.AppVersion)
-                    && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
                 RemotePeerDashboardView view = new(
                     telemetry.MachineId.Value,
                     telemetry.Label,
@@ -47,19 +37,17 @@ internal sealed partial class DashboardAssembler
                     telemetry.LastSyncedAt,
                     telemetry.LastSyncError,
                     telemetry.AppVersion,
-                    drift,
-                    [.. telemetry.Sides.Select(side => new RemotePeerSideView(
-                        side.Side,
-                        telemetry.Online && side.Online,
-                        side.LiveAccount,
-                        side.Detail,
-                        side.EffectiveCanRelease))]);
+                    HasVersionDrift(telemetry.AppVersion),
+                    ReportedSides(telemetry));
                 peerEntries.Add((null, telemetry, view));
-                remotePeers.Add(view);
             }
         }
 
-        return new FleetDashboardSnapshot(localMachineId, localMachineLabel, syncPaused, remotePeers, peerEntries);
+        return new FleetDashboardSnapshot(
+            (machine ?? MachineConfiguration.Default).Id.Value,
+            FleetRuntimeConfig.ResolveDisplayLabel(machine?.Label),
+            machine?.SyncPaused ?? false,
+            peerEntries);
     }
 
     private static AccountCardView EnrichCardWithFleet(
@@ -161,14 +149,10 @@ internal sealed partial class DashboardAssembler
         }
 
         bool canPullForSwitch = pullAvailableFrom is not null
-            && !cliLoggedOut
-            && card.Roster is not null
+            && LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is null
             && !card.HeldAway
-            && card.CliLoggedOut is null
-            && !card.LoginDead
             && !card.LoginPaused
-            && (!card.HasCredentials || card.ParkedSessionCount == 0)
-            && !string.Equals(card.Slot, "in-transit", StringComparison.Ordinal);
+            && (!card.HasCredentials || card.ParkedSessionCount == 0);
 
         bool canSwitchHere = card.CanSwitchHere || (canPullForSwitch && !card.IsLive);
         IReadOnlyList<string>? offeredTo = canPullForSwitch && slotsEnabled
@@ -223,97 +207,68 @@ internal sealed partial class DashboardAssembler
                 bool sideAuthorized = peer.Policy.IsOutboundSideAuthorized(
                     new SideName(side.Side),
                     telemetry?.Sides.Select(static reported => reported.Side));
-                bool peerWritable = peerOnline
-                    && sideOnline
-                    && !fleet.SyncPaused
-                    && !peer.Paused
-                    && peer.Policy.Scope != PeerScope.ReadOnlyTelemetry;
+                RemoteSwitchTargetView disabled = new(
+                    peer.Machine.Value,
+                    peer.Label,
+                    side.Side,
+                    State: "disabled",
+                    CanSwitch: false,
+                    CanRelease: false);
 
                 if (isActiveOnSide)
                 {
-                    targets.Add(new RemoteSwitchTargetView(
-                        peer.Machine.Value,
-                        peer.Label,
-                        side.Side,
-                        State: "active",
-                        CanSwitch: false,
-                        CanRelease: peerWritable && sideAuthorized && peer.Policy.Scope == PeerScope.FullOperator && side.CanRelease,
-                        Reason: null));
+                    targets.Add(disabled with
+                    {
+                        State = "active",
+                        CanRelease = sideOnline
+                            && !fleet.SyncPaused
+                            && !peer.Paused
+                            && sideAuthorized
+                            && peer.Policy.Scope == PeerScope.FullOperator
+                            && side.CanRelease,
+                    });
                 }
                 else if (!peerOnline)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, peer.Label + " is offline"));
+                    targets.Add(disabled with { Reason = peer.Label + " is offline" });
                 }
                 else if (!sideOnline)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, side.Side + " on " + peer.Label + " is offline"));
+                    targets.Add(disabled with { Reason = side.Side + " on " + peer.Label + " is offline" });
                 }
                 else if (fleet.SyncPaused || peer.Paused)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, "Sync is paused"));
+                    targets.Add(disabled with { Reason = "Sync is paused" });
                 }
                 else if (peer.Policy.Scope == PeerScope.ReadOnlyTelemetry)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, peer.Label + " is read-only"));
+                    targets.Add(disabled with { Reason = peer.Label + " is read-only" });
                 }
                 else if (!sideAuthorized)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, side.Side + " on " + peer.Label + " is not authorized"));
+                    targets.Add(disabled with { Reason = side.Side + " on " + peer.Label + " is not authorized" });
                 }
                 else if (LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is string blockReason)
                 {
-                    targets.Add(DisabledRemoteTarget(peer, side, blockReason));
+                    targets.Add(disabled with { Reason = blockReason });
                 }
                 else if (parkedOnPeer)
                 {
-                    targets.Add(new RemoteSwitchTargetView(
-                        peer.Machine.Value,
-                        peer.Label,
-                        side.Side,
-                        State: "local",
-                        CanSwitch: true,
-                        CanRelease: false,
-                        Reason: "Parked on " + peer.Label));
+                    targets.Add(disabled with { State = "local", CanSwitch = true, Reason = "Parked on " + peer.Label });
                 }
                 else if (hasUsableParkedFamily && !card.LoginPaused)
                 {
-                    targets.Add(new RemoteSwitchTargetView(
-                        peer.Machine.Value,
-                        peer.Label,
-                        side.Side,
-                        State: "handoff",
-                        CanSwitch: true,
-                        CanRelease: false,
-                        Reason: "Hands off a parked session from this machine"));
+                    targets.Add(disabled with { State = "handoff", CanSwitch = true, Reason = "Hands off a parked session from this machine" });
                 }
                 else
                 {
-                    targets.Add(new RemoteSwitchTargetView(
-                        peer.Machine.Value,
-                        peer.Label,
-                        side.Side,
-                        State: "needs-session",
-                        CanSwitch: false,
-                        CanRelease: false,
-                        Reason: "No free parked session on " + peer.Label + " or this machine"));
+                    targets.Add(disabled with { State = "needs-session", Reason = "No free parked session on " + peer.Label + " or this machine" });
                 }
             }
         }
 
         return targets;
     }
-
-    private static RemoteSwitchTargetView DisabledRemoteTarget(
-        RemotePeerConfiguration peer,
-        RemotePeerSideView side,
-        string reason) => new(
-        peer.Machine.Value,
-        peer.Label,
-        side.Side,
-        State: "disabled",
-        CanSwitch: false,
-        CanRelease: false,
-        Reason: reason);
 
     private static string? LocalCardBlocksRemoteSwitch(AccountCardView card, bool cliLoggedOut)
     {
@@ -417,44 +372,37 @@ internal sealed partial class DashboardAssembler
     /// </summary>
     private static string? Chip(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
     {
-        if (slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet))
-        {
-            (string remoteLabel, bool remoteOnline) = ResolveRemoteHolder(record, fleet);
-            return slot.State switch
-            {
-                SlotState.HeldHere => "live here",
-                SlotState.Parked => "parked",
-                SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + remoteLabel,
-                SlotState.HeldElsewhere => "in use by " + remoteLabel + (remoteOnline ? string.Empty : " (offline)"),
-                _ => null,
-            };
-        }
-
-        string side = Named(slot, holder, fleet);
+        (string side, bool online) = slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet)
+            ? ResolveRemoteHolder(record, fleet)
+            : (Named(slot, holder, fleet), holder is { Online: true });
         return slot?.State switch
         {
             SlotState.HeldHere => "live here",
             SlotState.Parked => "parked",
             SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + side,
-            SlotState.HeldElsewhere => "in use by " + side + (holder is null or { Online: false } ? " (offline)" : string.Empty),
+            SlotState.HeldElsewhere => "in use by " + side + (online ? string.Empty : " (offline)"),
             _ => null,
         };
     }
+
+    private static bool HasVersionDrift(string? appVersion) =>
+        !string.IsNullOrWhiteSpace(appVersion)
+        && !string.Equals(appVersion, AppComposition.Version, StringComparison.Ordinal);
+
+    private static List<RemotePeerSideView> ReportedSides(PeerTelemetrySnapshot telemetry) =>
+        [.. telemetry.Sides.Select(side => new RemotePeerSideView(
+            side.Side,
+            telemetry.Online && side.Online,
+            side.LiveAccount,
+            side.Detail,
+            side.EffectiveCanRelease))];
 
     private static RemotePeerDashboardView BuildRemotePeerView(
         RemotePeerConfiguration peer,
         PeerTelemetrySnapshot? telemetry)
     {
-        bool drift = !string.IsNullOrWhiteSpace(telemetry?.AppVersion)
-            && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
-
         List<RemotePeerSideView> sides = telemetry is { Sides.Count: > 0 }
-            ? [.. telemetry.Sides.Select(side => new RemotePeerSideView(
-                side.Side,
-                telemetry.Online && side.Online,
-                side.LiveAccount,
-                side.Detail,
-                side.EffectiveCanRelease))]
+            ? ReportedSides(telemetry)
             : [.. peer.Policy.Sides.Select(side => new RemotePeerSideView(
                 side.Value,
                 Online: false,
@@ -471,7 +419,7 @@ internal sealed partial class DashboardAssembler
             telemetry?.LastSyncedAt,
             telemetry?.LastSyncError,
             telemetry?.AppVersion,
-            drift,
+            HasVersionDrift(telemetry?.AppVersion),
             sides,
             CanRemoteSwitch: peer.Policy.Scope == PeerScope.FullOperator);
     }
@@ -480,6 +428,8 @@ internal sealed partial class DashboardAssembler
         string LocalMachineId,
         string LocalMachineLabel,
         bool SyncPaused,
-        IReadOnlyList<RemotePeerDashboardView> RemotePeers,
-        IReadOnlyList<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries);
+        IReadOnlyList<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries)
+    {
+        public IReadOnlyList<RemotePeerDashboardView> RemotePeers { get; } = [.. PeerEntries.Select(static entry => entry.View)];
+    }
 }

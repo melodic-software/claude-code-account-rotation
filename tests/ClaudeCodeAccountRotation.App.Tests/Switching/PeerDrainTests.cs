@@ -178,6 +178,20 @@ public sealed class PeerDrainTests
         cancelled.Error.ShouldContain(responseBody);
     }
 
+    [Theory]
+    [InlineData("not json", ": not json")]
+    [InlineData("null", ": null")]
+    public async Task RemotePeerDrainClientRefusesASuccessReplyItCannotRead(string responseBody, string suffix)
+    {
+        TestClock clock = new(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
+        StaticStatusTransport transport = new(200, System.Text.Encoding.UTF8.GetBytes(responseBody));
+        RemotePeerDrainClient client = new(_peerOneMachine, transport, clock);
+
+        (await client.PrepareAsync(Token)).Error.ShouldBe("peer drain prepare returned HTTP 200" + suffix);
+        (await client.CommitAsync("tok-1", Token)).Error.ShouldBe("peer drain commit returned HTTP 200" + suffix);
+        (await client.CancelAsync("tok-1", Token)).IsSuccess.ShouldBeTrue();
+    }
+
     private static AppFactory CreateRemotePeer(MachineId machineId, PeerKeyMaterial serverKeys, PeerKeyMaterial coordinatorKeys)
     {
         AppFactory server = new();
