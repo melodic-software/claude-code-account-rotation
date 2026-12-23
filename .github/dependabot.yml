@@ -11,7 +11,7 @@ updates:
     # Security updates skip the cooldown; it delays only version updates.
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     cooldown:
-      default-days: 3
+      default-days: 7
       exclude:
         - actions/*
         - github/*
@@ -38,7 +38,7 @@ updates:
     commit-message:
       prefix: build
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 7
     groups:
       dotnet-sdk-minor-patch:
@@ -58,7 +58,7 @@ updates:
     commit-message:
       prefix: build
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 7
       exclude:
         - Microsoft.*
