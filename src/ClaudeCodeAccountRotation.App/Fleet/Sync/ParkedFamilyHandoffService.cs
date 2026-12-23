@@ -41,6 +41,8 @@ internal sealed partial class ParkedFamilyHandoffService
     public const string PendingAcksDirectoryName = "pending-handoff-acks";
     public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
+    private const string LineageAlreadyHeld = "this machine already holds a credential pair with that refresh-token lineage";
+    private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
 
     private readonly IPeerTransport _transport;
     private readonly IPeerCrypto _crypto;
@@ -139,13 +141,13 @@ internal sealed partial class ParkedFamilyHandoffService
 
         if (_runtimeConfig.SyncPaused || caller.Peer.Paused)
         {
-            return new HandoffEndpointResult(409, new JsonObject { ["error"] = "peer sync is paused" });
+            return Refused(409, "peer sync is paused");
         }
 
         Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(PeerSyncJson.Text(body, "email") ?? string.Empty);
         if (parsedEmail.IsFailure)
         {
-            return new HandoffEndpointResult(400, new JsonObject { ["error"] = parsedEmail.Error });
+            return Refused(400, parsedEmail.Error);
         }
 
         AccountEmail email = parsedEmail.Value;
@@ -154,11 +156,11 @@ internal sealed partial class ParkedFamilyHandoffService
         {
             try
             {
-                permit = await _gate.AcquireAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                permit = await _gate.AcquireAsync(_peerGateWait, cancellationToken);
             }
             catch (TimeoutException)
             {
-                return new HandoffEndpointResult(503, new JsonObject { ["error"] = "another credential mutation is in progress" });
+                return Refused(503, "another credential mutation is in progress");
             }
 
             DateTimeOffset now = _clock.GetUtcNow();
@@ -200,7 +202,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     TryDeleteDirectory(stagingDir);
                 }
 
-                return new HandoffEndpointResult(409, new JsonObject { ["error"] = moved.Error });
+                return Refused(409, moved.Error);
             }
 
             string payloadSha256;
@@ -217,7 +219,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     if (sealedResult.IsFailure)
                     {
                         await ReclaimSingleStagedUnguardedAsync(stagingDir, candidate.SlotPath, candidate.Pair.Fingerprint, CancellationToken.None);
-                        return new HandoffEndpointResult(409, new JsonObject { ["error"] = sealedResult.Error });
+                        return Refused(409, sealedResult.Error);
                     }
 
                     sealedWire = PeerV2Protocol.ToWire(sealedResult.Value);
@@ -270,14 +272,14 @@ internal sealed partial class ParkedFamilyHandoffService
         string? handoffId = PeerSyncJson.Text(body, "handoffId");
         if (!IsValidHandoffId(handoffId))
         {
-            return new HandoffEndpointResult(400, new JsonObject { ["error"] = "invalid handoffId" });
+            return Refused(400, "invalid handoffId");
         }
 
         if (!body.TryGetPropertyValue("accepted", out JsonNode? acceptedNode)
             || acceptedNode is not JsonValue acceptedValue
             || acceptedValue.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
         {
-            return new HandoffEndpointResult(400, new JsonObject { ["error"] = "accepted must be a boolean" });
+            return Refused(400, "accepted must be a boolean");
         }
 
         bool accepted = acceptedValue.GetValue<bool>();
@@ -286,11 +288,11 @@ internal sealed partial class ParkedFamilyHandoffService
         {
             try
             {
-                permit = await _gate.AcquireAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                permit = await _gate.AcquireAsync(_peerGateWait, cancellationToken);
             }
             catch (TimeoutException)
             {
-                return new HandoffEndpointResult(503, new JsonObject { ["error"] = "another credential mutation is in progress" });
+                return Refused(503, "another credential mutation is in progress");
             }
 
             string stagingDir = HandoffDirectory(handoffId!);
@@ -300,14 +302,14 @@ internal sealed partial class ParkedFamilyHandoffService
             Result<Unit, string> loadedReceipts = await EnsureRetiredReceiptsLoadedUnguardedAsync(cancellationToken);
             if (loadedReceipts.IsFailure)
             {
-                return new HandoffEndpointResult(500, new JsonObject { ["error"] = loadedReceipts.Error });
+                return Refused(500, loadedReceipts.Error);
             }
 
             if (TryGetRetiredReceipt(handoffId!, out (MachineId Requester, DateTimeOffset RetiredAt) receipt))
             {
                 if (receipt.Requester != caller.Peer.Machine)
                 {
-                    return new HandoffEndpointResult(403, new JsonObject { ["error"] = "handoff belongs to another peer" });
+                    return Refused(403, "handoff belongs to another peer");
                 }
 
                 if (Directory.Exists(stagingDir))
@@ -330,12 +332,12 @@ internal sealed partial class ParkedFamilyHandoffService
             if (meta is null || PeerSyncJson.Text(meta, "requesterMachine") is not string requesterText
                 || MachineId.Parse(requesterText) is not { IsSuccess: true } requester)
             {
-                return new HandoffEndpointResult(409, new JsonObject { ["error"] = "staged handoff metadata is unreadable" });
+                return Refused(409, "staged handoff metadata is unreadable");
             }
 
             if (requester.Value != caller.Peer.Machine)
             {
-                return new HandoffEndpointResult(403, new JsonObject { ["error"] = "handoff belongs to another peer" });
+                return Refused(403, "handoff belongs to another peer");
             }
 
             string sourceSlotPath = PeerSyncJson.Text(meta, "sourceSlotPath") ?? string.Empty;
@@ -353,7 +355,7 @@ internal sealed partial class ParkedFamilyHandoffService
             Result<Unit, string> savedReceipt = await SaveRetiredReceiptAsync(handoffId!, caller.Peer.Machine, now, CancellationToken.None);
             if (savedReceipt.IsFailure)
             {
-                return new HandoffEndpointResult(500, new JsonObject { ["error"] = savedReceipt.Error });
+                return Refused(500, savedReceipt.Error);
             }
 
             TryDeleteFile(stagedCredPath);
@@ -374,6 +376,9 @@ internal sealed partial class ParkedFamilyHandoffService
             permit?.Dispose();
         }
     }
+
+    private static HandoffEndpointResult Refused(int statusCode, string error) =>
+        new(statusCode, new JsonObject { ["error"] = error });
 
     /// <summary>
     /// Requester entry point: attempts to pull an idle parked session family for
@@ -466,11 +471,27 @@ internal sealed partial class ParkedFamilyHandoffService
             return Result<ParkedFamilyPullResult, string>.Failure("invalid pull response: " + exception.Message);
         }
 
-        string? handoffId = body is null ? null : PeerSyncJson.Text(body, "handoffId");
-        string? fingerprintText = body is null ? null : PeerSyncJson.Text(body, "fingerprint");
-        string? expectedSha256 = body is null ? null : PeerSyncJson.Text(body, "payloadSha256");
+        if (body is null)
+        {
+            return Result<ParkedFamilyPullResult, string>.Failure("pull response is missing required fields");
+        }
+
+        string? handoffId = PeerSyncJson.Text(body, "handoffId");
+        string? fingerprintText = PeerSyncJson.Text(body, "fingerprint");
+        string? expectedSha256 = PeerSyncJson.Text(body, "payloadSha256");
+
+        async Task<Result<ParkedFamilyPullResult, string>> RejectAsync(string fingerprint, string reason)
+        {
+            if (IsValidHandoffId(handoffId))
+            {
+                await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprint, accepted: false, CancellationToken.None);
+            }
+
+            return Result<ParkedFamilyPullResult, string>.Failure(reason);
+        }
+
         PeerV2Protocol.SealedPayloadWire? sealedWire = null;
-        if (body?["sealedCredentials"] is JsonNode sealedNode)
+        if (body["sealedCredentials"] is JsonNode sealedNode)
         {
             try
             {
@@ -478,12 +499,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
             catch (JsonException exception)
             {
-                if (IsValidHandoffId(handoffId))
-                {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText ?? string.Empty, accepted: false, CancellationToken.None);
-                }
-
-                return Result<ParkedFamilyPullResult, string>.Failure("invalid sealed credentials payload: " + exception.Message);
+                return await RejectAsync(fingerprintText ?? string.Empty, "invalid sealed credentials payload: " + exception.Message);
             }
         }
 
@@ -492,12 +508,7 @@ internal sealed partial class ParkedFamilyHandoffService
             || string.IsNullOrWhiteSpace(expectedSha256)
             || PeerV2Protocol.FromWire(sealedWire) is not { IsSuccess: true } sealedPayload)
         {
-            if (IsValidHandoffId(handoffId))
-            {
-                await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText ?? string.Empty, accepted: false, CancellationToken.None);
-            }
-
-            return Result<ParkedFamilyPullResult, string>.Failure("pull response is missing required fields");
+            return await RejectAsync(fingerprintText ?? string.Empty, "pull response is missing required fields");
         }
 
         _inFlightHandoffs[handoffId!] = 0;
@@ -507,8 +518,7 @@ internal sealed partial class ParkedFamilyHandoffService
             Result<ReadOnlyMemory<byte>, string> unsealed = _crypto.Unseal(sealedPayload.Value, peer.Machine, aad);
             if (unsealed.IsFailure)
             {
-                await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText, accepted: false, CancellationToken.None);
-                return Result<ParkedFamilyPullResult, string>.Failure("could not unseal pulled family: " + unsealed.Error);
+                return await RejectAsync(fingerprintText, "could not unseal pulled family: " + unsealed.Error);
             }
 
             byte[] plaintext = unsealed.Value.ToArray();
@@ -517,8 +527,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 string actualSha256 = Convert.ToHexStringLower(SHA256.HashData(plaintext));
                 if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(actualSha256), Encoding.UTF8.GetBytes(expectedSha256.Trim().ToLowerInvariant())))
                 {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure("pulled credential SHA-256 verification failed");
+                    return await RejectAsync(fingerprintText, "pulled credential SHA-256 verification failed");
                 }
 
                 CredentialPair? parsedPair;
@@ -531,21 +540,18 @@ internal sealed partial class ParkedFamilyHandoffService
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentOutOfRangeException)
                 {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure("pulled credential payload is not valid JSON: " + exception.Message);
+                    return await RejectAsync(fingerprintText, "pulled credential payload is not valid JSON: " + exception.Message);
                 }
                 RefreshTokenFingerprint expectedFp = new(fingerprintText.Trim());
                 if (parsedPair is null || parsedPair.Fingerprint != expectedFp)
                 {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, fingerprintText, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure("pulled credential fingerprint verification failed");
+                    return await RejectAsync(fingerprintText, "pulled credential fingerprint verification failed");
                 }
 
                 Result<Unit, string> lineageCheck = await EnsureLineageNotHeldLocallyAsync(email, expectedFp, cancellationToken);
                 if (lineageCheck.IsFailure)
                 {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, expectedFp.Sha256Hex, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure(lineageCheck.Error);
+                    return await RejectAsync(expectedFp.Sha256Hex, lineageCheck.Error);
                 }
 
                 Result<string, string> staged = await StagePulledPairAsync(
@@ -553,12 +559,11 @@ internal sealed partial class ParkedFamilyHandoffService
                     email,
                     plaintext,
                     expectedFp,
-                    body?["account"] as JsonObject,
+                    body["account"] as JsonObject,
                     cancellationToken);
                 if (staged.IsFailure)
                 {
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, expectedFp.Sha256Hex, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure(staged.Error);
+                    return await RejectAsync(expectedFp.Sha256Hex, staged.Error);
                 }
 
                 try
@@ -575,8 +580,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     TryDeleteDirectory(RequesterStagingDirectory(handoffId!));
-                    await SendAckBestEffortAsync(peer.Machine, handoffId!, email.Value, expectedFp.Sha256Hex, accepted: false, CancellationToken.None);
-                    return Result<ParkedFamilyPullResult, string>.Failure("could not persist pending handoff ack: " + exception.Message);
+                    return await RejectAsync(expectedFp.Sha256Hex, "could not persist pending handoff ack: " + exception.Message);
                 }
 
                 Result<int, string> ackStatus = await SendAckAsync(
@@ -645,29 +649,36 @@ internal sealed partial class ParkedFamilyHandoffService
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(_peerGateWait, cancellationToken);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(TimeSpan.FromSeconds(2), cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                return Result<Unit, string>.Failure("another credential mutation is in progress");
-            }
+            return Result<Unit, string>.Failure("another credential mutation is in progress");
+        }
 
-            CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
-            HashSet<RefreshTokenFingerprint> known = await _sessionFamilies.CollectKnownFingerprintsAsync(email, livePair, _pairs, cancellationToken);
-            return known.Contains(fingerprint)
-                ? Result<Unit, string>.Failure("this machine already holds a credential pair with that refresh-token lineage")
-                : Result<Unit, string>.Success(Unit.Value);
-        }
-        finally
-        {
-            permit?.Dispose();
-        }
+        CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+        return await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken)
+            ? Result<Unit, string>.Failure(LineageAlreadyHeld)
+            : Result<Unit, string>.Success(Unit.Value);
     }
+
+    private async Task<bool> HoldsLineageUnguardedAsync(
+        AccountEmail email,
+        CredentialPair? livePair,
+        RefreshTokenFingerprint fingerprint,
+        CancellationToken cancellationToken) =>
+        (await _sessionFamilies.CollectKnownFingerprintsAsync(email, livePair, _pairs, cancellationToken)).Contains(fingerprint);
+
+    private Task<WindowsHold> ResolveLiveHoldAsync(
+        OAuthAccountBlock? stateBlock,
+        CredentialPair? livePair,
+        CancellationToken cancellationToken) =>
+        WindowsHoldResolver.ResolveAsync(
+            stateBlock,
+            livePair?.Fingerprint,
+            _profiles,
+            new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
+            cancellationToken,
+            _slots.LocalMachine);
 
     private async Task<Result<string, string>> StagePulledPairAsync(
         string handoffId,
@@ -720,7 +731,7 @@ internal sealed partial class ParkedFamilyHandoffService
         {
             try
             {
-                permit = await _gate.AcquireAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                permit = await _gate.AcquireAsync(_peerGateWait, cancellationToken);
             }
             catch (TimeoutException)
             {
@@ -734,10 +745,9 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
-            HashSet<RefreshTokenFingerprint> known = await _sessionFamilies.CollectKnownFingerprintsAsync(email, livePair, _pairs, cancellationToken);
-            if (known.Contains(fingerprint))
+            if (await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken))
             {
-                return Result<SessionFamilyId, string>.Failure("this machine already holds a credential pair with that refresh-token lineage");
+                return Result<SessionFamilyId, string>.Failure(LineageAlreadyHeld);
             }
 
             ParkedProfile ensured = await _profiles.EnsureFolderAsync(email, cancellationToken);
@@ -754,13 +764,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             OAuthAccountBlock? stateBlock = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-            WindowsHold liveHold = await WindowsHoldResolver.ResolveAsync(
-                stateBlock,
-                livePair?.Fingerprint,
-                _profiles,
-                new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
-                cancellationToken,
-                _slots.LocalMachine);
+            WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
             IReadOnlyList<SessionFamilySlotDetail> existingSlots = await SessionFamilyStore.ReadSlotsAsync(
                 email,
                 accountFolder,
@@ -801,13 +805,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
         OAuthAccountBlock? stateBlock = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
-        WindowsHold liveHold = await WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
-            _profiles,
-            new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
-            cancellationToken,
-            _slots.LocalMachine);
+        WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
 
         HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
         foreach (Peer child in _localPeers.All)

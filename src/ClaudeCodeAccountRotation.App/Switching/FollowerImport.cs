@@ -482,38 +482,38 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         AccountEmail? about,
         CancellationToken cancellationToken)
     {
+        ImportStatus Status(bool imported, ImportStep? step, string detail) =>
+            new(imported, step, live?.Fingerprint, liveAccount, detail, live?.LoginExpiresAt);
+
         if (journal is not null)
         {
             if (about is AccountEmail named && journal.Subject != named)
             {
-                return new ImportStatus(false, journal.StepReached, live?.Fingerprint, liveAccount, "not imported: the " + (journal.IsRelease ? "release" : "import") + " in flight here is of " + journal.Subject.Value, live?.LoginExpiresAt);
+                return Status(false, journal.StepReached, "not imported: the " + (journal.IsRelease ? "release" : "import") + " in flight here is of " + journal.Subject.Value);
             }
 
             bool swapped = await ImportReconciler.SwapHasHappenedAsync(journal, _pairs, cancellationToken);
-            return new ImportStatus(
+            return Status(
                 swapped,
                 journal.StepReached,
-                live?.Fingerprint,
-                liveAccount,
                 swapped
                     ? "the swap has run and the import is finishing from " + journal.StepReached
-                    : "an import is in flight at " + journal.StepReached + ", before the swap",
-                live?.LoginExpiresAt);
+                    : "an import is in flight at " + journal.StepReached + ", before the swap");
         }
 
         LastImportEntry? last = await _journal.ReadLastImportAsync(cancellationToken);
         if (last is null)
         {
-            return new ImportStatus(false, null, live?.Fingerprint, liveAccount, _atStart?.Outcome ?? "no import in flight and none recorded", live?.LoginExpiresAt);
+            return Status(false, null, _atStart?.Outcome ?? "no import in flight and none recorded");
         }
 
         if (about is AccountEmail asked && last.Subject != asked)
         {
-            return new ImportStatus(false, null, live?.Fingerprint, liveAccount, "not imported: the last hand-off here was of " + last.Subject.Value, live?.LoginExpiresAt);
+            return Status(false, null, "not imported: the last hand-off here was of " + last.Subject.Value);
         }
 
         string action = last.IsRelease ? "release" : "import";
-        return new ImportStatus(true, null, live?.Fingerprint, liveAccount, "the last " + action + " of " + last.Subject.Value + " completed", live?.LoginExpiresAt);
+        return Status(true, null, "the last " + action + " of " + last.Subject.Value + " completed");
     }
 
     /// <summary>
@@ -717,9 +717,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 await _journal.ClearLastImportAsync(cancellationToken);
             }
 
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Planned, beforeJournal: true);
-            await _journal.WriteAsync(entry, cancellationToken);
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Planned, beforeJournal: false);
+            await JournalAsync(_journal, entry, _options.FailAfterStep, cancellationToken);
 
             if (request.ClaimedPath is string claimedPath)
             {
@@ -730,9 +728,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 }
             }
 
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Staged, beforeJournal: true);
-            await _journal.WriteAsync(entry with { StepReached = ImportStep.Staged }, cancellationToken);
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Staged, beforeJournal: false);
+            await JournalAsync(_journal, entry with { StepReached = ImportStep.Staged }, _options.FailAfterStep, cancellationToken);
 
             if (hold.OutgoingFingerprint is RefreshTokenFingerprint outgoing)
             {
@@ -743,9 +739,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 }
             }
 
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Exported, beforeJournal: true);
-            await _journal.WriteAsync(entry with { StepReached = ImportStep.Exported }, cancellationToken);
-            CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Exported, beforeJournal: false);
+            await JournalAsync(_journal, entry with { StepReached = ImportStep.Exported }, _options.FailAfterStep, cancellationToken);
 
             hold.ExportedAt = _timeProvider.GetUtcNow();
             hold.StartHeartbeat(_timeProvider, HeartbeatInterval, Beat);
@@ -753,11 +747,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             LogExported(request.Email.Value, hold.OutgoingFingerprint?.Sha256Hex[..12] ?? "none");
             return Result<ImportAnswer, string>.Success(new ImportAnswer(hold.OutgoingFingerprint, hold.Outgoing, false, null));
         }
-        catch (IOException exception)
-        {
-            return Result<ImportAnswer, string>.Failure("the import could not be staged: " + exception.Message);
-        }
-        catch (UnauthorizedAccessException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return Result<ImportAnswer, string>.Failure("the import could not be staged: " + exception.Message);
         }
@@ -800,14 +790,20 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return Result<ImportResult, string>.Failure(swapped.Error);
         }
 
-        CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Swapped, beforeJournal: true);
-        await _journal.WriteAsync(entry with { StepReached = ImportStep.Swapped }, CancellationToken.None);
-        CrashInjection.KillIfConfigured(_options.FailAfterStep, ImportStep.Swapped, beforeJournal: false);
+        await JournalAsync(_journal, entry with { StepReached = ImportStep.Swapped }, _options.FailAfterStep, CancellationToken.None);
 
         ImportResult result = await FinishAsync(entry, _journal, _stateFile, _pairs, _liveOwnerPath, _options.FailAfterStep, _timeProvider, ImportStep.Swapped, CancellationToken.None);
         Release(hold);
         LogImported(entry.Subject.Value, entry.Outgoing?.Value ?? "none");
         return Result<ImportResult, string>.Success(result);
+    }
+
+    /// <summary>One journal write with the crash hook on both sides of it, as the leader's own journal write has.</summary>
+    private static async Task JournalAsync(ImportJournal journal, ImportJournalEntry entry, string? failAfterStep, CancellationToken cancellationToken)
+    {
+        CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: true);
+        await journal.WriteAsync(entry, cancellationToken);
+        CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: false);
     }
 
     /// <summary>
@@ -840,9 +836,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 StagedImportCredentialPairStore.Release(claimedPath);
             }
 
-            CrashInjection.KillIfConfigured(failAfterStep, ImportStep.Released, beforeJournal: true);
-            await journal.WriteAsync(entry with { StepReached = ImportStep.Released }, cancellationToken);
-            CrashInjection.KillIfConfigured(failAfterStep, ImportStep.Released, beforeJournal: false);
+            await JournalAsync(journal, entry with { StepReached = ImportStep.Released }, failAfterStep, cancellationToken);
         }
 
         if (from <= ImportStep.Released)
@@ -866,9 +860,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 StagedImportCredentialPairStore.DeleteIfPresent(liveOwnerPath);
             }
 
-            CrashInjection.KillIfConfigured(failAfterStep, ImportStep.Patched, beforeJournal: true);
-            await journal.WriteAsync(entry with { StepReached = ImportStep.Patched }, cancellationToken);
-            CrashInjection.KillIfConfigured(failAfterStep, ImportStep.Patched, beforeJournal: false);
+            await JournalAsync(journal, entry with { StepReached = ImportStep.Patched }, failAfterStep, cancellationToken);
         }
 
         await journal.WriteLastImportAsync(
