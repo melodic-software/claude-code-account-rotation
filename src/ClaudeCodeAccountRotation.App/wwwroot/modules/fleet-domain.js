@@ -431,7 +431,7 @@ export function isActiveOnAnyLane(account, dashboard, sides) {
   return localSideLive || isLiveOnOnlineRemotePeer(email, dashboard);
 }
 
-function canReleaseRemoteLane(peer, side, accounts, canControl) {
+export function canReleaseRemoteLane(peer, side, accounts, canControl) {
   if (!side.liveAccount) {
     return false;
   }

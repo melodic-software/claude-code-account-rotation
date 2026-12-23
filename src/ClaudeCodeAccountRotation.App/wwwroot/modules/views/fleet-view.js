@@ -220,7 +220,6 @@ const CONFIG_RETRY_COOLDOWN_MS = 15000;
 
 export function createFleetView() {
   let config = null;
-  let loaded = false;
   let loading = false;
   let reloadQueued = false;
   let nextRetryAt = 0;
@@ -238,23 +237,16 @@ export function createFleetView() {
       return;
     }
     loading = true;
-    reloadQueued = false;
-    let succeeded = false;
     void fetchFleetConfig(lastApi)
       .then((res) => {
         if (res?.ok && res.body) {
           config = res.body;
-          loaded = true;
-          nextRetryAt = 0;
-          succeeded = true;
         }
       })
       .catch(() => null)
       .finally(() => {
         loading = false;
-        if (!succeeded) {
-          nextRetryAt = Date.now() + CONFIG_RETRY_COOLDOWN_MS;
-        }
+        nextRetryAt = Date.now() + CONFIG_RETRY_COOLDOWN_MS;
         if (reloadQueued) {
           reloadQueued = false;
           reloadConfig();
@@ -267,8 +259,7 @@ export function createFleetView() {
   function render(ctx) {
     lastApi = ctx.api;
     lastRerender = ctx.onRerender;
-    const canAutoLoad = !loaded && !loading && Date.now() >= nextRetryAt;
-    if (canAutoLoad && typeof ctx.api?.send === "function") {
+    if (!config && !loading && Date.now() >= nextRetryAt) {
       reloadConfig();
     }
     return renderFleetRoot(ctx, {

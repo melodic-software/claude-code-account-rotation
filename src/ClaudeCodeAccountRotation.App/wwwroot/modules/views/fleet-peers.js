@@ -1,4 +1,4 @@
-import { actionButton, confirmAction, el, labeled } from "../dom.js";
+import { actionButton, addOption, confirmAction, el, labeled, restoreFocus } from "../dom.js";
 import { headroom, uniqueName } from "../domain.js";
 import {
   deleteRemotePeer,
@@ -12,8 +12,8 @@ import {
 } from "../fleet-api.js";
 import {
   bestRemoteCandidate,
+  canReleaseRemoteLane,
   compactAgo,
-  findRemoteTargetForSide,
   isActiveOnAnyLane,
   isLoggedInOnPeer,
   localMachineLabel,
@@ -24,7 +24,7 @@ import {
 } from "../fleet-domain.js";
 import { icon } from "../icons.js";
 import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
-import { refused } from "../roles.js";
+import { refused, toastResult } from "../roles.js";
 
 const SCOPE_CHOICES = [
   ["fullOperator", "Full operator (sync, remote switch, parked-family pull, CI)"],
@@ -36,15 +36,13 @@ const INLINE_SCOPE_CHOICES = [
   ["readOnlyTelemetry", "Read-only telemetry"],
 ];
 
-function restoreOpenerFocus(opener) {
-  if (!opener || typeof opener.focus !== "function") {
-    return;
-  }
-  try {
-    opener.focus({ preventScroll: true });
-  } catch {
-    opener.focus();
-  }
+function reportChange(api, okText, onConfigChanged) {
+  return (res) => {
+    toastResult(api, res, okText);
+    if (res.ok) {
+      onConfigChanged?.();
+    }
+  };
 }
 
 function summarizeInitialSync(peerLabel, initialSync) {
@@ -153,9 +151,7 @@ export function openPairMachineDialog(options) {
   const scopeSelect = el("select");
   scopeSelect.setAttribute("aria-label", "Trust scope");
   for (const [val, text] of SCOPE_CHOICES) {
-    const opt = el("option", null, text);
-    opt.value = val;
-    scopeSelect.appendChild(opt);
+    addOption(scopeSelect, val, text);
   }
   scopeSelect.value = "fullOperator";
   labeled(form, "Trust scope", scopeSelect);
@@ -192,7 +188,7 @@ export function openPairMachineDialog(options) {
       dialog.open = false;
     }
     dialog.remove?.();
-    restoreOpenerFocus(opener);
+    restoreFocus(opener);
   }
 
   bundleInput.addEventListener("input", () => {
@@ -264,20 +260,21 @@ async function copyPairingBundle(bundleText, api, onShowFallback) {
     api.showToast?.("Pairing bundle is unavailable on this machine.", "error");
     return;
   }
+  const showFallback = () => {
+    onShowFallback();
+    api.showToast?.("Clipboard unavailable; copy the pairing bundle shown below.", "warn");
+  };
   const clipboard = typeof navigator === "undefined" ? null : navigator.clipboard;
-  if (clipboard && typeof clipboard.writeText === "function") {
-    try {
-      await clipboard.writeText(bundleText);
-      api.showToast?.("Pairing bundle copied to clipboard.", "ok");
-      return;
-    } catch {
-      onShowFallback();
-      api.showToast?.("Clipboard unavailable; copy the pairing bundle shown below.", "warn");
-      return;
-    }
+  if (typeof clipboard?.writeText !== "function") {
+    showFallback();
+    return;
   }
-  onShowFallback();
-  api.showToast?.("Clipboard unavailable; copy the pairing bundle shown below.", "warn");
+  try {
+    await clipboard.writeText(bundleText);
+    api.showToast?.("Pairing bundle copied to clipboard.", "ok");
+  } catch {
+    showFallback();
+  }
 }
 
 function buildAutoRotationDetails(autoRot) {
@@ -345,7 +342,6 @@ export function buildThisMachineCard(options) {
   labelInput.value = config?.machineLabel || localMachineLabel(dashboard);
   labelInput.placeholder = "Machine display label";
   labelInput.autocomplete = "off";
-  labelInput.dataset.focusKey = "fleet-machine-label";
   labelInput.setAttribute("data-focus-key", "fleet-machine-label");
   labeled(labelForm, "Machine label", labelInput);
   const saveLabelBtn = el("button", "btn secondary sm", "Save");
@@ -359,15 +355,11 @@ export function buildThisMachineCard(options) {
       api.showToast?.("Machine label cannot be empty.", "error");
       return;
     }
-    await patchFleetMachine(api, { label: trimmed }, (res) => {
-      api.showToast?.(
-        res.ok ? `Machine label updated to ${trimmed}.` : refused(res.body),
-        res.ok ? "ok" : "error",
-      );
-      if (res.ok) {
-        onConfigChanged?.();
-      }
-    });
+    await patchFleetMachine(
+      api,
+      { label: trimmed },
+      reportChange(api, `Machine label updated to ${trimmed}.`, onConfigChanged),
+    );
   });
   card.appendChild(labelForm);
 
@@ -388,19 +380,14 @@ export function buildThisMachineCard(options) {
       checked: syncPaused,
       disabled: api.isBusy(),
       onChange: (nextPaused) => {
-        void patchFleetMachine(api, { syncPaused: nextPaused }, (res) => {
-          api.showToast?.(
-            res.ok
-              ? nextPaused
-                ? "Isolated mode enabled; peer sync paused."
-                : "Peer sync resumed."
-              : refused(res.body),
-            res.ok ? "ok" : "error",
-          );
-          if (res.ok) {
-            onConfigChanged?.();
-          }
-        });
+        const okText = nextPaused
+          ? "Isolated mode enabled; peer sync paused."
+          : "Peer sync resumed.";
+        void patchFleetMachine(
+          api,
+          { syncPaused: nextPaused },
+          reportChange(api, okText, onConfigChanged),
+        );
       },
     }),
   );
@@ -411,19 +398,14 @@ export function buildThisMachineCard(options) {
       checked: autoRotEnabled,
       disabled: api.isBusy(),
       onChange: (nextEnabled) => {
-        void patchFleetMachine(api, { apiKeyAutoRotationEnabled: nextEnabled }, (res) => {
-          api.showToast?.(
-            res.ok
-              ? nextEnabled
-                ? "API key auto-rotation enabled on this machine."
-                : "API key auto-rotation disabled on this machine."
-              : refused(res.body),
-            res.ok ? "ok" : "error",
-          );
-          if (res.ok) {
-            onConfigChanged?.();
-          }
-        });
+        const okText = nextEnabled
+          ? "API key auto-rotation enabled on this machine."
+          : "API key auto-rotation disabled on this machine.";
+        void patchFleetMachine(
+          api,
+          { apiKeyAutoRotationEnabled: nextEnabled },
+          reportChange(api, okText, onConfigChanged),
+        );
       },
       detailsNode: buildAutoRotationDetails(dashboard?.apiKeyAutoRotation),
     }),
@@ -494,17 +476,21 @@ function rankRemoteCandidates(candidates, preferredEmail, peer, dashboard, sides
     dashboard,
     sides,
   };
-  return candidates.slice().sort((a, b) => {
-    const diff = scoreRemoteCandidate(a, ctx) - scoreRemoteCandidate(b, ctx);
-    return diff === 0 ? (headroom(b) ?? -1) - (headroom(a) ?? -1) : diff;
-  });
+  return candidates
+    .map((account) => ({
+      account,
+      score: scoreRemoteCandidate(account, ctx),
+      room: headroom(account) ?? -1,
+    }))
+    .sort((a, b) => a.score - b.score || b.room - a.room)
+    .map((entry) => entry.account);
 }
 
 function appendRemoteSwitchControls(ctrl, options) {
   const { peer, side, rawCandidates, accounts, dashboard, sides, at, api, onConfigChanged } =
     options;
   const preferred = bestRemoteCandidate({
-    peer: { ...peer, machineId: peer.machine },
+    peer,
     side,
     accounts,
     dashboard,
@@ -521,24 +507,19 @@ function appendRemoteSwitchControls(ctrl, options) {
   const select = el("select", "remote-side-select");
   select.setAttribute("aria-label", `Switch target for ${peer.label} ${shortSideLabel(side.side)}`);
   for (const candidate of ranked) {
-    const opt = el("option", null, uniqueName(candidate, accounts));
-    opt.value = candidate.email;
-    select.appendChild(opt);
+    addOption(select, candidate.email, uniqueName(candidate, accounts));
   }
   select.value = preferred?.email || ranked[0].email;
   const swBtn = actionButton("Switch", "btn secondary sm", () => {
     const targetEmail = select.value;
-    void switchRemotePeerSide(api, peer.machine, side.side, targetEmail, (res) => {
-      api.showToast?.(
-        res.ok
-          ? `Switched ${peer.label} \u00b7 ${shortSideLabel(side.side)} to ${targetEmail}.`
-          : refused(res.body),
-        res.ok ? "ok" : "error",
-      );
-      if (res.ok) {
-        onConfigChanged?.();
-      }
-    });
+    const okText = `Switched ${peer.label} \u00b7 ${shortSideLabel(side.side)} to ${targetEmail}.`;
+    void switchRemotePeerSide(
+      api,
+      peer.machine,
+      side.side,
+      targetEmail,
+      reportChange(api, okText, onConfigChanged),
+    );
   });
   swBtn.disabled = api.isBusy();
   ctrl.appendChild(select);
@@ -567,17 +548,6 @@ function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
   return relBtn;
 }
 
-function canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused) {
-  if (!side.liveAccount || syncPaused) {
-    return false;
-  }
-  const liveAcct = (accounts || []).find((candidate) =>
-    sameEmail(candidate.email, side.liveAccount),
-  );
-  const target = liveAcct ? findRemoteTargetForSide(liveAcct, peer.machine, side.side) : null;
-  return target ? Boolean(target.canRelease) : Boolean(canOperate && side.canRelease);
-}
-
 function buildRemoteSideControls(options) {
   const { peer, side, accounts, dashboard, sides, syncPaused, at, api, onConfigChanged } = options;
   const row = el("div", "remote-side-line");
@@ -591,11 +561,14 @@ function buildRemoteSideControls(options) {
   row.appendChild(info);
 
   const canOperate = sideOnline && peer.scope === "fullOperator" && !syncPaused;
+  if (!canOperate) {
+    return row;
+  }
   const rawCandidates = (accounts || []).filter(
     (acct) => !sameEmail(acct.email, side.liveAccount) && !acct.roster?.paused,
   );
-  const canRelease = canReleaseRemoteSide(peer, side, accounts, canOperate, syncPaused);
-  if (!canOperate || (!rawCandidates.length && !canRelease)) {
+  const canRelease = canReleaseRemoteLane(peer, side, accounts || [], canOperate);
+  if (!rawCandidates.length && !canRelease) {
     return row;
   }
 
@@ -628,22 +601,17 @@ function buildScopeSelector(peer, api, onConfigChanged) {
     choices.push([peer.scope, peer.scope]);
   }
   for (const [val, label] of choices) {
-    const opt = el("option", null, label);
-    opt.value = val;
-    select.appendChild(opt);
+    addOption(select, val, label);
   }
   select.value = peer.scope || "fullOperator";
   select.disabled = api.isBusy();
   select.addEventListener("change", () => {
-    void patchRemotePeer(api, peer.machine, { scope: select.value }, (res) => {
-      api.showToast?.(
-        res.ok ? `Updated trust scope for ${peer.label}.` : refused(res.body),
-        res.ok ? "ok" : "error",
-      );
-      if (res.ok) {
-        onConfigChanged?.();
-      }
-    });
+    void patchRemotePeer(
+      api,
+      peer.machine,
+      { scope: select.value },
+      reportChange(api, `Updated trust scope for ${peer.label}.`, onConfigChanged),
+    );
   });
   return select;
 }
@@ -713,19 +681,13 @@ function buildPairedPeerRow(options) {
   controls.appendChild(testBtn);
 
   const pauseBtn = actionButton(peer.paused ? "Resume" : "Pause", "btn secondary sm", () => {
-    void patchRemotePeer(api, peer.machine, { paused: !peer.paused }, (res) => {
-      api.showToast?.(
-        res.ok
-          ? peer.paused
-            ? `Resumed sync with ${peer.label}.`
-            : `Paused sync with ${peer.label}.`
-          : refused(res.body),
-        res.ok ? "ok" : "error",
-      );
-      if (res.ok) {
-        onConfigChanged?.();
-      }
-    });
+    const okText = `${peer.paused ? "Resumed" : "Paused"} sync with ${peer.label}.`;
+    void patchRemotePeer(
+      api,
+      peer.machine,
+      { paused: !peer.paused },
+      reportChange(api, okText, onConfigChanged),
+    );
   });
   pauseBtn.disabled = api.isBusy();
   controls.appendChild(pauseBtn);
@@ -741,15 +703,11 @@ function buildPairedPeerRow(options) {
     if (!ok) {
       return;
     }
-    void deleteRemotePeer(api, peer.machine, (res) => {
-      api.showToast?.(
-        res.ok ? `Removed ${peer.label || peer.machine}.` : refused(res.body),
-        res.ok ? "ok" : "error",
-      );
-      if (res.ok) {
-        onConfigChanged?.();
-      }
-    });
+    void deleteRemotePeer(
+      api,
+      peer.machine,
+      reportChange(api, `Removed ${peer.label || peer.machine}.`, onConfigChanged),
+    );
   });
   removeBtn.disabled = api.isBusy();
   controls.appendChild(removeBtn);
@@ -814,19 +772,18 @@ function normalizePeersFromSources(config, dashboard) {
       mergeLivePeer(peer, liveById.get(peerMachineId(peer).toLowerCase())),
     );
   }
-  return (dashboard?.remotePeers || []).map((peer) => ({
-    machine: peerMachineId(peer),
-    label: peer.label,
-    scope: peer.scope || ((peer.canRemoteSwitch ?? true) ? "fullOperator" : "readOnlyTelemetry"),
-    paused: Boolean(peer.paused),
-    online: Boolean(peer.online),
-    lastSeenAt: peer.lastSeenAt,
-    lastSyncedAt: peer.lastSyncedAt,
-    lastSyncError: peer.lastSyncError,
-    appVersion: peer.version,
-    versionDrift: Boolean(peer.versionDrift),
-    liveSides: peer.sides || [],
-  }));
+  return (dashboard?.remotePeers || []).map((peer) =>
+    mergeLivePeer(
+      {
+        machine: peerMachineId(peer),
+        label: peer.label,
+        scope:
+          peer.scope || ((peer.canRemoteSwitch ?? true) ? "fullOperator" : "readOnlyTelemetry"),
+        paused: Boolean(peer.paused),
+      },
+      peer,
+    ),
+  );
 }
 
 export function buildPairedMachinesCard(options) {

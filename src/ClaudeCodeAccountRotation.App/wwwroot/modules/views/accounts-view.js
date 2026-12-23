@@ -74,7 +74,6 @@ export function createAccountsView() {
     searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
     const search = el("input");
     search.type = "search";
-    search.dataset.focusKey = "accounts-search";
     search.setAttribute("data-focus-key", "accounts-search");
     search.placeholder = "Search accounts, emails, or notes (/)";
     search.setAttribute("aria-label", "Search accounts directory");

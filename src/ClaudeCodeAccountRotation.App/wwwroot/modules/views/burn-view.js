@@ -1,4 +1,4 @@
-import { actionButton, el } from "../dom.js";
+import { actionButton, addOption, el } from "../dom.js";
 import {
   ago,
   figuresAsOf,
@@ -92,22 +92,28 @@ function buildFleetSummaryBar(dashboard) {
   return strip;
 }
 
+function buildRibbon(ariaLabel, iconName, title, items) {
+  const box = el("section", "alerts-ribbon");
+  box.setAttribute("aria-label", ariaLabel);
+  const head = el("div", "ribbon-head");
+  head.appendChild(icon(iconName, { size: 15, className: "glyph warn" }));
+  head.appendChild(el("span", "ribbon-title", title));
+  box.appendChild(head);
+  const list = el("ul", "ribbon-list");
+  for (const item of items) {
+    list.appendChild(item);
+  }
+  box.appendChild(list);
+  return box;
+}
+
 function buildAlertsRibbon(dashboard, api) {
   const alerts = alertLines(dashboard.alerts, dashboard.accounts);
   if (!alerts.length) {
     return null;
   }
   const spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
-  const box = el("section", "alerts-ribbon");
-  box.setAttribute("aria-label", "Usage alerts");
-
-  const head = el("div", "ribbon-head");
-  head.appendChild(icon("alertTriangle", { size: 15, className: "glyph warn" }));
-  head.appendChild(el("span", "ribbon-title", `Usage alerts \u00b7 ${alerts.length}`));
-  box.appendChild(head);
-
-  const list = el("ul", "ribbon-list");
-  for (const alert of alerts) {
+  const items = alerts.map((alert) => {
     const item = el("li", `alert-item ${alert.kind}`);
     const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
     text.title = `${alert.title}\n${alert.text}`;
@@ -128,10 +134,14 @@ function buildAlertsRibbon(dashboard, api) {
       }
       item.appendChild(roles);
     }
-    list.appendChild(item);
-  }
-  box.appendChild(list);
-  return box;
+    return item;
+  });
+  return buildRibbon(
+    "Usage alerts",
+    "alertTriangle",
+    `Usage alerts \u00b7 ${alerts.length}`,
+    items,
+  );
 }
 
 function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
@@ -144,7 +154,6 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
   const search = el("input");
   search.type = "search";
-  search.dataset.focusKey = "burn-search";
   search.setAttribute("data-focus-key", "burn-search");
   search.placeholder = "Search accounts, emails, or roles (/)";
   search.setAttribute("aria-label", "Search accounts");
@@ -167,9 +176,7 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
     ["name", "Name"],
   ];
   for (const [val, label] of sortChoices) {
-    const opt = el("option", null, label);
-    opt.value = val;
-    sort.appendChild(opt);
+    addOption(sort, val, label);
   }
   sort.value = state.sort;
   sort.addEventListener("change", () => onStateChange({ sort: sort.value, page: 1 }));
@@ -195,20 +202,12 @@ function buildBurnNoticesRibbon(dashboard) {
   if (!dashboard.warnings?.length) {
     return null;
   }
-  const box = el("section", "alerts-ribbon");
-  box.setAttribute("aria-label", "Service notices");
-  const head = el("div", "ribbon-head");
-  head.appendChild(icon("info", { size: 15, className: "glyph warn" }));
-  head.appendChild(el("span", "ribbon-title", `Notices \u00b7 ${dashboard.warnings.length}`));
-  box.appendChild(head);
-  const list = el("ul", "ribbon-list");
-  for (const warning of dashboard.warnings) {
+  const items = dashboard.warnings.map((warning) => {
     const item = el("li", "alert-item");
     item.appendChild(el("p", "alert-text", unbroken(localStamps(warning))));
-    list.appendChild(item);
-  }
-  box.appendChild(list);
-  return box;
+    return item;
+  });
+  return buildRibbon("Service notices", "info", `Notices \u00b7 ${items.length}`, items);
 }
 
 export function renderBurnView(ctx) {

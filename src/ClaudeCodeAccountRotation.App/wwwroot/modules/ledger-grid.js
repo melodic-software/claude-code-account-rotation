@@ -153,11 +153,10 @@ function collectMachineNames(dashboard, holders) {
   return names;
 }
 
-function appendMobileHolderBadges(badgeRow, account, dashboard, state) {
+function appendMobileHolderBadges(badgeRow, allHolders, dashboard, state) {
   if (!(state.showHolder ?? true)) {
     return;
   }
-  const allHolders = accountHolders(account, dashboard);
   const visible =
     (state.showRemoteHolders ?? true) ? allHolders : allHolders.filter((holder) => holder.isLocal);
   if (!visible.length) {
@@ -250,7 +249,7 @@ function buildRowBadges(options) {
     );
     pill.title = multi?.title || sharedHoldersTooltip(onlineHolders);
   }
-  appendMobileHolderBadges(badgeRow, account, dashboard, state);
+  appendMobileHolderBadges(badgeRow, allHolders, dashboard, state);
   appendStatusBadges(badgeRow, account, at, dashboard);
   appendRowFixAction(badgeRow, account, at, api, dashboard);
   if (state.showRoles) {
@@ -709,12 +708,10 @@ export function renderLedgerGrid(options) {
   const matrixScroll = totalLanes >= 5 || groups.length >= 3;
 
   const wrapper = el("div", `ledger-shell${show5h ? "" : " no-5h"}`);
-  wrapper.dataset.segCols = String(totalLanes);
   wrapper.dataset.machineGroups = String(groups.length);
   wrapper.setAttribute("data-seg-cols", String(totalLanes));
   if (matrixScroll) {
     wrapper.dataset.matrixScroll = "true";
-    wrapper.setAttribute("data-matrix-scroll", "true");
     const hint = el("div", "ledger-scroll-hint", "Scroll right \u2192 to reach all peers");
     hint.setAttribute("aria-hidden", "true");
     wrapper.appendChild(hint);

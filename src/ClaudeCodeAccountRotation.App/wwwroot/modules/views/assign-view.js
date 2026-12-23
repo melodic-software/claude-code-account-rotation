@@ -1,5 +1,6 @@
 import {
   actionButton,
+  addOption,
   checkLimitStops,
   confirmAction,
   costQuestions,
@@ -24,6 +25,7 @@ import {
   liveHoldersMap,
   refused,
   roleCheckLines,
+  roleKey,
   roleTitle,
   SEND_CHOICES,
   seededChoices,
@@ -40,40 +42,24 @@ const FILTER_CHIPS = [
   ["token", "Token only"],
 ];
 
-function roleKey(item) {
-  return `${item.tokenSecret}@${item.repository || item.organization}`.toLowerCase();
-}
-
 function accountDisplayName(accounts, email) {
   const found = accounts.find((candidate) => candidate.email === email);
   return found ? uniqueName(found, accounts) : email;
 }
 
-function createAccountSelect(accounts, liveHolders, first, ariaLabel) {
-  const select = el("select");
-  select.setAttribute("aria-label", ariaLabel);
-  if (first) {
-    const keep = el("option", null, first);
-    keep.value = "";
-    select.appendChild(keep);
-  }
-  for (const account of accounts) {
+function accountChoices(accounts, liveHolders) {
+  return accounts.map((account) => {
     const liveTags = liveHolders[account.email];
     const tag = liveTags ? ` (Live \u00b7 ${liveTags.join("/")})` : "";
-    const option = el("option", null, `${uniqueName(account, accounts)}${tag}`);
-    option.value = account.email;
-    select.appendChild(option);
-  }
-  return select;
+    return { value: account.email, label: `${uniqueName(account, accounts)}${tag}` };
+  });
 }
 
-function createSendSelect(ariaLabel) {
+function createSelect(choices, ariaLabel) {
   const select = el("select");
   select.setAttribute("aria-label", ariaLabel);
-  for (const choice of SEND_CHOICES) {
-    const option = el("option", null, choice.label);
-    option.value = choice.value;
-    select.appendChild(option);
+  for (const choice of choices) {
+    addOption(select, choice.value, choice.label);
   }
   return select;
 }
@@ -225,7 +211,8 @@ function buildCatalogNoticeCard(notice, api, onRerender) {
 }
 
 function buildAssignRow(options) {
-  const { role, accounts, liveHolders, chosen, send, onSelectChoice, onSelectSend } = options;
+  const { role, accounts, liveHolders, moveChoices, chosen, send, onSelectChoice, onSelectSend } =
+    options;
   const tr = el("tr", "assign-row");
 
   const roleCell = el("th", "assign-role");
@@ -253,10 +240,8 @@ function buildAssignRow(options) {
 
   const moveCell = el("td", "assign-account");
   moveCell.dataset.label = "Move to";
-  const select = createAccountSelect(
-    accounts,
-    liveHolders,
-    "Keep current",
+  const select = createSelect(
+    [{ value: "", label: "Keep current" }, ...moveChoices],
     `Move ${roleTitle(role.name)} to`,
   );
   select.value = chosen || "";
@@ -274,7 +259,7 @@ function buildAssignRow(options) {
   sendCell.dataset.label = "Send";
   let sendControl = null;
   if (role.keyed) {
-    sendControl = createSendSelect(`Send for ${roleTitle(role.name)}`);
+    sendControl = createSelect(SEND_CHOICES, `Send for ${roleTitle(role.name)}`);
     sendControl.value = send || "both";
     sendControl.addEventListener("change", () => {
       onSelectSend(sendControl.value);
@@ -288,7 +273,7 @@ function buildAssignRow(options) {
   return { line: tr, select, send: sendControl, note };
 }
 
-async function handleKillSwitchToggle(row, item, toggleBtn, api, onRerender) {
+async function handleKillSwitchToggle(row, toggleBtn, api, onRerender) {
   toggleBtn.disabled = true;
   try {
     const ask = api.confirm || confirmAction;
@@ -311,13 +296,7 @@ async function handleKillSwitchToggle(row, item, toggleBtn, api, onRerender) {
       return;
     }
     api.updateKillSwitch?.(res.body);
-    if (typeof onRerender === "function") {
-      onRerender();
-    } else {
-      item.replaceWith(
-        buildKillSwitchItem(killSwitchRows({ killSwitches: [res.body] })[0], api, onRerender),
-      );
-    }
+    onRerender();
   } catch (error) {
     api.showToast(`Request failed: ${error}`, "error");
   } finally {
@@ -330,7 +309,7 @@ function buildKillSwitchItem(row, api, onRerender) {
   item.appendChild(el("span", "check-text mono", row.text));
   if (row.toggle) {
     const toggleBtn = actionButton(row.toggle.label, "btn secondary sm", () =>
-      handleKillSwitchToggle(row, item, toggleBtn, api, onRerender),
+      handleKillSwitchToggle(row, toggleBtn, api, onRerender),
     );
     item.appendChild(toggleBtn);
   }
@@ -406,18 +385,18 @@ export function createAssignView() {
   }
 
   function buildToolbar(options) {
-    const { accounts, roles, liveHolders, state, onRerender } = options;
+    const { accounts, roles, liveHolders, moveChoices, state, onRerender } = options;
     const bar = el("div", "assign-toolbar surface-card");
     const fillGroup = el("div", "assign-fill-group");
     fillGroup.appendChild(el("span", "assign-fill-label", "Fill every row with"));
-    const seed = createAccountSelect(accounts, liveHolders, null, "Account for every row");
+    const seed = createSelect(moveChoices, "Account for every row");
     seed.value = seedValue(accounts, seeded, liveHolders, state?.assignGuard);
     seed.addEventListener("change", () => {
       seeded = seed.value;
     });
     fillGroup.appendChild(seed);
 
-    const seedSend = createSendSelect("Send for every row");
+    const seedSend = createSelect(SEND_CHOICES, "Send for every row");
     seedSend.value = seededSend;
     seedSend.addEventListener("change", () => {
       seededSend = seedSend.value;
@@ -448,7 +427,6 @@ export function createAssignView() {
     const filterBar = el("div", "assign-filters");
     const searchInput = el("input", "assign-search");
     searchInput.type = "search";
-    searchInput.dataset.focusKey = "assign-search";
     searchInput.setAttribute("data-focus-key", "assign-search");
     searchInput.placeholder = "Filter roles or holders";
     searchInput.setAttribute("aria-label", "Filter roles");
@@ -473,7 +451,7 @@ export function createAssignView() {
   }
 
   function buildAssignTable(options) {
-    const { accounts, roles, liveHolders, onChange } = options;
+    const { accounts, roles, liveHolders, moveChoices, onChange } = options;
     const tableWrap = el("div", "surface-card assign-table-wrap");
     const table = el("table", "assign-table");
     const thead = el("thead");
@@ -513,6 +491,7 @@ export function createAssignView() {
           role,
           accounts,
           liveHolders,
+          moveChoices,
           chosen: choicesByKey.get(key) || null,
           send: sendsByKey.get(key) || "both",
           onSelectChoice: (value) => {
@@ -535,23 +514,25 @@ export function createAssignView() {
     }
 
     tableWrap.appendChild(table);
-    return { tableWrap, views };
+    return { tableWrap, views, initialRows };
   }
 
   function buildWorkspace(options) {
     const { accounts, roles, liveHolders, state, api, onRerender } = options;
     const form = el("form", "assign-workspace");
-    form.appendChild(buildToolbar({ accounts, roles, liveHolders, state, onRerender }));
+    const moveChoices = accountChoices(accounts, liveHolders);
+    form.appendChild(
+      buildToolbar({ accounts, roles, liveHolders, moveChoices, state, onRerender }),
+    );
 
-    let views = {};
-    const tableBuilt = buildAssignTable({
+    const { tableWrap, views, initialRows } = buildAssignTable({
       accounts,
       roles,
       liveHolders,
+      moveChoices,
       onChange: () => sync(),
     });
-    views = tableBuilt.views;
-    form.appendChild(tableBuilt.tableWrap);
+    form.appendChild(tableWrap);
 
     const costBox = el("div", "assign-costs");
     form.appendChild(costBox);
@@ -577,8 +558,7 @@ export function createAssignView() {
     foot.appendChild(applyBtn);
     form.appendChild(foot);
 
-    function sync() {
-      const rows = assignRows(accounts, roles, choicesFor(roles), sendsFor(roles));
+    function sync(rows = assignRows(accounts, roles, choicesFor(roles), sendsFor(roles))) {
       rows.forEach((row, index) => {
         const view = views[index];
         if (!view) {
@@ -673,7 +653,7 @@ export function createAssignView() {
       });
     });
 
-    sync();
+    sync(initialRows);
     return form;
   }
 
@@ -784,7 +764,6 @@ export function createAssignView() {
     const form = el("form", "inline-form");
     const orgInput = el("input");
     orgInput.type = "text";
-    orgInput.dataset.focusKey = "assign-org";
     orgInput.setAttribute("data-focus-key", "assign-org");
     orgInput.autocomplete = "off";
     orgInput.placeholder = "octo-org (optional)";

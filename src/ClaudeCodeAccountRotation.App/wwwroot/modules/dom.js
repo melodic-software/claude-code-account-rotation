@@ -66,7 +66,7 @@ export function appendTextWithCode(parent, text, phrases) {
 
 let confirmSeq = 0;
 
-function restoreFocus(opener) {
+export function restoreFocus(opener) {
   if (!opener || typeof opener.focus !== "function") {
     return;
   }
@@ -258,6 +258,12 @@ export function actionButton(label, className, onClick) {
   button.type = "button";
   button.addEventListener("click", onClick);
   return button;
+}
+
+export function addOption(select, value, label) {
+  const option = el("option", null, label);
+  option.value = value;
+  select.appendChild(option);
 }
 
 export function indexOfProfile(profileCatalog, browser, directory) {
