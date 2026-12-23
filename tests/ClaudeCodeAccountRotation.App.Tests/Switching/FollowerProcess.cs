@@ -36,6 +36,8 @@ internal sealed class FollowerProcess : IAsyncDisposable
 
     public int Port { get; }
 
+    private Uri LoopbackAddress => new("http://127.0.0.1:" + Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     public bool HasExited => _process.HasExited;
 
     public int ExitCode => _process.ExitCode;
@@ -95,7 +97,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
 
     public HttpClient Client()
     {
-        HttpClient client = new() { BaseAddress = new Uri("http://127.0.0.1:" + Port.ToString(System.Globalization.CultureInfo.InvariantCulture)), Timeout = TimeSpan.FromSeconds(20) };
+        HttpClient client = new() { BaseAddress = LoopbackAddress, Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.Add(SameOriginMutationFilter.HeaderName, "1");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ReadInstanceToken());
         return client;
@@ -170,7 +172,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
 
     private async Task WaitUntilServingAsync(CancellationToken cancellationToken)
     {
-        using HttpClient client = new() { BaseAddress = new Uri("http://127.0.0.1:" + Port.ToString(System.Globalization.CultureInfo.InvariantCulture)), Timeout = TimeSpan.FromSeconds(5) };
+        using HttpClient client = new() { BaseAddress = LoopbackAddress, Timeout = TimeSpan.FromSeconds(5) };
         DateTimeOffset deadline = TimeProvider.System.GetUtcNow().AddSeconds(45);
         while (TimeProvider.System.GetUtcNow() < deadline)
         {
