@@ -1099,7 +1099,7 @@ test("roleCheckLines says which retired roles Check roles released from the rost
   assert.deepStrictEqual(lines, [
     {
       kind: "ok",
-      text: "Released MAINTENANCE in org octo from the roster: the lane catalog no longer lists it and neither of its secrets is left.",
+      text: "Removed MAINTENANCE in org octo from the roster: the lane catalog no longer lists it and neither of its secrets is left.",
       title: "",
     },
   ]);

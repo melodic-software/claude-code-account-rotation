@@ -181,7 +181,7 @@ function appendStatusBadges(badgeRow, account, at, dashboard) {
     const pullPill = badgeRow.appendChild(
       el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
     );
-    pullPill.title = `Switching a local lane pulls a spare parked login from ${account.peerPullAvailableFrom}`;
+    pullPill.title = `Switching a side of this machine pulls a parked token family from ${account.peerPullAvailableFrom}`;
   }
   if (account.roster?.paused) {
     badgeRow.appendChild(el("span", "badge paused", "Paused"));
@@ -346,7 +346,7 @@ function buildResetCell(options) {
     event.stopPropagation();
     onInspect(account.email, { focusLanes: true });
   });
-  assignBtn.setAttribute("aria-label", `Assign lanes for ${label}`);
+  assignBtn.setAttribute("aria-label", `Assign a side to ${label}`);
   resetCellEl.appendChild(assignBtn);
   return resetCellEl;
 }
@@ -549,7 +549,7 @@ function buildLedgerHeader(show5h, sort, groups) {
   }
   const resetHeading =
     sort === "reset5" ? "5-hour reset" : sort === "reset7" ? "7-day reset" : "Next reset";
-  header.appendChild(col("col-reset", resetHeading, { mobileLabel: "Lanes" }));
+  header.appendChild(col("col-reset", resetHeading, { mobileLabel: "Sides" }));
 
   const actCol = el("div", "col-act");
   actCol.setAttribute("role", "columnheader");

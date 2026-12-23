@@ -185,7 +185,7 @@ function buildActiveChipMain(main, options) {
   if (onlineHolders.length >= 2 || multi) {
     const count = Math.max(2, onlineHolders.length);
     const pill = el("span", "badge multi-active lane-2x", `${count}x`);
-    pill.title = multi?.title || `Active on ${count} lanes`;
+    pill.title = multi?.title || `Active on ${count} sides`;
     main.appendChild(pill);
   }
 
@@ -388,7 +388,7 @@ function buildEmptyPeerChip(group, at) {
   chip.appendChild(head);
 
   const main = el("div", "lane-chip-main");
-  main.appendChild(el("span", "lane-account-empty muted", "No lanes reported yet"));
+  main.appendChild(el("span", "lane-account-empty muted", "No sides reported yet"));
   chip.appendChild(main);
 
   const foot = el("div", "lane-chip-foot");
@@ -414,7 +414,7 @@ function scrollTrackBy(track, delta) {
 function buildStripHeaderBar(machineCount, totalLanes, track) {
   const bar = el("div", "fleet-strip-bar");
   const machineText = `${machineCount} ${machineCount === 1 ? "machine" : "machines"}`;
-  const laneText = `${totalLanes} ${totalLanes === 1 ? "lane" : "lanes"}`;
+  const laneText = `${totalLanes} ${totalLanes === 1 ? "side" : "sides"}`;
   bar.appendChild(el("span", "fleet-strip-summary", `${machineText} \u00b7 ${laneText}`));
 
   const nav = el("div", "fleet-strip-nav");
@@ -452,7 +452,7 @@ export function renderFleetStrip(options) {
   const { dashboard, sides, state, api, onInspect } = options;
   const host = el("section", "fleet-strip");
   host.id = "now";
-  host.setAttribute("aria-label", "Active fleet lanes");
+  host.setAttribute("aria-label", "Active fleet sides");
   if (!dashboard) {
     return host;
   }
@@ -498,7 +498,7 @@ export function renderFleetStrip(options) {
     for (const group of groups) {
       const box = el("div", "lane-machine-group");
       box.setAttribute("role", "group");
-      box.setAttribute("aria-label", `${group.machineLabel} lanes`);
+      box.setAttribute("aria-label", `${group.machineLabel} sides`);
       box.dataset.machine = group.machineId;
       appendGroupChips(box, group, chipCtx);
       track.appendChild(box);

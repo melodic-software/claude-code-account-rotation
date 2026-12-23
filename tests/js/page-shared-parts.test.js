@@ -145,7 +145,7 @@ test("inspector facts, sign-in button and sign-in discard prompt", async () => {
     assert.deepEqual(
       rows.filter(([term]) => term !== "Usage read"),
       [
-        ["Local logins", "", "This machine, Laptop"],
+        ["Signed in on", "", "This machine, Laptop"],
         ["Stored CI secrets", "", "Stored on This machine, Laptop"],
         ["Extra usage", "", "Off"],
         ["Login", "warn", "login expires in 24\u00a0h\u00a00\u00a0min"],

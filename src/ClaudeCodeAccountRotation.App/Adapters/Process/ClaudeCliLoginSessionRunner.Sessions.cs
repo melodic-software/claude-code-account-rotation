@@ -18,7 +18,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner
     {
         if (familyId is { IsDefault: true })
         {
-            return CouldNotStart("Secondary session login requires a non-default session family id.");
+            return CouldNotStart("A login for another token family needs an id other than the default one.");
         }
 
         if (_sessionFamilies is null || _sessionFamilyAdmission is null)
@@ -101,7 +101,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             Result<LoginSession, SessionFamilyLoginError>.Failure(
                 new SessionFamilyLoginError(
                     SessionFamilyLoginErrorKind.LoginInProgress,
-                    "a session login for " + email.Value + " is already running; finish it or let it expire first"));
+                    "a token family login for " + email.Value + " is already running; finish it or let it expire first"));
     }
 
     /// <inheritdoc />

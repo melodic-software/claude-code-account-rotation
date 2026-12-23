@@ -330,7 +330,7 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
 
     const addButtons = findAll(
       section,
-      (node) => node.tagName === "BUTTON" && textOf(node).includes("Add session login"),
+      (node) => node.tagName === "BUTTON" && textOf(node).includes("Add token family"),
     );
     assert.equal(addButtons.length, 1);
     addButtons[0].click();
@@ -348,6 +348,6 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
       () => {},
     );
     const heading = findAll(panel, (node) => node.className === "subpanel-title")[0];
-    assert.equal(heading.textContent, "Adding session s3 for alice@example.com");
+    assert.equal(heading.textContent, "Adding token family s3 for alice@example.com");
   });
 });
