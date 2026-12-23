@@ -551,8 +551,10 @@ without notice.
   `known` is then false. A read restored from the usage cache never sets it.
 - `accounts[].isLive`: true for the account this side is logged in as.
 - `accounts[].slot`: where the account's pair is when the store is shared with another side:
-  `held-here`, `held-elsewhere`, `parked`, `in-transit`, or `never-logged-in`; null when the store
-  is not shared.
+  `held-here`, `held-elsewhere`, `parked` (in the store, free for any side to take), `in-transit`
+  (a hand-off between the store and a side has not settled), or `never-logged-in` (the store has no
+  pair and no record of a side that holds one: nobody logged in yet, or the account was removed);
+  null when the store is not shared.
 
 Which side holds a `held-elsewhere` account comes from `GET /api/sides`, sent the same way. It
 returns one entry per configured side (an empty list when none is). Supported fields:
