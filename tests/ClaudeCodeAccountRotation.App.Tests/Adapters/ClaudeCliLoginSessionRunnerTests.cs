@@ -266,7 +266,7 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     {
         using var child = new HungLoginChild();
         using ClaudeCliLoginSessionRunner runner = Runner((_, _) => Result<ILoginChild, string>.Success(child));
-        LoginSession started = await StartParkedAsync(runner);
+        await StartParkedAsync(runner);
 
         var watch = Stopwatch.StartNew();
         runner.Dispose();
