@@ -72,7 +72,7 @@ internal static partial class AppComposition
         });
     }
 
-    public static string Version =>
+    public static string Version { get; } =
         typeof(AppComposition).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? typeof(AppComposition).Assembly.GetName().Version?.ToString()
         ?? "unknown";
@@ -245,11 +245,7 @@ internal static partial class AppComposition
             LocalMachine = configuration.Machine?.Id,
         });
         services.AddSingleton(ManagedLoginPolicyReader.ForCurrentMachine());
-        Result<ClaudeExecutable, string> cli = ClaudeExecutableLocator.Locate(
-            configuration.ClaudeExecutable,
-            Environment.GetEnvironmentVariable("PATH"),
-            OperatingSystem.IsWindows(),
-            Environment.SystemDirectory);
+        Result<ClaudeExecutable, string> cli = LocateCli(configuration);
         AddCli(services, cli, configuration);
         AddLiveUsageReader(services, cli, configuration);
         LoginChildFactory loginChild = cli.IsSuccess
@@ -337,20 +333,8 @@ internal static partial class AppComposition
         services.AddSingleton<DashboardAssembler>();
         AddRefresh(services);
         services.AddHostedService<InstanceLockHolder>();
-        services.AddSingleton(static provider => new StartupReconciliationCoordinators(
-            provider.GetRequiredService<LiveDirectorySwitch>(),
-            provider.GetRequiredService<WslSwitch>(),
-            provider.GetRequiredService<RemotePeerSwitch>(),
-            provider.GetRequiredService<PeerV2ImportHandler>()));
-        services.AddSingleton(static provider => new StartupReconciliationServices(
-            provider.GetRequiredService<SessionFamilyStore>(),
-            provider.GetRequiredService<RecoveryFiles>(),
-            provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<SwitchOptions>(),
-            provider.GetRequiredService<UsageSnapshotCache>(),
-            provider.GetRequiredService<QuotaState>(),
-            provider.GetRequiredService<PeerTelemetryCache>(),
-            provider.GetRequiredService<ParkedFamilyHandoffService>()));
+        services.AddSingleton<StartupReconciliationCoordinators>();
+        services.AddSingleton<StartupReconciliationServices>();
         services.AddHostedService<StartupReconciliation>();
         services.AddSingleton(static provider => new SideSupervisor(
             provider.GetRequiredService<PeerRegistry>(),
@@ -561,6 +545,13 @@ internal static partial class AppComposition
 
     private static string PeerClientName(SideName side) => "peer-" + side.Value;
 
+    private static Result<ClaudeExecutable, string> LocateCli(ClaudeCodeAccountRotationConfiguration configuration) =>
+        ClaudeExecutableLocator.Locate(
+            configuration.ClaudeExecutable,
+            Environment.GetEnvironmentVariable("PATH"),
+            OperatingSystem.IsWindows(),
+            Environment.SystemDirectory);
+
     /// <summary>
     /// The follower's container: a live directory, a journal, and the staged
     /// import. No profiles root, no roster, no login runner, no refresh engine,
@@ -573,30 +564,13 @@ internal static partial class AppComposition
         services.AddSingleton<CredentialMutationGate>();
         services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
         AddUsageClient(services, AnthropicEndpoints.UserAgent(configuration.UserAgentProductToken, Version));
-        AddLiveUsageReader(
-            services,
-            ClaudeExecutableLocator.Locate(configuration.ClaudeExecutable, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows(), Environment.SystemDirectory),
-            configuration);
+        AddLiveUsageReader(services, LocateCli(configuration), configuration);
         services.AddSingleton(new ImportJournal(configuration.AppDataDirectory));
         services.AddSingleton(provider => new StagedImportCredentialPairStore(
             configuration.LiveConfigDirectory,
             provider.GetRequiredService<TimeProvider>()));
-        services.AddSingleton(provider => new ImportReconciler(
-            provider.GetRequiredService<SwitchOptions>(),
-            provider.GetRequiredService<StagedImportCredentialPairStore>(),
-            provider.GetRequiredService<ImportJournal>(),
-            provider.GetRequiredService<ClaudeStateFile>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ImportReconciler>>()));
-        services.AddSingleton(provider => new FollowerImport(
-            provider.GetRequiredService<SwitchOptions>(),
-            provider.GetRequiredService<StagedImportCredentialPairStore>(),
-            provider.GetRequiredService<ImportJournal>(),
-            provider.GetRequiredService<ImportReconciler>(),
-            provider.GetRequiredService<ClaudeStateFile>(),
-            provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<FollowerImport>>()));
+        services.AddSingleton<ImportReconciler>();
+        services.AddSingleton<FollowerImport>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<FollowerImport>());
         services.AddHostedService<InstanceLockHolder>();
         services.AddHostedService<StateFileWatcher>();

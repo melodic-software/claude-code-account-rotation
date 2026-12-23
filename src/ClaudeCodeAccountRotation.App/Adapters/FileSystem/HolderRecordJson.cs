@@ -39,9 +39,9 @@ internal static class HolderRecordJson
             return null;
         }
 
-        if (Text(raw, "side") is not string side
-            || Text(raw, "fingerprint") is not string fingerprint
-            || Text(raw, "since") is not string since
+        if (JsonText.NonBlank(raw, "side") is not string side
+            || JsonText.NonBlank(raw, "fingerprint") is not string fingerprint
+            || JsonText.NonBlank(raw, "since") is not string since
             || !DateTimeOffset.TryParse(since, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
         {
             return null;
@@ -108,7 +108,4 @@ internal static class HolderRecordJson
         string path = Path.Combine(folderPath, fileName);
         return File.Exists(path) ? AtomicBytesFile.DeleteWithRetryAsync(path, cancellationToken) : Task.CompletedTask;
     }
-
-    private static string? Text(JsonObject? raw, string key) =>
-        raw?[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 }

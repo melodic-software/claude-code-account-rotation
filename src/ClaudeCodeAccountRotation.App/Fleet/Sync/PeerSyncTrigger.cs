@@ -14,8 +14,13 @@ internal sealed class PeerSyncTrigger
 
     public void NotifyLocalMutation() => _signals.Writer.TryWrite(true);
 
-    public ValueTask WaitForSignalAsync(CancellationToken cancellationToken) =>
-        WaitAsync(cancellationToken);
+    public async ValueTask WaitForSignalAsync(CancellationToken cancellationToken)
+    {
+        if (await _signals.Reader.WaitToReadAsync(cancellationToken))
+        {
+            _ = DrainPending();
+        }
+    }
 
     public bool TryConsume() => _signals.Reader.TryRead(out _);
 
@@ -28,13 +33,5 @@ internal sealed class PeerSyncTrigger
         }
 
         return drained;
-    }
-
-    private async ValueTask WaitAsync(CancellationToken cancellationToken)
-    {
-        if (await _signals.Reader.WaitToReadAsync(cancellationToken))
-        {
-            _ = DrainPending();
-        }
     }
 }

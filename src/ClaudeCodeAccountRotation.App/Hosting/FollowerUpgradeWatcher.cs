@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Peers;
@@ -34,8 +35,6 @@ internal sealed partial class FollowerUpgradeWatcher(
     TimeSpan interval,
     ILogger<FollowerUpgradeWatcher> logger) : BackgroundService
 {
-    private readonly ILogger<FollowerUpgradeWatcher> _logger = logger;
-
     private BinaryStamp? _baseline;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -65,7 +64,7 @@ internal sealed partial class FollowerUpgradeWatcher(
     /// <summary>One tick: true when this process has asked the host to stop for the installed build.</summary>
     internal async Task<bool> CheckOnceAsync(CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(leaderVersion) || executablePath is null)
+        if (string.IsNullOrWhiteSpace(leaderVersion) || string.IsNullOrWhiteSpace(executablePath))
         {
             return false;
         }
@@ -187,26 +186,13 @@ internal sealed partial class FollowerUpgradeWatcher(
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
-            {
-                _ = exception;
-            }
-
+            ChildProcess.TryKill(process);
             return Result<string, string>.Failure("the installed build did not print a version within 10 s");
         }
     }
 
-    private static BinaryStamp? Stamp(string? path)
+    private static BinaryStamp? Stamp(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
         try
         {
             FileInfo file = new(path);

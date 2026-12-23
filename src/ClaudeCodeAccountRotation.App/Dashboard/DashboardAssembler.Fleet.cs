@@ -260,11 +260,11 @@ internal sealed partial class DashboardAssembler
                 }
                 else if (hasUsableParkedFamily && !card.LoginPaused)
                 {
-                    targets.Add(disabled with { State = "handoff", CanSwitch = true, Reason = "Hands off a parked session from this machine" });
+                    targets.Add(disabled with { State = "handoff", CanSwitch = true, Reason = "Hands off a parked token family from this machine" });
                 }
                 else
                 {
-                    targets.Add(disabled with { State = "needs-session", Reason = "No free parked session on " + peer.Label + " or this machine" });
+                    targets.Add(disabled with { State = "needs-session", Reason = "No free parked token family on " + peer.Label + " or this machine" });
                 }
             }
         }

@@ -13,6 +13,9 @@ All notable changes to this project are documented in this file. The format foll
   for `--read-ci-usage`, and, for the live account, when the rate-limit stop hook fires. A parked
   login's tokens are refreshed only inside a read or switch that someone asked for. Usage alerts and
   their desktop notifications come only from reads that someone starts.
+- **Unused switches:** the CI check no longer reads or shows `LOCAL_CODEX_RUNNER_ENABLED`,
+  `LOCAL_GEMINI_RUNNER_ENABLED` and `GOOGLE_PROVIDER_DISABLED`. The CI lanes have no Codex or
+  Gemini runner and no Google provider.
 
 ## [3.11.2] - 2026-12-23
 

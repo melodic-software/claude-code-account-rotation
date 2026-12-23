@@ -23,7 +23,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 | `GET /` | Leader | Open (loopback Host only) | `200 text/html` dashboard shell; `<meta name="ccar-instance-token">` populated only when authenticated, empty otherwise |
 | `GET /app.js`, `/app.css`, `/favicon.svg` | Leader | Open (loopback Host only) | `200` same-origin static assets (not mapped in follower mode) |
 | `GET /api/dashboard` | Leader | Bearer or cookie | `DashboardView` JSON (`liveAccount`, `accounts`, `warnings`, `capturedAt`, `refresh`, `alerts`, `alertThresholds`, `laneCatalog`) |
-| `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | WSL/Windows peer side state summaries |
+| `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | State of each other side of this machine |
 | `GET /api/lane-catalog`, `/api/lane-history` | Leader | Bearer or cookie | Configured CI role catalog and lane assignment history |
 | `GET /api/browser-profiles`, `/api/remote-control` | Leader | Bearer or cookie | Local browser profiles and Remote Control task status |
 | `GET /api/dashboard` | Follower | Bearer or cookie | `FollowerDashboardView` JSON (`role: "follower"`, `side`, `liveAccount`, `liveLoginDead`) |

@@ -54,37 +54,17 @@ internal sealed partial class StateFileWatcher : BackgroundService
             {
                 await _wakeups.Reader.ReadAsync(stoppingToken);
                 await Task.Delay(_debounce, stoppingToken);
-                IdentityRepair outcome = await _executor.RepairStaleIdentityAsync(stoppingToken);
-                if (outcome == IdentityRepair.Busy)
-                {
-                    continue;
-                }
+                _ = await _executor.RepairStaleIdentityAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (IOException exception)
-            {
-                LogRepairFailed(exception.Message);
-            }
             catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
             {
                 _ = exception;
             }
-            catch (InvalidDataException exception)
-            {
-                LogRepairFailed(exception.Message);
-            }
-            catch (JsonException exception)
-            {
-                LogRepairFailed(exception.Message);
-            }
-            catch (ArgumentException exception)
-            {
-                LogRepairFailed(exception.Message);
-            }
-            catch (InvalidOperationException exception)
+            catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
             {
                 LogRepairFailed(exception.Message);
             }
