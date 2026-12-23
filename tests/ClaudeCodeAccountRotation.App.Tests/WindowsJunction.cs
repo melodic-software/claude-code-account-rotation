@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -121,10 +122,10 @@ internal static class WindowsJunction
         // Header, the four name fields, the substitute name, and two nulls (the print name is empty):
         // https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer
         byte[] buffer = new byte[name.Length + 20];
-        WriteUInt32(buffer, 0, MountPointTag);
-        WriteUInt16(buffer, 4, (ushort)(name.Length + 12));
-        WriteUInt16(buffer, 10, (ushort)name.Length);
-        WriteUInt16(buffer, 12, (ushort)(name.Length + 2));
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer, MountPointTag);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(4), (ushort)(name.Length + 12));
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(10), (ushort)name.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(12), (ushort)(name.Length + 2));
         name.CopyTo(buffer, 16);
 
         using SafeFileHandle handle = OpenReparseDirectory(junction);
@@ -141,20 +142,6 @@ internal static class WindowsJunction
 
     /// <summary>The NT object prefix a mount-point substitute name requires, built without a drive root in source.</summary>
     private static string NtPrefix() => new(['\\', '?', '?', '\\']);
-
-    private static void WriteUInt16(byte[] buffer, int offset, ushort value)
-    {
-        buffer[offset] = (byte)value;
-        buffer[offset + 1] = (byte)(value >> 8);
-    }
-
-    private static void WriteUInt32(byte[] buffer, int offset, uint value)
-    {
-        buffer[offset] = (byte)value;
-        buffer[offset + 1] = (byte)(value >> 8);
-        buffer[offset + 2] = (byte)(value >> 16);
-        buffer[offset + 3] = (byte)(value >> 24);
-    }
 
 #pragma warning disable SYSLIB1054 // LibraryImport wants unsafe code this test project does not enable.
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, CharSet = CharSet.Unicode)]
