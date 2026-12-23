@@ -14,23 +14,37 @@ public sealed partial class ConfigurationSwitchCatalogTests
     public void EverySwitchNamedInTheSourceIsInTheCatalog()
     {
         string root = LocateRepositoryRoot();
-        (string File, string Name)[] named =
+        string[] files =
         [
             .. Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
-                .Where(static file => Path.GetExtension(file) is ".cs" or ".js")
-                .SelectMany(file => SwitchNameLiteral().Matches(File.ReadAllText(file))
-                    .Select(match => (Path.GetRelativePath(root, file), match.Groups["name"].Value))),
+                .Where(static file => Path.GetExtension(file) is ".cs" or ".js"),
         ];
 
-        named.ShouldNotBeEmpty();
-        named.Where(static use => ConfigurationSwitchCatalog.Default.Find(use.Name) is null)
-            .Select(static use => use.File + " names " + use.Name + ", which is not in switches.json.")
+        files.ShouldNotBeEmpty("src holds no .cs or .js file, so this test checks nothing. Point it at the folder that holds the source; deleting this assertion is not a fix.");
+        files.SelectMany(file => SwitchNamesIn(File.ReadAllText(file))
+                .Where(static name => ConfigurationSwitchCatalog.Default.Find(name) is null)
+                .Select(name => Path.GetRelativePath(root, file) + " names " + name + ", which is not in switches.json."))
             .ShouldBeEmpty(
-                "Every switch that the source names must be in the switch catalog. "
+                "Names that end in _ENABLED or _DISABLED are for switches in the switch catalog. "
                 + "Correct the name, or stop using a switch that was removed. "
                 + "For a new switch, add it to components/configuration-switches/switches.json in melodic-software/standards and bring that file here unchanged. "
+                + "For an environment variable of another program, write the name directly in Environment[\"NAME\"], GetEnvironmentVariable(\"NAME\") or SetEnvironmentVariable(\"NAME\", ...). "
                 + "Adding the name only to the copy here, or excluding it from this test, is not a fix.");
     }
+
+    [Theory]
+    [InlineData("Find(\"PR_REVIEW_DISABLED\")", "PR_REVIEW_DISABLED")]
+    [InlineData("\"orgs/o/actions/variables/PR_REVIEW_DISABLED\"", "PR_REVIEW_DISABLED")]
+    [InlineData("<c>METERED_API_KEYS_ENABLED=false</c>", "METERED_API_KEYS_ENABLED")]
+    [InlineData("name.EndsWith(\"_ENABLED\")", null)]
+    [InlineData("startInfo.Environment[\"GH_PROMPT_DISABLED\"] = \"1\";", null)]
+    [InlineData("Environment.GetEnvironmentVariable(\"OTEL_SDK_DISABLED\")", null)]
+    [InlineData("Environment.SetEnvironmentVariable(\"OTEL_SDK_DISABLED\", \"true\")", null)]
+    public void SwitchNamesAreFoundExceptInEnvironmentVariableAccess(string source, string? expected) =>
+        SwitchNamesIn(source).ShouldBe(expected is null ? [] : [expected]);
+
+    private static IEnumerable<string> SwitchNamesIn(string source) =>
+        SwitchName().Matches(source).Select(static match => match.Value);
 
     private static string LocateRepositoryRoot()
     {
@@ -43,8 +57,8 @@ public sealed partial class ConfigurationSwitchCatalogTests
         return directory.ShouldNotBeNull().FullName;
     }
 
-    [GeneratedRegex(@"(?<!Environment\[)(?<quote>[""'`])(?<name>[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED))\k<quote>")]
-    private static partial Regex SwitchNameLiteral();
+    [GeneratedRegex(@"(?<!Environment(?:\[|Variable\()"")\b[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED)\b")]
+    private static partial Regex SwitchName();
 
     [Fact]
     public void EmbeddedCatalogEnforcesSuffixPolarityAndOrgLockInvariants()
