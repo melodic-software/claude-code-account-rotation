@@ -25,10 +25,7 @@ internal sealed class QuotaState
     private const int MaxTrackedFamiliesPerAccount = 16;
 
     private readonly Lock _mutex = new();
-    private readonly Dictionary<AccountEmail, UsageSnapshot> _latest = [];
-    private readonly Dictionary<AccountEmail, Dictionary<UsageBucketKey, StampedLimit>> _latestBuckets = [];
-    private readonly Dictionary<AccountEmail, DateTimeOffset> _sessionlessReadAt = [];
-    private readonly Dictionary<AccountEmail, DateTimeOffset> _extraUsageAt = [];
+    private readonly Dictionary<AccountEmail, UsageBucketState> _latest = [];
     private readonly Dictionary<AccountEmail, UsageSnapshot> _observed = [];
     private readonly Dictionary<AccountEmail, RefreshOutcome> _outcomes = [];
     private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, DateTimeOffset?>> _deadLogins = [];
@@ -184,7 +181,7 @@ internal sealed class QuotaState
     {
         lock (_mutex)
         {
-            return _latest.GetValueOrDefault(account);
+            return _latest.GetValueOrDefault(account)?.Current;
         }
     }
 
@@ -193,7 +190,7 @@ internal sealed class QuotaState
     {
         lock (_mutex)
         {
-            return [.. _latest.Values.OrderBy(static snapshot => snapshot.Account.Value, StringComparer.Ordinal)];
+            return [.. _latest.Values.Select(static held => held.Current).OrderBy(static snapshot => snapshot.Account.Value, StringComparer.Ordinal)];
         }
     }
 
@@ -202,7 +199,7 @@ internal sealed class QuotaState
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_mutex)
         {
-            StoreLatestLocked(snapshot);
+            _latest[snapshot.Account] = UsageBucketState.From(snapshot);
         }
     }
 
@@ -219,177 +216,13 @@ internal sealed class QuotaState
         ArgumentNullException.ThrowIfNull(incoming);
         lock (_mutex)
         {
-            AccountEmail account = incoming.Account;
-            if (!_latest.TryGetValue(account, out UsageSnapshot? existing))
-            {
-                return StoreLatestLocked(incoming);
-            }
-
-            Dictionary<UsageBucketKey, StampedLimit> buckets = GetOrCreateBucketsLocked(account, existing);
-            DateTimeOffset? sessionlessAt = _sessionlessReadAt.TryGetValue(account, out DateTimeOffset heldSessionless)
-                ? heldSessionless
-                : null;
-            DateTimeOffset? extraAt;
-            if (_extraUsageAt.TryGetValue(account, out DateTimeOffset heldExtra))
-            {
-                extraAt = heldExtra;
-            }
-            else
-            {
-                extraAt = existing.ExtraUsage is not null ? existing.CapturedAt : null;
-            }
-
-            bool incomingSessionless = incoming.Source == QuotaSource.OnDemandRefresh
-                && !incoming.Limits.Any(static limit => limit.Kind == LimitKind.Session);
-            if (incomingSessionless && (sessionlessAt is null || incoming.CapturedAt > sessionlessAt.Value))
-            {
-                sessionlessAt = incoming.CapturedAt;
-            }
-
-            if (sessionlessAt is DateTimeOffset cutoff)
-            {
-                foreach (UsageBucketKey sessionKey in buckets
-                    .Where(kv => kv.Key.Kind == LimitKind.Session && kv.Value.CapturedAt < cutoff)
-                    .Select(static kv => kv.Key)
-                    .ToList())
-                {
-                    buckets.Remove(sessionKey);
-                }
-            }
-
-            foreach (UsageLimit limit in incoming.Limits)
-            {
-                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? incoming.CapturedAt;
-                if (limit.Kind == LimitKind.Session
-                    && sessionlessAt is DateTimeOffset sl
-                    && limitCapturedAt < sl)
-                {
-                    continue;
-                }
-
-                var key = UsageBucketKey.Of(limit);
-                if (!buckets.TryGetValue(key, out StampedLimit current) || limitCapturedAt > current.CapturedAt)
-                {
-                    buckets[key] = new StampedLimit(limit with { CapturedAt = limitCapturedAt }, limitCapturedAt);
-                }
-            }
-
-            bool hasSessionNow = buckets.Keys.Any(static key => key.Kind == LimitKind.Session);
-            if (hasSessionNow)
-            {
-                _sessionlessReadAt.Remove(account);
-                sessionlessAt = null;
-            }
-            else if (sessionlessAt is DateTimeOffset persistedSessionless)
-            {
-                _sessionlessReadAt[account] = persistedSessionless;
-            }
-
-            ExtraUsageState? mergedExtra = existing.ExtraUsage;
-            if (incoming.ExtraUsage is not null && (mergedExtra is null || extraAt is null || incoming.CapturedAt > extraAt.Value))
-            {
-                mergedExtra = incoming.ExtraUsage;
-                _extraUsageAt[account] = incoming.CapturedAt;
-            }
-
-            DateTimeOffset mergedCapturedAt = incoming.CapturedAt > existing.CapturedAt
-                ? incoming.CapturedAt
-                : existing.CapturedAt;
-            QuotaSource mergedSource = MergeSource(existing, incoming, sessionlessAt is not null && !hasSessionNow);
-
-            List<UsageLimit> mergedLimits = [.. buckets.Values.Select(static item => item.Limit with { CapturedAt = item.CapturedAt })];
-            UsageSnapshot merged = new(account, mergedCapturedAt, mergedSource, mergedLimits, mergedExtra);
-            _latest[account] = merged;
-            return merged;
+            UsageBucketState merged = _latest.TryGetValue(incoming.Account, out UsageBucketState? held)
+                ? held.Merge(incoming)
+                : UsageBucketState.From(incoming);
+            _latest[incoming.Account] = merged;
+            return merged.Current;
         }
     }
-
-    private UsageSnapshot StoreLatestLocked(UsageSnapshot snapshot)
-    {
-        AccountEmail account = snapshot.Account;
-        Dictionary<UsageBucketKey, StampedLimit> buckets = [];
-        List<UsageLimit> stampedLimits = new(snapshot.Limits.Count);
-        foreach (UsageLimit limit in snapshot.Limits)
-        {
-            DateTimeOffset limitCapturedAt = limit.CapturedAt ?? snapshot.CapturedAt;
-            UsageLimit stamped = limit with { CapturedAt = limitCapturedAt };
-            buckets[UsageBucketKey.Of(limit)] = new StampedLimit(stamped, limitCapturedAt);
-            stampedLimits.Add(stamped);
-        }
-
-        UsageSnapshot normalized = snapshot with { Limits = stampedLimits };
-        _latest[account] = normalized;
-        _latestBuckets[account] = buckets;
-
-        if (snapshot.Source == QuotaSource.OnDemandRefresh
-            && !snapshot.Limits.Any(static limit => limit.Kind == LimitKind.Session))
-        {
-            _sessionlessReadAt[account] = snapshot.CapturedAt;
-        }
-        else
-        {
-            _sessionlessReadAt.Remove(account);
-        }
-
-        if (snapshot.ExtraUsage is not null)
-        {
-            _extraUsageAt[account] = snapshot.CapturedAt;
-        }
-        else
-        {
-            _extraUsageAt.Remove(account);
-        }
-
-        return normalized;
-    }
-
-    private Dictionary<UsageBucketKey, StampedLimit> GetOrCreateBucketsLocked(AccountEmail account, UsageSnapshot existing)
-    {
-        if (!_latestBuckets.TryGetValue(account, out Dictionary<UsageBucketKey, StampedLimit>? buckets))
-        {
-            buckets = [];
-            foreach (UsageLimit limit in existing.Limits)
-            {
-                DateTimeOffset limitCapturedAt = limit.CapturedAt ?? existing.CapturedAt;
-                buckets[UsageBucketKey.Of(limit)] = new StampedLimit(limit with { CapturedAt = limitCapturedAt }, limitCapturedAt);
-            }
-
-            _latestBuckets[account] = buckets;
-        }
-
-        return buckets;
-    }
-
-    internal static QuotaSource MergeSource(UsageSnapshot existing, UsageSnapshot incoming, bool isSessionless)
-    {
-        if (existing.Source == QuotaSource.OnDemandRefresh && incoming.Source == QuotaSource.OnDemandRefresh)
-        {
-            return QuotaSource.OnDemandRefresh;
-        }
-
-        if ((existing.Source == QuotaSource.OnDemandRefresh && incoming.Source == QuotaSource.Cached)
-            || (incoming.Source == QuotaSource.OnDemandRefresh && existing.Source == QuotaSource.Cached))
-        {
-            return QuotaSource.OnDemandRefresh;
-        }
-
-        if (isSessionless && (existing.Source == QuotaSource.OnDemandRefresh || incoming.Source == QuotaSource.OnDemandRefresh))
-        {
-            return QuotaSource.OnDemandRefresh;
-        }
-
-        return incoming.CapturedAt > existing.CapturedAt ? incoming.Source : existing.Source;
-    }
-
-    internal readonly record struct UsageBucketKey(LimitKind Kind, string RawKind, string ScopeDisplayName)
-    {
-        public static UsageBucketKey Of(UsageLimit limit) =>
-            limit.Kind is LimitKind.Session or LimitKind.WeeklyAll
-                ? new UsageBucketKey(limit.Kind, string.Empty, string.Empty)
-                : new UsageBucketKey(limit.Kind, limit.RawKind, limit.ScopeDisplayName ?? string.Empty);
-    }
-
-    internal readonly record struct StampedLimit(UsageLimit Limit, DateTimeOffset CapturedAt);
 
     /// <summary>
     /// The newest statusline observation the page attributed to this account,

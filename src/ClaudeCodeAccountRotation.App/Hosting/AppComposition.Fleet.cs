@@ -111,9 +111,7 @@ internal static partial class AppComposition
 
         services.AddSingleton(static provider => new PeerDrainCoordinator(
             provider.GetRequiredService<CredentialMutationGate>(),
-            async ct => await provider.GetRequiredService<SwitchJournal>().ReadOpenAsync(ct) is not null
-                || await provider.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(ct) is not null
-                || await provider.GetRequiredService<RemoteSwitchJournal>().ReadOpenAsync(ct) is not null
+            async ct => await ShutdownEndpoints.LeaderJournalOpenAsync(provider, ct)
                 || provider.GetRequiredService<PeerV2ImportHandler>().HasPendingWork,
             provider.GetRequiredService<AssignJobs>(),
             provider.GetRequiredService<TimeProvider>(),

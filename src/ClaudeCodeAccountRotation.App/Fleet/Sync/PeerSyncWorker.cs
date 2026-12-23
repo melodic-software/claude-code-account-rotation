@@ -75,25 +75,18 @@ internal sealed partial class PeerSyncWorker(
         using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         Task cadenceTask = delay(Cadence, waitCts.Token);
         Task signalTask = trigger.WaitForSignalAsync(waitCts.Token).AsTask();
+        Task winner = await Task.WhenAny(cadenceTask, signalTask);
+        await waitCts.CancelAsync();
         try
         {
-            Task winner = await Task.WhenAny(cadenceTask, signalTask);
-            await waitCts.CancelAsync();
-            try
-            {
-                await Task.WhenAll(cadenceTask, signalTask);
-            }
-            catch (OperationCanceledException exception)
-            {
-                _ = exception;
-            }
-
-            return ReferenceEquals(winner, signalTask);
+            await Task.WhenAll(cadenceTask, signalTask);
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException exception)
         {
-            return false;
+            _ = exception;
         }
+
+        return ReferenceEquals(winner, signalTask);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Background peer sync cycle failed unexpectedly")]

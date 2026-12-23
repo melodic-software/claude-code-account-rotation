@@ -83,11 +83,7 @@ internal sealed class ManagedLoginPolicyReader
             {
                 text = await File.ReadAllTextAsync(_managedSettingsPath, cancellationToken);
             }
-            catch (IOException exception)
-            {
-                return Unreadable(_managedSettingsPath, exception.Message);
-            }
-            catch (UnauthorizedAccessException exception)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 return Unreadable(_managedSettingsPath, exception.Message);
             }
@@ -164,17 +160,13 @@ internal sealed class ManagedLoginPolicyReader
                 _ => Result<string?, string>.Failure("the value is a " + key!.GetValueKind(PolicyRegistryValue) + ", not the REG_SZ the policy is read from"),
             };
         }
-        catch (SecurityException exception)
+        catch (Exception exception) when (exception is SecurityException or UnauthorizedAccessException)
         {
             return Result<string?, string>.Failure("access denied: " + exception.Message);
         }
         catch (IOException exception)
         {
             return Result<string?, string>.Failure(exception.Message);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            return Result<string?, string>.Failure("access denied: " + exception.Message);
         }
     }
 }

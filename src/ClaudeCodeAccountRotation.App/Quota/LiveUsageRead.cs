@@ -39,45 +39,54 @@ internal static partial class LiveUsageRead
         ArgumentNullException.ThrowIfNull(liveAccount);
         if (cli is not null)
         {
-            string reason;
-            if (await liveAccount(cancellationToken) != expected)
+            Result<LiveRead, string> read = await ReadThroughCliAsync(cli, expected, liveAccount, cancellationToken);
+            if (read.IsSuccess)
             {
-                reason = "the live directory no longer holds that account";
-            }
-            else
-            {
-                Result<LiveUsageAnswer, string> answer;
-                try
-                {
-                    answer = await cli.ReadAsync(cancellationToken);
-                }
-#pragma warning disable CA1031 // Do not catch general exception types
-                catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
-                {
-                    answer = Result<LiveUsageAnswer, string>.Failure("the CLI read failed unexpectedly (" + exception.GetType().Name + ")");
-                }
-
-                if (answer.IsFailure)
-                {
-                    reason = answer.Error;
-                }
-                else if (await liveAccount(cancellationToken) != expected)
-                {
-                    reason = "the live account changed while the CLI ran, so its figures may be another account's";
-                }
-                else
-                {
-                    return new LiveRead(
-                        Result<JsonDocument, UsageReadFailure>.Success(JsonSerializer.SerializeToDocument(answer.Value.Body)),
-                        answer.Value.CapturedAt);
-                }
+                return read.Value;
             }
 
-            LogFellBack(logger, expected.Value, reason);
+            LogFellBack(logger, expected.Value, read.Error);
         }
 
         return new LiveRead(await endpoint.ReadUsageAsync(accessToken, cancellationToken), CapturedAt: null);
+    }
+
+    private static async Task<Result<LiveRead, string>> ReadThroughCliAsync(
+        ILiveUsageReader cli,
+        AccountEmail expected,
+        Func<CancellationToken, Task<AccountEmail?>> liveAccount,
+        CancellationToken cancellationToken)
+    {
+        if (await liveAccount(cancellationToken) != expected)
+        {
+            return Result<LiveRead, string>.Failure("the live directory no longer holds that account");
+        }
+
+        Result<LiveUsageAnswer, string> answer;
+        try
+        {
+            answer = await cli.ReadAsync(cancellationToken);
+        }
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception exception) when (exception is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return Result<LiveRead, string>.Failure("the CLI read failed unexpectedly (" + exception.GetType().Name + ")");
+        }
+
+        if (answer.IsFailure)
+        {
+            return Result<LiveRead, string>.Failure(answer.Error);
+        }
+
+        if (await liveAccount(cancellationToken) != expected)
+        {
+            return Result<LiveRead, string>.Failure("the live account changed while the CLI ran, so its figures may be another account's");
+        }
+
+        return Result<LiveRead, string>.Success(new LiveRead(
+            Result<JsonDocument, UsageReadFailure>.Success(JsonSerializer.SerializeToDocument(answer.Value.Body)),
+            answer.Value.CapturedAt));
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the usage of the live account {Account} was not read through the CLI: {Reason}; reading the usage endpoint instead")]
