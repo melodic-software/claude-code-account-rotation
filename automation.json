@@ -14,9 +14,6 @@
       "tools": {
         "biome": {
           "mode": "auto"
-        },
-        "ast-grep": {
-          "mode": "auto"
         }
       }
     },
