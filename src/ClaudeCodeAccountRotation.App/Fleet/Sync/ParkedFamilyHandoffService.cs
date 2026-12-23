@@ -685,8 +685,8 @@ internal sealed partial class ParkedFamilyHandoffService
             livePair?.Fingerprint,
             _profiles,
             new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
-            cancellationToken,
-            _slots.LocalMachine);
+            _slots.LocalMachine,
+            cancellationToken);
 
     private async Task<Result<string, string>> StagePulledPairAsync(
         string handoffId,

@@ -36,48 +36,23 @@ internal sealed record PeerV2PendingPatch(
 /// </summary>
 internal sealed class PeerV2PendingPatchStore
 {
-    private static readonly JsonSerializerOptions _serializerOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
+    private readonly JournalFile _file;
 
-    private readonly string _path;
+    public PeerV2PendingPatchStore(string appDataDirectory) =>
+        _file = new JournalFile(appDataDirectory, "peer-v2-pending-patch.json");
 
-    public PeerV2PendingPatchStore(string appDataDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-        _path = Path.Combine(Path.GetFullPath(appDataDirectory), "state", "peer-v2-pending-patch.json");
-    }
+    public bool Exists => _file.Exists;
 
-    public bool Exists => File.Exists(_path);
-
-    public async Task WriteAsync(PeerV2PendingPatch pending, CancellationToken cancellationToken)
+    public Task WriteAsync(PeerV2PendingPatch pending, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pending);
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(Document.From(pending), _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+        return _file.WriteAsync(Document.From(pending), cancellationToken);
     }
 
-    public async Task<PeerV2PendingPatch?> ReadAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(_path))
-        {
-            return null;
-        }
+    public async Task<PeerV2PendingPatch?> ReadAsync(CancellationToken cancellationToken) =>
+        (await _file.ReadAsync<Document>(cancellationToken))?.ToPending();
 
-        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
-        return JsonSerializer.Deserialize<Document>(bytes, _serializerOptions)?.ToPending();
-    }
-
-    public async Task ClearAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (File.Exists(_path))
-        {
-            await AtomicBytesFile.DeleteWithRetryAsync(_path, cancellationToken);
-        }
-    }
+    public Task ClearAsync(CancellationToken cancellationToken) => _file.ClearAsync(cancellationToken);
 
     private sealed class Document
     {

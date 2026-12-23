@@ -640,10 +640,6 @@ export function createAssignView() {
         return;
       }
       const sources = collectAssignLimitSources(rows, accounts);
-      if (!sources.length) {
-        sendAssignBatch(payload);
-        return;
-      }
       void checkLimitStops({
         sources,
         accounts,

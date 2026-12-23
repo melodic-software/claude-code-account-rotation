@@ -251,6 +251,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         (await FindAsync(SideName.Wsl, laptop)).ShouldBeNull();
 
         Task<string?> FindAsync(SideName side, MachineId localMachine) => SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(
-            accountFolder, side, fingerprint: null, TestContext.Current.CancellationToken, localMachine);
+            accountFolder, side, fingerprint: null, localMachine, TestContext.Current.CancellationToken);
     }
 }

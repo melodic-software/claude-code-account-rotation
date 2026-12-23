@@ -126,7 +126,7 @@ internal sealed partial class PeerV2ImportHandler
         string accountFolder = profileStore.FolderPathFor(receipt.Email);
 
         if (Directory.Exists(accountFolder)
-            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, cancellationToken, localMachine) is not null)
+            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, localMachine, cancellationToken) is not null)
         {
             return false;
         }
@@ -207,8 +207,8 @@ internal sealed partial class PeerV2ImportHandler
             outgoingAccountFolder,
             localSlotSide,
             outgoingFingerprint,
-            CancellationToken.None,
-            localMachine);
+            localMachine,
+            CancellationToken.None);
         if (heldSlot is null)
         {
             return;
@@ -260,8 +260,8 @@ internal sealed partial class PeerV2ImportHandler
             accountFolder,
             localSlotSide,
             incomingFingerprint,
-            CancellationToken.None,
-            localMachine);
+            localMachine,
+            CancellationToken.None);
         if (existingHeld is not null)
         {
             return (familyStore.FamilyIdFor(existingHeld), existingHeld);
@@ -309,8 +309,8 @@ internal sealed partial class PeerV2ImportHandler
             livePair?.Fingerprint,
             profileStore,
             _liveOwner,
-            CancellationToken.None,
-            localMachine);
+            localMachine,
+            CancellationToken.None);
     }
 
     private async Task<bool> IsSlotFreeForImportAsync(

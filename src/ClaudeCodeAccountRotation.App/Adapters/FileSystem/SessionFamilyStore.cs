@@ -257,8 +257,8 @@ internal sealed class SessionFamilyStore
         string accountFolder,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
-        CancellationToken cancellationToken,
-        MachineId? localMachine = null)
+        MachineId? localMachine,
+        CancellationToken cancellationToken)
     {
         string? sideOnlyMatch = null;
         foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
@@ -295,10 +295,10 @@ internal sealed class SessionFamilyStore
         string accountFolder,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
-        CancellationToken cancellationToken,
-        MachineId? localMachine = null)
+        MachineId? localMachine,
+        CancellationToken cancellationToken)
     {
-        if (await FindHeldSlotForSideAsync(accountFolder, side, fingerprint, cancellationToken, localMachine) is string held)
+        if (await FindHeldSlotForSideAsync(accountFolder, side, fingerprint, localMachine, cancellationToken) is string held)
         {
             return held;
         }
@@ -636,14 +636,7 @@ internal sealed class SessionFamilyStore
     {
         if (pairs is not null)
         {
-            try
-            {
-                return await pairs.ReadParkedAsync(slotPath, cancellationToken);
-            }
-            catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
+            return await pairs.TryReadParkedAsync(slotPath, cancellationToken);
         }
 
         return await TryReadPairFileAsync(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName), cancellationToken);

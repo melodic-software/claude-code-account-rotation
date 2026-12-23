@@ -47,15 +47,21 @@ public sealed partial record CiTokenSecret(string Name, CiSecretScope Scope, str
 
         if (repo is not null)
         {
-            return RepositoryPattern().IsMatch(repo)
+            return IsRepository(repo)
                 ? Result<CiTokenSecret, string>.Success(new CiTokenSecret(trimmedName, CiSecretScope.Repository, repo))
                 : Result<CiTokenSecret, string>.Failure("a repository is written owner/name");
         }
 
-        return OwnerPattern().IsMatch(org!)
+        return IsOwner(org!)
             ? Result<CiTokenSecret, string>.Success(new CiTokenSecret(trimmedName, CiSecretScope.Organization, org!))
             : Result<CiTokenSecret, string>.Failure("an organization is its GitHub login: letters, digits and single hyphens");
     }
+
+    /// <summary>Whether <paramref name="value"/> is written as a GitHub login.</summary>
+    public static bool IsOwner(string value) => OwnerPattern().IsMatch(value);
+
+    /// <summary>Whether <paramref name="value"/> is written as <c>owner/name</c>.</summary>
+    public static bool IsRepository(string value) => RepositoryPattern().IsMatch(value);
 
     /// <summary>
     /// Why no secret in one repository is ever written. Every secret this tool

@@ -128,8 +128,8 @@ internal sealed partial class PeerSyncService : IDisposable
             livePair?.Fingerprint,
             _localSources.Profiles,
             ownerRecord,
-            cancellationToken,
-            _localSources.Slots.LocalMachine);
+            _localSources.Slots.LocalMachine,
+            cancellationToken);
 
         List<PeerSideTelemetry> sides =
         [

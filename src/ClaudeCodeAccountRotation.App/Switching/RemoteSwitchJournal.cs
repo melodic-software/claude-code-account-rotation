@@ -1,7 +1,4 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -29,47 +26,21 @@ internal sealed record RemoteSwitchJournalEntry(
 /// <summary>Persists <see cref="RemoteSwitchJournalEntry"/> at <c>&lt;appdata&gt;/state/remote-switch-journal.json</c>.</summary>
 internal sealed class RemoteSwitchJournal
 {
-    private static readonly JsonSerializerOptions _serializerOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() },
-    };
+    private readonly JournalFile _file;
 
-    private readonly string _path;
+    public RemoteSwitchJournal(string appDataDirectory) =>
+        _file = new JournalFile(appDataDirectory, "remote-switch-journal.json");
 
-    public RemoteSwitchJournal(string appDataDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-        _path = Path.Combine(Path.GetFullPath(appDataDirectory), "state", "remote-switch-journal.json");
-    }
-
-    public async Task WriteAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
+    public Task WriteAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(Document.From(entry), _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+        return _file.WriteAsync(Document.From(entry), cancellationToken);
     }
 
-    public async Task<RemoteSwitchJournalEntry?> ReadOpenAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(_path))
-        {
-            return null;
-        }
+    public async Task<RemoteSwitchJournalEntry?> ReadOpenAsync(CancellationToken cancellationToken) =>
+        (await _file.ReadAsync<Document>(cancellationToken))?.ToEntry();
 
-        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
-        return JsonSerializer.Deserialize<Document>(bytes, _serializerOptions)?.ToEntry();
-    }
-
-    public async Task ClearAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (File.Exists(_path))
-        {
-            await AtomicBytesFile.DeleteWithRetryAsync(_path, cancellationToken);
-        }
-    }
+    public Task ClearAsync(CancellationToken cancellationToken) => _file.ClearAsync(cancellationToken);
 
     private sealed class Document
     {

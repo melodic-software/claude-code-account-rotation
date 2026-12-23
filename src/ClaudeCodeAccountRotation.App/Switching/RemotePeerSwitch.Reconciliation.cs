@@ -522,7 +522,7 @@ internal sealed partial class RemotePeerSwitch
                 continue;
             }
 
-            if (await SessionFamilySelector.TryReadParkedAsync(slotPath, context, cancellationToken) is not CredentialPair pair)
+            if (await context.Pairs.TryReadParkedAsync(slotPath, cancellationToken) is not CredentialPair pair)
             {
                 continue;
             }

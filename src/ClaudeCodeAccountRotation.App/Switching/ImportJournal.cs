@@ -1,7 +1,4 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -93,57 +90,30 @@ internal sealed record LastImportEntry(
 /// </summary>
 internal sealed class ImportJournal
 {
-    private static readonly JsonSerializerOptions _serializerOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() },
-    };
-
-    private readonly string _journalPath;
-    private readonly string _lastImportPath;
+    private readonly JournalFile _journal;
+    private readonly JournalFile _lastImport;
 
     public ImportJournal(string appDataDirectory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-        string state = Path.Combine(Path.GetFullPath(appDataDirectory), "state");
-        _journalPath = Path.Combine(state, "import-journal.json");
-        _lastImportPath = Path.Combine(state, "last-import.json");
+        _journal = new JournalFile(appDataDirectory, "import-journal.json");
+        _lastImport = new JournalFile(appDataDirectory, "last-import.json");
     }
 
-    public async Task WriteAsync(ImportJournalEntry entry, CancellationToken cancellationToken)
+    public Task WriteAsync(ImportJournalEntry entry, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        Directory.CreateDirectory(Path.GetDirectoryName(_journalPath)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(JournalDocument.From(entry), _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_journalPath, bytes, cancellationToken);
+        return _journal.WriteAsync(JournalDocument.From(entry), cancellationToken);
     }
 
-    public async Task<ImportJournalEntry?> ReadOpenAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(_journalPath))
-        {
-            return null;
-        }
+    public async Task<ImportJournalEntry?> ReadOpenAsync(CancellationToken cancellationToken) =>
+        (await _journal.ReadAsync<JournalDocument>(cancellationToken))?.ToEntry();
 
-        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_journalPath, cancellationToken);
-        return JsonSerializer.Deserialize<JournalDocument>(bytes, _serializerOptions)?.ToEntry();
-    }
+    public Task ClearAsync(CancellationToken cancellationToken) => _journal.ClearAsync(cancellationToken);
 
-    public async Task ClearAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (File.Exists(_journalPath))
-        {
-            await AtomicBytesFile.DeleteWithRetryAsync(_journalPath, cancellationToken);
-        }
-    }
-
-    public async Task WriteLastImportAsync(LastImportEntry entry, CancellationToken cancellationToken)
+    public Task WriteLastImportAsync(LastImportEntry entry, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        Directory.CreateDirectory(Path.GetDirectoryName(_lastImportPath)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(LastImportDocument.From(entry), _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_lastImportPath, bytes, cancellationToken);
+        return _lastImport.WriteAsync(LastImportDocument.From(entry), cancellationToken);
     }
 
     /// <summary>
@@ -153,25 +123,10 @@ internal sealed class ImportJournal
     /// that account means the new transaction, and answering either from the
     /// old row reports work that was never done.
     /// </summary>
-    public async Task ClearLastImportAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (File.Exists(_lastImportPath))
-        {
-            await AtomicBytesFile.DeleteWithRetryAsync(_lastImportPath, cancellationToken);
-        }
-    }
+    public Task ClearLastImportAsync(CancellationToken cancellationToken) => _lastImport.ClearAsync(cancellationToken);
 
-    public async Task<LastImportEntry?> ReadLastImportAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(_lastImportPath))
-        {
-            return null;
-        }
-
-        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_lastImportPath, cancellationToken);
-        return JsonSerializer.Deserialize<LastImportDocument>(bytes, _serializerOptions)?.ToEntry();
-    }
+    public async Task<LastImportEntry?> ReadLastImportAsync(CancellationToken cancellationToken) =>
+        (await _lastImport.ReadAsync<LastImportDocument>(cancellationToken))?.ToEntry();
 
     /// <summary>The on-disk shape: primitives only, so the value types need no converters.</summary>
     private sealed record JournalDocument(

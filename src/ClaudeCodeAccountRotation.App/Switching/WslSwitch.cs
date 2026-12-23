@@ -868,7 +868,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (loggedOut is null && remote.LiveAccount is AccountEmail outgoing)
         {
             string outgoingAccountFolder = _profiles.FolderPathFor(outgoing);
-            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, cancellationToken, _slots.LocalMachine)
+            outgoingFolder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(outgoingAccountFolder, peer.Side, remote.LiveFingerprint, _slots.LocalMachine, cancellationToken)
                 ?? outgoingAccountFolder;
             bool outgoingSlotHoldsPair = File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName));
 
@@ -922,7 +922,7 @@ internal sealed partial class WslSwitch : IDisposable
     private async Task<string> HeldSlotOrAccountFolderAsync(AccountEmail account, SideName side, CancellationToken cancellationToken)
     {
         string accountFolder = _profiles.FolderPathFor(account);
-        return await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, side, fingerprint: null, cancellationToken, _slots.LocalMachine)
+        return await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, side, fingerprint: null, _slots.LocalMachine, cancellationToken)
             ?? accountFolder;
     }
 
@@ -1321,16 +1321,7 @@ internal sealed partial class WslSwitch : IDisposable
             return null;
         }
 
-        CredentialPair? parked;
-        try
-        {
-            parked = await _pairs.ReadParkedAsync(folder, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-
+        CredentialPair? parked = await _pairs.TryReadParkedAsync(folder, cancellationToken);
         return parked is not null && parked.Fingerprint != sideFingerprint && _quota.IsLoginRejected(outgoing, parked.Fingerprint)
             ? parked
             : null;
@@ -1439,7 +1430,7 @@ internal sealed partial class WslSwitch : IDisposable
     {
         CredentialPair? live = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, cancellationToken, _slots.LocalMachine);
+        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, _slots.LocalMachine, cancellationToken);
     }
 
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>

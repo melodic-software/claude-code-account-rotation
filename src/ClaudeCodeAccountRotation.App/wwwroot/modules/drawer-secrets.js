@@ -243,15 +243,6 @@ async function resolveGenerateCiPayload(options) {
   return { body, picked };
 }
 
-function runWithLimitStopCheck(options) {
-  const { sources, accounts, host, anchor, onProceed } = options;
-  if (!sources.length) {
-    onProceed();
-    return;
-  }
-  void checkLimitStops({ sources, accounts, host, anchor, onProceed });
-}
-
 function mountCiTokenCodeStage(options) {
   const { panel, status, session, account, api, onSettle, onClose } = options;
   for (const node of signInNodes(session)) {
@@ -438,7 +429,7 @@ export function buildGenerateCiTokenPanel(ctx) {
       return;
     }
     const sources = limitStopSources(resolved.picked, dashboard.accounts, account.email);
-    runWithLimitStopCheck({
+    void checkLimitStops({
       sources,
       accounts: dashboard.accounts,
       host: panel,
@@ -702,7 +693,7 @@ export function buildApiKeyPanel(ctx) {
       return;
     }
     const sources = apiKeyLimitSources(resolved.picked, account.email);
-    runWithLimitStopCheck({
+    void checkLimitStops({
       sources,
       accounts: dashboard.accounts,
       host: panel,
@@ -852,7 +843,7 @@ export function buildQuickAssignPanel(ctx) {
       }
     };
     const sources = limitStopSources([role.item], dashboard.accounts, account.email);
-    runWithLimitStopCheck({
+    void checkLimitStops({
       sources,
       accounts: dashboard.accounts,
       host: panel,

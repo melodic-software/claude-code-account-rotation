@@ -442,6 +442,10 @@ export function checkLimitStops(options) {
   if (existing) {
     existing.remove();
   }
+  if (!sources.length) {
+    onProceed();
+    return Promise.resolve();
+  }
   const ask = (notice) =>
     new Promise((resolve) => {
       const box = el("div", "limit-stops");
