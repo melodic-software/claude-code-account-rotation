@@ -22,7 +22,7 @@ internal sealed partial class DashboardAssembler
 
         int cooldownCount = cards.Count(static card => IsCooldownBudgetSkip(card.Refresh));
         int spentCount = cards.Count(static card =>
-            card.Refresh.State == "budget-refused"
+            card.Refresh.State == Kebab(RefreshOutcomeKind.BudgetRefused)
             && string.Equals(card.Refresh.Message, RefreshMessages.BudgetSpent, StringComparison.Ordinal));
 
         List<string> counts = [];
@@ -34,9 +34,12 @@ internal sealed partial class DashboardAssembler
             if (entry.Key == RefreshOutcomeKind.BudgetRefused && cooldownCount > 0)
             {
                 upToDateCount = Math.Min(entry.Value, cooldownCount);
-                int remainingRefused = spentCount > 0
-                    ? Math.Min(entry.Value - upToDateCount, spentCount)
-                    : Math.Max(0, entry.Value - upToDateCount);
+                int remainingRefused = entry.Value - upToDateCount;
+                if (spentCount > 0)
+                {
+                    remainingRefused = Math.Min(remainingRefused, spentCount);
+                }
+
                 if (remainingRefused > 0)
                 {
                     counts.Add(remainingRefused.ToString(CultureInfo.InvariantCulture) + " budget refused");
@@ -65,7 +68,6 @@ internal sealed partial class DashboardAssembler
     }
 
     internal static bool IsCooldownBudgetSkip(RefreshStateView refresh) =>
-        refresh.State == "budget-refused"
-        && refresh.Message is string message
-        && message.StartsWith("read ", StringComparison.Ordinal);
+        refresh.State == Kebab(RefreshOutcomeKind.BudgetRefused)
+        && RefreshMessages.IsReadRecently(refresh.Message);
 }

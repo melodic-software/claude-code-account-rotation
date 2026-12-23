@@ -5,6 +5,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -133,7 +134,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return Result<PeerTransportResponse, string>.Failure("invalid peer transport operation: " + request.Operation);
         }
 
-        if (!IsRootOriginUri(peer.Endpoint.BaseUri))
+        if (!FleetConfigurationParser.IsRootOriginUri(peer.Endpoint.BaseUri))
         {
             return Result<PeerTransportResponse, string>.Failure("peer baseUrl must not include a path prefix, query, or fragment");
         }
@@ -248,19 +249,8 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
             return false;
         }
 
-        method = verb.ToUpperInvariant() switch
-        {
-            "GET" => HttpMethod.Get,
-            "POST" => HttpMethod.Post,
-            _ => new HttpMethod(verb.ToUpperInvariant()),
-        };
+        method = new HttpMethod(verb.ToUpperInvariant());
         pathAndQuery = path;
         return true;
     }
-
-    private static bool IsRootOriginUri(Uri uri) =>
-        uri.IsAbsoluteUri
-        && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
-        && string.IsNullOrEmpty(uri.Query)
-        && string.IsNullOrEmpty(uri.Fragment);
 }

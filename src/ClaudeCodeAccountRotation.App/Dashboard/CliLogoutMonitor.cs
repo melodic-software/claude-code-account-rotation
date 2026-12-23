@@ -143,10 +143,6 @@ internal sealed partial class CliLogoutMonitor(
             OAuthAccountBlock? block = await stateFile.ReadAccountBlockAsync(cancellationToken);
             return block?.Email?.Value;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             return null;
@@ -155,7 +151,7 @@ internal sealed partial class CliLogoutMonitor(
 
     private async Task<string?> OwnerEmailAsync(CancellationToken cancellationToken)
     {
-        string path = Path.Combine(options.AppDataDirectory, "state", "live-owner.json");
+        string path = LiveOwnerRecord.PathUnder(options.AppDataDirectory);
         if (!File.Exists(path))
         {
             return null;
@@ -173,10 +169,6 @@ internal sealed partial class CliLogoutMonitor(
             }
 
             return AccountEmail.Parse(email).Match(static parsed => parsed.Value, static _ => (string?)null);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
         catch (Exception exception) when (exception is IOException or JsonException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
