@@ -14,9 +14,6 @@
       "tools": {
         "biome": {
           "mode": "auto"
-        },
-        "ast-grep": {
-          "mode": "auto"
         }
       }
     },
@@ -25,7 +22,6 @@
       "gitleaks": true,
       "editorconfig": true,
       "markdown": true,
-      "shellcheck": false,
       "actionlint": true,
       "execBit": true,
       "machineSpecificPaths": true,
@@ -151,7 +147,14 @@
     },
     "recover-red-main": {
       "enabled": true,
-      "allowedEffects": ["read-only", "comment", "label", "issue-write", "branch-push", "pull-request-write"]
+      "allowedEffects": [
+        "read-only",
+        "comment",
+        "label",
+        "issue-write",
+        "branch-push",
+        "pull-request-write"
+      ]
     }
   },
   "telemetry": {

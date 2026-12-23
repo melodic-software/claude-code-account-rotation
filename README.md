@@ -922,7 +922,8 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ## Build
 
-Requires the .NET SDK pinned in `global.json`.
+Requires the .NET SDK pinned in `global.json`. `lefthook install` sets up the git hooks that the
+[standards hook setup](https://github.com/melodic-software/standards/blob/main/components/lefthook/README.md) describes.
 
 ```bash
 dotnet restore --locked-mode
@@ -961,9 +962,8 @@ copy a template over an existing config.
 
 The app calls the GitHub API only through `gh`, for the lane catalog, Check roles, CI secret writes,
 kill-switch toggles, the key-credit reset after a key push, the secret metadata those need, and the
-opt-in `apiKeyAutoRotation` checks, and never
-to look for releases; the dashboard has no "update available" line. Compare
-`claude-code-account-rotation --version` with
+opt-in `apiKeyAutoRotation` checks, and never to look for releases; the dashboard has no "update
+available" line. Compare `claude-code-account-rotation --version` with
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.
 
 Install the two sides in either order. Neither install has to wait for the other, and neither
