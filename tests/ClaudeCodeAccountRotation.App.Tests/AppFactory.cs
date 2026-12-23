@@ -323,7 +323,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             {
                 Directory.Delete(Root, recursive: true);
             }
-            catch (IOException) when (attemptsLeft > 0)
+            catch (Exception exception) when (attemptsLeft > 0 && exception is IOException or UnauthorizedAccessException)
             {
                 attemptsLeft--;
                 await Task.Delay(TimeSpan.FromMilliseconds(50));
