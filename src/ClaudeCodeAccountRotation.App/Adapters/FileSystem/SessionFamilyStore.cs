@@ -264,7 +264,7 @@ internal sealed class SessionFamilyStore
             }
 
             HolderRecord? record = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-            if (record is null || record.Side != side || !SlotStateRule.IsLocalMachine(record, localMachine))
+            if (!SlotStateRule.IsHeldBy(record, side, localMachine))
             {
                 continue;
             }
@@ -302,7 +302,7 @@ internal sealed class SessionFamilyStore
         {
             string slotPath = SlotPathFor(accountFolder, familyId);
             HolderRecord? superseded = await SupersededFamilyFile.ReadAsync(slotPath, cancellationToken);
-            if (superseded is null || superseded.Side != side || !SlotStateRule.IsLocalMachine(superseded, localMachine))
+            if (!SlotStateRule.IsHeldBy(superseded, side, localMachine))
             {
                 continue;
             }

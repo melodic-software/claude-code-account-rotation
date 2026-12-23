@@ -689,6 +689,23 @@ public sealed class WslSwitchTests
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("""{"forceLoginOrgUUID":"org-uuid"}""", SwitchRefusal.SwitchingBlockedByManagedPolicy)]
+    [InlineData("{ invalid json", SwitchRefusal.ManagedPolicyUnreadable)]
+    public async Task ASwitchUnderABlockingManagedPolicyIsRefused(string managedSettings, SwitchRefusal expected)
+    {
+        using WslSwitchHarness harness = new();
+        await SetUpAsync(harness);
+        await File.WriteAllTextAsync(Path.Combine(harness.Root, "managed-settings.json"), managedSettings, Token);
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result =
+            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+
+        result.Error.ShouldBe(expected);
+        harness.MailboxFiles().ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task ASwitchToASlotThisSideHoldsIsRefusedAsHeldByTheOtherSide()
     {

@@ -794,14 +794,9 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         ManagedLoginPolicy policy = await _policyReader.ReadAsync(cancellationToken);
-        if (policy.Unreadable)
+        if (policy.RefusalOrNull() is SwitchRefusal policyRefusal)
         {
-            return Refuse(SwitchRefusal.ManagedPolicyUnreadable);
-        }
-
-        if (policy.BlocksSwitching)
-        {
-            return Refuse(SwitchRefusal.SwitchingBlockedByManagedPolicy);
+            return Refuse(policyRefusal);
         }
 
         WindowsHold hold = await WindowsHoldAsync(cancellationToken);

@@ -87,14 +87,9 @@ public static class SwitchPlanner
             return Refuse(SwitchRefusal.TargetLoginExpired);
         }
 
-        if (input.Policy.Unreadable)
+        if (input.Policy.RefusalOrNull() is SwitchRefusal policyRefusal)
         {
-            return Refuse(SwitchRefusal.ManagedPolicyUnreadable);
-        }
-
-        if (input.Policy.BlocksSwitching)
-        {
-            return Refuse(SwitchRefusal.SwitchingBlockedByManagedPolicy);
+            return Refuse(policyRefusal);
         }
 
         AccountEmail? outgoing = input.Live.HasCredentials ? liveEmail : null;
@@ -110,7 +105,7 @@ public static class SwitchPlanner
             input.Target.Account));
     }
 
-    private static bool SameDirectory(string first, string second)
+    public static bool SameDirectory(string first, string second)
     {
         string left = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first));
         string right = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second));
