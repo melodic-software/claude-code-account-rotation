@@ -44,7 +44,6 @@ internal sealed partial class ParkedFamilyHandoffService
     public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
 
-    // The page is not served until startup reconciliation ends, and --open gives up after DetachedLeader.StartBound.
     public static readonly TimeSpan StartupAckSendLimit = RemotePeerHttpClientPool.SyncProbeTimeout;
 
     private const string LineageAlreadyHeld = "this machine already holds a credential pair of that token family";
