@@ -9,8 +9,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Removed
 
 - **Unused switches:** the CI check no longer reads or shows `LOCAL_CODEX_RUNNER_ENABLED`,
-  `LOCAL_GEMINI_RUNNER_ENABLED` and `GOOGLE_PROVIDER_DISABLED`. The CI lanes no longer have the
-  runners and the provider that these switches controlled.
+  `LOCAL_GEMINI_RUNNER_ENABLED` and `GOOGLE_PROVIDER_DISABLED`. The CI lanes have no Codex or
+  Gemini runner and no Google provider.
 
 ## [3.11.2] - 2026-12-23
 
