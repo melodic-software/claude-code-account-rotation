@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
@@ -7,23 +8,43 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 /// Contract and polarity tests for the canonical <c>switches.json</c> manifest
 /// embedded from <c>standards/components/configuration-switches/switches.json</c>.
 /// </summary>
-public sealed class ConfigurationSwitchCatalogTests
+public sealed partial class ConfigurationSwitchCatalogTests
 {
     [Fact]
-    public void EmbeddedCatalogLoadsAllCanonicalSwitches()
+    public void EverySwitchNamedInTheSourceIsInTheCatalog()
     {
-        ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
+        string root = LocateRepositoryRoot();
+        (string File, string Name)[] named =
+        [
+            .. Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
+                .Where(static file => Path.GetExtension(file) is ".cs" or ".js")
+                .SelectMany(file => SwitchNameLiteral().Matches(File.ReadAllText(file))
+                    .Select(match => (Path.GetRelativePath(root, file), match.Groups["name"].Value))),
+        ];
 
-        catalog.Switches.Select(static item => item.Name).ShouldBe([
-            "AUTOMATION_LANES_ENABLED",
-            "AUTOMATION_LANES_REPO_ENABLED",
-            "METERED_API_KEYS_ENABLED",
-            "PR_REVIEW_DISABLED",
-            "SECURITY_REVIEW_DISABLED",
-            "ANTHROPIC_PROVIDER_DISABLED",
-            "OPENAI_PROVIDER_DISABLED",
-        ]);
+        named.ShouldNotBeEmpty();
+        named.Where(static use => ConfigurationSwitchCatalog.Default.Find(use.Name) is null)
+            .Select(static use => use.File + " names " + use.Name + ", which is not in switches.json.")
+            .ShouldBeEmpty(
+                "Every switch that the source names must be in the switch catalog. "
+                + "Correct the name, or stop using a switch that was removed. "
+                + "For a new switch, add it to components/configuration-switches/switches.json in melodic-software/standards and bring that file here unchanged. "
+                + "Adding the name only to the copy here, or excluding it from this test, is not a fix.");
     }
+
+    private static string LocateRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.ShouldNotBeNull().FullName;
+    }
+
+    [GeneratedRegex(@"(?<!Environment\[)(?<quote>[""'`])(?<name>[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED))\k<quote>")]
+    private static partial Regex SwitchNameLiteral();
 
     [Fact]
     public void EmbeddedCatalogEnforcesSuffixPolarityAndOrgLockInvariants()
