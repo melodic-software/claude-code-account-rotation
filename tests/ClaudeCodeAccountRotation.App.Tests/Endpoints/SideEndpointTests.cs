@@ -92,6 +92,31 @@ public sealed class SideEndpointTests
     private static JsonObject Card(JsonObject dashboard, string email) =>
         dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == email)!.AsObject();
 
+    private static async Task<JsonObject> DashboardAsync(HttpClient client) =>
+        (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+
+    private static async Task<RefreshTokenFingerprint> SeedLiveSidesAsync(FollowerAppFactory follower, AppFactory leader)
+    {
+        RefreshTokenFingerprint held = await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
+        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
+        await leader.WriteStateFileAsync("w@example.com", Token);
+        return held;
+    }
+
+    private static async Task<RefreshTokenFingerprint> SeedHandOffAsync(FollowerAppFactory follower, AppFactory leader)
+    {
+        RefreshTokenFingerprint held = await SeedLiveSidesAsync(follower, leader);
+        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        return held;
+    }
+
+    private static async Task WriteTeeAsync(FollowerAppFactory follower, string email)
+    {
+        string folder = Path.Combine(follower.Roots.LiveDirectory, "rate-limits");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "rate-limits.json"), RateLimitsTeeFileReaderTests.Tee(email), Token);
+    }
+
     [Fact]
     public async Task AReadThatFailsBeforeItsBoundNamesTheFailureNotATimeout()
     {
@@ -109,10 +134,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        RefreshTokenFingerprint outgoing = await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint outgoing = await SeedHandOffAsync(follower, leader);
         leader.RemoteControl.Running = true;
         using HttpClient client = leader.CreateMutatingClient();
 
@@ -148,9 +170,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        RefreshTokenFingerprint held = await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
+        RefreshTokenFingerprint held = await SeedLiveSidesAsync(follower, leader);
         string slot = Path.Combine(follower.Roots.Store, Outgoing);
         Directory.CreateDirectory(slot);
         await File.WriteAllTextAsync(
@@ -175,7 +195,7 @@ public sealed class SideEndpointTests
         File.Exists(HolderRecordFile.PathIn(slot)).ShouldBeFalse();
         Directory.GetFiles(follower.Roots.Mailbox).ShouldBeEmpty();
         (await CredentialFiles.FingerprintAsync(leader.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-w").Fingerprint);
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
         Card(dashboard, Outgoing)["slot"]!.GetValue<string>().ShouldBe("parked");
         Card(dashboard, Outgoing)["chip"]!.GetValue<string>().ShouldBe("parked");
         dashboard.ToJsonString().ShouldNotContain("refresh-a");
@@ -205,14 +225,11 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+        JsonObject dashboard = await DashboardAsync(client);
 
         Card(dashboard, Incoming)["slot"]!.GetValue<string>().ShouldBe("held-elsewhere");
         Card(dashboard, Outgoing)["slot"]!.GetValue<string>().ShouldBe("parked");
@@ -231,17 +248,12 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
-        string tee = Path.Combine(follower.Roots.LiveDirectory, "rate-limits", "rate-limits.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(tee)!);
-        await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Incoming), Token);
+        await WriteTeeAsync(follower, Incoming);
 
-        JsonObject card = Card((await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!, Incoming);
+        JsonObject card = Card(await DashboardAsync(client), Incoming);
 
         card["usage"]!["source"]!.GetValue<string>().ShouldBe("snapshot");
         card["usage"]!["capturedAt"]!.GetValue<DateTimeOffset>()
@@ -265,10 +277,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
         follower.Usage.Answers.Enqueue(Quota.ScriptedUsage.Ok());
@@ -280,7 +289,7 @@ public sealed class SideEndpointTests
 
         follower.Usage.AccessTokens.ShouldBe(["access-refresh-b"]);
         leader.Outbound.Requests.Count.ShouldBe(outboundBefore);
-        JsonObject card = Card((await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!, Incoming);
+        JsonObject card = Card(await DashboardAsync(client), Incoming);
         card["usage"]!["source"]!.GetValue<string>().ShouldBe("refresh");
         card["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
     }
@@ -297,18 +306,13 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
-        string tee = Path.Combine(follower.Roots.LiveDirectory, "rate-limits", "rate-limits.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(tee)!);
-        await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Outgoing), Token);
+        await SeedHandOffAsync(follower, leader);
+        await WriteTeeAsync(follower, Outgoing);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
-        await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Incoming), Token);
+        await WriteTeeAsync(follower, Incoming);
 
-        JsonObject card = Card((await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!, Incoming);
+        JsonObject card = Card(await DashboardAsync(client), Incoming);
 
         card["usage"]!["source"].ShouldBeNull();
     }
@@ -324,23 +328,18 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new() { OfflineFrom = "/api/import/commit" };
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
-        string tee = Path.Combine(follower.Roots.LiveDirectory, "rate-limits", "rate-limits.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(tee)!);
-        await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Outgoing), Token);
+        await SeedHandOffAsync(follower, leader);
+        await WriteTeeAsync(follower, Outgoing);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).IsSuccessStatusCode.ShouldBeFalse();
 
         link.Offline = false;
         link.OfflineFrom = null;
-        await File.WriteAllTextAsync(tee, RateLimitsTeeFileReaderTests.Tee(Incoming), Token);
+        await WriteTeeAsync(follower, Incoming);
         JsonObject card = [];
         for (int attempt = 0; attempt < 5; attempt++)
         {
-            card = Card((await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!, Incoming);
+            card = Card(await DashboardAsync(client), Incoming);
         }
 
         card["usage"]!["source"].ShouldBeNull();
@@ -352,10 +351,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
 
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -375,9 +371,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
+        await SeedLiveSidesAsync(follower, leader);
         using HttpClient client = leader.CreateClient();
 
         JsonObject running = (await client.GetFromJsonAsync<JsonObject>(_wslSide, Token))!;
@@ -397,9 +391,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
+        await SeedLiveSidesAsync(follower, leader);
         using HttpClient client = leader.CreateClient();
         using AppFactory alone = new();
         using HttpClient aloneClient = alone.CreateClient();
@@ -425,15 +417,12 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
         link.OfflineFrom = "/api/import";
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
-        JsonObject stranded = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+        JsonObject stranded = await DashboardAsync(client);
 
         string[] warnings = [.. stranded["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>())];
         warnings.ShouldContain(warning => warning.Contains(Incoming, StringComparison.Ordinal) && warning.Contains("in transit", StringComparison.Ordinal));
@@ -444,7 +433,7 @@ public sealed class SideEndpointTests
 
         using (await leader.Services.GetRequiredService<CredentialMutationGate>().AcquireAsync(TimeSpan.FromSeconds(5), Token))
         {
-            JsonObject deferred = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+            JsonObject deferred = await DashboardAsync(client);
             deferred["warnings"]!.AsArray().ShouldContain(warning => warning!.GetValue<string>().Contains("in transit", StringComparison.Ordinal));
         }
 
@@ -455,7 +444,7 @@ public sealed class SideEndpointTests
     {
         for (int attempt = 0; attempt < 100; attempt++)
         {
-            JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(_dashboard, Token))!;
+            JsonObject dashboard = await DashboardAsync(client);
             if (!dashboard["warnings"]!.AsArray().Any(warning => warning!.GetValue<string>().Contains("in transit", StringComparison.Ordinal)))
             {
                 return true;
@@ -526,10 +515,7 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new();
         await using AppFactory leader = LeaderOver(follower, link);
-        await follower.Roots.WriteLiveAsync(Outgoing, "refresh-a", Token);
-        await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-w", Token);
-        await leader.WriteStateFileAsync("w@example.com", Token);
-        await leader.ParkedProfileAsync(Incoming, "refresh-b", Token);
+        await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
 
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
