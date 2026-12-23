@@ -84,7 +84,7 @@ internal static class ParkedFolderAdmission
     /// <see cref="SubscriptionTierPolicy.Evaluate"/> takes a null block. Throwing here
     /// instead would turn a held file into a refusal.
     /// </summary>
-    private static async Task<OAuthAccountBlock?> ReadAccountAsync(ProfileFolderStore profiles, string folderPath, CancellationToken cancellationToken)
+    internal static async Task<OAuthAccountBlock?> ReadAccountAsync(ProfileFolderStore profiles, string folderPath, CancellationToken cancellationToken)
     {
         try
         {

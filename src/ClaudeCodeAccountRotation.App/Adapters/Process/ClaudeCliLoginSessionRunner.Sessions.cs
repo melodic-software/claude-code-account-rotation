@@ -11,7 +11,6 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 internal sealed partial class ClaudeCliLoginSessionRunner
 {
     /// <inheritdoc />
-    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump started in this method; this host has no SynchronizationContext.")]
     public async Task<Result<LoginSession, SessionFamilyLoginError>> StartSessionFamilyAsync(
         AccountEmail email,
         SessionFamilyId? familyId,
@@ -19,14 +18,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner
     {
         if (familyId is { IsDefault: true })
         {
-            return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "Secondary session login requires a non-default session family id."));
+            return CouldNotStart("Secondary session login requires a non-default session family id.");
         }
 
         if (_sessionFamilies is null || _sessionFamilyAdmission is null)
         {
-            return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "Session family storage is not configured."));
+            return CouldNotStart("Session family storage is not configured.");
         }
 
         Session session;
@@ -39,16 +36,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             }
             catch (TimeoutException)
             {
-                return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                    new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, "another credential change is in progress; try the login again in a moment"));
+                return CouldNotStart(BusyMessage);
             }
 
             if (IsSessionFamilyLoginRunning(email))
             {
-                return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                    new SessionFamilyLoginError(
-                        SessionFamilyLoginErrorKind.LoginInProgress,
-                        "a session login for " + email.Value + " is already running; finish it or let it expire first"));
+                return AlreadyRunning(email);
             }
 
             Result<SessionFamilyId, SessionFamilyLoginError> resolvedFamily = ResolveTargetFamilyUnderGate(email, familyId);
@@ -61,18 +54,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             string destinationSlot = _sessionFamilies.SlotPathFor(email, targetFamily);
             if (RunningAgainst(destinationSlot) is not null)
             {
-                return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                    new SessionFamilyLoginError(
-                        SessionFamilyLoginErrorKind.LoginInProgress,
-                        "a session login for " + email.Value + " is already running; finish it or let it expire first"));
+                return AlreadyRunning(email);
             }
 
             if (IsDestinationSlotOccupied(destinationSlot))
             {
-                return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                    new SessionFamilyLoginError(
-                        SessionFamilyLoginErrorKind.CouldNotStart,
-                        "session " + targetFamily.Value + " for " + email.Value + " already exists or is in transit"));
+                return CouldNotStart("session " + targetFamily.Value + " for " + email.Value + " already exists or is in transit");
             }
 
             var id = LoginSessionId.New();
@@ -81,8 +68,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             if (child.IsFailure)
             {
                 SessionFamilyLoginAdmission.CleanupStagingFolder(stagingFolder);
-                return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                    new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, child.Error));
+                return CouldNotStart(child.Error);
             }
 
             session = new Session(
@@ -93,49 +79,34 @@ internal sealed partial class ClaudeCliLoginSessionRunner
                 credentialFileAtStart: null,
                 accountAtStart: null,
                 _clock.GetUtcNow() + SessionLifetime,
-                SessionLifetime,
                 _clock,
                 sessionFamily: targetFamily,
                 destinationSlotFolder: destinationSlot);
-            session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
-            _sessions[session.Id.Value] = session;
-            LogLoginStarted(session.Email.Value);
+            Launch(session);
         }
         finally
         {
             permit?.Dispose();
         }
 
-        await WaitAsync(session.Started.Task, cancellationToken);
-        if (session.SignInUrl is null)
-        {
-            Cancel(session);
-            return Result<LoginSession, SessionFamilyLoginError>.Failure(
-                new SessionFamilyLoginError(
-                    SessionFamilyLoginErrorKind.CouldNotStart,
-                    "the CLI printed no sign-in URL; run `claude auth login` by hand once to see what it says"));
-        }
+        Result<LoginSession, string> started = await SignInSnapshotAsync(session, cancellationToken);
+        return started.IsSuccess
+            ? Result<LoginSession, SessionFamilyLoginError>.Success(started.Value)
+            : CouldNotStart(started.Error);
 
-        return Result<LoginSession, SessionFamilyLoginError>.Success(Snapshot(session));
+        static Result<LoginSession, SessionFamilyLoginError> CouldNotStart(string message) =>
+            Result<LoginSession, SessionFamilyLoginError>.Failure(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, message));
+
+        static Result<LoginSession, SessionFamilyLoginError> AlreadyRunning(AccountEmail email) =>
+            Result<LoginSession, SessionFamilyLoginError>.Failure(
+                new SessionFamilyLoginError(
+                    SessionFamilyLoginErrorKind.LoginInProgress,
+                    "a session login for " + email.Value + " is already running; finish it or let it expire first"));
     }
 
     /// <inheritdoc />
-    public bool IsSessionFamilyLoginRunning(AccountEmail email)
-    {
-        EvictFinishedSessions();
-        foreach (Session running in _sessions.Values)
-        {
-            EnforceExpiry(running);
-            if (running.State == LoginSessionState.Pending
-                && running.SessionFamily is not null
-                && running.Email == email)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public bool IsSessionFamilyLoginRunning(AccountEmail email) =>
+        FindPending(running => running.SessionFamily is not null && running.Email == email) is not null;
 
     private Result<SessionFamilyId, SessionFamilyLoginError> ResolveTargetFamilyUnderGate(AccountEmail email, SessionFamilyId? requested)
     {
@@ -160,19 +131,40 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         || File.Exists(HolderRecordFile.PathIn(destinationSlot))
         || _sessionFamilies!.HasTransitFile(destinationSlot);
 
-    private async Task<(LoginSessionState State, string Message, bool KeepOldOnRetry, bool RunLogout)?> TryFinishSessionFamilyAsync(Session session)
+    private async Task<(LoginSessionState State, string Message)?> TryFinishSessionFamilyAsync(Session session)
     {
         if (session.SessionFamily is not SessionFamilyId familyId || _sessionFamilyAdmission is null)
         {
             return null;
         }
 
-        (LoginSessionState familyState, string familyMessage) = await _sessionFamilyAdmission.AdmitAsync(
+        return await _sessionFamilyAdmission.AdmitAsync(
             session.Email,
             familyId,
             session.Folder,
             CancellationToken.None);
-        return (familyState, familyMessage, false, false);
+    }
+
+    /// <summary>Starts the session's reader and registers the session. Called with the mutation gate held.</summary>
+    private void Launch(Session session)
+    {
+        session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
+        _sessions[session.Id.Value] = session;
+        LogLoginStarted(session.Email.Value);
+    }
+
+    /// <summary>The session once its sign-in URL is in, or a failure, with the login cancelled, when none came.</summary>
+    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump; this host has no SynchronizationContext.")]
+    private async Task<Result<LoginSession, string>> SignInSnapshotAsync(Session session, CancellationToken cancellationToken)
+    {
+        await session.Started.Task.WaitForReplyAsync(_replyBudget, _clock, cancellationToken);
+        if (session.SignInUrl is null)
+        {
+            Cancel(session);
+            return Result<LoginSession, string>.Failure(NoUrlMessage);
+        }
+
+        return Result<LoginSession, string>.Success(Snapshot(session));
     }
 
     /// <summary>One login in flight, with the child it drives and the buffer it reads.</summary>
@@ -186,7 +178,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             byte[]? credentialFileAtStart,
             OAuthAccountBlock? accountAtStart,
             DateTimeOffset expiresAt,
-            TimeSpan lifetime,
             TimeProvider clock,
             SessionFamilyId? sessionFamily = null,
             string? destinationSlotFolder = null)
@@ -199,7 +190,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             AccountAtStart = accountAtStart;
             CredentialFileDigestAtStart = Digest(credentialFileAtStart);
             ExpiresAt = expiresAt;
-            Lifetime = new CancellationTokenSource(lifetime, clock);
+            Lifetime = new CancellationTokenSource(SessionLifetime, clock);
             SessionFamily = sessionFamily;
             DestinationSlotFolder = destinationSlotFolder;
         }

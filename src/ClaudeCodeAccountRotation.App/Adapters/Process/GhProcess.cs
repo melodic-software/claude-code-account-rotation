@@ -20,7 +20,7 @@ internal static class GhProcess
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
-        ProcessStartInfo startInfo = new(executable)
+        ProcessStartInfo startInfo = new(executable, arguments)
         {
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -28,11 +28,6 @@ internal static class GhProcess
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        foreach (string argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
         startInfo.Environment["GH_PROMPT_DISABLED"] = "1";
         startInfo.Environment["GH_NO_UPDATE_NOTIFIER"] = "1";
 

@@ -37,37 +37,6 @@ internal interface ICiSecretWriter
         IReadOnlyList<string> repositories,
         string value,
         CancellationToken cancellationToken);
-
-    /// <summary>Writes one Actions secret for <paramref name="target"/> without placing the value on the command line.</summary>
-    Task<Result<Unit, string>> SetScopedAsync(
-        GitHubScopeTarget target,
-        string name,
-        SecretScopeOptions options,
-        string value,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(options);
-        if (target.Scope == GitHubScopeKind.Enterprise)
-        {
-            return Task.FromResult(Result<Unit, string>.Failure(GhSecretWriter.EnterpriseSecretRefusal));
-        }
-
-        if (target.Scope == GitHubScopeKind.Repository)
-        {
-            return Task.FromResult(Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal));
-        }
-
-        if (target.Scope == GitHubScopeKind.Organization)
-        {
-            Result<CiTokenSecret, string> parsed = CiTokenSecret.Parse(name, null, target.Owner);
-            return parsed.IsSuccess
-                ? SetAsync(parsed.Value, options.Visibility, options.Repositories ?? [], value, cancellationToken)
-                : Task.FromResult(Result<Unit, string>.Failure(parsed.Error));
-        }
-
-        return Task.FromResult(Result<Unit, string>.Failure("this secret writer supports organization secrets only"));
-    }
 }
 
 /// <summary>The writer when no <c>gh</c> could be found: every set fails with the reason, before any token is made.</summary>
@@ -95,13 +64,7 @@ internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
-        string refusal = target.Scope switch
-        {
-            GitHubScopeKind.Enterprise => GhSecretWriter.EnterpriseSecretRefusal,
-            GitHubScopeKind.Repository => CiTokenSecret.RepositorySecretRefusal,
-            _ => reason,
-        };
-        return Task.FromResult(Result<Unit, string>.Failure(refusal));
+        return Task.FromResult(Result<Unit, string>.Failure(GhSecretWriter.ScopeRefusal(target) ?? reason));
     }
 }
 
@@ -132,17 +95,20 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
     public const string EnterpriseSecretRefusal =
         "gh secret set does not support enterprise-scoped Actions secrets; target an organization or repository instead";
 
+    /// <summary>Why a secret of <paramref name="target"/>'s scope is never written, or null for an organization's.</summary>
+    internal static string? ScopeRefusal(GitHubScopeTarget target) => target.Scope switch
+    {
+        GitHubScopeKind.Enterprise => EnterpriseSecretRefusal,
+        GitHubScopeKind.Repository => CiTokenSecret.RepositorySecretRefusal,
+        _ => null,
+    };
+
     /// <summary>The <c>gh</c> on PATH, or the reason there is none.</summary>
     public static Result<string, string> Locate(string? pathVariable, bool isWindows)
     {
-        string name = isWindows ? "gh.exe" : "gh";
-        foreach (string directory in (pathVariable ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        if (ClaudeExecutableLocator.FindOnPath(pathVariable, isWindows ? "gh.exe" : "gh") is string path)
         {
-            string path = Path.Combine(directory, name);
-            if (File.Exists(path))
-            {
-                return Result<string, string>.Success(path);
-            }
+            return Result<string, string>.Success(path);
         }
 
         return Result<string, string>.Failure("the GitHub CLI (gh) was not found on PATH; install it and run `gh auth login` first");
@@ -215,13 +181,13 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
     /// <summary><c>gh auth status</c>: exit 0 when gh holds a working sign-in.</summary>
     public async Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken)
     {
-        Result<int, string> status = await RunAsync(["auth", "status"], input: null, cancellationToken);
+        Result<GhExit, string> status = await GhProcess.RunAsync(executable, ["auth", "status"], input: null, timeout, cancellationToken);
         if (status.IsFailure)
         {
             return Result<Unit, string>.Failure(status.Error);
         }
 
-        return status.Value == 0
+        return status.Value.ExitCode == 0
             ? Result<Unit, string>.Success(Unit.Value)
             : Result<Unit, string>.Failure("the GitHub CLI is not signed in; run `gh auth login` first");
     }
@@ -257,14 +223,9 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(options);
-        if (target.Scope == GitHubScopeKind.Enterprise)
+        if (ScopeRefusal(target) is string refusal)
         {
-            return Result<Unit, string>.Failure(EnterpriseSecretRefusal);
-        }
-
-        if (target.Scope == GitHubScopeKind.Repository)
-        {
-            return Result<Unit, string>.Failure(CiTokenSecret.RepositorySecretRefusal);
+            return Result<Unit, string>.Failure(refusal);
         }
 
         ActionsScopePath.ValidateName(name);
@@ -287,14 +248,5 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
             : Result<Unit, string>.Failure(
                 "gh secret set exited with code " + set.Value.ExitCode
                 + "; check `gh auth status` and that you may write secrets for " + target.Owner);
-    }
-
-    /// <summary>Runs gh with <paramref name="input"/>, if any, on its standard input, and returns its exit code alone.</summary>
-    private async Task<Result<int, string>> RunAsync(IReadOnlyList<string> arguments, string? input, CancellationToken cancellationToken)
-    {
-        Result<GhExit, string> run = await GhProcess.RunAsync(executable, arguments, input, timeout, cancellationToken);
-        return run.IsSuccess
-            ? Result<int, string>.Success(run.Value.ExitCode)
-            : Result<int, string>.Failure(run.Error);
     }
 }

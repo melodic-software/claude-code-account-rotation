@@ -148,28 +148,32 @@ internal static class ClaudeExecutableLocator
                 : Result<ClaudeExecutable, string>.Failure("the configured claudeExecutable does not exist: " + configured);
         }
 
-        string[] directories = (pathVariable ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        string[] nativeNames = isWindows ? ["claude.exe"] : ["claude"];
-        string[] shimNames = isWindows ? ["claude.cmd"] : [];
-
-        foreach (string[] candidates in new[] { nativeNames, shimNames })
+        string[] names = isWindows ? ["claude.exe", "claude.cmd"] : ["claude"];
+        foreach (string name in names)
         {
-            foreach (string directory in directories)
+            if (FindOnPath(pathVariable, name) is string path)
             {
-                foreach (string candidate in candidates)
-                {
-                    string path = Path.Combine(directory, candidate);
-                    if (File.Exists(path))
-                    {
-                        return Result<ClaudeExecutable, string>.Success(Describe(path, isWindows, systemDirectory));
-                    }
-                }
+                return Result<ClaudeExecutable, string>.Success(Describe(path, isWindows, systemDirectory));
             }
         }
 
         return Result<ClaudeExecutable, string>.Failure(
             "no claude executable was found on PATH; set the claudeExecutable configuration key to its full path");
+    }
+
+    /// <summary>The first <paramref name="fileName"/> in the directories of <paramref name="pathVariable"/>, or null.</summary>
+    internal static string? FindOnPath(string? pathVariable, string fileName)
+    {
+        foreach (string directory in (pathVariable ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string path = Path.Combine(directory, fileName);
+            if (File.Exists(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
     }
 
     private static ClaudeExecutable Describe(string path, bool isWindows, string? systemDirectory)

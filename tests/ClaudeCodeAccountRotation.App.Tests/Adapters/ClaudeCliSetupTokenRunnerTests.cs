@@ -116,6 +116,41 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         _script.Last.Killed.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(null, "paste the code from the browser first")]
+    [InlineData("  \r\n", "paste the code from the browser first")]
+    [InlineData("a\nb", "a sign-in code holds no line breaks or control characters")]
+    public async Task ACodeThatCannotBeTypedIsRefusedAndTheSessionGoesOn(string? code, string why)
+    {
+        using ClaudeCliSetupTokenRunner runner = Runner();
+        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+
+        (await runner.SubmitCodeAsync(started.Id, code!, TestContext.Current.CancellationToken)).Error.ShouldBe(why);
+        (await runner.SubmitCodeAsync(started.Id, new string('c', 257), TestContext.Current.CancellationToken)).Error
+            .ShouldBe("that is longer than any sign-in code; paste just the code");
+
+        _script.Last.CodesWritten.ShouldBeEmpty();
+        runner.Status(started.Id)!.State.ShouldBe(LoginSessionState.Pending);
+    }
+
+    [Fact]
+    public async Task ScreensRedrawnWhileTheCodeIsAwaitedDoNotChangeTheOutcome()
+    {
+        using ClaudeCliSetupTokenRunner runner = Runner();
+        LoginSession started = (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
+        for (int redraw = 0; redraw < 20; redraw++)
+        {
+            _script.Last.Emit("\r\n" + SetupTokenScript.SignInUrl + "&again\r\n Paste code here if prompted > ");
+        }
+
+        LoginSession answered = (await runner.SubmitCodeAsync(started.Id, "code", TestContext.Current.CancellationToken)).Value;
+        await runner.FinishedAsync(started.Id);
+
+        answered.State.ShouldBe(LoginSessionState.Completed);
+        answered.SignInUrl.ShouldBe(started.SignInUrl);
+        _secrets.Sets.Single().Value.ShouldBe(SetupTokenScript.Token);
+    }
+
     [Fact]
     public async Task TwoDifferentTokensAreRefusedRatherThanGuessedBetween()
     {
