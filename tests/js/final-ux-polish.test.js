@@ -4,8 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
-
+const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./wave4-test-harness.js");
 const {
   DEFAULT_VIEW_V2,
   creditsValue,
@@ -15,8 +14,6 @@ const {
   needsAttention,
   rowNotices,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
-
-const NOW = Date.parse("2026-12-20T12:00:00Z");
 
 function makeAccount(email, overrides = {}) {
   return {
@@ -120,245 +117,32 @@ function matchesSelector(node, selector) {
   );
 }
 
-function createDom({ withDialog = true } = {}) {
-  let activeElement = null;
-  const elementsById = {};
-  const docListeners = {};
-
-  class FakeNode {
-    constructor(tagName) {
-      this.tagName = tagName;
-      this.parentNode = null;
-      this.children = [];
-      this.attributes = {};
-      this.dataset = {};
-      this.style = {};
-      this.className = "";
-      this.textContent = "";
-      this.hidden = false;
-      this.disabled = false;
-      this.open = false;
-      this.value = "";
-      this.checked = false;
-      this.scrollTop = 0;
-      this.returnValue = "";
-      this.listeners = {};
-      this._id = "";
-      this.classList = {
-        toggle: () => {},
-        contains: (name) =>
-          String(this.className || "")
-            .split(/\s+/)
-            .includes(name),
-      };
-      if (withDialog && tagName === "DIALOG") {
-        this.showModal = () => {
-          this.open = true;
-        };
-        this.close = (val) => {
-          this.open = false;
-          this.returnValue = val ?? "";
-          this.dispatch("close", {});
-        };
-      }
-    }
-    get id() {
-      return this._id;
-    }
-    set id(val) {
-      this._id = String(val || "");
-      if (this._id) {
-        elementsById[this._id] = this;
-      }
-    }
-    get firstChild() {
-      return this.children[0] || null;
-    }
-    appendChild(child) {
-      if (child && typeof child === "object") {
-        child.parentNode = this;
-        if (this.tagName === "SELECT" && child.tagName === "OPTION" && !this.children.length) {
-          this.value = child.value;
-        }
-      }
-      this.children.push(child);
-      return child;
-    }
-    insertBefore(child) {
-      if (child && typeof child === "object") {
-        child.parentNode = this;
-      }
-      this.children.unshift(child);
-      return child;
-    }
-    replaceChildren(...nodes) {
-      for (const old of this.children) {
-        if (old && typeof old === "object") {
-          old.parentNode = null;
-        }
-      }
-      this.children = nodes;
-      for (const node of nodes) {
-        if (node && typeof node === "object") {
-          node.parentNode = this;
-        }
-      }
-      if (activeElement && !doc.body.contains(activeElement)) {
-        activeElement = null;
-      }
-    }
-    remove() {
-      if (this.parentNode) {
-        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
-        this.parentNode = null;
-      }
-    }
-    contains(target) {
-      if (!target) {
-        return false;
-      }
-      if (target === this) {
-        return true;
-      }
-      return this.children.some((c) => typeof c.contains === "function" && c.contains(target));
-    }
-    setAttribute(k, v) {
-      this.attributes[k] = String(v);
-      if (k === "id") {
-        this.id = v;
-      }
-    }
-    getAttribute(k) {
-      return this.attributes[k] ?? null;
-    }
-    removeAttribute(k) {
-      delete this.attributes[k];
-    }
-    toggleAttribute(k, force) {
-      if (force) {
-        this.attributes[k] = "";
-      } else {
-        delete this.attributes[k];
-      }
-    }
-    addEventListener(type, fn) {
-      this.listeners[type] = this.listeners[type] || [];
-      this.listeners[type].push(fn);
-    }
-    dispatch(type, event = {}) {
-      for (const fn of this.listeners[type] || []) {
-        fn(event);
-      }
-    }
-    focus() {
-      activeElement = this;
-    }
-    blur() {
-      if (activeElement === this) {
-        activeElement = null;
-      }
-    }
-    select() {}
-    querySelector(selector) {
-      return this.findAll((node) => matchesSelector(node, selector))[0] || null;
-    }
-    querySelectorAll(selector) {
-      return this.findAll((node) => matchesSelector(node, selector));
-    }
-    findAll(pred) {
-      const out = [];
-      if (pred(this)) {
-        out.push(this);
-      }
-      for (const child of this.children) {
-        if (typeof child.findAll === "function") {
-          out.push(...child.findAll(pred));
-        }
-      }
-      return out;
-    }
-    collectText() {
-      const parts = [];
-      if (this.textContent) {
-        parts.push(this.textContent);
-      }
-      for (const child of this.children) {
-        if (typeof child.collectText === "function") {
-          parts.push(child.collectText());
-        } else if (child.textContent) {
-          parts.push(child.textContent);
-        }
-      }
-      return parts.join(" ");
-    }
-  }
-
-  const documentElement = new FakeNode("HTML");
-  const head = new FakeNode("HEAD");
-  const body = new FakeNode("BODY");
-  documentElement.appendChild(head);
-  documentElement.appendChild(body);
-
-  const doc = {
-    documentElement,
-    head,
-    body,
-    hidden: false,
-    get activeElement() {
-      return activeElement;
-    },
-    set activeElement(node) {
-      activeElement = node;
-    },
-    createElement: (tag) => new FakeNode(tag.toUpperCase()),
-    createElementNS: (_ns, tag) => new FakeNode(tag.toLowerCase()),
-    createTextNode: (text) => ({ textContent: String(text) }),
-    getElementById: (id) => elementsById[id] || null,
-    querySelector: (selector) => documentElement.querySelector(selector),
-    querySelectorAll: (selector) => documentElement.querySelectorAll(selector),
-    addEventListener: (type, fn) => {
-      docListeners[type] = docListeners[type] || [];
-      docListeners[type].push(fn);
-    },
-    dispatch: (type, event) => {
-      for (const fn of docListeners[type] || []) {
-        fn(event);
-      }
-    },
-  };
-
-  return { doc, FakeNode };
+function loadMod(rel) {
+  return import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 }
 
-function mountShell(doc) {
-  const shell = doc.createElement("div");
-  shell.id = "app-shell";
-  shell.hidden = true;
-  const primaryNav = doc.createElement("aside");
-  primaryNav.id = "primary-nav";
-  const banner = doc.createElement("div");
-  banner.id = "banner";
-  const viewStatus = doc.createElement("p");
-  viewStatus.id = "view-status";
-  const viewRoot = doc.createElement("main");
-  viewRoot.id = "view-root";
-  const bottomTabs = doc.createElement("nav");
-  bottomTabs.id = "bottom-tabs";
-  shell.appendChild(primaryNav);
-  shell.appendChild(banner);
-  shell.appendChild(viewStatus);
-  shell.appendChild(viewRoot);
-  shell.appendChild(bottomTabs);
-  const inspectorHost = doc.createElement("div");
-  inspectorHost.id = "inspector-host";
-  inspectorHost.hidden = true;
-  const toast = doc.createElement("div");
-  toast.id = "toast";
-  toast.hidden = true;
-  doc.body.appendChild(shell);
-  doc.body.appendChild(inspectorHost);
-  doc.body.appendChild(toast);
-  return { shell, primaryNav, banner, viewStatus, viewRoot, bottomTabs, inspectorHost, toast };
+function makeWindow(overrides = {}) {
+  return {
+    localStorage: null,
+    location: { hash: "", pathname: "/", search: "" },
+    history: { replaceState: () => {} },
+    addEventListener: () => {},
+    ...overrides,
+  };
+}
+
+async function withDom(fn, win = globalThis.window) {
+  const { fakeDocument } = createFakeDom({ withDialog: true, matches: matchesSelector });
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  globalThis.window = win;
+  try {
+    await fn(fakeDocument);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 }
 
 test("cooldown budget-refused skips do not trigger refresh errors, attention, or row notices", () => {
@@ -402,13 +186,8 @@ test("isBurnNow excludes accounts already active on every online target", () => 
 });
 
 test("confirmAction renders accessible themed dialog, handles confirm/cancel/Escape, and restores focus", async () => {
-  const { doc } = createDom({ withDialog: true });
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  try {
-    const { confirmAction } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/dom.js")).href
-    );
+  await withDom(async (doc) => {
+    const { confirmAction } = await loadMod("dom.js");
     const opener = doc.createElement("button");
     doc.body.appendChild(opener);
     opener.focus();
@@ -444,19 +223,12 @@ test("confirmAction renders accessible themed dialog, handles confirm/cancel/Esc
     dialog2.dispatch("cancel", { preventDefault: () => {} });
     assert.equal(await p2, false);
     assert.equal(doc.activeElement, opener);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("labeled uses horizontal check-row for checkboxes, browser labels are capitalized, and auto-reload is not blindly pre-checked", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  try {
-    const { accountFields, costQuestions, labeled } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/dom.js")).href
-    );
+  await withDom(async (doc) => {
+    const { accountFields, costQuestions, labeled } = await loadMod("dom.js");
     const host = doc.createElement("div");
     const box = doc.createElement("input");
     box.type = "checkbox";
@@ -487,19 +259,12 @@ test("labeled uses horizontal check-row for checkboxes, browser labels are capit
       }),
     );
     assert.equal(confirmed.read().autoReload, "off", "previously confirmed account starts checked");
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("inspector drawer patches in place preserving scrollTop, guards dirty close, and renders Extra usage cleanly", async () => {
-  const { doc } = createDom({ withDialog: true });
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  try {
-    const { createInspectorDrawer } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/inspector-drawer.js")).href
-    );
+  await withDom(async (doc) => {
+    const { createInspectorDrawer } = await loadMod("inspector-drawer.js");
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", browser: "chrome", notes: "hello", ciRoles: [] },
     });
@@ -553,22 +318,13 @@ test("inspector drawer patches in place preserving scrollTop, guards dirty close
     confirmDlg.close("cancel");
     await new Promise((r) => setImmediate(r));
     assert.equal(closedCount, 0);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("zero-accounts empty state offers Add an account CTA while zero-filter state offers Reset filters, plus uniqueName and ARIA table semantics", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  try {
-    const { renderBurnView } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/views/burn-view.js")).href
-    );
-    const { createFleetView } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href
-    );
+  await withDom(async () => {
+    const { renderBurnView } = await loadMod("views/burn-view.js");
+    const { createFleetView } = await loadMod("views/fleet-view.js");
     const stubApi = { isBusy: () => false };
 
     let addClicked = 0;
@@ -654,19 +410,12 @@ test("zero-accounts empty state offers Add an account CTA while zero-filter stat
     });
     assert.match(fleetDom.collectText(), /API key auto-rotation/);
     assert.match(fleetDom.collectText(), /All promo keys healthy/);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("keyboard shortcuts, URL hash sync, and flyout open preservation work cleanly in boot.js", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = doc;
   const hashes = [];
-  globalThis.window = {
-    localStorage: null,
+  const win = makeWindow({
     location: { hash: "#fleet", pathname: "/", search: "" },
     history: {
       replaceState: (_s, _t, url) => {
@@ -675,11 +424,10 @@ test("keyboard shortcuts, URL hash sync, and flyout open preservation work clean
         globalThis.window.location.hash = idx >= 0 ? url.slice(idx) : "";
       },
     },
-    addEventListener: () => {},
-  };
-  try {
-    const { viewRoot } = mountShell(doc);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  });
+  await withDom(async (doc) => {
+    const { viewRoot } = mountShellDom(doc);
+    const { startApp } = await loadMod("boot.js");
     let refreshCalls = 0;
     const api = {
       isBusy: () => false,
@@ -730,30 +478,19 @@ test("keyboard shortcuts, URL hash sync, and flyout open preservation work clean
     doc.dispatch("keydown", { key: "Escape" });
     assert.equal(flyoutAfter.open, false);
     assert.equal(doc.activeElement, flyoutAfter.querySelector("summary"));
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  }, win);
 });
 
 test("app.js propagates refresh(true) force flag and shows inline 401 token error with instance.url hint", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = doc;
-  const fakeWin = {
+  const win = makeWindow({
     localStorage: {
       getItem: () => JSON.stringify({ theme: "dark" }),
       setItem: () => {},
     },
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState: () => {} },
-    addEventListener: () => {},
     removeEventListener: () => {},
-  };
-  globalThis.window = fakeWin;
-  try {
-    mountShell(doc);
+  });
+  await withDom(async (doc) => {
+    mountShellDom(doc);
     const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
     const appSource = fs
       .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
@@ -775,7 +512,7 @@ test("app.js propagates refresh(true) force flag and shows inline 401 token erro
     });
     runApp(
       doc,
-      fakeWin,
+      win,
       fakeFetch,
       () => 1,
       () => {},
@@ -800,10 +537,7 @@ test("app.js propagates refresh(true) force flag and shows inline 401 token erro
     assert.equal(errEl.hidden, false);
     assert.match(errEl.textContent, /instance\.url/);
     assert.equal(tokenInput.getAttribute("aria-invalid"), "true");
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  }, win);
 });
 
 test("static asset links, drawer-forms module import, and zero window.confirm in views/secrets", async () => {
@@ -813,7 +547,7 @@ test("static asset links, drawer-forms module import, and zero window.confirm in
   assert.ok(html.includes('href="/modules/overlays.css"'));
   assert.ok(html.includes("<title>Account rotation</title>"));
 
-  const formsMod = await import(pathToFileURL(path.join(WWWROOT, "modules/drawer-forms.js")).href);
+  const formsMod = await loadMod("drawer-forms.js");
   assert.equal(typeof formsMod.buildAddAccountBody, "function");
   assert.equal(typeof formsMod.buildQuickActionsSection, "function");
 
@@ -831,13 +565,8 @@ test("static asset links, drawer-forms module import, and zero window.confirm in
 });
 
 test("fleet strip renders compact single-lane and multi-lane chips cleanly without details wrappers", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = doc;
-  const { renderFleetStrip } = await import(
-    pathToFileURL(path.join(WWWROOT, "modules/fleet-strip.js")).href
-  );
-  try {
+  await withDom(async () => {
+    const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const live = makeAccount("live@example.com", { isLive: true });
     const single = renderFleetStrip({
       dashboard: makeDashboard([live]),
@@ -864,25 +593,13 @@ test("fleet strip renders compact single-lane and multi-lane chips cleanly witho
     assert.equal(dual.dataset.layout, "grid");
     assert.equal(dual.dataset.laneCount, "2");
     assert.equal(dual.findAll((n) => n.className.includes("lane-chip ")).length, 2);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("drawer focus trap skips closed details, rename blur respects Cancel, forced refresh keeps dirty edits, and busy only spins Refresh", async () => {
-  const { doc } = createDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = doc;
-  globalThis.window = {
-    localStorage: null,
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState: () => {} },
-    addEventListener: () => {},
-  };
-  try {
-    const { viewRoot, inspectorHost, primaryNav } = mountShell(doc);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withDom(async (doc) => {
+    const { viewRoot, inspectorHost, primaryNav } = mountShellDom(doc);
+    const { startApp } = await loadMod("boot.js");
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", notes: "original", ciRoles: [] },
     });
@@ -953,8 +670,5 @@ test("drawer focus trap skips closed details, rename blur respects Cancel, force
     assert.equal(mutateCalls, 0);
     cancelBtn.dispatch("click");
     assert.equal(mutateCalls, 0);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  }, makeWindow());
 });

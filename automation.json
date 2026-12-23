@@ -62,8 +62,7 @@
     "stages": {
       "code-review": {
         "profile": {
-          "workType": "review",
-          "capabilityTier": "frontier"
+          "workType": "review"
         },
         "effort": "medium"
       },
