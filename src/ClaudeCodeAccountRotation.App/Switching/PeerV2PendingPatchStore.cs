@@ -174,36 +174,16 @@ internal sealed class PeerV2ImportReceiptStore
         }
 
         List<PeerV2ImportReceipt> receipts = loaded.Value;
-        receipts.RemoveAll(existing =>
-            existing.Caller == receipt.Caller
-            && existing.Email == receipt.Email
-            && existing.Side == receipt.Side
-            && existing.IncomingFingerprint == receipt.IncomingFingerprint);
+        receipts.RemoveAll(existing => Matches(existing, receipt.Caller, receipt.Email, receipt.Side, receipt.IncomingFingerprint));
         receipts.Add(receipt);
 
-        int callerCount = receipts.Count(existing => existing.Caller == receipt.Caller);
-        if (callerCount > MaxReceiptsPerCaller)
+        int toDrop = receipts.Count(existing => existing.Caller == receipt.Caller) - MaxReceiptsPerCaller;
+        for (; toDrop > 0; toDrop--)
         {
-            int toDrop = callerCount - MaxReceiptsPerCaller;
-            for (int index = 0; index < receipts.Count && toDrop > 0;)
-            {
-                if (receipts[index].Caller == receipt.Caller)
-                {
-                    receipts.RemoveAt(index);
-                    toDrop--;
-                }
-                else
-                {
-                    index++;
-                }
-            }
+            receipts.RemoveAt(receipts.FindIndex(existing => existing.Caller == receipt.Caller));
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
-            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
-            _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+        await SaveAsync(receipts, cancellationToken);
     }
 
     public async Task<Core.Result<Core.Unit, string>> RemoveAsync(
@@ -225,20 +205,13 @@ internal sealed class PeerV2ImportReceiptStore
         }
 
         List<PeerV2ImportReceipt> receipts = loaded.Value;
-        int removed = receipts.RemoveAll(existing =>
-            existing.Caller == caller
-            && existing.Email == email
-            && existing.Side == side
-            && existing.IncomingFingerprint == fingerprint);
+        int removed = receipts.RemoveAll(existing => Matches(existing, caller, email, side, fingerprint));
         if (removed == 0)
         {
             return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
         }
 
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
-            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
-            _serializerOptions);
-        await AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
+        await SaveAsync(receipts, cancellationToken);
         return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
     }
 
@@ -258,31 +231,32 @@ internal sealed class PeerV2ImportReceiptStore
         List<PeerV2ImportReceipt> receipts = loaded.Value;
         if (fingerprint is RefreshTokenFingerprint wantedFp)
         {
-            for (int index = receipts.Count - 1; index >= 0; index--)
-            {
-                PeerV2ImportReceipt item = receipts[index];
-                if (item.Caller == caller
-                    && item.Email == email
-                    && item.Side == side
-                    && item.IncomingFingerprint == wantedFp)
-                {
-                    return Core.Result<PeerV2ImportReceipt?, string>.Success(item);
-                }
-            }
-
-            return Core.Result<PeerV2ImportReceipt?, string>.Success(null);
+            return Core.Result<PeerV2ImportReceipt?, string>.Success(
+                receipts.FindLast(item => Matches(item, caller, email, side, wantedFp)));
         }
 
-        for (int index = receipts.Count - 1; index >= 0; index--)
-        {
-            PeerV2ImportReceipt item = receipts[index];
-            if (item.Caller == caller && item.Side == side)
-            {
-                return Core.Result<PeerV2ImportReceipt?, string>.Success(item.Email == email ? item : null);
-            }
-        }
+        PeerV2ImportReceipt? newest = receipts.FindLast(item => item.Caller == caller && item.Side == side);
+        return Core.Result<PeerV2ImportReceipt?, string>.Success(newest?.Email == email ? newest : null);
+    }
 
-        return Core.Result<PeerV2ImportReceipt?, string>.Success(null);
+    private static bool Matches(
+        PeerV2ImportReceipt receipt,
+        MachineId caller,
+        AccountEmail email,
+        SideName side,
+        RefreshTokenFingerprint fingerprint) =>
+        receipt.Caller == caller
+        && receipt.Email == email
+        && receipt.Side == side
+        && receipt.IncomingFingerprint == fingerprint;
+
+    private Task SaveAsync(List<PeerV2ImportReceipt> receipts, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
+            _serializerOptions);
+        return AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
     }
 
     internal async Task<Core.Result<List<PeerV2ImportReceipt>, string>> ReadAllAsync(CancellationToken cancellationToken)
@@ -364,15 +338,12 @@ internal sealed class PeerV2ImportReceiptStore
                 return null;
             }
 
-            AccountEmail? outgoing = string.IsNullOrWhiteSpace(Outgoing)
-                ? null
-                : AccountEmail.Parse(Outgoing).Match(static ok => (AccountEmail?)ok, static _ => null);
             return new PeerV2ImportReceipt(
                 caller.Value,
                 email.Value,
                 new SideName(Side),
                 new RefreshTokenFingerprint(IncomingFingerprint),
-                outgoing,
+                PeerV2Protocol.EmailOrNull(Outgoing),
                 string.IsNullOrWhiteSpace(OutgoingFingerprint) ? null : new RefreshTokenFingerprint(OutgoingFingerprint),
                 OutgoingAccount?.DeepClone().AsObject(),
                 CompletedAt);

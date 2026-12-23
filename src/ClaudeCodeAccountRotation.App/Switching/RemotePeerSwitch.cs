@@ -189,12 +189,8 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             return new RemoteSwitchReconciliation("reconciled forward: completed pending park for " + entry.Incoming.Email.Value, Resolved: true);
         }
 
-        string statusOp = "GET /api/peer/v2/import-status?email="
-            + Uri.EscapeDataString(entry.Incoming.Email.Value)
-            + "&side=" + Uri.EscapeDataString(entry.Target.Side.Value)
-            + "&fingerprint=" + Uri.EscapeDataString(entry.Incoming.Fingerprint.Sha256Hex);
         Result<PeerV2Protocol.PeerV2ImportStatusView, string> asked =
-            await SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(entry.Target, statusOp, body: null, cancellationToken);
+            await QueryImportStatusAsync(entry.Target, entry.Incoming.Email, entry.Incoming.Fingerprint, cancellationToken);
         if (asked.IsFailure)
         {
             return new RemoteSwitchReconciliation("remote peer unreachable; journal kept open for recovery", Resolved: false);
@@ -248,11 +244,8 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            permit = await _storage.Gate.TryAcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.MutationInProgress);
             }
@@ -263,9 +256,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
             }
 
-            AccountEmail? remoteLive = string.IsNullOrWhiteSpace(sideView.LiveAccount)
-                ? null
-                : AccountEmail.Parse(sideView.LiveAccount).Match(static parsed => (AccountEmail?)parsed, static _ => null);
+            AccountEmail? remoteLive = PeerV2Protocol.EmailOrNull(sideView.LiveAccount);
             if (remoteLive == incoming)
             {
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(SwitchRefusal.AlreadyOnTarget);
@@ -297,7 +288,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                     leaving,
                     new RefreshTokenFingerprint(sideView.LiveFingerprint),
                     outgoingFolder,
-                    VerifiedAccountBlock(sideView.LiveAccountBlock, leaving));
+                    PeerV2Protocol.AccountBlockNaming(sideView.LiveAccountBlock, leaving));
             }
 
             RemoteSwitchJournalEntry entry = new(
@@ -391,15 +382,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         PeerV2Protocol.PeerV2ImportAnswerView answer = answered.Value;
         if (answer.AlreadyImported)
         {
-            RemoteSwitchJournalEntry imported = entry with { StepReached = WslSwitchStep.Imported };
-            await _storage.Journal.WriteAsync(imported, CancellationToken.None);
-            await CompleteParkAsync(imported, CancellationToken.None);
-            return Result<RemoteSwitchOutcome, SwitchRefusal>.Success(new RemoteSwitchOutcome(
-                entry.Target,
-                entry.Incoming.Email,
-                entry.Outgoing?.Email,
-                _clock.GetUtcNow(),
-                versionDrift));
+            return await FinishImportedAsync(entry with { StepReached = WslSwitchStep.Imported }, versionDrift);
         }
 
         RemoteSwitchJournalEntry verifiedEntry;
@@ -442,7 +425,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
 
         AccountEmail? outgoingEmail = string.IsNullOrWhiteSpace(answer.Outgoing)
             ? entry.Outgoing?.Email
-            : AccountEmail.Parse(answer.Outgoing).Match(static parsed => (AccountEmail?)parsed, static _ => null);
+            : PeerV2Protocol.EmailOrNull(answer.Outgoing);
         if (outgoingEmail is not AccountEmail leaving)
         {
             return Result<RemoteSwitchSlotRef, SwitchRefusal>.Failure(SwitchRefusal.ExportNotVerified);
@@ -456,18 +439,15 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             return Result<RemoteSwitchSlotRef, SwitchRefusal>.Failure(SwitchRefusal.ExportNotVerified);
         }
 
-        string outgoingFolder = entry.Outgoing?.Email == leaving
-            ? entry.Outgoing.FolderPath
-            : await ResolveOutgoingSlotPathAsync(entry.Target, leaving, cancellationToken);
-        JsonObject? fallbackBlock = entry.Outgoing?.Email == leaving
-            ? VerifiedAccountBlock(entry.Outgoing.AccountBlock, leaving)
-            : null;
+        RemoteSwitchSlotRef? planned = entry.Outgoing?.Email == leaving ? entry.Outgoing : null;
+        string outgoingFolder = planned?.FolderPath
+            ?? await ResolveOutgoingSlotPathAsync(entry.Target, leaving, cancellationToken);
         RemoteSwitchSlotRef verifiedOutgoing = new(
             leaving,
             expectedFp,
             outgoingFolder,
-            VerifiedAccountBlock(answer.OutgoingAccount, leaving) ?? fallbackBlock);
-        if (entry.Outgoing?.Email != leaving || entry.Outgoing?.Fingerprint != expectedFp)
+            PeerV2Protocol.AccountBlockNaming(answer.OutgoingAccount, leaving) ?? PeerV2Protocol.AccountBlockNaming(planned?.AccountBlock, leaving));
+        if (planned?.Fingerprint != expectedFp)
         {
             await _storage.Journal.WriteAsync(entry with { Outgoing = verifiedOutgoing }, CancellationToken.None);
         }
@@ -513,39 +493,26 @@ internal sealed partial class RemotePeerSwitch : IDisposable
 
         RemoteSwitchSlotRef? committedOutgoing = entry.Outgoing;
         if (committedOutgoing is not null
-            && VerifiedAccountBlock(committed.Value.OutgoingAccount, committedOutgoing.Email) is JsonObject authoritativeBlock)
+            && PeerV2Protocol.AccountBlockNaming(committed.Value.OutgoingAccount, committedOutgoing.Email) is JsonObject authoritativeBlock)
         {
             committedOutgoing = committedOutgoing with { AccountBlock = authoritativeBlock };
         }
 
-        RemoteSwitchJournalEntry imported = entry with { Outgoing = committedOutgoing, StepReached = WslSwitchStep.Imported };
+        return await FinishImportedAsync(entry with { Outgoing = committedOutgoing, StepReached = WslSwitchStep.Imported }, versionDrift);
+    }
+
+    private async Task<Result<RemoteSwitchOutcome, SwitchRefusal>> FinishImportedAsync(
+        RemoteSwitchJournalEntry imported,
+        string? versionDrift)
+    {
         await _storage.Journal.WriteAsync(imported, CancellationToken.None);
         await CompleteParkAsync(imported, CancellationToken.None);
 
         return Result<RemoteSwitchOutcome, SwitchRefusal>.Success(new RemoteSwitchOutcome(
-            entry.Target,
-            entry.Incoming.Email,
-            entry.Outgoing?.Email,
+            imported.Target,
+            imported.Incoming.Email,
+            imported.Outgoing?.Email,
             _clock.GetUtcNow(),
             versionDrift));
-    }
-
-    private static JsonObject? VerifiedAccountBlock(JsonObject? block, AccountEmail expectedEmail)
-    {
-        if (block is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return OAuthAccountBlock.FromJson(block).Email == expectedEmail
-                ? block.DeepClone().AsObject()
-                : null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
     }
 }

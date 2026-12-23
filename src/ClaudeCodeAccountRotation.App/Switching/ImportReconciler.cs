@@ -51,7 +51,7 @@ internal sealed partial class ImportReconciler
         _pairs = pairs;
         _journal = journal;
         _stateFile = stateFile;
-        _liveOwnerPath = Path.Combine(Path.GetFullPath(options.AppDataDirectory), "state", "live-owner.json");
+        _liveOwnerPath = LiveOwnerRecord.PathUnder(options.AppDataDirectory);
         _timeProvider = timeProvider;
         _logger = logger;
     }
