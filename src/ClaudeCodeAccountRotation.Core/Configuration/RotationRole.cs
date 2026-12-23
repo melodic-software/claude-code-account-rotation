@@ -8,7 +8,7 @@ namespace ClaudeCodeAccountRotation.Core.Configuration;
 public enum RotationRole
 {
     /// <summary>
-    /// The Windows side: it owns the account store and is its only writer of
+    /// The process that owns the account store and is its only writer of
     /// slots, serves the page, runs logins and the refresh pass, and drives the
     /// follower's imports.
     /// </summary>

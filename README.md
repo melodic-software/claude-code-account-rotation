@@ -5,7 +5,7 @@ Account switching and quota dashboard for Claude Code.
 A single local executable that serves a loopback web page showing every one of your Claude Max
 accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches the
 whole machine to the account you pick, with no browser step. Every open Claude Code session follows
-the switch on its next request.
+the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
 
