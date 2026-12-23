@@ -5,30 +5,29 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
 
 public sealed class SignedRequestCanonicalizerTests
 {
+    private const string EmptyBodySha256Hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     private static readonly string _emptyBodyHash = SignedRequestCanonicalizer.HashBodySha256Hex([]);
+
+    private static readonly CanonicalRequestInput _valid = new()
+    {
+        Method = "POST",
+        PathAndQuery = "/api/peer/import?side=wsl",
+        BodySha256Hex = _emptyBodyHash,
+        TimestampUnixSeconds = 1766200000,
+        Nonce = "nonce-123",
+        TargetMachine = "laptop-01",
+    };
 
     [Fact]
     public void BuildProducesDeterministicCanonicalUtf8Bytes()
     {
-        Result<ReadOnlyMemory<byte>, string> first = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        Result<ReadOnlyMemory<byte>, string> first = SignedRequestCanonicalizer.Build(_valid with
         {
             Method = "post",
-            PathAndQuery = "/api/peer/import?side=wsl",
             BodySha256Hex = _emptyBodyHash.ToUpperInvariant(),
-            TimestampUnixSeconds = 1766200000,
-            Nonce = "nonce-123",
-            TargetMachine = "laptop-01",
         });
 
-        Result<ReadOnlyMemory<byte>, string> second = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "POST",
-            PathAndQuery = "/api/peer/import?side=wsl",
-            BodySha256Hex = _emptyBodyHash,
-            TimestampUnixSeconds = 1766200000,
-            Nonce = "nonce-123",
-            TargetMachine = "laptop-01",
-        });
+        Result<ReadOnlyMemory<byte>, string> second = SignedRequestCanonicalizer.Build(_valid);
 
         first.IsSuccess.ShouldBeTrue();
         second.IsSuccess.ShouldBeTrue();
@@ -41,7 +40,7 @@ public sealed class SignedRequestCanonicalizerTests
     [Fact]
     public void HashBodySha256HexMatchesKnownEmptyDigest()
     {
-        _emptyBodyHash.ShouldBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        _emptyBodyHash.ShouldBe(EmptyBodySha256Hex);
     }
 
     [Theory]
@@ -54,28 +53,25 @@ public sealed class SignedRequestCanonicalizerTests
     [InlineData("GET", "/api/dashboard", "nonce\0null")]
     public void BuildRefusesNewlineAndControlCharacterInjection(string method, string pathAndQuery, string nonce)
     {
-        Result<ReadOnlyMemory<byte>, string> result = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        Result<ReadOnlyMemory<byte>, string> result = SignedRequestCanonicalizer.Build(_valid with
         {
             Method = method,
             PathAndQuery = pathAndQuery,
-            BodySha256Hex = _emptyBodyHash,
-            TimestampUnixSeconds = 1766200000,
             Nonce = nonce,
-            TargetMachine = "laptop-01",
         });
 
         result.IsFailure.ShouldBeTrue();
     }
 
     [Theory]
-    [InlineData("", "/api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "nonce-1")]
-    [InlineData("GET1", "/api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "nonce-1")]
-    [InlineData("GET", "api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "nonce-1")]
-    [InlineData("GET", "/api/dash board", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "nonce-1")]
+    [InlineData("", "/api/dashboard", EmptyBodySha256Hex, 1766200000, "nonce-1")]
+    [InlineData("GET1", "/api/dashboard", EmptyBodySha256Hex, 1766200000, "nonce-1")]
+    [InlineData("GET", "api/dashboard", EmptyBodySha256Hex, 1766200000, "nonce-1")]
+    [InlineData("GET", "/api/dash board", EmptyBodySha256Hex, 1766200000, "nonce-1")]
     [InlineData("GET", "/api/dashboard", "not-a-sha256", 1766200000, "nonce-1")]
-    [InlineData("GET", "/api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", -1, "nonce-1")]
-    [InlineData("GET", "/api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "")]
-    [InlineData("GET", "/api/dashboard", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1766200000, "bad nonce")]
+    [InlineData("GET", "/api/dashboard", EmptyBodySha256Hex, -1, "nonce-1")]
+    [InlineData("GET", "/api/dashboard", EmptyBodySha256Hex, 1766200000, "")]
+    [InlineData("GET", "/api/dashboard", EmptyBodySha256Hex, 1766200000, "bad nonce")]
     public void BuildRefusesMalformedCanonicalComponents(
         string method,
         string pathAndQuery,
@@ -83,14 +79,13 @@ public sealed class SignedRequestCanonicalizerTests
         long timestampUnixSeconds,
         string nonce)
     {
-        SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        SignedRequestCanonicalizer.Build(_valid with
         {
             Method = method,
             PathAndQuery = pathAndQuery,
             BodySha256Hex = bodySha256Hex,
             TimestampUnixSeconds = timestampUnixSeconds,
             Nonce = nonce,
-            TargetMachine = "laptop-01",
         }).IsFailure.ShouldBeTrue();
     }
 
@@ -102,12 +97,10 @@ public sealed class SignedRequestCanonicalizerTests
     [InlineData("../other")]
     public void BuildRefusesMalformedTargetMachine(string targetMachine)
     {
-        SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        SignedRequestCanonicalizer.Build(_valid with
         {
             Method = "GET",
             PathAndQuery = "/api/peer/v2/dashboard",
-            BodySha256Hex = _emptyBodyHash,
-            TimestampUnixSeconds = 1766200000,
             Nonce = "nonce-1",
             TargetMachine = targetMachine,
         }).IsFailure.ShouldBeTrue();

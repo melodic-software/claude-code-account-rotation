@@ -149,10 +149,7 @@ public sealed class RefreshEndpointTests
         {
             using HttpResponseMessage response = await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken);
 
-            response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-            JsonNode refusal = (await response.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!;
-            refusal["refusal"]!.GetValue<string>().ShouldBe("RefreshInProgress");
-            refusal["message"]!.GetValue<string>().ShouldBe("A refresh is already running");
+            await ShouldBeRefusedAsync(response, "RefreshInProgress", "A refresh is already running");
             factory.Outbound.Requests.ShouldBeEmpty();
         }
         finally
@@ -170,10 +167,7 @@ public sealed class RefreshEndpointTests
 
         using HttpResponseMessage response = await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode refusal = (await response.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!;
-        refusal["refusal"]!.GetValue<string>().ShouldBe("RateLimited");
-        refusal["message"]!.GetValue<string>().ShouldBe("rate limited, retry in 300 s");
+        await ShouldBeRefusedAsync(response, "RateLimited", "rate limited, retry in 300 s");
         factory.Outbound.Requests.ShouldBeEmpty();
     }
 
@@ -262,8 +256,7 @@ public sealed class RefreshEndpointTests
         QuotaState state = factory.Services.GetRequiredService<QuotaState>();
         DateTimeOffset firstRead = factory.Clock.GetUtcNow();
 
-        (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
-        await state.CurrentRun;
+        await RunPassAsync(factory, client, OneUri(ParkedEmail));
         factory.Clock.Advance(TimeSpan.FromSeconds(30));
         using HttpResponseMessage inside = await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken);
         await state.CurrentRun;
@@ -276,8 +269,7 @@ public sealed class RefreshEndpointTests
         card["refresh"]!["message"]!.GetValue<string>().ShouldBe("read 30 s ago");
 
         factory.Clock.Advance(TimeSpan.FromSeconds(30));
-        (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
-        await state.CurrentRun;
+        await RunPassAsync(factory, client, OneUri(ParkedEmail));
 
         factory.Outbound.Requests.Count.ShouldBe(2);
     }
@@ -293,10 +285,7 @@ public sealed class RefreshEndpointTests
 
         using HttpResponseMessage response = await client.PostAsync(HookUri, content: null, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode refusal = (await response.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!;
-        refusal["refusal"]!.GetValue<string>().ShouldBe("RateLimited");
-        refusal["message"]!.GetValue<string>().ShouldBe("rate limited, retry in 300 s");
+        await ShouldBeRefusedAsync(response, "RateLimited", "rate limited, retry in 300 s");
         factory.Services.GetRequiredService<QuotaState>().InProgress.ShouldBeFalse();
         factory.Outbound.Requests.ShouldBeEmpty();
     }
@@ -321,10 +310,7 @@ public sealed class RefreshEndpointTests
         factory.Clock.Advance(TimeSpan.FromSeconds(30));
         using HttpResponseMessage inside = await client.PostAsync(HookUri, content: null, TestContext.Current.CancellationToken);
 
-        inside.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode refusal = (await inside.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!;
-        refusal["refusal"]!.GetValue<string>().ShouldBe("RateLimited");
-        refusal["message"]!.GetValue<string>().ShouldBe("rate limited, retry in 30 s");
+        await ShouldBeRefusedAsync(inside, "RateLimited", "rate limited, retry in 30 s");
         state.InProgress.ShouldBeFalse();
         factory.Outbound.Requests.Count.ShouldBe(1);
 
@@ -356,8 +342,7 @@ public sealed class RefreshEndpointTests
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, AllUri);
 
         factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Get]);
         JsonNode card = await CardAsync(client, ParkedEmail);
@@ -373,8 +358,7 @@ public sealed class RefreshEndpointTests
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, OneUri(ParkedEmail));
 
         factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Post, HttpMethod.Get]);
         (await CardAsync(client, ParkedEmail))["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
@@ -388,8 +372,7 @@ public sealed class RefreshEndpointTests
         Script(factory, Usage(weekly: 75));
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, AllUri);
 
         JsonNode dashboard = await DashboardAsync(client);
         JsonNode alert = dashboard["alerts"]!.AsArray().Single()!;
@@ -407,14 +390,13 @@ public sealed class RefreshEndpointTests
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        await rosterFile.UpdateAsync(static roster => roster.With(new RosterEntry(new AccountEmail(LiveEmail))), TestContext.Current.CancellationToken);
+        await RosterLiveAccountAsync(factory);
         await BackACiRoleAsync(factory);
         Script(factory, Usage(weekly: 75));
         Script(factory, Usage(weekly: 75));
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, AllUri);
 
         JsonNode alert = (await DashboardAsync(client))["alerts"]!.AsArray().Single()!;
         alert["account"]!.GetValue<string>().ShouldBe(ParkedEmail);
@@ -445,8 +427,7 @@ public sealed class RefreshEndpointTests
 
         await state.CurrentRun;
         factory.Clock.Advance(TimeSpan.FromMinutes(15));
-        (await client.PostAsync(CiRolesUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await state.CurrentRun;
+        await RunPassAsync(factory, client, CiRolesUri);
 
         factory.Outbound.Requests.Count.ShouldBe(2);
         factory.Outbound.Requests.ShouldAllBe(static request => request.Method == HttpMethod.Get);
@@ -462,8 +443,7 @@ public sealed class RefreshEndpointTests
     public async Task WaitAnswersOnceThePassEndsWithOneRowPerCiRoleAccount()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            static roster => roster.With(new RosterEntry(new AccountEmail(LiveEmail))), TestContext.Current.CancellationToken);
+        await RosterLiveAccountAsync(factory);
         await BackACiRoleAsync(factory);
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
@@ -490,8 +470,7 @@ public sealed class RefreshEndpointTests
     public async Task WaitWithAllAnswersEveryRosterAccountButReadsOnlyTheCiRoleOnes()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            static roster => roster.With(new RosterEntry(new AccountEmail(LiveEmail))), TestContext.Current.CancellationToken);
+        await RosterLiveAccountAsync(factory);
         await BackACiRoleAsync(factory);
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
@@ -511,10 +490,7 @@ public sealed class RefreshEndpointTests
     public async Task WaitNamesTheLegacyRoleAsThePageDoes()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            static roster => roster.With(new RosterEntry(new AccountEmail(ParkedEmail))
-                .ClaimingToken(new CiRole(string.Empty, CiSecretScope.Organization, "octo"), new DateOnly(2026, 9, 1), setAt: null)),
-            TestContext.Current.CancellationToken);
+        await BackACiRoleAsync(factory, prefix: string.Empty);
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -578,8 +554,7 @@ public sealed class RefreshEndpointTests
         Script(factory, Usage(weekly: 95));
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, AllUri);
 
         factory.Outbound.Requests.Count.ShouldBe(2);
         JsonNode dashboard = await DashboardAsync(client);
@@ -595,14 +570,11 @@ public sealed class RefreshEndpointTests
         Script(factory, Usage(weekly: 75));
         Script(factory, Usage(weekly: 95));
         using HttpClient client = factory.CreateMutatingClient();
-        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
         DateTimeOffset passAt = factory.Clock.GetUtcNow();
 
-        (await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken)).Dispose();
-        await state.CurrentRun;
+        await RunPassAsync(factory, client, AllUri);
         factory.Clock.Advance(TimeSpan.FromMinutes(2));
-        (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
-        await state.CurrentRun;
+        await RunPassAsync(factory, client, OneUri(ParkedEmail));
 
         factory.Outbound.Requests.Count.ShouldBe(2);
         JsonNode dashboard = await DashboardAsync(client);
@@ -618,8 +590,7 @@ public sealed class RefreshEndpointTests
         Script(factory, Usage(weekly: 95));
         using HttpClient client = factory.CreateMutatingClient();
 
-        (await client.PostAsync(OneUri(ParkedEmail), content: null, TestContext.Current.CancellationToken)).Dispose();
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+        await RunPassAsync(factory, client, OneUri(ParkedEmail));
         for (int poll = 0; poll < 3; poll++)
         {
             factory.Clock.Advance(TimeSpan.FromHours(1));
@@ -629,10 +600,29 @@ public sealed class RefreshEndpointTests
         }
     }
 
-    private static Task<Roster> BackACiRoleAsync(AppFactory factory) =>
+    private static async Task RunPassAsync(AppFactory factory, HttpClient client, Uri route)
+    {
+        (await client.PostAsync(route, content: null, TestContext.Current.CancellationToken)).Dispose();
+        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
+    }
+
+    private static async Task ShouldBeRefusedAsync(HttpResponseMessage response, string refusal, string message)
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonNode body = (await response.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!;
+        body["refusal"]!.GetValue<string>().ShouldBe(refusal);
+        body["message"]!.GetValue<string>().ShouldBe(message);
+    }
+
+    private static Task<Roster> RosterLiveAccountAsync(AppFactory factory) =>
+        factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            static roster => roster.With(new RosterEntry(new AccountEmail(LiveEmail))),
+            TestContext.Current.CancellationToken);
+
+    private static Task<Roster> BackACiRoleAsync(AppFactory factory, string prefix = "AUTOMATIONS") =>
         factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
             roster => roster.With(new RosterEntry(new AccountEmail(ParkedEmail))
-                .ClaimingToken(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 9, 1), setAt: null)),
+                .ClaimingToken(new CiRole(prefix, CiSecretScope.Organization, "octo"), new DateOnly(2026, 9, 1), setAt: null)),
             TestContext.Current.CancellationToken);
 
     /// <summary>The usage answer below with its 7-day figure replaced.</summary>
@@ -653,12 +643,7 @@ public sealed class RefreshEndpointTests
         await WritePairAsync(factory, factory.LiveDirectory, "refresh-live", factory.Clock.GetUtcNow().AddHours(liveExpired ? -1 : 1), cancellationToken);
         string folder = Path.Combine(factory.ProfilesRoot, ParkedEmail);
         Directory.CreateDirectory(folder);
-        await WritePairAsync(
-            factory,
-            folder,
-            "refresh-parked",
-            parkedExpired ? factory.Clock.GetUtcNow().AddHours(-1) : factory.Clock.GetUtcNow().AddHours(1),
-            cancellationToken);
+        await WritePairAsync(factory, folder, "refresh-parked", factory.Clock.GetUtcNow().AddHours(parkedExpired ? -1 : 1), cancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(folder, "profile.json"),
             AppFactory.AccountJson(ParkedEmail).ToJsonString(),

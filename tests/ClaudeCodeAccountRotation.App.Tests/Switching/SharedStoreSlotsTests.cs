@@ -1,5 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -26,6 +27,8 @@ public sealed class SharedStoreSlotsTests : IDisposable
         Directory.CreateDirectory(_profilesRoot);
     }
 
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
     private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
 
     private SharedStoreSlots Slots(bool enabled = true, ILoginSessionRunner? logins = null, MachineId? localMachine = null) =>
@@ -47,8 +50,24 @@ public sealed class SharedStoreSlotsTests : IDisposable
         await HolderRecordFile.WriteAsync(
             folder,
             new HolderRecord(side, CredentialFiles.Pair(refreshToken).Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+            Token);
         return folder;
+    }
+
+    private static Task SupersedeAsync(string folder) =>
+        SupersededFamilyFile.WriteAsync(
+            folder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
+            Token);
+
+    private Task<SlotSnapshot?> ReadAsync(string folder, bool slotHoldsPair, WindowsHold live = default) =>
+        Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair, live, Token);
+
+    private async Task<(string Folder, SlotSnapshot Observed)> StaleRecordAsync()
+    {
+        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
+        await CredentialFiles.WriteAsync(folder, "refresh-a", Token);
+        return (folder, (await ReadAsync(folder, slotHoldsPair: true))!);
     }
 
     private void Transit(string email, string suffix = "")
@@ -63,14 +82,11 @@ public sealed class SharedStoreSlotsTests : IDisposable
     public async Task ASupersededRecordStandsWhileTheSlotHoldsTheFamilyThatReplacedIt()
     {
         string folder = Folder("a@example.com");
-        await CredentialFiles.WriteAsync(folder, "refresh-a-fresh", TestContext.Current.CancellationToken);
-        await SupersededFamilyFile.WriteAsync(
-            folder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(folder, "refresh-a-fresh", Token);
+        await SupersedeAsync(folder);
 
         SupersededFamily? read = await Slots().ReadSupersededAsync(
-            Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+            Email("a@example.com"), folder, slotHoldsPair: true, default, Token);
 
         read!.Stale.ShouldBeFalse();
         read.Record.Side.ShouldBe(SideName.Wsl);
@@ -80,15 +96,12 @@ public sealed class SharedStoreSlotsTests : IDisposable
     public async Task ASupersededRecordWithNothingToShowForItIsStaleAndDropped()
     {
         string folder = Folder("a@example.com");
-        await SupersededFamilyFile.WriteAsync(
-            folder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+        await SupersedeAsync(folder);
         SharedStoreSlots slots = Slots();
 
         SupersededFamily read = (await slots.ReadSupersededAsync(
-            Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken))!;
-        await slots.DropStaleSupersededAsync(Email("a@example.com"), folder, read, default, TestContext.Current.CancellationToken);
+            Email("a@example.com"), folder, slotHoldsPair: false, default, Token))!;
+        await slots.DropStaleSupersededAsync(Email("a@example.com"), folder, read, default, Token);
 
         read.Stale.ShouldBeTrue();
         File.Exists(SupersededFamilyFile.PathIn(folder)).ShouldBeFalse();
@@ -98,29 +111,12 @@ public sealed class SharedStoreSlotsTests : IDisposable
     public async Task ASupersededRecordIsNotStaleWhileTheLoginItWasWrittenForIsStillRunning()
     {
         string folder = Folder("a@example.com");
-        await SupersededFamilyFile.WriteAsync(
-            folder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+        await SupersedeAsync(folder);
 
-        SupersededFamily? read = await Slots(logins: new LoginRunningAgainst(folder)).ReadSupersededAsync(
-            Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken);
+        SupersededFamily? read = await Slots(logins: new ScriptedLogins { Busy = { Path.GetFullPath(folder) } }).ReadSupersededAsync(
+            Email("a@example.com"), folder, slotHoldsPair: false, default, Token);
 
         read!.Stale.ShouldBeFalse();
-    }
-
-    /// <summary>A runner that owns one folder, which is all the staleness rule asks it.</summary>
-    private sealed class LoginRunningAgainst(string targetFolder) : ILoginSessionRunner
-    {
-        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public LoginSession? Status(LoginSessionId id) => null;
-
-        public bool IsRunningAgainst(string folderPath) => string.Equals(folderPath, targetFolder, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -128,7 +124,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
 
-        (await Slots(enabled: false).ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken))
+        (await Slots(enabled: false).ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, Token))
             .ShouldBeNull();
     }
 
@@ -175,7 +171,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = Folder("a@example.com");
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: true);
 
         slot!.State.ShouldBe(SlotState.Parked);
         slot.StaleRecord.ShouldBeFalse();
@@ -186,7 +182,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: true);
 
         slot!.State.ShouldBe(SlotState.Parked);
         slot.StaleRecord.ShouldBeTrue();
@@ -197,7 +193,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = Folder("a@example.com");
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false);
 
         slot!.State.ShouldBe(SlotState.NeverLoggedIn);
         slot.StaleRecord.ShouldBeFalse();
@@ -208,7 +204,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false);
 
         slot!.State.ShouldBe(SlotState.HeldElsewhere);
         slot.StaleRecord.ShouldBeFalse();
@@ -220,7 +216,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Windows);
         WindowsHold hold = new(null, CredentialFiles.Pair("refresh-a").Fingerprint);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, hold, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false, hold);
 
         slot!.State.ShouldBe(SlotState.HeldHere);
         slot.StaleRecord.ShouldBeFalse();
@@ -232,7 +228,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Windows);
         WindowsHold hold = new(Email("a@example.com"), CredentialFiles.Pair("refresh-a-rotated").Fingerprint);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, hold, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false, hold);
 
         slot!.State.ShouldBe(SlotState.HeldHere);
         slot.StaleRecord.ShouldBeFalse();
@@ -244,7 +240,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Windows);
         WindowsHold hold = new(Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, hold, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false, hold);
 
         slot!.State.ShouldBe(SlotState.NeverLoggedIn);
         slot.StaleRecord.ShouldBeTrue();
@@ -256,7 +252,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = Folder("a@example.com");
         WindowsHold hold = new(Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, hold, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false, hold);
 
         slot!.State.ShouldBe(SlotState.HeldHere);
     }
@@ -267,7 +263,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
         Transit("a@example.com");
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: true);
 
         slot!.State.ShouldBe(SlotState.InTransit);
     }
@@ -278,7 +274,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = Folder("a@example.com");
         Transit("a@example.com", FileSystemCredentialPairStore.IncomingSuffix);
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: false, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false);
 
         slot!.State.ShouldBe(SlotState.InTransit);
     }
@@ -289,7 +285,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
         string folder = Folder("a@example.com");
         Transit("b@example.com");
 
-        SlotSnapshot? slot = await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: true);
 
         slot!.State.ShouldBe(SlotState.Parked);
     }
@@ -297,11 +293,9 @@ public sealed class SharedStoreSlotsTests : IDisposable
     [Fact]
     public async Task DroppingAStaleRecordRemovesTheFile()
     {
-        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
-        await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
-        SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
+        (string folder, SlotSnapshot observed) = await StaleRecordAsync();
 
-        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, TestContext.Current.CancellationToken);
+        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, Token);
 
         observed.StaleRecord.ShouldBeTrue();
         File.Exists(Path.Combine(folder, HolderRecordFile.FileName)).ShouldBeFalse();
@@ -310,12 +304,10 @@ public sealed class SharedStoreSlotsTests : IDisposable
     [Fact]
     public async Task ADropWhileAMutationHoldsTheGateLeavesTheRecordForTheNextRead()
     {
-        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
-        await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
-        SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
-        using IDisposable permit = await _gate.AcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+        (string folder, SlotSnapshot observed) = await StaleRecordAsync();
+        using IDisposable permit = await _gate.AcquireAsync(TimeSpan.Zero, Token);
 
-        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, TestContext.Current.CancellationToken);
+        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, Token);
 
         File.Exists(Path.Combine(folder, HolderRecordFile.FileName)).ShouldBeTrue();
     }
@@ -323,28 +315,24 @@ public sealed class SharedStoreSlotsTests : IDisposable
     [Fact]
     public async Task ADropDoesNotTakeARecordWrittenSinceTheReadThatJudgedTheOldOneStale()
     {
-        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
-        await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
-        SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
+        (string folder, SlotSnapshot observed) = await StaleRecordAsync();
         File.Delete(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
-        await Slots().TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, TestContext.Current.CancellationToken);
+        await Slots().TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, Token);
 
-        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, TestContext.Current.CancellationToken);
+        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, Token);
 
-        (await HolderRecordFile.ReadAsync(folder, TestContext.Current.CancellationToken))!.Side.ShouldBe(SideName.Windows);
+        (await HolderRecordFile.ReadAsync(folder, Token))!.Side.ShouldBe(SideName.Windows);
     }
 
     [Fact]
     public async Task ADropDoesNotTakeARecordThatIsNoLongerStale()
     {
-        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
-        await CredentialFiles.WriteAsync(folder, "refresh-a", TestContext.Current.CancellationToken);
-        SlotSnapshot observed = (await Slots().ReadAsync(Email("a@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken))!;
+        (string folder, SlotSnapshot observed) = await StaleRecordAsync();
         File.Delete(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
 
-        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, TestContext.Current.CancellationToken);
+        await Slots().DropStaleRecordAsync(Email("a@example.com"), folder, observed, default, Token);
 
-        (await HolderRecordFile.ReadAsync(folder, TestContext.Current.CancellationToken))!.Side.ShouldBe(SideName.Wsl);
+        (await HolderRecordFile.ReadAsync(folder, Token))!.Side.ShouldBe(SideName.Wsl);
     }
 
     [Fact]
@@ -352,7 +340,7 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = Folder("a@example.com");
 
-        await Slots(enabled: false).TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, TestContext.Current.CancellationToken);
+        await Slots(enabled: false).TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, Token);
 
         File.Exists(Path.Combine(folder, HolderRecordFile.FileName)).ShouldBeFalse();
     }
@@ -362,9 +350,9 @@ public sealed class SharedStoreSlotsTests : IDisposable
     {
         string folder = Folder("a@example.com");
 
-        await Slots().TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, TestContext.Current.CancellationToken);
-        HolderRecord? taken = await HolderRecordFile.ReadAsync(folder, TestContext.Current.CancellationToken);
-        await Slots().ReleaseAsync(folder, TestContext.Current.CancellationToken);
+        await Slots().TakeAsync(folder, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch, Token);
+        HolderRecord? taken = await HolderRecordFile.ReadAsync(folder, Token);
+        await Slots().ReleaseAsync(folder, Token);
 
         taken!.Side.ShouldBe(SideName.Windows);
         taken.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);

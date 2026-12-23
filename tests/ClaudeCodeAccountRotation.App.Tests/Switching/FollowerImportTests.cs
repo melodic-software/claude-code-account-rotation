@@ -494,8 +494,7 @@ public sealed class FollowerImportTests : IDisposable
     [Fact]
     public async Task ALivePairTheStateFileNamesNoAccountForIsRefusedRatherThanExported()
     {
-        RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, OutgoingToken, Token);
-        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, IncomingToken, Token);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
         await File.WriteAllTextAsync(_roots.StateFilePath, "{\"numStartups\":4}", Token);
         using FollowerImport follower = _roots.Follower();
 
@@ -655,8 +654,7 @@ public sealed class FollowerImportTests : IDisposable
     [Fact]
     public async Task AReconcilerUnwindLeavesNoStateThatReadsAsATornSwap()
     {
-        RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, OutgoingToken, Token);
-        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, IncomingToken, Token);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
         using (FollowerImport follower = _roots.Follower())
         {
             await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
@@ -674,8 +672,7 @@ public sealed class FollowerImportTests : IDisposable
     [Fact]
     public async Task ACleanupInterruptedAfterItsStagingDeleteIsStillReadAsNotSwapped()
     {
-        RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, OutgoingToken, Token);
-        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, IncomingToken, Token);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
         using (FollowerImport follower = _roots.Follower())
         {
             await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);

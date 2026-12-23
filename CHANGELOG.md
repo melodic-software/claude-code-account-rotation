@@ -10,13 +10,15 @@ All notable changes to this project are documented in this file. The format foll
 
 - **Symlink & reparse-point safety on peer-v2 imports:** Validates incoming profile folders before
   staging or swapping credentials, checks `DirectoryLinks.ProfileOrSessionSlot` before creating
-  newly allocated secondary slots (`sessions/sN`), and isolates post-swap slot bookkeeping from
-  state-file patching so a pre-existing link cannot strand a committed swap or block startup
-  recovery.
+  newly allocated secondary slots (`sessions/sN`), and skips linked profile folders with a warning
+  during post-swap slot bookkeeping so a pre-existing link cannot strand a committed swap or block
+  startup recovery.
 - **Remote hand-off vs sync causal race:** Re-stamps the incoming remote `holder.json` `Since`
   timestamp on hand-off completion (`CompleteParkAsync`) before clearing
   `remote-switch-journal.json`, and skips remote-holder reconciliation for any outbound sync or
-  probe initiated while a remote hand-off journal was open for that peer.
+  probe initiated while a remote hand-off journal was open or unreadable (`IOException`,
+  `UnauthorizedAccessException`, `JsonException`) so local journal corruption cannot break peer
+  probes.
 
 ## [3.12.0] - 2026-12-23
 

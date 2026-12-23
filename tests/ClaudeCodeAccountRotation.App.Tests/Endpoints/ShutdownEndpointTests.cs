@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,17 +47,7 @@ public sealed class ShutdownEndpointTests
         await using AppFactory factory = new();
         IHostApplicationLifetime lifetime = Lifetime(factory.Services);
         string path = Path.Combine(factory.AppData, "state", "switch-journal.json");
-        await new SwitchJournal(factory.AppData).WriteAsync(
-            new SwitchJournalEntry(
-                _outgoingAccount,
-                _outgoing,
-                Path.Combine(factory.ProfilesRoot, "a@example.com"),
-                _incomingAccount,
-                _incoming,
-                Path.Combine(factory.ProfilesRoot, "b@example.com"),
-                SwitchStep.Parked,
-                DateTimeOffset.UnixEpoch),
-            Token);
+        await WriteOpenSwitchJournalAsync(factory);
         byte[] before = await File.ReadAllBytesAsync(path, Token);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -118,19 +109,7 @@ public sealed class ShutdownEndpointTests
         await using FollowerAppFactory factory = new();
         IHostApplicationLifetime lifetime = Lifetime(factory.Services);
         string path = Path.Combine(factory.Roots.AppData, "state", "import-journal.json");
-        await factory.Roots.Journal().WriteAsync(
-            new ImportJournalEntry(
-                _incomingAccount,
-                _incoming,
-                factory.Roots.ClaimedPath("b@example.com"),
-                factory.Roots.ExportPath("a@example.com"),
-                _outgoingAccount,
-                _outgoing,
-                IncomingAccount: null,
-                OutgoingAccount: null,
-                ImportStep.Exported,
-                factory.Roots.Clock.GetUtcNow()),
-            Token);
+        await WriteOpenImportJournalAsync(factory.Roots);
         byte[] before = await File.ReadAllBytesAsync(path, Token);
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -216,19 +195,7 @@ public sealed class ShutdownEndpointTests
         await using AppFactory leader = SideEndpointTests.LeaderOver(follower, link);
         using HttpClient client = leader.CreateMutatingClient();
         IHostApplicationLifetime followerLifetime = Lifetime(follower.Services);
-        await follower.Roots.Journal().WriteAsync(
-            new ImportJournalEntry(
-                _incomingAccount,
-                _incoming,
-                follower.Roots.ClaimedPath("b@example.com"),
-                follower.Roots.ExportPath("a@example.com"),
-                _outgoingAccount,
-                _outgoing,
-                IncomingAccount: null,
-                OutgoingAccount: null,
-                ImportStep.Exported,
-                follower.Roots.Clock.GetUtcNow()),
-            Token);
+        await WriteOpenImportJournalAsync(follower.Roots);
 
         (HttpStatusCode status, string body, bool stopping) = await PostAsync(client, Lifetime(leader.Services), Token, _stop);
 
@@ -262,17 +229,7 @@ public sealed class ShutdownEndpointTests
         await using AppFactory leader = SideEndpointTests.LeaderOver(follower, link);
         using HttpClient client = leader.CreateMutatingClient();
         IHostApplicationLifetime lifetime = Lifetime(leader.Services);
-        await new SwitchJournal(leader.AppData).WriteAsync(
-            new SwitchJournalEntry(
-                _outgoingAccount,
-                _outgoing,
-                Path.Combine(leader.ProfilesRoot, "a@example.com"),
-                _incomingAccount,
-                _incoming,
-                Path.Combine(leader.ProfilesRoot, "b@example.com"),
-                SwitchStep.Parked,
-                DateTimeOffset.UnixEpoch),
-            Token);
+        await WriteOpenSwitchJournalAsync(leader);
 
         (HttpStatusCode status, string body, bool stopping) = await PostAsync(client, lifetime, Token, _stop);
 
@@ -332,6 +289,34 @@ public sealed class ShutdownEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
+
+    private static Task WriteOpenSwitchJournalAsync(AppFactory factory) =>
+        new SwitchJournal(factory.AppData).WriteAsync(
+            new SwitchJournalEntry(
+                _outgoingAccount,
+                _outgoing,
+                Path.Combine(factory.ProfilesRoot, "a@example.com"),
+                _incomingAccount,
+                _incoming,
+                Path.Combine(factory.ProfilesRoot, "b@example.com"),
+                SwitchStep.Parked,
+                DateTimeOffset.UnixEpoch),
+            Token);
+
+    private static Task WriteOpenImportJournalAsync(FollowerRoots roots) =>
+        roots.Journal().WriteAsync(
+            new ImportJournalEntry(
+                _incomingAccount,
+                _incoming,
+                roots.ClaimedPath("b@example.com"),
+                roots.ExportPath("a@example.com"),
+                _outgoingAccount,
+                _outgoing,
+                IncomingAccount: null,
+                OutgoingAccount: null,
+                ImportStep.Exported,
+                roots.Clock.GetUtcNow()),
+            Token);
 
     private static IHostApplicationLifetime Lifetime(IServiceProvider services) =>
         services.GetRequiredService<IHostApplicationLifetime>();

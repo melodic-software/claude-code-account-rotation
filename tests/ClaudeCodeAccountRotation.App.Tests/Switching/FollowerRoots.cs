@@ -136,6 +136,18 @@ internal sealed class FollowerRoots : IDisposable
         return RefreshTokenFingerprint.FromRefreshToken(refreshToken);
     }
 
+    public async Task<RefreshTokenFingerprint> WriteExportAsync(string email, string refreshToken, CancellationToken cancellationToken)
+    {
+        await File.WriteAllTextAsync(ExportPath(email), CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
+        return RefreshTokenFingerprint.FromRefreshToken(refreshToken);
+    }
+
+    public async Task<RefreshTokenFingerprint> WriteStagingAsync(string refreshToken, CancellationToken cancellationToken)
+    {
+        await File.WriteAllTextAsync(StagingPath, CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
+        return RefreshTokenFingerprint.FromRefreshToken(refreshToken);
+    }
+
     /// <summary>
     /// The request as the leader's L3a sends it: the claimed file is named for
     /// the incoming account and the export path for the outgoing one, which the

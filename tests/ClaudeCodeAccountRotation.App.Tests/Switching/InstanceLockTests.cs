@@ -66,6 +66,7 @@ public sealed class InstanceLockTests : IDisposable
         }
     }
 
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnUnix), Skip = "File modes are a Unix behavior")]
     public void TheInstanceUrlIsOwnerReadWriteIncludingWhenAWiderFileAlreadyExisted()
     {
@@ -73,19 +74,13 @@ public sealed class InstanceLockTests : IDisposable
         Directory.CreateDirectory(wider);
         string preexisting = Path.Combine(wider, InstanceLock.UrlFileName);
         File.WriteAllText(preexisting, "old\n");
-        if (!OperatingSystem.IsWindows())
-        {
-            Widen(preexisting);
-        }
+        Widen(preexisting);
 
         Result<InstanceLock, string> replaced = InstanceLock.TryAcquire(wider, "http://127.0.0.1:48211");
         replaced.IsSuccess.ShouldBeTrue();
         using (replaced.Value)
         {
-            if (!OperatingSystem.IsWindows())
-            {
-                OwnerReadWrite(preexisting);
-            }
+            OwnerReadWrite(preexisting);
 
             File.ReadAllText(preexisting).ShouldStartWith("http://127.0.0.1:48211\n");
         }
@@ -95,10 +90,7 @@ public sealed class InstanceLockTests : IDisposable
         created.IsSuccess.ShouldBeTrue();
         using (created.Value)
         {
-            if (!OperatingSystem.IsWindows())
-            {
-                OwnerReadWrite(Path.Combine(fresh, InstanceLock.UrlFileName));
-            }
+            OwnerReadWrite(Path.Combine(fresh, InstanceLock.UrlFileName));
         }
     }
 
@@ -118,6 +110,7 @@ public sealed class InstanceLockTests : IDisposable
         InstanceLock.ReadRunning(_appData).ShouldBeNull();
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Access control lists are a Windows behavior")]
     public void TheInstanceUrlGrantsOnlyTheCurrentUserOnWindows()
     {
@@ -125,10 +118,7 @@ public sealed class InstanceLockTests : IDisposable
         acquired.IsSuccess.ShouldBeTrue();
         using (acquired.Value)
         {
-            if (OperatingSystem.IsWindows())
-            {
-                GrantedIdentities(Path.Combine(_appData, InstanceLock.UrlFileName)).ShouldBe([CurrentUserSid()]);
-            }
+            GrantedIdentities(Path.Combine(_appData, InstanceLock.UrlFileName)).ShouldBe([CurrentUserSid()]);
         }
     }
 
@@ -137,13 +127,8 @@ public sealed class InstanceLockTests : IDisposable
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
 
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private static void OwnerReadWrite(string path)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            File.GetUnixFileMode(path).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
+    private static void OwnerReadWrite(string path) =>
+        File.GetUnixFileMode(path).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string CurrentUserSid() => WindowsIdentity.GetCurrent().User!.Value;

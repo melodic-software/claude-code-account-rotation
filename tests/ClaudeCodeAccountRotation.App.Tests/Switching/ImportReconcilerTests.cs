@@ -21,21 +21,26 @@ public sealed class ImportReconcilerTests : IDisposable
 
     public void Dispose() => _roots.Dispose();
 
-    private async Task<ImportJournalEntry> EntryAsync(ImportStep step, RefreshTokenFingerprint incoming, RefreshTokenFingerprint? outgoing)
+    private Task WriteEntryAsync(ImportStep step, RefreshTokenFingerprint incoming, RefreshTokenFingerprint outgoing) =>
+        _roots.Journal().WriteAsync(
+            new ImportJournalEntry(
+                new AccountEmail(IncomingEmail),
+                incoming,
+                _roots.ClaimedPath(IncomingEmail),
+                _roots.ExportPath(OutgoingEmail),
+                new AccountEmail(OutgoingEmail),
+                outgoing,
+                FollowerRoots.AccountJson(IncomingEmail),
+                FollowerRoots.AccountJson(OutgoingEmail),
+                step,
+                _roots.Clock.GetUtcNow()),
+            Token);
+
+    private async Task<(RefreshTokenFingerprint Outgoing, RefreshTokenFingerprint Incoming)> SeedSwappedAsync(string stateFileEmail = OutgoingEmail)
     {
-        ImportJournalEntry entry = new(
-            new AccountEmail(IncomingEmail),
-            incoming,
-            _roots.ClaimedPath(IncomingEmail),
-            _roots.ExportPath(OutgoingEmail),
-            outgoing is null ? null : new AccountEmail(OutgoingEmail),
-            outgoing,
-            FollowerRoots.AccountJson(IncomingEmail),
-            outgoing is null ? null : FollowerRoots.AccountJson(OutgoingEmail),
-            step,
-            _roots.Clock.GetUtcNow());
-        await _roots.Journal().WriteAsync(entry, Token);
-        return entry;
+        RefreshTokenFingerprint incoming = await _roots.WriteLiveAsync(stateFileEmail, "refresh-b", Token);
+        RefreshTokenFingerprint outgoing = await _roots.WriteExportAsync(OutgoingEmail, "refresh-a", Token);
+        return (outgoing, incoming);
     }
 
     [Fact]
@@ -54,7 +59,7 @@ public sealed class ImportReconcilerTests : IDisposable
     {
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await EntryAsync(ImportStep.Planned, fb, fa);
+        await WriteEntryAsync(ImportStep.Planned, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -69,8 +74,8 @@ public sealed class ImportReconcilerTests : IDisposable
     {
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await File.WriteAllTextAsync(_roots.StagingPath, CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Staged, fb, fa);
+        await _roots.WriteStagingAsync("refresh-b", Token);
+        await WriteEntryAsync(ImportStep.Staged, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -122,8 +127,7 @@ public sealed class ImportReconcilerTests : IDisposable
     {
         await File.WriteAllTextAsync(_roots.LivePath, live, Token);
         await _roots.WriteStateFileAsync(OutgoingEmail, Token);
-        RefreshTokenFingerprint fa = CredentialFiles.Pair("refresh-a").Fingerprint;
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
+        RefreshTokenFingerprint fa = await _roots.WriteExportAsync(OutgoingEmail, "refresh-a", Token);
         await _roots.Journal().WriteAsync(
             new ImportJournalEntry(
                 null,
@@ -145,9 +149,9 @@ public sealed class ImportReconcilerTests : IDisposable
     {
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await File.WriteAllTextAsync(_roots.StagingPath, CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Exported, fb, fa);
+        await _roots.WriteStagingAsync("refresh-b", Token);
+        await _roots.WriteExportAsync(OutgoingEmail, "refresh-a", Token);
+        await WriteEntryAsync(ImportStep.Exported, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -162,13 +166,9 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task ExportedOverALiveFileThatAlreadyHoldsTheIncomingPairContinuesTheTornSwap()
     {
-        var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
-        await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-b", Token);
-        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedSwappedAsync();
         await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Exported, fb, fa);
+        await WriteEntryAsync(ImportStep.Exported, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -186,13 +186,9 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task SwappedContinuesThroughReleaseAndPatch()
     {
-        var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
-        await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-b", Token);
-        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedSwappedAsync();
         await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Swapped, fb, fa);
+        await WriteEntryAsync(ImportStep.Swapped, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -206,12 +202,8 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task ReleasedContinuesThroughPatch()
     {
-        var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
-        await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-b", Token);
-        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Released, fb, fa);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedSwappedAsync();
+        await WriteEntryAsync(ImportStep.Released, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -223,12 +215,8 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task PatchedFinishesAtTheLastImportRecord()
     {
-        var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
-        await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-b", Token);
-        await _roots.WriteStateFileAsync(IncomingEmail, Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Patched, fb, fa);
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedSwappedAsync(IncomingEmail);
+        await WriteEntryAsync(ImportStep.Patched, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
@@ -244,20 +232,16 @@ public sealed class ImportReconcilerTests : IDisposable
     [Fact]
     public async Task AnOutgoingPairRotatedWhileTheFollowerWasDownStillUnwindsWithoutLosingIt()
     {
-        var fa = RefreshTokenFingerprint.FromRefreshToken("refresh-a");
-        var fb = RefreshTokenFingerprint.FromRefreshToken("refresh-b");
-        await CredentialFiles.WriteAsync(_roots.LiveDirectory, "refresh-a-rotated", Token);
-        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
-        await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        await File.WriteAllTextAsync(_roots.StagingPath, CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
-        await File.WriteAllTextAsync(_roots.ExportPath(OutgoingEmail), CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-        await EntryAsync(ImportStep.Exported, fb, fa);
+        RefreshTokenFingerprint rotated = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a-rotated", Token);
+        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
+        await _roots.WriteStagingAsync("refresh-b", Token);
+        RefreshTokenFingerprint fa = await _roots.WriteExportAsync(OutgoingEmail, "refresh-a", Token);
+        await WriteEntryAsync(ImportStep.Exported, fb, fa);
 
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
         done.Imported.ShouldBeFalse();
-        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token))
-            .ShouldBe(RefreshTokenFingerprint.FromRefreshToken("refresh-a-rotated"));
+        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(rotated);
         File.Exists(_roots.StagingPath).ShouldBeFalse();
         File.Exists(_roots.ExportPath(OutgoingEmail)).ShouldBeFalse();
         (await _roots.NonStagingFilesHoldingAsync(fb, Token)).Count.ShouldBe(1);

@@ -38,6 +38,21 @@ public sealed class SharedStoreEndpointTests
             cancellationToken);
     }
 
+    private static async Task LiveOnAAsync(AppFactory factory, CancellationToken cancellationToken)
+    {
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
+        await factory.WriteStateFileAsync("a@example.com", cancellationToken);
+    }
+
+    private static Task<HttpResponseMessage> SupersedeBAsync(HttpClient client) =>
+        client.PostAsync(LoginUri("b@example.com", "?supersede=true"), content: null, TestContext.Current.CancellationToken);
+
+    private static async Task<JsonObject> ConflictBodyAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+    }
+
     private static JsonObject Card(JsonObject dashboard, string email) =>
         dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == email)!.AsObject();
 
@@ -45,15 +60,13 @@ public sealed class SharedStoreEndpointTests
     public async Task ASwitchToAnAccountTheOtherSideHoldsIsRefusedWithAConflict()
     {
         using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         await HeldByWslAsync(factory, "b@example.com", "refresh-b", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.NoFreeSessionFamily));
         body["needsAdditionalSession"]!.GetValue<bool>().ShouldBeTrue();
         body["activeHolders"]!.AsArray().Select(static node => node!.GetValue<string>()).ShouldBe(["WSL"]);
@@ -65,15 +78,13 @@ public sealed class SharedStoreEndpointTests
     public async Task WithTheStoreNotSharedTheSameRecordIsIgnoredAndTheRefusalNamesTheMissingPair()
     {
         using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         await HeldByWslAsync(factory, "b@example.com", "refresh-b", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.TargetHasNoCredentials));
     }
 
@@ -84,8 +95,7 @@ public sealed class SharedStoreEndpointTests
         Action<IServiceCollection>? overrides = null)
     {
         AppFactory factory = new(sharedStore) { Overrides = overrides };
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", cancellationToken);
+        await LiveOnAAsync(factory, cancellationToken);
         factory.Cli.Email = "a@example.com";
         await HeldByWslAsync(factory, "b@example.com", "refresh-b", cancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
@@ -105,8 +115,7 @@ public sealed class SharedStoreEndpointTests
 
         using HttpResponseMessage response = await client.PostAsync(LoginUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe("HeldByOtherSide");
         factory.LoginChild.Children.ShouldBeEmpty();
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName)).ShouldBeFalse();
@@ -118,10 +127,7 @@ public sealed class SharedStoreEndpointTests
         using AppFactory factory = await LiveOnAWithBHeldByWslAsync(sharedStore: true, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(
-            LoginUri("b@example.com", "?supersede=true"),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SupersedeBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.LoginChild.Children.ShouldNotBeEmpty();
@@ -145,13 +151,9 @@ public sealed class SharedStoreEndpointTests
                 new PeerRegistry([new Peer(new AnsweringSide(), null, "unused")]))));
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(
-            LoginUri("b@example.com", "?supersede=true"),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SupersedeBAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe("SideIsOnline");
         factory.LoginChild.Children.ShouldBeEmpty();
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", SupersededFamilyFile.FileName)).ShouldBeFalse();
@@ -176,10 +178,7 @@ public sealed class SharedStoreEndpointTests
     {
         using AppFactory factory = await LiveOnAWithBHeldByWslAsync(sharedStore: true, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        using HttpResponseMessage superseded = await client.PostAsync(
-            LoginUri("b@example.com", "?supersede=true"),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage superseded = await SupersedeBAsync(client);
         superseded.StatusCode.ShouldBe(HttpStatusCode.OK);
         await CredentialFiles.WriteAsync(Path.Combine(factory.ProfilesRoot, "b@example.com"), "refresh-b-fresh", TestContext.Current.CancellationToken);
 
@@ -187,8 +186,7 @@ public sealed class SharedStoreEndpointTests
             new Uri("/api/accounts/" + Uri.EscapeDataString("b@example.com"), UriKind.Relative),
             TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe("SupersededFamilyStanding");
         factory.Cli.LogoutCalls.ShouldBeEmpty();
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", SupersededFamilyFile.FileName)).ShouldBeTrue();
@@ -206,13 +204,9 @@ public sealed class SharedStoreEndpointTests
             TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(
-            LoginUri("b@example.com", "?supersede=true"),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SupersedeBAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.SlotInTransit));
         factory.LoginChild.Children.ShouldBeEmpty();
         File.Exists(Path.Combine(factory.ProfilesRoot, "b@example.com", SupersededFamilyFile.FileName)).ShouldBeFalse();
@@ -222,8 +216,7 @@ public sealed class SharedStoreEndpointTests
     public async Task AQuarantinedFamilyIsNamedOnEveryPollAndNothingHereDeletesIt()
     {
         using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         string quarantined = Path.Combine(factory.AppData, "quarantine", "superseded", "20260920T090000Z-b@example.com");
         await CredentialFiles.WriteAsync(quarantined, "refresh-b-on-wsl", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateClient();
@@ -321,8 +314,7 @@ public sealed class SharedStoreEndpointTests
             new Uri("/api/accounts/" + Uri.EscapeDataString("b@example.com"), UriKind.Relative),
             TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject body = await ConflictBodyAsync(response);
         body["refusal"]!.GetValue<string>().ShouldBe("HeldByOtherSide");
         body["message"]!.GetValue<string>().ShouldContain("log out");
         body["message"]!.GetValue<string>().ShouldNotContain("revok", Case.Insensitive);
@@ -349,8 +341,7 @@ public sealed class SharedStoreEndpointTests
     public async Task EveryCardCarriesItsSlotWordAndTheHeldOneNamesTheOtherSide()
     {
         using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync("c@example.com", "refresh-c", TestContext.Current.CancellationToken);
         await HeldByWslAsync(factory, "b@example.com", "refresh-b", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateClient();
@@ -387,8 +378,7 @@ public sealed class SharedStoreEndpointTests
     public async Task WithTheStoreNotSharedNoCardCarriesASlotWord()
     {
         using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync("c@example.com", "refresh-c", TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateClient();
 
@@ -401,8 +391,7 @@ public sealed class SharedStoreEndpointTests
     public async Task ADashboardReadDropsARecordOnASlotThatStillHoldsItsPairAndSaysSo()
     {
         using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync("b@example.com", "refresh-b", TestContext.Current.CancellationToken);
         await HolderRecordFile.WriteAsync(
             folder,
@@ -421,8 +410,7 @@ public sealed class SharedStoreEndpointTests
     public async Task ASwitchRunThroughTheAppLeavesTheIncomingSlotRecordedAndTheOutgoingOneClear()
     {
         using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
+        await LiveOnAAsync(factory, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync("b@example.com", "refresh-b", TestContext.Current.CancellationToken);
         factory.Cli.Email = "b@example.com";
         using HttpClient client = factory.CreateMutatingClient();

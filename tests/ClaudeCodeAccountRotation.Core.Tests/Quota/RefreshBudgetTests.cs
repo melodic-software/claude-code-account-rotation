@@ -7,11 +7,12 @@ public sealed class RefreshBudgetTests
 {
     private static readonly AccountEmail _accountA = new("dev.a@example.com");
     private static readonly AccountEmail _accountB = new("dev.b@example.com");
+    private static readonly DateTimeOffset _noon = new(2026, 9, 7, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public void TheSeventhReserveInsideTheWindowIsDenied()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock, minimumGapSinceLastRead: TimeSpan.Zero);
 
         for (int read = 0; read < 6; read++)
@@ -26,7 +27,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void TheWindowSlidesSoTheOldestReadStopsCounting()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock, minimumGapSinceLastRead: TimeSpan.Zero);
         for (int read = 0; read < 6; read++)
         {
@@ -43,7 +44,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void AReserveWithinSixtySecondsOfTheLastReadIsDenied()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock);
 
         budget.TryReserve(_accountA).ShouldBeTrue();
@@ -57,7 +58,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void UnauthorizedResponseDoesNotStartTheGapClock()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock);
 
         budget.TryReserve(_accountA).ShouldBeTrue();
@@ -70,7 +71,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void ALoopOfUnauthorizedResponsesStillRunsOutOfTheWindow()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock, minimumGapSinceLastRead: TimeSpan.Zero);
 
         for (int attempt = 0; attempt < 6; attempt++)
@@ -89,7 +90,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void TheRetryAfterACredentialRefreshIsAllowedWithoutWaitingTheGap()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock);
 
         budget.TryReserve(_accountA).ShouldBeTrue();
@@ -104,7 +105,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void ALockoutRefusesEveryReserveUntilRetryAfterHasPassed()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock, minimumGapSinceLastRead: TimeSpan.Zero);
 
         budget.RecordLockout(_accountA, TimeSpan.FromSeconds(300));
@@ -122,7 +123,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void EachAccountCarriesItsOwnBudget()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock);
 
         budget.TryReserve(_accountA).ShouldBeTrue();
@@ -135,7 +136,7 @@ public sealed class RefreshBudgetTests
     [Fact]
     public void TheGapRemainingCountsDownFromTheLastReadAndThenGoesAway()
     {
-        TestClock clock = new(DateTimeOffset.Parse("2026-09-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        TestClock clock = new(_noon);
         RefreshBudget budget = new(clock);
 
         budget.GapRemaining(_accountA).ShouldBeNull();
