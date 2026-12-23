@@ -113,7 +113,7 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
             return Result<ILoginChild, string>.Failure(opened.Error);
         }
 
-        ProcessStartInfo startInfo = new("/bin/sh")
+        ProcessStartInfo startInfo = new("/bin/sh", ["-c", Trampoline, "sh", opened.Value.Path, cli.FileName, .. cli.ArgumentList])
         {
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -121,10 +121,6 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        foreach (string argument in new[] { "-c", Trampoline, "sh", opened.Value.Path, cli.FileName }.Concat(cli.ArgumentList))
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
 
         // A new start info copies this process's environment: https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.environment
         startInfo.Environment.Clear();
@@ -150,17 +146,7 @@ internal sealed partial class UnixPseudoTerminalChild : ILoginChild
         return Result<ILoginChild, string>.Success(new UnixPseudoTerminalChild(process, controller, opened.Value.Subsidiary));
     }
 
-    public async Task<string?> ReadAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _output.Reader.ReadAsync(cancellationToken);
-        }
-        catch (ChannelClosedException)
-        {
-            return null;
-        }
-    }
+    public Task<string?> ReadAsync(CancellationToken cancellationToken) => _output.Reader.ReadOrEndAsync(cancellationToken);
 
     public async Task WriteCodeAsync(string code, CancellationToken cancellationToken)
     {

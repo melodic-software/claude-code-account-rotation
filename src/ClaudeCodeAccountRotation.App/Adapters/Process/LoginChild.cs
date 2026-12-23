@@ -69,17 +69,7 @@ internal sealed class ProcessLoginChild : ILoginChild
         };
     }
 
-    public async Task<string?> ReadAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _output.Reader.ReadAsync(cancellationToken);
-        }
-        catch (ChannelClosedException)
-        {
-            return null;
-        }
-    }
+    public Task<string?> ReadAsync(CancellationToken cancellationToken) => _output.Reader.ReadOrEndAsync(cancellationToken);
 
     public async Task WriteCodeAsync(string code, CancellationToken cancellationToken)
     {
@@ -128,6 +118,66 @@ internal sealed class ProcessLoginChild : ILoginChild
     }
 }
 
+/// <summary>What every login child and every runner of one shares.</summary>
+internal static class LoginChildExtensions
+{
+    private const int MaximumCodeLength = 256;
+
+    /// <summary>The next piece of output, or null once the channel is closed and drained.</summary>
+    public static async Task<string?> ReadOrEndAsync(this ChannelReader<string> output, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await output.ReadAsync(cancellationToken);
+        }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The pasted code, trimmed, or why it is not typed into the child.
+    /// <paramref name="noun"/> is what the refusal calls it.
+    /// </summary>
+    public static Result<string, string> ParseCode(string? code, string noun)
+    {
+        string trimmed = (code ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return Result<string, string>.Failure("paste the code from the browser first");
+        }
+
+        if (trimmed.Length > MaximumCodeLength)
+        {
+            return Result<string, string>.Failure("that is longer than any " + noun + "; paste just the code");
+        }
+
+        return trimmed.Any(char.IsControl)
+            ? Result<string, string>.Failure("a " + noun + " holds no line breaks or control characters")
+            : Result<string, string>.Success(trimmed);
+    }
+
+    /// <summary>
+    /// Waits on the CLI's answer, bounded by <paramref name="budget"/> on the
+    /// injected clock and by the caller's own cancellation. A budget that runs
+    /// out is not a failure: the caller reads the session's state afterwards.
+    /// </summary>
+    public static async Task WaitForReplyAsync(this Task signal, TimeSpan budget, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource bound = new(budget, clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, bound.Token);
+        try
+        {
+            await signal.WaitAsync(linked.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+    }
+}
+
 /// <summary>Killing a child process the tool started, whatever state it is in.</summary>
 internal static class ChildProcess
 {
@@ -142,5 +192,25 @@ internal static class ChildProcess
         {
             _ = exception;
         }
+    }
+
+    /// <summary>
+    /// Observes the fault of a task nothing awaits any more, such as a pipe read
+    /// that faults once its process is killed or disposed.
+    /// </summary>
+    public static void ObserveLaterFault(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        if (task.IsCompleted)
+        {
+            _ = task.Exception;
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 }

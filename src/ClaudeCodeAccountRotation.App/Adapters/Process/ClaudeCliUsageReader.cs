@@ -113,7 +113,7 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             : Result<string?, string>.Failure("the state file is neither inside the live directory nor at the CLI's default place beside it, so the CLI cannot be pointed at this layout");
     }
 
-    private static bool SamePath(string left, string right) =>
+    internal static bool SamePath(string left, string right) =>
         string.Equals(left, right, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>
@@ -218,7 +218,7 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         }
         finally
         {
-            Observe(standardError);
+            ChildProcess.ObserveLaterFault(standardError);
         }
     }
 
@@ -446,12 +446,4 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             : null;
 
     private static Result<LiveUsageAnswer, string> Failure(string reason) => Result<LiveUsageAnswer, string>.Failure(reason);
-
-    /// <summary>The drain of standard error, observed and never read: a kill can fault it after nobody awaits it.</summary>
-    private static void Observe(Task read) =>
-        _ = read.ContinueWith(
-            static completed => _ = completed.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 }

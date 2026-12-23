@@ -204,31 +204,8 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
             return await read;
         }
 
-        ObserveLaterFault(read);
+        ChildProcess.ObserveLaterFault(read);
         return string.Empty;
-    }
-
-    /// <summary>
-    /// A read that is still running when the drain bound elapses faults later, when
-    /// the process is disposed. Nothing awaits it by then, so the fault has to be
-    /// observed on purpose.
-    /// </summary>
-    private static void ObserveLaterFault(Task read)
-    {
-        if (read.IsCompleted)
-        {
-            _ = read.Exception;
-            return;
-        }
-
-        _ = read.ContinueWith(
-            static completed =>
-            {
-                _ = completed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 
     private static string BoundForLog(string text)
