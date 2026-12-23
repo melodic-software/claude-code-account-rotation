@@ -213,6 +213,92 @@ public sealed class PeerV2SlotTrackingTests
         healedHolder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
     }
 
+    [Fact]
+    public async Task PeerV2ImportSkipsSecondarySlotReservedByPendingSessionLogin()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
+        _ = await harness.ParkedSlotAsync(Outgoing, "refresh-music-parked", Token);
+        string reservedS2 = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName, "s2");
+
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
+        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+
+        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+        {
+            SharedStore = true,
+            ProfilesRoot = harness.Store,
+            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+        };
+        ClaudeStateFile stateFile = new(harness.StateFilePath);
+        using PeerRegistry localPeers = new([]);
+        await using PeerV2ImportHandler handler = new(
+            laptopCrypto,
+            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers)
+            {
+                Logins = new StubRunningLogins(reservedS2),
+            },
+            config,
+            harness.Clock);
+
+        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-remote");
+
+        Directory.Exists(reservedS2).ShouldBeFalse();
+        string musicS3 = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName, "s3");
+        HolderRecord? s3Holder = await HolderRecordFile.ReadAsync(musicS3, Token);
+        s3Holder.ShouldNotBeNull();
+        s3Holder.Side.ShouldBe(SideName.Windows);
+        s3Holder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s3").Value);
+    }
+
+    [Fact]
+    public async Task PeerV2ImportPreservesOccupiedDefaultHolderWhenAllEightSlotsAreFull()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
+        string musicDefault = harness.FolderFor(Outgoing);
+        Directory.CreateDirectory(musicDefault);
+        RefreshTokenFingerprint existingDefaultFp = CredentialFiles.Pair("refresh-existing-default").Fingerprint;
+        await HolderRecordFile.WriteAsync(
+            musicDefault,
+            new HolderRecord(SideName.Wsl, existingDefaultFp, harness.Clock.GetUtcNow()),
+            Token);
+        for (int index = 2; index <= MultiSessionPolicy.MaxFamiliesPerAccount; index++)
+        {
+            string secondary = Path.Combine(musicDefault, SessionFamilyStore.SessionsDirectoryName, "s" + index);
+            Directory.CreateDirectory(secondary);
+            await CredentialFiles.WriteAsync(secondary, "refresh-s" + index, Token);
+        }
+
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
+        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+
+        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+        {
+            SharedStore = true,
+            ProfilesRoot = harness.Store,
+            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+        };
+        ClaudeStateFile stateFile = new(harness.StateFilePath);
+        using PeerRegistry localPeers = new([]);
+        await using PeerV2ImportHandler handler = new(
+            laptopCrypto,
+            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
+            config,
+            harness.Clock);
+
+        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-ninth");
+
+        HolderRecord? preserved = await HolderRecordFile.ReadAsync(musicDefault, Token);
+        preserved.ShouldNotBeNull();
+        preserved.Side.ShouldBe(SideName.Wsl);
+        preserved.Fingerprint.ShouldBe(existingDefaultFp);
+    }
+
     private static async Task ImportAndCommitAsync(
         PeerV2ImportHandler handler,
         EcdsaEcdhPeerCrypto desktopCrypto,
@@ -246,5 +332,22 @@ public sealed class PeerV2SlotTrackingTests
     {
         public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
             Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(LoggedIn: true, Email: email, AuthMethod: "oauth", OrganizationName: null, SubscriptionType: "max", ProjectsDirectory: null)));
+    }
+
+    private sealed class StubRunningLogins(string reservedFolder) : ILoginSessionRunner
+    {
+        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public LoginSession? Status(LoginSessionId id) => null;
+
+        public bool IsRunningAgainst(string folderPath) =>
+            string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(reservedFolder)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 }

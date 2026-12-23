@@ -12,12 +12,14 @@ internal sealed partial class PeerSyncService
 {
     /// <summary>
     /// Drops stale remote-machine <c>holder.json</c> records whenever fresh
-    /// online telemetry proves that remote side is now live on a different
-    /// account (or holding nothing). Never touches a slot with credentials,
-    /// transit files, a running login, or an open remote hand-off journal.
+    /// online telemetry collected after the holder was written proves that
+    /// remote side is now live on a different account (or holding nothing).
+    /// Never touches a slot with credentials, transit files, a running login,
+    /// or an open remote hand-off journal.
     /// </summary>
     private async Task ReconcileRemoteHoldersAsync(
         PeerTelemetrySnapshot snapshot,
+        DateTimeOffset observedNotBefore,
         CancellationToken cancellationToken)
     {
         if (!snapshot.Online || snapshot.Sides.Count == 0)
@@ -51,7 +53,7 @@ internal sealed partial class PeerSyncService
             return;
         }
 
-        await DropStaleRemoteHoldersLockedAsync(profilesRoot, snapshot, cancellationToken);
+        await DropStaleRemoteHoldersLockedAsync(profilesRoot, snapshot, observedNotBefore, cancellationToken);
     }
 
     private static async Task<bool> HasOpenRemoteSwitchForAsync(
@@ -64,6 +66,7 @@ internal sealed partial class PeerSyncService
     private async Task DropStaleRemoteHoldersLockedAsync(
         string profilesRoot,
         PeerTelemetrySnapshot snapshot,
+        DateTimeOffset observedNotBefore,
         CancellationToken cancellationToken)
     {
         foreach (string accountFolder in Directory.EnumerateDirectories(profilesRoot))
@@ -81,7 +84,7 @@ internal sealed partial class PeerSyncService
                 continue;
             }
 
-            await DropStaleRemoteHoldersInAccountAsync(accountFolder, parsedEmail.Value, snapshot, cancellationToken);
+            await DropStaleRemoteHoldersInAccountAsync(accountFolder, parsedEmail.Value, snapshot, observedNotBefore, cancellationToken);
         }
     }
 
@@ -89,17 +92,13 @@ internal sealed partial class PeerSyncService
         string accountFolder,
         AccountEmail email,
         PeerTelemetrySnapshot snapshot,
+        DateTimeOffset observedNotBefore,
         CancellationToken cancellationToken)
     {
         foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(accountFolder))
         {
             string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-            if (!await ShouldDropRemoteHolderAsync(slotPath, email, snapshot, cancellationToken))
-            {
-                continue;
-            }
-
-            HolderRecord? record = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+            HolderRecord? record = await FindDroppableRemoteHolderAsync(slotPath, email, snapshot, observedNotBefore, cancellationToken);
             if (record is null)
             {
                 continue;
@@ -111,46 +110,58 @@ internal sealed partial class PeerSyncService
                 _ = _localSources.SessionFamilies.DeleteIdleFamily(accountFolder, familyId);
             }
 
-            PeerSideTelemetry? reportedSide = FindReportedSide(snapshot, record.Side);
-            LogRemoteHolderDropped(
-                email.Value,
-                familyId.Value,
-                snapshot.MachineId.Value,
-                record.Side.Value,
-                reportedSide?.LiveAccount ?? "(none)");
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                PeerSideTelemetry? reportedSide = FindReportedSide(snapshot, record.Side);
+                string sanitizedLive = SanitizeRemoteAccountForLog(reportedSide?.LiveAccount);
+                LogRemoteHolderDropped(
+                    email.Value,
+                    familyId.Value,
+                    snapshot.MachineId.Value,
+                    record.Side.Value,
+                    sanitizedLive);
+            }
         }
     }
 
-    private async Task<bool> ShouldDropRemoteHolderAsync(
+    private async Task<HolderRecord?> FindDroppableRemoteHolderAsync(
         string slotPath,
         AccountEmail email,
         PeerTelemetrySnapshot snapshot,
+        DateTimeOffset observedNotBefore,
         CancellationToken cancellationToken)
     {
         if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
             || _localSources.SessionFamilies.HasTransitFile(slotPath)
             || _localSources.Logins.IsRunningAgainst(slotPath))
         {
-            return false;
+            return null;
         }
 
         HolderRecord? record = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-        if (record is null || record.Machine != snapshot.MachineId)
+        if (record is null || record.Machine != snapshot.MachineId || record.Since >= observedNotBefore)
         {
-            return false;
+            return null;
         }
 
         PeerSideTelemetry? side = FindReportedSide(snapshot, record.Side);
         if (side is not { Online: true })
         {
-            return false;
+            return null;
         }
 
-        return !string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : record;
     }
 
     private static PeerSideTelemetry? FindReportedSide(PeerTelemetrySnapshot snapshot, SideName side) =>
         snapshot.Sides.FirstOrDefault(item => string.Equals(item.Side, side.Value, StringComparison.OrdinalIgnoreCase));
+
+    private static string SanitizeRemoteAccountForLog(string? liveAccount) =>
+        string.IsNullOrWhiteSpace(liveAccount)
+            ? "(none)"
+            : AccountEmail.Parse(liveAccount).Match(static parsed => parsed.Value, static _ => "(unrecognized)");
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Dropped stale remote holder record for {Account} ({Family}) previously held by {Machine}/{Side}; remote side now reports {RemoteLive}")]
     private partial void LogRemoteHolderDropped(string account, string family, string machine, string side, string remoteLive);

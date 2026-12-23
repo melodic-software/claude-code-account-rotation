@@ -71,6 +71,7 @@ internal static partial class AppComposition
             provider.GetRequiredService<PeerRegistry>())
         {
             PolicyReader = provider.GetRequiredService<ManagedLoginPolicyReader>(),
+            Logins = provider.GetRequiredService<ILoginSessionRunner>(),
         });
         services.AddSingleton<PeerV2ImportHandler>();
         services.AddSingleton(static provider => new RemotePeerSwitchStorage(

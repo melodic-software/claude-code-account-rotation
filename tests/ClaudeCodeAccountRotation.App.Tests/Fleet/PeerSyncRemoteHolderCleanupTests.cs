@@ -53,6 +53,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
 
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
         await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
 
         PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
         PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
@@ -101,6 +102,36 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull("open remote switch journal must defer remote holder cleanup");
 
         await journal.ClearAsync(Token);
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SyncPreservesRemoteHolderCreatedAtOrAfterSyncRequestStartedAndOnInboundPush()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        Directory.CreateDirectory(deskMusicDefault);
+        DateTimeOffset holderSince = mesh.Desktop.Clock.GetUtcNow();
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-lap").Fingerprint, holderSince, InProcessPeerMesh.LaptopId),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
+
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(1));
         (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldBeNull();
     }

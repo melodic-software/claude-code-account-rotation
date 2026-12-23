@@ -57,14 +57,14 @@ internal sealed partial class PeerV2ImportHandler
         return healed;
     }
 
-    private async Task<SessionFamilyId> SyncLocalSlotsOnCommitLockedAsync(
+    private async Task<SessionFamilyId?> SyncLocalSlotsOnCommitLockedAsync(
         PeerV2PendingPatch pending,
         RefreshTokenFingerprint effectiveFingerprint)
     {
         string profilesRoot = _storage.Options.ProfilesRoot;
         if (string.IsNullOrWhiteSpace(profilesRoot))
         {
-            return SessionFamilyId.Default;
+            return null;
         }
 
         SideName localSlotSide = LocalSlotSideFor(pending.Side);
@@ -84,23 +84,27 @@ internal sealed partial class PeerV2ImportHandler
 
         await EnsureIncomingProfileAsync(profileStore, pending.Email, pending.IncomingAccount);
 
-        (SessionFamilyId chosenFamily, string chosenSlotPath) = await AllocateIncomingSlotLockedAsync(
+        (SessionFamilyId FamilyId, string SlotPath)? allocated = await AllocateIncomingSlotLockedAsync(
             familyStore,
             profileStore,
             pending.Email,
             localSlotSide,
             effectiveFingerprint);
-
-        if (IsSharedStoreEnabled() && !File.Exists(Path.Combine(chosenSlotPath, FileSystemCredentialPairStore.FileName)))
+        if (allocated is not { } slot)
         {
-            SessionFamilyId? recordedFamily = chosenFamily.IsDefault ? null : chosenFamily;
+            return null;
+        }
+
+        if (IsSharedStoreEnabled() && !File.Exists(Path.Combine(slot.SlotPath, FileSystemCredentialPairStore.FileName)))
+        {
+            SessionFamilyId? recordedFamily = slot.FamilyId.IsDefault ? null : slot.FamilyId;
             await HolderRecordFile.WriteAsync(
-                chosenSlotPath,
+                slot.SlotPath,
                 new HolderRecord(localSlotSide, effectiveFingerprint, _clock.GetUtcNow(), SessionFamily: recordedFamily),
                 CancellationToken.None);
         }
 
-        return chosenFamily;
+        return slot.FamilyId;
     }
 
     private async Task<bool> TryHealSideReceiptLockedAsync(
@@ -132,27 +136,28 @@ internal sealed partial class PeerV2ImportHandler
             await EnsureIncomingProfileAsync(profileStore, receipt.Email, liveBlock.Raw);
         }
 
-        (SessionFamilyId chosenFamily, string chosenSlotPath) = await AllocateIncomingSlotLockedAsync(
+        (SessionFamilyId FamilyId, string SlotPath)? allocated = await AllocateIncomingSlotLockedAsync(
             familyStore,
             profileStore,
             receipt.Email,
             localSlotSide,
             currentFp);
-        if (File.Exists(Path.Combine(chosenSlotPath, FileSystemCredentialPairStore.FileName)))
+        if (allocated is not { } slot
+            || File.Exists(Path.Combine(slot.SlotPath, FileSystemCredentialPairStore.FileName)))
         {
             return false;
         }
 
-        SessionFamilyId? recordedFamily = chosenFamily.IsDefault ? null : chosenFamily;
+        SessionFamilyId? recordedFamily = slot.FamilyId.IsDefault ? null : slot.FamilyId;
         await HolderRecordFile.WriteAsync(
-            chosenSlotPath,
+            slot.SlotPath,
             new HolderRecord(localSlotSide, currentFp, receipt.CompletedAt, SessionFamily: recordedFamily),
             CancellationToken.None);
 
         if (receipt.Side == LocalSideName && liveBlock is not null)
         {
             await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                .WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, chosenFamily);
+                .WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, slot.FamilyId);
         }
 
         return true;
@@ -248,7 +253,7 @@ internal sealed partial class PeerV2ImportHandler
         }
     }
 
-    private async Task<(SessionFamilyId FamilyId, string SlotPath)> AllocateIncomingSlotLockedAsync(
+    private async Task<(SessionFamilyId FamilyId, string SlotPath)?> AllocateIncomingSlotLockedAsync(
         SessionFamilyStore familyStore,
         ProfileFolderStore profileStore,
         AccountEmail incoming,
@@ -283,15 +288,21 @@ internal sealed partial class PeerV2ImportHandler
             }
         }
 
-        Result<SessionFamilyId, string> nextFamily = MultiSessionPolicy.AllocateNextFamilyId(existingIds);
-        if (nextFamily.IsSuccess)
+        HashSet<SessionFamilyId> reservedIds = [.. existingIds];
+        while (MultiSessionPolicy.AllocateNextFamilyId(reservedIds) is { IsSuccess: true } nextFamily)
         {
             string nextSlotPath = SessionFamilyStore.SlotPathFor(accountFolder, nextFamily.Value);
+            if (_storage.Logins?.IsRunningAgainst(nextSlotPath) == true)
+            {
+                reservedIds.Add(nextFamily.Value);
+                continue;
+            }
+
             Directory.CreateDirectory(nextSlotPath);
             return (nextFamily.Value, nextSlotPath);
         }
 
-        return (SessionFamilyId.Default, accountFolder);
+        return null;
     }
 
     private async Task<WindowsHold> ReadWindowsHoldForSlotAllocationAsync(
@@ -310,7 +321,7 @@ internal sealed partial class PeerV2ImportHandler
             localMachine);
     }
 
-    private static async Task<bool> IsSlotFreeForImportAsync(
+    private async Task<bool> IsSlotFreeForImportAsync(
         SessionFamilyStore familyStore,
         AccountEmail incoming,
         SessionFamilyId familyId,
@@ -318,7 +329,8 @@ internal sealed partial class PeerV2ImportHandler
         WindowsHold? windowsHold)
     {
         if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
-            || familyStore.HasTransitFile(slotPath))
+            || familyStore.HasTransitFile(slotPath)
+            || _storage.Logins?.IsRunningAgainst(slotPath) == true)
         {
             return false;
         }
