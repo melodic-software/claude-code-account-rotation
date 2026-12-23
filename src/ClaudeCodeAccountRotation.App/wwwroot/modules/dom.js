@@ -266,6 +266,11 @@ export function addOption(select, value, label) {
   select.appendChild(option);
 }
 
+export function appendFact(list, term, text, className) {
+  list.appendChild(el("dt", null, term));
+  return list.appendChild(el("dd", className, text));
+}
+
 export function indexOfProfile(profileCatalog, browser, directory) {
   for (let i = 0; i < profileCatalog.length; i += 1) {
     if (profileCatalog[i].browser === browser && profileCatalog[i].directory === directory) {

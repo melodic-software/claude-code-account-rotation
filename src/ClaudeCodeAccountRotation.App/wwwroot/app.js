@@ -3,7 +3,7 @@
     const domain = require("./modules/domain.js");
     const roles = require("./modules/roles.js");
     const store = require("./modules/store.js");
-    module.exports = { ...domain, ...roles, ...store };
+    module.exports = { ...domain, ...roles, ...store, takeTokenFromHash };
     return;
   }
 
@@ -272,10 +272,18 @@
     return { ok: response.ok, status: response.status, body: payload };
   }
 
-  function mutate(path, method, body, onDone) {
+  function runBusy(work) {
     setBusy(true);
-    return send(path, method, body)
-      .then((result) => {
+    return work()
+      .catch((error) => showToast(`Request failed: ${error}`, "error"))
+      .then(() => {
+        setBusy(false);
+      });
+  }
+
+  function mutate(path, method, body, onDone) {
+    return runBusy(() =>
+      send(path, method, body).then((result) => {
         if (onDone) {
           return onDone(result);
         }
@@ -283,14 +291,8 @@
           showToast(refused(result.body), "error");
         }
         return null;
-      })
-      .catch((error) => {
-        showToast(`Request failed: ${error}`, "error");
-      })
-      .then(() => {
-        setBusy(false);
-        return refresh(true);
-      });
+      }),
+    ).then(() => refresh(true));
   }
 
   async function maybeStartAdditionalSession(email, body) {
@@ -451,45 +453,35 @@
     return true;
   }
 
-  function startLogin(email, onSession) {
-    setBusy(true);
-    const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
-    return send(accountPath(email, "/login"), "POST", null)
-      .then(async (result) => {
-        if (result.ok) {
-          handle(result.body);
-          return null;
-        }
-        const handled =
-          result.body?.refusal === "HeldByOtherSide" &&
-          (await trySupersedeLogin(email, result.body.message, handle));
-        if (!handled) {
-          showToast(refused(result.body), "error");
-        }
-        return null;
-      })
-      .catch((error) => showToast(`Request failed: ${error}`, "error"))
-      .then(() => {
-        setBusy(false);
-      });
+  function openLoginSession(email) {
+    return (session) => hooks?.onOpenLoginSession(email, session);
   }
 
-  function startSessionLogin(email, onSession) {
-    setBusy(true);
-    const handle = onSession || ((session) => hooks?.onOpenLoginSession(email, session));
-    return send(accountPath(email, "/sessions/login"), "POST", null)
-      .then((result) => {
-        if (result.ok) {
-          handle(result.body);
-          return null;
-        }
+  function startLogin(email, onSession = openLoginSession(email)) {
+    return runBusy(async () => {
+      const result = await send(accountPath(email, "/login"), "POST", null);
+      if (result.ok) {
+        onSession(result.body);
+        return;
+      }
+      const handled =
+        result.body?.refusal === "HeldByOtherSide" &&
+        (await trySupersedeLogin(email, result.body.message, onSession));
+      if (!handled) {
         showToast(refused(result.body), "error");
-        return null;
-      })
-      .catch((error) => showToast(`Request failed: ${error}`, "error"))
-      .then(() => {
-        setBusy(false);
-      });
+      }
+    });
+  }
+
+  function startSessionLogin(email, onSession = openLoginSession(email)) {
+    return runBusy(async () => {
+      const result = await send(accountPath(email, "/sessions/login"), "POST", null);
+      if (result.ok) {
+        onSession(result.body);
+        return;
+      }
+      showToast(refused(result.body), "error");
+    });
   }
 
   async function removeSessionFamily(email, familyId) {
@@ -645,20 +637,15 @@
     if (!ok) {
       return;
     }
-    setBusy(true);
-    return send("/api/stop", "POST", null)
-      .then((result) => {
-        if (!result.ok) {
-          showToast(refused(result.body), "error");
-          return;
-        }
-        clearInterval(polling);
-        hooks?.onStopped(result.body.sides || [], RESTART);
-      })
-      .catch((error) => showToast(`Request failed: ${error}`, "error"))
-      .then(() => {
-        setBusy(false);
-      });
+    return runBusy(async () => {
+      const result = await send("/api/stop", "POST", null);
+      if (!result.ok) {
+        showToast(refused(result.body), "error");
+        return;
+      }
+      clearInterval(polling);
+      hooks?.onStopped(result.body.sides || [], RESTART);
+    });
   }
 
   function followAssignJob(job, show) {
@@ -844,11 +831,9 @@
     if (shell) {
       shell.hidden = false;
     }
-    for (const id of ["instance-token", "token-form"]) {
-      const form = document.getElementById(id);
-      if (form) {
-        form.hidden = true;
-      }
+    const form = document.getElementById("instance-token");
+    if (form) {
+      form.hidden = true;
     }
   }
 

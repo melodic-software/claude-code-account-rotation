@@ -685,20 +685,8 @@
   }
 
   @media (max-width: 760px) {
-    .primary-nav:has(.nav-sync-pill) {
-      gap: var(--space-2);
-    }
-    .primary-nav:has(.nav-sync-pill) .nav-brand {
-      flex: none;
-    }
-    .primary-nav:has(.nav-sync-pill) .brand-text {
-      display: none;
-    }
     .app-shell[data-shell="sidebar"] .nav-sync-pill,
     .app-shell[data-shell="topbar"] .nav-sync-pill {
-      flex: 0 1 auto;
-      min-inline-size: 28px;
-      min-block-size: 28px;
       max-inline-size: min(200px, 52vw);
     }
     .remote-peer-controls {

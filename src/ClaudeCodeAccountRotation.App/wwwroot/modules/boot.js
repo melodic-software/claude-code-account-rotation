@@ -435,7 +435,7 @@ export function startApp(runtime) {
       store.setState({ inspector: email });
       renderDrawer();
     };
-    if (drawerMode && store.getState().inspector !== email && drawer.confirmDiscardIfNeeded) {
+    if (drawerMode && store.getState().inspector !== email) {
       void drawer.confirmDiscardIfNeeded(switchTarget);
       return;
     }
@@ -449,7 +449,7 @@ export function startApp(runtime) {
       store.setState({ inspector: null });
       renderDrawer();
     };
-    if (drawerMode && drawerMode !== "add" && drawer.confirmDiscardIfNeeded) {
+    if (drawerMode && drawerMode !== "add") {
       void drawer.confirmDiscardIfNeeded(open);
       return;
     }

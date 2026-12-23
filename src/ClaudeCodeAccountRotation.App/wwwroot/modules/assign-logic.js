@@ -1,4 +1,4 @@
-import { headroom } from "./domain.js";
+import { headroom, pluralize } from "./domain.js";
 import {
   isOnlineHolder,
   localNativeSideLabel,
@@ -101,16 +101,8 @@ export function apiKeyCheckToast(result) {
 export function assignHalves(roster, role) {
   const token = Boolean(roster?.ciTokenStoredOn);
   const key = Boolean(roster?.consoleApiKeySetOn) && Boolean(role?.keyed);
-  const choices = [];
-  if (token && key) {
-    choices.push({ value: "both", label: "Token + key" });
-  }
-  if (token) {
-    choices.push({ value: "token", label: "Token only" });
-  }
-  if (key) {
-    choices.push({ value: "key", label: "Key only" });
-  }
+  const available = { both: token && key, token, key };
+  const choices = SEND_CHOICES.filter((choice) => available[choice.value]);
   const missing = [];
   if (!token) {
     missing.push("no CI token is stored (Generate CI token or Store CI token)");
@@ -201,7 +193,7 @@ export function jobSummary(job) {
     return { text: `${job.failedRows} of ${count} role changes failed.`, tone: "warn" };
   }
   return {
-    text: `Applied ${count} ${count === 1 ? "role change." : "role changes."}`,
+    text: `Applied ${pluralize(count, "role change")}.`,
     tone: "ok",
   };
 }
@@ -244,19 +236,14 @@ export function applyState(rows) {
   const short = changed.some((row) => row.missing.length > 0);
   return {
     count: changed.length,
-    text: `Apply ${changed.length} ${changed.length === 1 ? "change" : "changes"}`,
+    text: `Apply ${pluralize(changed.length, "change")}`,
     disabled: !changed.length || short,
   };
 }
 
 export function keyAccounts(rows) {
-  const emails = [];
-  for (const row of rows || []) {
-    if (row.changed && row.halves !== "token" && !emails.includes(row.chosen)) {
-      emails.push(row.chosen);
-    }
-  }
-  return emails;
+  const keyed = (rows || []).filter((row) => row.changed && row.halves !== "token");
+  return [...new Set(keyed.map((row) => row.chosen))];
 }
 
 export function batchBody(rows, costs) {
@@ -291,16 +278,6 @@ export function roleTitle(name) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function collectRolePlaces(roles) {
-  const places = [];
-  for (const role of roles) {
-    if (!places.includes(role.where)) {
-      places.push(role.where);
-    }
-  }
-  return places;
-}
-
 function collectGroupIndexes(roles, where, keyed) {
   const indexes = [];
   roles.forEach((role, index) => {
@@ -313,7 +290,7 @@ function collectGroupIndexes(roles, where, keyed) {
 
 export function assignGroups(roles) {
   const list = roles || [];
-  const places = collectRolePlaces(list);
+  const places = [...new Set(list.map((role) => role.where))];
   const groups = [];
   for (const where of places) {
     const prefix = places.length > 1 ? `${where} \u00b7 ` : "";

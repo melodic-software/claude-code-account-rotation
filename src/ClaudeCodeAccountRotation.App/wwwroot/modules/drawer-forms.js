@@ -1,15 +1,14 @@
-import { accountFields, actionButton, el, labeled } from "./dom.js";
-import { loginOffered, sideLabel } from "./domain.js";
+import { accountFields, actionButton, appendFact, el, labeled } from "./dom.js";
+import { hasRemoteHolder, loginOffered, sideLabel } from "./domain.js";
 import {
   accountHolders,
   formatHolderLabel,
   hasPeerPullForLocalSwitch,
-  isOnlineHolder,
   localMachineLabel,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
 import { buildDrawerFleetLanes } from "./matrix-cells.js";
-import { refused } from "./roles.js";
+import { refused, toastResult } from "./roles.js";
 
 export function buildAddAccountBody(api, onClose, onDirty) {
   const wrap = el("div", "drawer-body");
@@ -88,12 +87,7 @@ function toggleApiCreditExhausted(account, api) {
     `/api/accounts/${encodeURIComponent(account.email)}`,
     "PATCH",
     { apiCreditExhausted: next },
-    (result) => {
-      api.showToast(
-        result.ok ? `${verb}${account.email}` : refused(result.body),
-        result.ok ? "ok" : "error",
-      );
-    },
+    (result) => toastResult(api, result, `${verb}${account.email}`),
   );
 }
 
@@ -113,25 +107,18 @@ function buildLoginQuickButton(options) {
         ),
     );
   }
-  const heldRemotely = (account.holders || []).some(
-    (holder) => !holder.isLocal && isOnlineHolder(holder, dashboard),
-  );
-  if (account.isLive || account.heldAway || account.liveOn || heldRemotely) {
+  if (account.isLive || account.heldAway || account.liveOn || hasRemoteHolder(account, dashboard)) {
     return null;
   }
-  if (loginOffered(account, at, dashboard)) {
-    return actionButton(
-      account.hasCredentials ? "Sign in again" : "Sign in",
-      "btn secondary sm fix",
-      () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
-    );
+  const offered = loginOffered(account, at, dashboard);
+  if (!offered && !account.hasCredentials) {
+    return null;
   }
-  if (account.hasCredentials) {
-    return actionButton("Sign in again", "btn secondary sm", () =>
-      api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
-    );
-  }
-  return null;
+  return actionButton(
+    account.hasCredentials ? "Sign in again" : "Sign in",
+    `btn secondary sm${offered ? " fix" : ""}`,
+    () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
+  );
 }
 
 function appendRosterQuickButtons(quickBtns, account, api) {
@@ -278,30 +265,20 @@ function restoreOffRosterAccount(account, api) {
   if (account.isLive || typeof api.mutate !== "function") {
     return api.adopt(account.email);
   }
-  return api.mutate("/api/accounts", "POST", { email: account.email }, (res) => {
-    api.showToast?.(
-      res.ok ? `${account.email} is back on the roster` : refused(res.body),
-      res.ok ? "ok" : "error",
-    );
-  });
+  return api.mutate("/api/accounts", "POST", { email: account.email }, (res) =>
+    toastResult(api, res, `${account.email} is back on the roster`),
+  );
 }
 
 function uniqueMachineLabels(localPresent, localLabel, peers) {
-  const result = localPresent ? [localLabel] : [];
-  for (const label of peers) {
-    if (!result.includes(label)) {
-      result.push(label);
-    }
-  }
-  return result;
+  return [...new Set([...(localPresent ? [localLabel] : []), ...peers])];
 }
 
 function appendFleetHoldersRow(list, holders) {
   if (!holders.length) {
     return;
   }
-  list.appendChild(el("dt", null, "Active holders"));
-  const dd = el("dd", "drawer-fleet-holders");
+  const dd = appendFact(list, "Active holders", undefined, "drawer-fleet-holders");
   const sharedTip = sharedHoldersTooltip(holders);
   for (const holder of holders) {
     const cls = holder.isLocal
@@ -312,7 +289,6 @@ function appendFleetHoldersRow(list, holders) {
       pill.title = sharedTip;
     }
   }
-  list.appendChild(dd);
 }
 
 function buildOffRosterBox(account, api) {
@@ -375,8 +351,7 @@ export function buildAcrossFleetSection(account, dashboard, api) {
     peerLogins,
   );
   if (loggedInMachines.length) {
-    list.appendChild(el("dt", null, "Local logins"));
-    list.appendChild(el("dd", null, loggedInMachines.join(", ")));
+    appendFact(list, "Local logins", loggedInMachines.join(", "));
   }
 
   const hasLocalSecret = Boolean(
@@ -386,18 +361,14 @@ export function buildAcrossFleetSection(account, dashboard, api) {
   );
   const secretHosts = uniqueMachineLabels(hasLocalSecret, localLabel, peerSecrets);
   if (secretHosts.length) {
-    list.appendChild(el("dt", null, "Stored CI secrets"));
-    list.appendChild(el("dd", null, `Stored on ${secretHosts.join(", ")}`));
+    appendFact(list, "Stored CI secrets", `Stored on ${secretHosts.join(", ")}`);
   }
 
   if (hasPullHint) {
-    list.appendChild(el("dt", null, "Peer pull"));
-    list.appendChild(
-      el(
-        "dd",
-        null,
-        `Available via ${account.peerPullAvailableFrom} (switching a local lane pulls a spare parked login)`,
-      ),
+    appendFact(
+      list,
+      "Peer pull",
+      `Available via ${account.peerPullAvailableFrom} (switching a local lane pulls a spare parked login)`,
     );
   }
 

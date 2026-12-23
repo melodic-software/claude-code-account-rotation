@@ -1,10 +1,12 @@
 import {
   accountFields,
   actionButton,
+  appendFact,
   confirmAction,
   el,
   labeled,
   profileCardLabel,
+  restoreFocus,
   wrappableEmail,
 } from "./dom.js";
 import {
@@ -12,6 +14,7 @@ import {
   browserLine,
   capitalizeBrowser,
   creditsValue,
+  isAccountWindow,
   localPart,
   loginLine,
   loginSoon,
@@ -51,10 +54,10 @@ import {
   ciSecretBody,
   ciTokenBadge,
   ciTokenExpiries,
-  refused,
   removedCiRoles,
   repairOffers,
   repairSecrets,
+  toastResult,
 } from "./roles.js";
 
 const FOCUSABLE_SELECTOR =
@@ -145,7 +148,7 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   });
 
   const ciRoles = account.roster?.ciRoles || [];
-  const places = ciRoles.map(roleWhere).filter((place, index, all) => all.indexOf(place) === index);
+  const places = [...new Set(ciRoles.map(roleWhere))];
   const ciKeep = [];
   if (ciRoles.length) {
     const roleBox = form.appendChild(el("div", "fields role-list"));
@@ -262,10 +265,7 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
         "PATCH",
         body,
         (res) => {
-          api.showToast(
-            res.ok ? `${account.email} updated` : refused(res.body),
-            res.ok ? "ok" : "error",
-          );
+          toastResult(api, res, `${account.email} updated`);
           if (res.ok) {
             onDirty?.(false);
             onSaved?.();
@@ -282,13 +282,12 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
 
 function appendUsageLimitRows(list, limits, at) {
   for (const limit of limits) {
-    if (!limit.known && limit.kind !== "session" && limit.kind !== "weekly_all") {
+    if (!limit.known && !isAccountWindow(limit)) {
       continue;
     }
     const reset = resetLine(limit, at);
     const val = `${reading(limit)}${reset ? ` (${reset})` : ""}`;
-    list.appendChild(el("dt", null, limit.label));
-    const dd = list.appendChild(el("dd", null, unbroken(val)));
+    const dd = appendFact(list, limit.label, unbroken(val));
     if (limit.resetsAt) {
       dd.title = resetTitle(limit.resetsAt);
     }
@@ -297,18 +296,16 @@ function appendUsageLimitRows(list, limits, at) {
 
 function appendAccountMetaRows(list, account, dashboard, at, profiles) {
   if (account.usage.credits) {
-    list.appendChild(el("dt", null, "Extra usage"));
-    list.appendChild(el("dd", null, creditsValue(account.usage.credits)));
+    appendFact(list, "Extra usage", creditsValue(account.usage.credits));
   }
   if (account.usage.source) {
     const fresh = asOf(account.usage.capturedAt, account.usage.source, at);
-    list.appendChild(el("dt", null, "Usage read"));
-    list.appendChild(el("dd", stale(account.usage.capturedAt, at) ? "stale" : "", unbroken(fresh)));
+    const tone = stale(account.usage.capturedAt, at) ? "stale" : "";
+    appendFact(list, "Usage read", unbroken(fresh), tone);
   }
   const login = loginLine(account, at);
   if (login) {
-    list.appendChild(el("dt", null, "Login"));
-    const dd = list.appendChild(el("dd", loginSoon(account, at) ? "warn" : "", unbroken(login)));
+    const dd = appendFact(list, "Login", unbroken(login), loginSoon(account, at) ? "warn" : "");
     if (account.loginExpiresAt) {
       dd.title = new Date(account.loginExpiresAt).toLocaleString();
     }
@@ -322,17 +319,14 @@ function appendRosterMetaRows(list, account, dashboard, profiles) {
     const profileName = roster.browserProfileDirectory
       ? profileCardLabel(profiles, roster.browser, roster.browserProfileDirectory)
       : null;
-    list.appendChild(el("dt", null, "Browser"));
-    list.appendChild(el("dd", null, browserLine(capitalizeBrowser(roster.browser), profileName)));
+    appendFact(list, "Browser", browserLine(capitalizeBrowser(roster.browser), profileName));
   }
   const rState = refreshState(account, dashboard);
   if (rState) {
-    list.appendChild(el("dt", null, "Refresh"));
-    list.appendChild(el("dd", null, rState));
+    appendFact(list, "Refresh", rState);
   }
   if (roster?.notes) {
-    list.appendChild(el("dt", null, "Notes"));
-    list.appendChild(el("dd", null, roster.notes));
+    appendFact(list, "Notes", roster.notes);
   }
 }
 
@@ -440,7 +434,16 @@ function applyRenameResult(account, alias, showName, api, res) {
     account.roster.alias = alias;
   }
   showName();
-  api.showToast(res.ok ? `${account.email} renamed` : refused(res.body), res.ok ? "ok" : "error");
+  toastResult(api, res, `${account.email} renamed`);
+}
+
+function buildCloseButton(label, onClose) {
+  const btn = el("button", "btn quiet icon-btn");
+  btn.type = "button";
+  btn.setAttribute("aria-label", label);
+  btn.appendChild(icon("x", { size: 16 }));
+  btn.addEventListener("click", onClose);
+  return btn;
 }
 
 function buildAddDrawerHeader(onClose) {
@@ -453,12 +456,7 @@ function buildAddDrawerHeader(onClose) {
     el("p", "drawer-email", "Add a roster entry, then sign in from its inspector."),
   );
   head.appendChild(titles);
-  const closeBtn = el("button", "btn quiet icon-btn");
-  closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "Close drawer");
-  closeBtn.appendChild(icon("x", { size: 16 }));
-  closeBtn.addEventListener("click", onClose);
-  head.appendChild(closeBtn);
+  head.appendChild(buildCloseButton("Close drawer", onClose));
   return head;
 }
 
@@ -476,16 +474,10 @@ export function createInspectorDrawer(host) {
   function restoreOpenerFocus() {
     const target = openerEl;
     openerEl = null;
-    if (target && typeof target.focus === "function") {
-      try {
-        target.focus({ preventScroll: true });
-      } catch {
-        target.focus();
-      }
-    }
+    restoreFocus(target);
   }
 
-  function closeNow() {
+  function clearDrawerState() {
     currentSubpanel = null;
     activeLoginSession = null;
     activeCiGenSession = null;
@@ -493,6 +485,10 @@ export function createInspectorDrawer(host) {
     lastRenderedKey = null;
     panelNode = null;
     backdropNode = null;
+  }
+
+  function closeNow() {
+    clearDrawerState();
     if (lastCtx?.onClose) {
       lastCtx.onClose();
     }
@@ -655,12 +651,7 @@ export function createInspectorDrawer(host) {
     addr.appendChild(wrappableEmail(account.email));
     head.appendChild(titles);
 
-    const closeBtn = el("button", "btn quiet icon-btn");
-    closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", "Close inspector");
-    closeBtn.appendChild(icon("x", { size: 16 }));
-    closeBtn.addEventListener("click", requestClose);
-    head.appendChild(closeBtn);
+    head.appendChild(buildCloseButton("Close inspector", requestClose));
     return head;
   }
 
@@ -772,13 +763,7 @@ export function createInspectorDrawer(host) {
   }
 
   function resetDrawerState() {
-    currentSubpanel = null;
-    activeLoginSession = null;
-    activeCiGenSession = null;
-    editDirty = false;
-    lastRenderedKey = null;
-    panelNode = null;
-    backdropNode = null;
+    clearDrawerState();
     host.hidden = true;
     host.replaceChildren();
   }
