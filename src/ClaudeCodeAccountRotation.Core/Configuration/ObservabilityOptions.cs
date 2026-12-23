@@ -1,9 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 
-/// <summary>
-/// Configurable bounded local log retention, diagnostics ring-buffer capacity,
-/// and opt-in OpenTelemetry OTLP export settings.
-/// </summary>
 public sealed record ObservabilityOptions(
     long LogMaxFileBytes = ObservabilityOptions.DefaultLogMaxFileBytes,
     int LogMaxFiles = ObservabilityOptions.DefaultLogMaxFiles,

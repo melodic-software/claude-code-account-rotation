@@ -2,16 +2,8 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Quota;
 
-/// <summary>The highest level one account's window has fired at, and when that window resets.</summary>
 public sealed record LatchedAlert(AccountEmail Account, string Window, AlertLevel Level, DateTimeOffset? ResetsAt);
 
-/// <summary>
-/// Fires each threshold once per window: an alert passes <see cref="Admit"/>
-/// only when its window has not yet fired at that level. A window's latch is
-/// dropped once its recorded reset has passed, so the next window fires again.
-/// A window with no reset instant stays latched. Not thread-safe: one caller,
-/// the refresh pass, owns it.
-/// </summary>
 public sealed class AlertLatch
 {
     private readonly Dictionary<(AccountEmail Account, string Window), LatchedAlert> _latched = [];
@@ -24,10 +16,8 @@ public sealed class AlertLatch
         }
     }
 
-    /// <summary>What to keep across a restart.</summary>
     public IReadOnlyList<LatchedAlert> Snapshot() => [.. _latched.Values];
 
-    /// <summary>The alerts not yet fired for their window at their level, latching them.</summary>
     public IReadOnlyList<UsageAlert> Admit(IReadOnlyList<UsageAlert> alerts, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(alerts);

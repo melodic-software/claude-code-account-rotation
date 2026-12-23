@@ -2,11 +2,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>
-/// A fully qualified fleet execution target: one operating-system lane
-/// (<see cref="Side"/>) on one host (<see cref="Machine"/>), formatted
-/// canonically as <c>&lt;machine&gt;/&lt;side&gt;</c>.
-/// </summary>
 public sealed record TargetId(MachineId Machine, SideName Side)
 {
     public string Slug => Machine.Value + "/" + Side.Value;

@@ -1,9 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
-/// <summary>
-/// Derives the on-disk folder name of a parked profile from its account e-mail.
-/// The folder name is a convenience only; identity comes from the profile file.
-/// </summary>
 public static class ProfileFolderName
 {
     private static readonly char[] _forbiddenCharacters = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];

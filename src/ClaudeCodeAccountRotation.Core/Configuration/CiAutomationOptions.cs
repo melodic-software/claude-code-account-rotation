@@ -1,9 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 
-/// <summary>
-/// Configurable, conservative-by-default CI failover and burn-order policy
-/// persisted in <c>config.json</c>. Both auto-rotation flags default to false.
-/// </summary>
 public sealed record CiAutomationOptions(
     bool ApiKeyAutoRotationEnabled = false,
     bool OAuthCiAutoRotationEnabled = false,

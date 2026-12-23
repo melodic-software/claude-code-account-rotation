@@ -4,23 +4,14 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>
-/// Pure, deterministic per-field LWW CRDT merge engine for fleet-shared
-/// <see cref="Roster"/> state. Preserves machine-local fields strictly untouched
-/// and enforces both cross-account exclusivity invariants from <see cref="Roster.With"/>
-/// (<see cref="RosterEntry.CiRoles"/> per <c>(CiRole, Half)</c> and standalone
-/// <see cref="RosterEntry.CiTokenGeneratedOn"/> when <c>CiRoles</c> is empty).
-/// </summary>
 public static partial class RosterCrDT
 {
-    /// <summary>Clears all strictly machine-local fields before sharing an entry with remote peers.</summary>
     public static RosterEntry StripMachineLocalFields(RosterEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         return WithMachineLocalFieldsFrom(entry, source: null);
     }
 
-    /// <summary>Returns a peer-safe copy of <paramref name="snapshot"/> with all machine-local fields cleared.</summary>
     public static RosterSnapshot StripMachineLocalFields(RosterSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -29,10 +20,6 @@ public static partial class RosterCrDT
             snapshot.Metadata);
     }
 
-    /// <summary>
-    /// Computes updated per-field LWW metadata and account/role-half tombstones
-    /// for a local mutation from <paramref name="before"/> to <paramref name="after"/>.
-    /// </summary>
     public static RosterSyncMetadata RecordLocalMutation(
         Roster before,
         RosterSyncMetadata beforeMeta,
@@ -89,11 +76,6 @@ public static partial class RosterCrDT
             .PruneExpiredTombstones(stamp.UpdatedAt);
     }
 
-    /// <summary>
-    /// Deterministically merges <paramref name="remote"/> into <paramref name="local"/>
-    /// at <paramref name="now"/>, preserving all machine-local fields from
-    /// <paramref name="local"/> and enforcing cross-account CI exclusivity invariants.
-    /// </summary>
     public static RosterMergeResult Merge(
         RosterSnapshot local,
         RosterSnapshot remote,

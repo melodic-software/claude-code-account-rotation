@@ -1,22 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
-/// <summary>
-/// The e-mail address that identifies a Claude account, normalized to lowercase.
-/// Equality is ordinal on <see cref="Value"/>. Production code constructs one
-/// through <see cref="Parse"/>; the positional constructor exists for the
-/// sanitizer's tests and for values already validated elsewhere.
-/// <para>
-/// <see cref="Parse"/> is a trust boundary, so the character rule is an
-/// allowlist: letters, digits, and <c>. _ - + @</c>, and nothing else. A
-/// blocklist here would have to enumerate every character that is dangerous
-/// somewhere downstream, and the address travels a long way. It becomes a
-/// command-interpreter operand when the CLI is an npm shim, and it becomes a
-/// profile folder name, where the sanitizer that maps <c>&lt;</c> and <c>&gt;</c>
-/// onto <c>_</c> would give two accounts one folder and so one refresh token
-/// two holders. The dot is admitted but never at either end, because a trailing
-/// dot is trimmed off a folder name and would collide the same way.
-/// </para>
-/// </summary>
 public readonly record struct AccountEmail(string Value)
 {
     private const int MinimumLength = 3;
@@ -63,6 +46,7 @@ public readonly record struct AccountEmail(string Value)
             return Failure("an account e-mail holds only letters, digits, and . _ - + @");
         }
 
+        // Trailing dots in Windows paths: https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#trim-characters
         if (trimmed.StartsWith('.') || trimmed.EndsWith('.'))
         {
             return Failure("an account e-mail does not begin or end with a dot");
@@ -71,6 +55,7 @@ public readonly record struct AccountEmail(string Value)
         return Result<AccountEmail, string>.Success(new AccountEmail(trimmed.ToLowerInvariant()));
     }
 
+    // cmd.exe special characters: https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd
     private static bool IsAdmitted(char character) =>
         char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-' or '+' or '@';
 

@@ -2,12 +2,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Switching;
 
-/// <summary>
-/// Decides whether a switch may proceed and what it moves. Pure: every guard
-/// from the swap spike, in the spike's order, then the three the plan review
-/// added, with the two the shared store needs among the target's guards.
-/// Nothing here touches the machine.
-/// </summary>
 public static class SwitchPlanner
 {
     public static Result<SwitchPlan, SwitchRefusal> Plan(SwitchPlanningInput input)

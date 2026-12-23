@@ -1,12 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>
-/// Roster roles no lane can read any more. Two independent sources must agree
-/// before a role counts as retired: the lane catalog no longer lists it (and it
-/// is not an extra token secret), and its organization's secret listing has
-/// neither its token secret nor its key secret. A catalog read alone never
-/// releases a role.
-/// </summary>
 public static class RetiredRoles
 {
     public static IReadOnlyList<CiRole> Find(
