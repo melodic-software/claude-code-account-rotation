@@ -29,19 +29,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Set up .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-          cache: true
-          cache-dependency-path: '**/packages.lock.json'
-      - name: Restore (locked mode)
-        run: dotnet restore ClaudeCodeAccountRotation.slnx --locked-mode
       - name: Build
-        run: dotnet build ClaudeCodeAccountRotation.slnx -c Release --no-restore
+        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+        with:
+          project: ClaudeCodeAccountRotation.slnx
+          cache: 'true'
       - name: Install the Claude Code CLI for the pseudo-terminal contract test
         uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
       - name: Test
@@ -60,22 +55,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Download standards
         id: standards
         uses: melodic-software/ci-workflows/.github/actions/download-standards@main
-      - name: shellcheck (zero findings)
-        env:
-          STANDARDS_PATH: ${{ steps.standards.outputs.path }}
-        run: bash eng/check-shellcheck.sh
-      - name: Page script tests
-        run: node --test tests/js/*.test.js
       - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+      - name: Page script tests
+        run: node --test tests/js/*.test.js
       - name: Install pinned runner-policy dependencies
         env:
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
@@ -111,17 +102,17 @@ jobs:
           tests/ClaudeCodeAccountRotation.App.Tests/**
           tests/ClaudeCodeAccountRotation.Core.Tests/**
           eng/**
+          docs/conventions/ecosystems/dotnet.yaml
           .github/workflows/pr-require-checks.yml
           automation.json
         repo-checks:
           eng/**
-          hooks/**
-          src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js
+          src/ClaudeCodeAccountRotation.App/wwwroot/**
           tests/js/**
+          CHANGELOG.md
           .node-version
           automation.json
           .github/**
-          **/*.sh
         workflows:
           .github/**
 

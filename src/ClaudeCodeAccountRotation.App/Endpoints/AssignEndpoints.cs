@@ -13,7 +13,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
@@ -115,39 +114,10 @@ internal static partial class AssignEndpoints
         });
     }
 
-    internal static Task<IResult> AssignSingleFromPeerAsync(
+    internal static async Task<IResult> AssignAsync(
         string email,
         JsonObject body,
-        IServiceProvider provider,
-        CancellationToken cancellationToken) =>
-            AssignAsync(email, body, ResolveServices(provider), cancellationToken);
-
-    internal static Task<IResult> AssignBatchFromPeerAsync(
-        JsonObject body,
-        IServiceProvider provider,
-        CancellationToken cancellationToken) =>
-            AssignBatchAsync(body, ResolveServices(provider), cancellationToken);
-
-    private static Services ResolveServices(IServiceProvider provider)
-    {
-        ArgumentNullException.ThrowIfNull(provider);
-        return new Services(
-            provider.GetRequiredService<RosterFile>(),
-            provider.GetRequiredService<ISecretStore>(),
-            provider.GetRequiredService<ICiSecretWriter>(),
-            provider.GetRequiredService<IGhApiReader>(),
-            provider.GetRequiredService<KeyCreditMarks>(),
-            provider.GetRequiredService<AssignJobs>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILoggerFactory>(),
-            provider.GetRequiredService<LaneCatalogStore>(),
-            provider.GetRequiredService<QuotaState>());
-    }
-
-    private static async Task<IResult> AssignAsync(
-        string email,
-        JsonObject body,
-        [AsParameters] Services services,
+        Services services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -186,9 +156,9 @@ internal static partial class AssignEndpoints
         return Results.Ok(new AssignView(DashboardAssembler.View(sent.Updated, services.LaneCatalog.IsKeyedNow), sent.Message, sent.Failed));
     }
 
-    private static async Task<IResult> AssignBatchAsync(
+    internal static async Task<IResult> AssignBatchAsync(
         JsonObject body,
-        [AsParameters] Services services,
+        Services services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -331,7 +301,7 @@ internal static partial class AssignEndpoints
             return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(Refused("CatalogUnreadable", keying.Error));
         }
 
-        LaneCatalog? catalog = services.LaneCatalog.Source is null ? null : services.LaneCatalog.Snapshot.Catalog;
+        LaneCatalog? catalog = services.LaneCatalog.Snapshot.Catalog;
         RowChecks checks = new(roster, keying.Value, catalog, costAnswer);
         List<PreparedRow> prepared = [];
         foreach (AssignRow row in rows)
@@ -360,7 +330,7 @@ internal static partial class AssignEndpoints
         RosterEntry? entry = checks.Roster.Find(account);
         if (entry is null)
         {
-            return Refuse(Results.NotFound(new { error = account.Value + " is not on the roster." }));
+            return Refuse(NotOnRoster(account));
         }
 
         if (checks.Catalog is LaneCatalog catalog)
@@ -368,7 +338,7 @@ internal static partial class AssignEndpoints
             bool inOrganization = string.Equals(target.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
             bool listed = inOrganization
                 && (services.LaneCatalog.IsExtra(target)
-                    || catalog.Roles.Any(listedRole => target.TokenSecretOverride is null && string.Equals(listedRole.Prefix, target.Prefix, StringComparison.OrdinalIgnoreCase)));
+                    || (target.TokenSecretOverride is null && catalog.Lists(target)));
             if (!listed)
             {
                 return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
@@ -388,9 +358,7 @@ internal static partial class AssignEndpoints
         string? tokenValue = null;
         if (wantToken)
         {
-            Result<string?, string> read = entry.CiTokenStoredOn is null
-                ? Result<string?, string>.Success(null)
-                : await services.Store.ReadAsync(SecretKind.CiToken, account, cancellationToken);
+            Result<string?, string> read = await services.Store.ReadRecordedAsync(entry, SecretKind.CiToken, cancellationToken);
             if (read.IsFailure)
             {
                 return Refuse(Refused("KeyStoreUnavailable", read.Error));
@@ -407,9 +375,7 @@ internal static partial class AssignEndpoints
         string? keyValue = null;
         if (wantKey)
         {
-            Result<string?, string> read = entry.ConsoleApiKeySetOn is null
-                ? Result<string?, string>.Success(null)
-                : await services.Store.ReadAsync(SecretKind.ConsoleApiKey, account, cancellationToken);
+            Result<string?, string> read = await services.Store.ReadRecordedAsync(entry, SecretKind.ConsoleApiKey, cancellationToken);
             if (read.IsFailure)
             {
                 return Refuse(Refused("KeyStoreUnavailable", read.Error));
@@ -616,7 +582,7 @@ internal static partial class AssignEndpoints
     }
 
     /// <summary>The services both routes take, bound from the container.</summary>
-    private sealed record Services(
+    internal sealed record Services(
         RosterFile RosterFile,
         ISecretStore Store,
         ICiSecretWriter Writer,

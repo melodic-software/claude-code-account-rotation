@@ -20,6 +20,13 @@ internal static class EndpointRefusals
     public static IResult ErrorConflict(string error) =>
         Results.Json(new { error }, statusCode: StatusCodes.Status409Conflict);
 
+    /// <summary>A 409 for a route that could not take the credential mutation gate in time.</summary>
+    public static IResult MutationInProgress() =>
+        Refused("MutationInProgress", "Another credential change is in progress; try again in a moment.");
+
+    public static IResult NotOnRoster(AccountEmail email) =>
+        Results.NotFound(new { error = email.Value + " is not on the roster." });
+
     /// <summary>A route that opens the account's mapped browser profile, for an account the roster does not name.</summary>
     public static IResult NotOnRosterForBrowser(AccountEmail email) =>
         Refused("NotOnRoster", email.Value + " is not on the roster; add it first so its browser mapping is known.");

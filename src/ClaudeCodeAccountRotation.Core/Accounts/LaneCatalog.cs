@@ -95,6 +95,13 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         role.Scope == CiSecretScope.Organization
         && string.Equals(role.Owner, Organization, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether the catalog names <paramref name="role"/>'s prefix, for a role in the catalog's organization.</summary>
+    public bool Lists(CiRole role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        return Covers(role) && Roles.Any(named => string.Equals(named.Prefix, role.Prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static Result<LaneCatalog, string> Parse(string json)
     {
         JsonObject? root;

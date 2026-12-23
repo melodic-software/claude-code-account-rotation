@@ -69,7 +69,7 @@ internal sealed partial class RemotePeerSwitch
 
         await _storage.Profiles.EnsureFolderAsync(outgoing.Email, cancellationToken);
         string accountRoot = _storage.Profiles.FolderPathFor(outgoing.Email);
-        if (VerifiedAccountBlock(outgoing.AccountBlock, outgoing.Email) is JsonObject block)
+        if (PeerV2Protocol.AccountBlockNaming(outgoing.AccountBlock, outgoing.Email) is JsonObject block)
         {
             await _storage.Profiles.WriteProfileAsync(accountRoot, OAuthAccountBlock.FromJson(block), cancellationToken);
         }
@@ -97,7 +97,7 @@ internal sealed partial class RemotePeerSwitch
         CancellationToken cancellationToken)
     {
         if (await HolderRecordFile.ReadAsync(outgoing.FolderPath, cancellationToken) is HolderRecord holder
-            && (holder.Machine != target.Machine || holder.Side != target.Side))
+            && !IsHeldBy(holder, target))
         {
             return true;
         }
@@ -139,10 +139,13 @@ internal sealed partial class RemotePeerSwitch
         return (liveOwner?.Email ?? stateBlock?.Email) == outgoing.Email && liveFamily == outgoingFamily;
     }
 
+    private static bool IsHeldBy(HolderRecord holder, TargetId target) =>
+        holder.Machine == target.Machine && holder.Side == target.Side;
+
     private static async Task DeleteMatchingHolderAsync(TargetId target, string folderPath, CancellationToken cancellationToken)
     {
         HolderRecord? existingHolder = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
-        if (existingHolder is not null && existingHolder.Machine == target.Machine && existingHolder.Side == target.Side)
+        if (existingHolder is not null && IsHeldBy(existingHolder, target))
         {
             await HolderRecordFile.DeleteAsync(folderPath, cancellationToken);
         }
@@ -226,6 +229,19 @@ internal sealed partial class RemotePeerSwitch
         await _storage.Journal.ClearAsync(cancellationToken);
     }
 
+    private Task<Result<PeerV2Protocol.PeerV2ImportStatusView, string>> QueryImportStatusAsync(
+        TargetId target,
+        AccountEmail email,
+        RefreshTokenFingerprint fingerprint,
+        CancellationToken cancellationToken)
+    {
+        string operation = "GET /api/peer/v2/import-status?email="
+            + Uri.EscapeDataString(email.Value)
+            + "&side=" + Uri.EscapeDataString(target.Side.Value)
+            + "&fingerprint=" + Uri.EscapeDataString(fingerprint.Sha256Hex);
+        return SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(target, operation, body: null, cancellationToken);
+    }
+
     private async Task SendAbortAsync(TargetId target, AccountEmail email, CancellationToken cancellationToken)
     {
         PeerV2Protocol.PeerV2CommitBody body = new() { Email = email.Value, TargetSide = target.Side.Value };
@@ -292,7 +308,7 @@ internal sealed partial class RemotePeerSwitch
             {
                 string sideName = Path.GetFileName(sideDir);
                 if (string.IsNullOrWhiteSpace(sideName)
-                    || string.Equals(sideName, "reserve", StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(sideName, SharedStoreSlots.LegacyReserveSideName, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -359,7 +375,7 @@ internal sealed partial class RemotePeerSwitch
         }
 
         HolderRecord? holder = await HolderRecordFile.ReadAsync(folder, cancellationToken);
-        if (holder is not null && (holder.Machine != target.Machine || holder.Side != target.Side))
+        if (holder is not null && !IsHeldBy(holder, target))
         {
             return ("orphaned remote claim for " + email.Value + " conflicts with another holder", false);
         }
@@ -367,12 +383,8 @@ internal sealed partial class RemotePeerSwitch
         bool clearHolder = false;
         if (holder is not null)
         {
-            string statusOp = "GET /api/peer/v2/import-status?email="
-                + Uri.EscapeDataString(email.Value)
-                + "&side=" + Uri.EscapeDataString(target.Side.Value)
-                + "&fingerprint=" + Uri.EscapeDataString(holder.Fingerprint.Sha256Hex);
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> asked =
-                await SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(target, statusOp, body: null, cancellationToken);
+                await QueryImportStatusAsync(target, email, holder.Fingerprint, cancellationToken);
             if (asked.IsFailure)
             {
                 return ("orphaned remote claim for " + email.Value + " kept while remote peer is unreachable", false);
@@ -446,9 +458,7 @@ internal sealed partial class RemotePeerSwitch
             return ("orphaned remote export for " + email.Value + " kept while remote target side is offline", false);
         }
 
-        AccountEmail? remoteLiveEmail = string.IsNullOrWhiteSpace(sideView.LiveAccount)
-            ? null
-            : AccountEmail.Parse(sideView.LiveAccount).Match(static parsed => (AccountEmail?)parsed, static _ => null);
+        AccountEmail? remoteLiveEmail = PeerV2Protocol.EmailOrNull(sideView.LiveAccount);
         bool remoteStillHolds = remoteLiveEmail == email
             || string.Equals(sideView.LiveFingerprint, verified.Fingerprint.Sha256Hex, StringComparison.OrdinalIgnoreCase);
         if (remoteStillHolds)
@@ -471,11 +481,7 @@ internal sealed partial class RemotePeerSwitch
             RenameOnSameVolume(exportPath, slotPairPath);
         }
 
-        HolderRecord? holder = await HolderRecordFile.ReadAsync(folder, cancellationToken);
-        if (holder is not null && holder.Machine == target.Machine && holder.Side == target.Side)
-        {
-            await HolderRecordFile.DeleteAsync(folder, cancellationToken);
-        }
+        await DeleteMatchingHolderAsync(target, folder, cancellationToken);
 
         return ("parked orphaned remote export for " + email.Value + " back into its slot", true);
     }
@@ -565,7 +571,7 @@ internal sealed partial class RemotePeerSwitch
             {
                 string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
                 HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-                if (holder is not null && holder.Machine == target.Machine && holder.Side == target.Side)
+                if (holder is not null && IsHeldBy(holder, target))
                 {
                     return slotPath;
                 }

@@ -41,7 +41,7 @@ internal sealed partial class QuotaRefresh
                 continue;
             }
 
-            CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, cancellationToken);
+            CredentialPair? pair = await _pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
             if (pair is null)
             {
                 continue;
@@ -141,7 +141,7 @@ internal sealed partial class QuotaRefresh
             }
 
             fallback ??= slot;
-            CredentialPair? pair = await TryReadParkedPairAsync(slot.SlotPath, stopping);
+            CredentialPair? pair = await _pairs.TryReadParkedAsync(slot.SlotPath, stopping);
             if (pair is not null && !_state.IsLoginDead(email, pair.Fingerprint, now))
             {
                 return (slot, fallback);
@@ -212,17 +212,5 @@ internal sealed partial class QuotaRefresh
 
         await _slots.SupersedeAsync(supersedeTarget, new HolderRecord(side, family, _timeProvider.GetUtcNow()), CancellationToken.None);
         LogSecondFamilyRecorded(account.Value, side.Value, family.Sha256Hex[..12]);
-    }
-
-    private async Task<CredentialPair?> TryReadParkedPairAsync(string slotPath, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _pairs.ReadParkedAsync(slotPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 }

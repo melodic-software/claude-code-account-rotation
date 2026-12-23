@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
@@ -54,23 +55,16 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows = [(email, wantToken, wantKey)];
         Roster roster = await rosterFile.ReadAsync(cancellationToken);
         bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
-        if (hasLocalGh && await LocalHasSecretsForRowAsync(roster, store, email, wantToken, wantKey, cancellationToken))
+        if (hasLocalGh && await LocalHasSecretsForAllAsync(roster, store, rows, cancellationToken))
         {
             return null;
         }
 
         string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
-        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithSecrets([(email, wantToken, wantKey)]))
-        {
-            if (await ForwardAndSyncAsync(targetPeer.Machine, operation, body, trackAssignJob: false, cancellationToken) is IResult forwarded)
-            {
-                return forwarded;
-            }
-        }
-
-        return null;
+        return await ForwardToFirstAsync(FindOnlinePeersWithSecrets(rows), operation, body, trackAssignJob: false, cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateBatchAssignAsync(
@@ -94,33 +88,12 @@ internal sealed class FleetCiDelegationService(
 
         Roster roster = await rosterFile.ReadAsync(cancellationToken);
         bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
-        if (hasLocalGh)
+        if (hasLocalGh && await LocalHasSecretsForAllAsync(roster, store, rows, cancellationToken))
         {
-            bool allLocal = true;
-            foreach ((AccountEmail account, bool wantToken, bool wantKey) in rows)
-            {
-                if (!await LocalHasSecretsForRowAsync(roster, store, account, wantToken, wantKey, cancellationToken))
-                {
-                    allLocal = false;
-                    break;
-                }
-            }
-
-            if (allLocal)
-            {
-                return null;
-            }
+            return null;
         }
 
-        foreach (RemotePeerConfiguration targetPeer in FindOnlinePeersWithSecrets(rows))
-        {
-            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken) is IResult forwarded)
-            {
-                return forwarded;
-            }
-        }
-
-        return null;
+        return await ForwardToFirstAsync(FindOnlinePeersWithSecrets(rows), "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken);
     }
 
     public async Task<IResult?> TryGetDelegatedAssignJobAsync(string jobId, CancellationToken cancellationToken)
@@ -150,9 +123,9 @@ internal sealed class FleetCiDelegationService(
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
-        if (parsed is JsonObject obj && obj["done"] is JsonValue doneVal && doneVal.TryGetValue(out bool isDone) && isDone)
+        if (parsed is JsonObject obj && PeerSyncJson.Bool(obj, "done"))
         {
-            await SyncPeerBestEffortAsync(tracked.Peer, cancellationToken);
+            await syncService.SyncPeerBestEffortAsync(tracked.Peer, cancellationToken);
         }
 
         return BuildForwardedResult(response.Value.StatusCode, parsed);
@@ -168,15 +141,8 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        foreach (RemotePeerConfiguration targetPeer in FindOnlineFullOperatorPeers())
-        {
-            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
-            {
-                return forwarded;
-            }
-        }
-
-        return null;
+        IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
@@ -191,9 +157,21 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        foreach (RemotePeerConfiguration targetPeer in FindOnlineFullOperatorPeers())
+        IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken);
+    }
+
+    /// <summary>The first target's answer, trying the next when one gives none; null when none answers.</summary>
+    private async Task<IResult?> ForwardToFirstAsync(
+        IEnumerable<RemotePeerConfiguration> targets,
+        string operation,
+        JsonObject body,
+        bool trackAssignJob,
+        CancellationToken cancellationToken)
+    {
+        foreach (RemotePeerConfiguration target in targets)
         {
-            if (await ForwardAndSyncAsync(targetPeer.Machine, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken) is IResult forwarded)
+            if (await ForwardAndSyncAsync(target.Machine, operation, body, trackAssignJob, cancellationToken) is IResult forwarded)
             {
                 return forwarded;
             }
@@ -240,145 +218,61 @@ internal sealed class FleetCiDelegationService(
             }
         }
 
-        string? acceptedJobId = null;
-        if (trackAssignJob
-            && statusCode == StatusCodes.Status202Accepted
-            && parsed is JsonObject acceptedObj
-            && PeerSyncJson.Text(acceptedObj, "id") is string jobId)
+        string? acceptedJobId = trackAssignJob && statusCode == StatusCodes.Status202Accepted && parsed is JsonObject accepted
+            ? PeerSyncJson.Text(accepted, "id")
+            : null;
+        if (acceptedJobId is not null)
         {
             PruneOldJobs();
-            _delegatedJobs[jobId] = (peerMachine, clock.GetUtcNow());
-            acceptedJobId = jobId;
+            _delegatedJobs[acceptedJobId] = (peerMachine, clock.GetUtcNow());
         }
 
         if (statusCode is >= 200 and < 300)
         {
-            await SyncPeerBestEffortAsync(peerMachine, cancellationToken);
+            await syncService.SyncPeerBestEffortAsync(peerMachine, cancellationToken);
         }
 
-        if (acceptedJobId is not null)
-        {
-            return Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
-        }
-
-        return BuildForwardedResult(statusCode, parsed);
-    }
-
-    private async Task SyncPeerBestEffortAsync(MachineId peerMachine, CancellationToken cancellationToken)
-    {
-        try
-        {
-            _ = await syncService.SyncPeerAsync(peerMachine, cancellationToken);
-        }
-        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
-        {
-            _ = exception;
-        }
-#pragma warning disable CA1031 // Post-delegation sync is best-effort and must not turn a completed CI action into an error.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            _ = exception;
-        }
+        return acceptedJobId is not null
+            ? Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed)
+            : BuildForwardedResult(statusCode, parsed);
     }
 
     private List<RemotePeerConfiguration> FindOnlinePeersWithSecrets(
-        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows)
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows) =>
+        [.. OnlineFullOperatorPeers()
+            .Where(online => online.Snapshot.StoredSecretAccounts is { Count: > 0 } stored
+                && rows.All(row => stored.FirstOrDefault(item => string.Equals(item.Email, row.Account.Value, StringComparison.OrdinalIgnoreCase)) is { } held
+                    && (!row.WantToken || held.HasCiToken)
+                    && (!row.WantKey || held.HasConsoleApiKey)))
+            .Select(static online => online.Peer)];
+
+    private List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> OnlineFullOperatorPeers()
     {
-        List<RemotePeerConfiguration> matches = [];
+        List<(RemotePeerConfiguration, PeerTelemetrySnapshot)> matches = [];
         foreach (RemotePeerConfiguration peer in peers.All)
         {
-            if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
+            if (!peer.Paused
+                && PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope)
+                && telemetryCache.TryGet(peer.Machine) is { Online: true } snapshot)
             {
-                continue;
-            }
-
-            PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
-            if (snapshot is not { Online: true } || snapshot.StoredSecretAccounts is not { Count: > 0 } stored)
-            {
-                continue;
-            }
-
-            bool coversAll = true;
-            foreach ((AccountEmail account, bool wantToken, bool wantKey) in rows)
-            {
-                PeerStoredSecretSummary? entry = stored.FirstOrDefault(
-                    item => string.Equals(item.Email, account.Value, StringComparison.OrdinalIgnoreCase));
-                if (entry is null
-                    || (wantToken && !entry.HasCiToken)
-                    || (wantKey && !entry.HasConsoleApiKey))
-                {
-                    coversAll = false;
-                    break;
-                }
-            }
-
-            if (coversAll)
-            {
-                matches.Add(peer);
+                matches.Add((peer, snapshot));
             }
         }
 
         return matches;
     }
 
-    private List<RemotePeerConfiguration> FindOnlineFullOperatorPeers()
-    {
-        List<RemotePeerConfiguration> matches = [];
-        foreach (RemotePeerConfiguration peer in peers.All)
-        {
-            if (peer.Paused || !PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope))
-            {
-                continue;
-            }
-
-            PeerTelemetrySnapshot? snapshot = telemetryCache.TryGet(peer.Machine);
-            if (snapshot is { Online: true })
-            {
-                matches.Add(peer);
-            }
-        }
-
-        return matches;
-    }
-
-    private static async Task<bool> LocalHasSecretsForRowAsync(
+    private static async Task<bool> LocalHasSecretsForAllAsync(
         Roster roster,
         ISecretStore store,
-        AccountEmail email,
-        bool wantToken,
-        bool wantKey,
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows,
         CancellationToken cancellationToken)
     {
-        RosterEntry? entry = roster.Find(email);
-        if (entry is null)
+        foreach ((AccountEmail account, bool wantToken, bool wantKey) in rows)
         {
-            return false;
-        }
-
-        if (wantToken)
-        {
-            if (entry.CiTokenStoredOn is null)
-            {
-                return false;
-            }
-
-            Result<string?, string> token = await store.ReadAsync(SecretKind.CiToken, email, cancellationToken);
-            if (token.IsFailure || string.IsNullOrEmpty(token.Value))
-            {
-                return false;
-            }
-        }
-
-        if (wantKey)
-        {
-            if (entry.ConsoleApiKeySetOn is null)
-            {
-                return false;
-            }
-
-            Result<string?, string> key = await store.ReadAsync(SecretKind.ConsoleApiKey, email, cancellationToken);
-            if (key.IsFailure || string.IsNullOrEmpty(key.Value))
+            if (roster.Find(account) is not RosterEntry entry
+                || (wantToken && !await HoldsAsync(store, entry, SecretKind.CiToken, cancellationToken))
+                || (wantKey && !await HoldsAsync(store, entry, SecretKind.ConsoleApiKey, cancellationToken)))
             {
                 return false;
             }
@@ -387,14 +281,15 @@ internal sealed class FleetCiDelegationService(
         return true;
     }
 
+    private static async Task<bool> HoldsAsync(ISecretStore store, RosterEntry entry, SecretKind kind, CancellationToken cancellationToken)
+    {
+        Result<string?, string> stored = await store.ReadRecordedAsync(entry, kind, cancellationToken);
+        return stored.IsSuccess && !string.IsNullOrEmpty(stored.Value);
+    }
+
     private static bool TryParseJson(ReadOnlySpan<byte> payload, out JsonNode? parsed)
     {
         parsed = null;
-        if (payload.IsEmpty)
-        {
-            return false;
-        }
-
         try
         {
             parsed = JsonNode.Parse(payload);

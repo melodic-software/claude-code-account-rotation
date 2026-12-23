@@ -19,7 +19,7 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 /// </summary>
 internal sealed partial class SharedStoreSlots
 {
-    private const string LegacyReserveSideName = "reserve";
+    internal const string LegacyReserveSideName = "reserve";
 
     private readonly string _profilesRoot;
     private readonly CredentialMutationGate _gate;
@@ -84,7 +84,7 @@ internal sealed partial class SharedStoreSlots
             return null;
         }
 
-        bool inTransit = Enabled && HasTransitFile(folderPath);
+        bool inTransit = HasTransitFile(folderPath);
         SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
         SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, inTransit, LocalMachine);
         bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
@@ -96,7 +96,7 @@ internal sealed partial class SharedStoreSlots
             SlotState.Parked when record is not null => new SlotSnapshot(SlotState.Parked, StaleRecord: true, record),
             SlotState.HeldHere when !windowsHoldsIt => new SlotSnapshot(SlotState.NeverLoggedIn, StaleRecord: true, record),
             SlotState.NeverLoggedIn when windowsHoldsIt => new SlotSnapshot(SlotState.HeldHere, StaleRecord: false, record),
-            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, record, Enabled && HasReturningExport(folderPath)),
+            SlotState.InTransit => new SlotSnapshot(state, StaleRecord: false, record, HasReturningExport(folderPath)),
             _ => new SlotSnapshot(state, StaleRecord: false, record),
         };
     }
@@ -299,7 +299,17 @@ internal sealed partial class SharedStoreSlots
     /// leader claimed it or the follower exported one back. Both names begin
     /// with the claim's, so one prefix covers the pair of them.
     /// </summary>
-    public bool HasTransitFile(string folderPath)
+    public bool HasTransitFile(string folderPath) => MailboxHolds(folderPath, "*");
+
+    /// <summary>
+    /// Whether the mailbox file for this account is an <b>export</b>, which is
+    /// a pair on its way back into this store, rather than a claim on its way
+    /// out. The suffix is the only thing that says so, and it is the same fact
+    /// the coordinator's orphan pass reads off a mailbox file with no journal.
+    /// </summary>
+    public bool HasReturningExport(string folderPath) => MailboxHolds(folderPath, FileSystemCredentialPairStore.IncomingSuffix);
+
+    private bool MailboxHolds(string folderPath, string suffix)
     {
         if (!Enabled)
         {
@@ -313,31 +323,7 @@ internal sealed partial class SharedStoreSlots
         }
 
         string claimed = FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath));
-        return Directory.EnumerateFiles(transitRoot, claimed + "*", SearchOption.AllDirectories).Any();
-    }
-
-    /// <summary>
-    /// Whether the mailbox file for this account is an <b>export</b>, which is
-    /// a pair on its way back into this store, rather than a claim on its way
-    /// out. The suffix is the only thing that says so, and it is the same fact
-    /// the coordinator's orphan pass reads off a mailbox file with no journal.
-    /// </summary>
-    public bool HasReturningExport(string folderPath)
-    {
-        if (!Enabled)
-        {
-            return false;
-        }
-
-        string transitRoot = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot))
-        {
-            return false;
-        }
-
-        string export = FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_profilesRoot, folderPath))
-            + FileSystemCredentialPairStore.IncomingSuffix;
-        return Directory.EnumerateFiles(transitRoot, export, SearchOption.AllDirectories).Any();
+        return Directory.EnumerateFiles(transitRoot, claimed + suffix, SearchOption.AllDirectories).Any();
     }
 
     private bool IsRemoteMachineHolder(HolderRecord? record) =>

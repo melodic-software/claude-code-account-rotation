@@ -69,6 +69,14 @@ public sealed class LaneCatalogTests
     }
 
     [Theory]
+    [InlineData("intake", "Melodic-Software", true)]
+    [InlineData("REVIEWS", "melodic-software", true)]
+    [InlineData("NOT_IN_CATALOG", "melodic-software", false)]
+    [InlineData("INTAKE", "other-org", false)]
+    public void ARoleIsListedWhenTheCatalogNamesItsPrefixInItsOwnOrganization(string prefix, string organization, bool listed) =>
+        Catalog.Lists(Org(prefix, organization)).ShouldBe(listed);
+
+    [Theory]
     [InlineData("not json")]
     [InlineData("[]")]
     [InlineData("{ \"org\": \"octo\", \"roles\": [] }")]

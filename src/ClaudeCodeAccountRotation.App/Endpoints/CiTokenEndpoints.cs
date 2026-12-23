@@ -80,6 +80,7 @@ internal static partial class CiTokenEndpoints
             }
 
             CiTokenRequest? request = null;
+            CiTokenSecret? unnamed = null;
             if (roles.Value is null)
             {
                 Result<CiTokenSecret, string> secret = CiTokenSecret.Parse(Text(body, "secretName"), Text(body, "repository"), Text(body, "organization"));
@@ -101,9 +102,8 @@ internal static partial class CiTokenEndpoints
 
                 (OrgSecretVisibility? visibility, IReadOnlyList<string> repositories) = access.Value;
                 request = new CiTokenRequest(parsed.Value, secret.Value, visibility, repositories);
+                unnamed = visibility is null ? secret.Value : null;
             }
-
-            CiTokenSecret? unnamed = request?.Roles[0].Token is { Visibility: null, Secret.Scope: CiSecretScope.Organization } target ? target.Secret : null;
 
             RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(parsed.Value);
             if (entry is null)
@@ -142,9 +142,7 @@ internal static partial class CiTokenEndpoints
                         return Refused("CatalogUnreadable", unreadable);
                     }
 
-                    Result<string?, string> stored = entry.ConsoleApiKeySetOn is null
-                        ? Result<string?, string>.Success(null)
-                        : await store.ReadAsync(SecretKind.ConsoleApiKey, parsed.Value, cancellationToken);
+                    Result<string?, string> stored = await store.ReadRecordedAsync(entry, SecretKind.ConsoleApiKey, cancellationToken);
                     if (stored.IsFailure)
                     {
                         return Refused("KeyStoreUnavailable", stored.Error);
@@ -185,7 +183,7 @@ internal static partial class CiTokenEndpoints
                     : "no browser is mapped to this account; open the sign-in URL yourself in a browser signed in as it, or map one with Edit.";
             }
 
-            return Results.Ok(View(session, browserError));
+            return Results.Ok(LoginEndpoints.View(session, browserError));
         });
 
         mutations.MapPost("/ci-token-sessions/{id}/code", static async (
@@ -205,12 +203,12 @@ internal static partial class CiTokenEndpoints
             Result<LoginSession, string> submitted = await runner.SubmitCodeAsync(session, code, cancellationToken);
             return submitted.IsFailure
                 ? Refused("CodeRefused", submitted.Error)
-                : Results.Ok(View(submitted.Value, browserError: null));
+                : Results.Ok(LoginEndpoints.View(submitted.Value, browserError: null));
         });
 
         routes.MapGet("/api/ci-token-sessions/{id}", static (string id, ICiTokenSessionRunner runner) =>
             runner.Status(new LoginSessionId(id)) is LoginSession session
-                ? Results.Ok(View(session, browserError: null))
+                ? Results.Ok(LoginEndpoints.View(session, browserError: null))
                 : Results.NotFound(new { error = "no CI token session with that id is running" }));
     }
 
@@ -378,15 +376,6 @@ internal static partial class CiTokenEndpoints
 
     private static string? Text(JsonObject body, string key) =>
         body[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
-
-    private static LoginSessionView View(LoginSession session, string? browserError) => new(
-        session.Id.Value,
-        session.Email.Value,
-        session.State.ToString(),
-        session.Message,
-        session.SignInUrl?.AbsoluteUri,
-        browserError,
-        session.ExpiresAt);
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,100}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex RepositoryNamePattern();

@@ -152,31 +152,21 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
     public async Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(AccountEmail target, CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(_options.MutationGateTimeout, cancellationToken);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                LogRefused(target.Value, SwitchRefusal.MutationInProgress);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.MutationInProgress);
-            }
-
-            if (_quota.InProgress)
-            {
-                LogRefused(target.Value, SwitchRefusal.RefreshInProgress);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.RefreshInProgress);
-            }
-
-            return await SwitchUnderGateAsync(target, cancellationToken);
+            return Refuse(target, SwitchRefusal.MutationInProgress);
         }
-        finally
-        {
-            permit?.Dispose();
-        }
+
+        return _quota.InProgress
+            ? Refuse(target, SwitchRefusal.RefreshInProgress)
+            : await SwitchUnderGateAsync(target, cancellationToken);
+    }
+
+    private Result<SwitchOutcome, SwitchRefusal> Refuse(AccountEmail target, SwitchRefusal refusal)
+    {
+        LogRefused(target.Value, refusal);
+        return Result<SwitchOutcome, SwitchRefusal>.Failure(refusal);
     }
 
     /// <summary>
@@ -231,8 +221,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             if (_cliLogout?.LoggedOutAt is not null)
             {
-                LogRefused(target.Value, SwitchRefusal.CliLoggedOut);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.CliLoggedOut);
+                return Refuse(target, SwitchRefusal.CliLoggedOut);
             }
 
             throw;
@@ -240,8 +229,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         if (_cliLogout?.LoggedOutAt is not null)
         {
-            LogRefused(target.Value, SwitchRefusal.CliLoggedOut);
-            return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.CliLoggedOut);
+            return Refuse(target, SwitchRefusal.CliLoggedOut);
         }
 
         if (await _journal.ReadOpenAsync(cancellationToken) is null
@@ -250,8 +238,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             if (await _repair.RepairUnderGateAsync(cancellationToken) is not IdentityRepair.Repatched)
             {
-                LogRefused(target.Value, SwitchRefusal.LiveNameStale);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveNameStale);
+                return Refuse(target, SwitchRefusal.LiveNameStale);
             }
 
             live = await SnapshotLiveAsync(cancellationToken);
@@ -261,8 +248,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         ParkedProfile? targetProfile = profiles.FirstOrDefault(profile => profile.Email == target);
         if (targetProfile is null)
         {
-            LogRefused(target.Value, SwitchRefusal.TargetHasNoCredentials);
-            return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
+            return Refuse(target, SwitchRefusal.TargetHasNoCredentials);
         }
 
         CredentialPair? liveCredentials = await _pairs.ReadLiveAsync(cancellationToken);
@@ -304,8 +290,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 SideName.Windows);
             if (assignment.Kind == MultiSessionAssignmentKind.NeedsAdditionalSession)
             {
-                LogRefused(target.Value, SwitchRefusal.NoFreeSessionFamily);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.NoFreeSessionFamily);
+                return Refuse(target, SwitchRefusal.NoFreeSessionFamily);
             }
 
             if (assignment.Kind == MultiSessionAssignmentKind.BlockedInTransit)
@@ -335,16 +320,14 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             OutgoingFolderPathOverride: outgoingSlot));
         if (planned.IsFailure)
         {
-            LogRefused(target.Value, planned.Error);
-            return Result<SwitchOutcome, SwitchRefusal>.Failure(planned.Error);
+            return Refuse(target, planned.Error);
         }
 
         SwitchPlan plan = planned.Value;
         if (_logins.IsRunningAgainst(plan.IncomingFolderPath)
             || (plan.OutgoingFolderPath is string outgoingFolderPath && _logins.IsRunningAgainst(outgoingFolderPath)))
         {
-            LogRefused(target.Value, SwitchRefusal.LoginInProgress);
-            return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
+            return Refuse(target, SwitchRefusal.LoginInProgress);
         }
 
         Result<IAsyncDisposable, string> held = await _pairs.AcquireRefreshLockAsync(_options.RefreshLockWaitBound, cancellationToken);
@@ -359,16 +342,14 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             CredentialPair? lockedLive = await _pairs.ReadLiveAsync(cancellationToken);
             if ((liveCredentials is null) != (lockedLive is null))
             {
-                LogRefused(target.Value, SwitchRefusal.LiveIdentityUnverified);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveIdentityUnverified);
+                return Refuse(target, SwitchRefusal.LiveIdentityUnverified);
             }
 
             if (setAsideOlderFamily
                 && plan.OutgoingFolderPath is string occupiedSlot
                 && (lockedLive?.Fingerprint == olderFamily!.Fingerprint || !await SetAsideOlderFamilyAsync(occupiedSlot, olderFamily.Fingerprint, cancellationToken)))
             {
-                LogRefused(target.Value, SwitchRefusal.OutgoingSlotHoldsPair);
-                return Result<SwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.OutgoingSlotHoldsPair);
+                return Refuse(target, SwitchRefusal.OutgoingSlotHoldsPair);
             }
 
             SwitchJournalEntry entry = new(
