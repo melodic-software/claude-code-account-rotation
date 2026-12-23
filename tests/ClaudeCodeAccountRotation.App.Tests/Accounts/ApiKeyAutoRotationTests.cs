@@ -137,8 +137,8 @@ public sealed partial class ApiKeyAutoRotationTests
         }
     }
 
-    private static Task RecordToolDisableAsync(AppFactory factory) =>
-        factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>().UpdateAsync(static snapshot => snapshot.WithAutoDisabled("octo"), Token);
+    private static async Task RecordToolDisableAsync(AppFactory factory) =>
+        await factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>().UpdateAsync(static snapshot => snapshot.WithAutoDisabled("octo"), Token);
 
     private static void AnswerVariable(ScriptedReader reader, string name, string value) =>
         reader.OnGet["orgs/octo/actions/variables/" + name] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson(name, value));

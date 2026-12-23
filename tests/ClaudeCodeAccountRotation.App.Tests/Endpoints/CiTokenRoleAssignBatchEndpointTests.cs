@@ -387,12 +387,14 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private static async Task<AppFactory> StartWithAsync(PathReader reader, bool withKey, Action<IServiceCollection> replace)
     {
-        AppFactory factory = new();
-        factory.Overrides = services =>
+        AppFactory factory = new()
         {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
-            replace(services);
+            Overrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
+                replace(services);
+            },
         };
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
@@ -417,8 +419,16 @@ public sealed partial class CiTokenRoleEndpointTests
             reader,
             withKey: false,
             services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(side, null, "unused")]))));
-        using HttpClient client = factory.CreateMutatingClient();
-        await StoreTokenAsync(client);
+        try
+        {
+            using HttpClient client = factory.CreateMutatingClient();
+            await StoreTokenAsync(client);
+        }
+        catch
+        {
+            await factory.DisposeAsync();
+            throw;
+        }
 
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN");
         return factory;
