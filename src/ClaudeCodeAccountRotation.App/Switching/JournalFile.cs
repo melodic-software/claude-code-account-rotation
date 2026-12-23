@@ -4,10 +4,6 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// One JSON document at <c>&lt;appdata&gt;/state/&lt;fileName&gt;</c>, present only
-/// while the transaction it records is open.
-/// </summary>
 internal sealed class JournalFile
 {
     private static readonly JsonSerializerOptions _serializerOptions = new()

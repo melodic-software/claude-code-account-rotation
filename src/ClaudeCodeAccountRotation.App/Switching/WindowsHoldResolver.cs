@@ -28,7 +28,6 @@ internal static class WindowsHoldResolver
         return await WithFamilyAsync(new WindowsHold(liveAccount?.Email, liveFingerprint), owner, profiles, localMachine, cancellationToken);
     }
 
-    /// <summary><paramref name="live"/> with the family its recorded owner names, or else the one of the slot Windows holds.</summary>
     public static async Task<WindowsHold> WithFamilyAsync(
         WindowsHold live,
         LiveOwner? owner,
