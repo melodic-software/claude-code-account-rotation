@@ -474,7 +474,7 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
           state: "handoff",
           canSwitch: true,
           canRelease: false,
-          reason: "Hands off a parked session",
+          reason: "Hands off a parked token family",
         },
         {
           machineId: "laptop-01",
@@ -501,7 +501,7 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
           state: "needs-session",
           canSwitch: false,
           canRelease: false,
-          reason: "No free parked session",
+          reason: "No free parked token family",
         },
         {
           machineId: "laptop-01",
@@ -985,7 +985,7 @@ test("review regressions: remote-held login suppression, active peer-pull handof
     );
     assert.deepEqual(
       grid.findAll((n) => n.className === "head-mobile").map((n) => n.textContent),
-      ["7d", "Lanes"],
+      ["7d", "Sides"],
     );
     const remoteRow = grid.findAll((n) => n.dataset.email === "remote-only@example.com")[0];
     assert.equal(remoteRow.findAll((n) => n.className.includes("fix")).length, 0);

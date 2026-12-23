@@ -1,4 +1,4 @@
-import { actionButton, confirmAction, el } from "../dom.js";
+import { actionButton, confirmAction, el, iconTextButton } from "../dom.js";
 import {
   historyEntryParts,
   oldCredentialLine,
@@ -11,6 +11,7 @@ import {
   buildArrangedItems,
   buildFiltersFlyout,
   buildMachineFilterControl,
+  buildStatusChips,
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { filterCounts, refused } from "../roles.js";
@@ -60,12 +61,7 @@ export function createAccountsView() {
     header.appendChild(titles);
 
     const actions = el("div", "header-actions");
-    const addBtn = el("button", "btn primary sm");
-    addBtn.type = "button";
-    addBtn.appendChild(icon("plus", { size: 14 }));
-    addBtn.appendChild(el("span", null, "Add an account"));
-    addBtn.addEventListener("click", onAddAccount);
-    actions.appendChild(addBtn);
+    actions.appendChild(iconTextButton("Add an account", "plus", "btn primary sm", onAddAccount));
     header.appendChild(actions);
     root.appendChild(header);
 
@@ -83,24 +79,7 @@ export function createAccountsView() {
     toolbar.appendChild(searchWrap);
 
     const controls = el("div", "toolbar-controls");
-    const chips = el("div", "chip-group");
-    for (const [val, label] of [
-      ["all", "All"],
-      ["usable", "Usable"],
-      ["attention", "Needs attention"],
-      ["spent", "Spent"],
-      ["paused", "Paused"],
-    ]) {
-      const active = state.statusFilter === val;
-      const btn = actionButton(
-        `${label} (${counts[val] ?? 0})`,
-        `filter-chip${active ? " active" : ""}`,
-        () => onStateChange({ statusFilter: val, page: 1 }),
-      );
-      btn.setAttribute("aria-pressed", String(active));
-      chips.appendChild(btn);
-    }
-    controls.appendChild(chips);
+    controls.appendChild(buildStatusChips(state, counts, onStateChange));
     controls.appendChild(
       buildFiltersFlyout({
         dashboard,

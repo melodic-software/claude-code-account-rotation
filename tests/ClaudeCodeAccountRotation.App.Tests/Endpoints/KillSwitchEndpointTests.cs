@@ -104,7 +104,6 @@ public sealed class KillSwitchEndpointTests
         reader.ByPath["orgs/octo/actions/variables/PR_REVIEW_DISABLED"] = Variable("PR_REVIEW_DISABLED", "true");
         reader.ByPath["orgs/octo/actions/variables/ANTHROPIC_PROVIDER_DISABLED"] = Variable("ANTHROPIC_PROVIDER_DISABLED", "false");
         reader.ByPath["repos/octo/lanes/actions/variables/AUTOMATION_LANES_REPO_ENABLED"] = Variable("AUTOMATION_LANES_REPO_ENABLED", "true");
-        reader.ByPath["repos/octo/lanes/actions/variables/LOCAL_CODEX_RUNNER_ENABLED"] = Variable("LOCAL_CODEX_RUNNER_ENABLED", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/OPENAI_PROVIDER_DISABLED"] = Variable("OPENAI_PROVIDER_DISABLED", "true");
         reader.ByPath["orgs/octo/actions/variables/UNCATALOGED_ORG_SWITCH"] = Variable("UNCATALOGED_ORG_SWITCH", "true");
         reader.ByPath["repos/octo/lanes/actions/variables/UNCATALOGED_REPO_SWITCH"] = Variable("UNCATALOGED_REPO_SWITCH", "true");
@@ -125,23 +124,16 @@ public sealed class KillSwitchEndpointTests
             ("SECURITY_REVIEW_DISABLED", "octo", "running", true, null),
             ("ANTHROPIC_PROVIDER_DISABLED", "octo", "running", true, "true"),
             ("OPENAI_PROVIDER_DISABLED", "octo", "running", true, null),
-            ("GOOGLE_PROVIDER_DISABLED", "octo", "running", true, null),
             ("AUTOMATION_LANES_REPO_ENABLED", "octo/lanes", "running", false, null),
-            ("LOCAL_CODEX_RUNNER_ENABLED", "octo/lanes", "running", false, null),
-            ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/lanes", "stopped", false, null),
             ("PR_REVIEW_DISABLED", "octo/lanes", "running", false, null),
             ("SECURITY_REVIEW_DISABLED", "octo/lanes", "running", false, null),
             ("ANTHROPIC_PROVIDER_DISABLED", "octo/lanes", "running", false, null),
             ("OPENAI_PROVIDER_DISABLED", "octo/lanes", "stopped", false, null),
-            ("GOOGLE_PROVIDER_DISABLED", "octo/lanes", "running", false, null),
             ("AUTOMATION_LANES_REPO_ENABLED", "octo/other", "not set", false, null),
-            ("LOCAL_CODEX_RUNNER_ENABLED", "octo/other", "stopped", false, null),
-            ("LOCAL_GEMINI_RUNNER_ENABLED", "octo/other", "stopped", false, null),
             ("PR_REVIEW_DISABLED", "octo/other", "running", false, null),
             ("SECURITY_REVIEW_DISABLED", "octo/other", "running", false, null),
             ("ANTHROPIC_PROVIDER_DISABLED", "octo/other", "running", false, null),
             ("OPENAI_PROVIDER_DISABLED", "octo/other", "running", false, null),
-            ("GOOGLE_PROVIDER_DISABLED", "octo/other", "running", false, null),
         ]);
         writer.Calls.ShouldBeEmpty();
     }
@@ -163,7 +155,6 @@ public sealed class KillSwitchEndpointTests
             ("SECURITY_REVIEW_DISABLED", "true"),
             ("ANTHROPIC_PROVIDER_DISABLED", "true"),
             ("OPENAI_PROVIDER_DISABLED", "true"),
-            ("GOOGLE_PROVIDER_DISABLED", "true"),
         ];
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;
@@ -245,13 +236,10 @@ public sealed class KillSwitchEndpointTests
     [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Repository, "true", false, null)]
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
     [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("GOOGLE_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("GOOGLE_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
+    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
+    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
-    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED", ConfigurationSwitchScope.Repository, null, false, null)]
     public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, ConfigurationSwitchScope scope, string? value, bool running, string? expectedToggleValue)
     {
         KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
@@ -275,7 +263,6 @@ public sealed class KillSwitchEndpointTests
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", "True", "unexpected value")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", " true", "unexpected value")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", "1", "unexpected value")]
-    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", "True", "unexpected value")]
     [InlineData("PR_REVIEW_DISABLED", "True", "unexpected value")]
     public async Task TheCheckAnswersWithEachRepositorySwitchState(string name, string? value, string state)
     {
@@ -304,8 +291,6 @@ public sealed class KillSwitchEndpointTests
 
     [Theory]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED")]
-    [InlineData("LOCAL_CODEX_RUNNER_ENABLED")]
-    [InlineData("LOCAL_GEMINI_RUNNER_ENABLED")]
     [InlineData("automation_lanes_enabled")]
     [InlineData(" AUTOMATION_LANES_ENABLED")]
     [InlineData("SOME_OTHER_VARIABLE")]

@@ -193,13 +193,7 @@ internal sealed partial class RosterFile : IDisposable
             });
         }
 
-        JsonObject root = new() { ["accounts"] = accounts };
-        if (!snapshot.Metadata.IsEmpty)
-        {
-            root["sync"] = SyncMetadataToJson(snapshot.Metadata);
-        }
-
-        return root;
+        return Envelope(accounts, snapshot.Metadata);
     }
 
     /// <summary>Parses a fleet-shared roster snapshot received from a peer.</summary>
@@ -241,6 +235,11 @@ internal sealed partial class RosterFile : IDisposable
             });
         }
 
+        return Envelope(accounts, metadata);
+    }
+
+    private static JsonObject Envelope(JsonArray accounts, RosterSyncMetadata metadata)
+    {
         JsonObject root = new() { ["accounts"] = accounts };
         if (!metadata.IsEmpty)
         {
@@ -269,31 +268,11 @@ internal sealed partial class RosterFile : IDisposable
             if (!meta.CiRoleHalves.IsEmpty)
             {
                 JsonArray halves = [];
-                foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in meta.CiRoleHalves
-                    .OrderBy(static kv => kv.Key.Role.Owner, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Role.Scope)
-                    .ThenBy(static kv => kv.Key.Role.Prefix, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Half))
+                foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in Ordered(meta.CiRoleHalves))
                 {
-                    JsonObject roleObj = new()
-                    {
-                        ["prefix"] = key.Role.Prefix,
-                        [key.Role.Scope == CiSecretScope.Repository ? "repository" : "organization"] = key.Role.Owner,
-                    };
-                    if (key.Role.TokenSecretOverride is not null)
-                    {
-                        roleObj["tokenSecret"] = key.Role.TokenSecretOverride;
-                    }
-
-                    halves.Add(new JsonObject
-                    {
-                        ["role"] = roleObj,
-                        ["half"] = key.Half == CiRoleHalf.Token ? LaneHistoryEntry.TokenHalf : LaneHistoryEntry.KeyHalf,
-                        ["at"] = halfStamp.Stamp.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
-                        ["by"] = halfStamp.Stamp.UpdatedBy.Value,
-                        ["deleted"] = halfStamp.IsDeleted,
-                    });
+                    JsonObject half = HalfToJson(key, halfStamp.Stamp);
+                    half["deleted"] = halfStamp.IsDeleted;
+                    halves.Add(half);
                 }
 
                 entryObj["ciRoleHalves"] = halves;
@@ -312,30 +291,9 @@ internal sealed partial class RosterFile : IDisposable
             if (!tombstone.DeletedCiRoleHalves.IsEmpty)
             {
                 JsonArray deletedHalves = [];
-                foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in tombstone.DeletedCiRoleHalves
-                    .OrderBy(static kv => kv.Key.Role.Owner, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Role.Scope)
-                    .ThenBy(static kv => kv.Key.Role.Prefix, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static kv => kv.Key.Half))
+                foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in Ordered(tombstone.DeletedCiRoleHalves))
                 {
-                    JsonObject roleObj = new()
-                    {
-                        ["prefix"] = key.Role.Prefix,
-                        [key.Role.Scope == CiSecretScope.Repository ? "repository" : "organization"] = key.Role.Owner,
-                    };
-                    if (key.Role.TokenSecretOverride is not null)
-                    {
-                        roleObj["tokenSecret"] = key.Role.TokenSecretOverride;
-                    }
-
-                    deletedHalves.Add(new JsonObject
-                    {
-                        ["role"] = roleObj,
-                        ["half"] = key.Half == CiRoleHalf.Token ? LaneHistoryEntry.TokenHalf : LaneHistoryEntry.KeyHalf,
-                        ["at"] = halfStamp.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
-                        ["by"] = halfStamp.UpdatedBy.Value,
-                    });
+                    deletedHalves.Add(HalfToJson(key, halfStamp));
                 }
 
                 tombstoneObj["deletedCiRoleHalves"] = deletedHalves;
@@ -350,6 +308,22 @@ internal sealed partial class RosterFile : IDisposable
             ["tombstones"] = tombstones,
         };
     }
+
+    private static IOrderedEnumerable<KeyValuePair<CiRoleHalfKey, T>> Ordered<T>(ImmutableDictionary<CiRoleHalfKey, T> halves) =>
+        halves
+            .OrderBy(static kv => kv.Key.Role.Owner, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static kv => kv.Key.Role.Scope)
+            .ThenBy(static kv => kv.Key.Role.Prefix, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static kv => kv.Key.Role.TokenSecretOverride ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static kv => kv.Key.Half);
+
+    private static JsonObject HalfToJson(CiRoleHalfKey key, FieldStamp stamp) => new()
+    {
+        ["role"] = CiRoleJson.Write(key.Role),
+        ["half"] = key.Half == CiRoleHalf.Token ? LaneHistoryEntry.TokenHalf : LaneHistoryEntry.KeyHalf,
+        ["at"] = stamp.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
+        ["by"] = stamp.UpdatedBy.Value,
+    };
 
     private static void AddStampIfNonZero(JsonObject target, string propertyName, FieldStamp stamp)
     {
@@ -456,18 +430,13 @@ internal sealed partial class RosterFile : IDisposable
             return false;
         }
 
-        string? prefix = roleObj["prefix"] is JsonValue pv && pv.TryGetValue(out string? pText) ? pText : string.Empty;
-        Result<CiRole, string> parsedRole = CiRole.Parse(
-            prefix,
-            Text(roleObj, "tokenSecret"),
-            Text(roleObj, "repository"),
-            Text(roleObj, "organization"));
+        Result<CiRole, string> parsedRole = CiRoleJson.Read(roleObj);
         if (parsedRole.IsFailure)
         {
             return false;
         }
 
-        CiRoleHalf? half = Text(halfObj, "half") switch
+        CiRoleHalf? half = JsonText.NonBlank(halfObj, "half") switch
         {
             LaneHistoryEntry.TokenHalf => CiRoleHalf.Token,
             LaneHistoryEntry.KeyHalf => CiRoleHalf.Key,
@@ -496,8 +465,8 @@ internal sealed partial class RosterFile : IDisposable
             return null;
         }
 
-        string? atText = Text(obj, "at");
-        string? byText = Text(obj, "by");
+        string? atText = JsonText.NonBlank(obj, "at");
+        string? byText = JsonText.NonBlank(obj, "by");
         if (atText is null
             || byText is null
             || !DateTimeOffset.TryParse(atText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset at))
@@ -525,16 +494,7 @@ internal sealed partial class RosterFile : IDisposable
 
     private static JsonNode RoleToJson(CiRoleAssignment assignment)
     {
-        CiRole role = assignment.Role;
-        JsonObject node = new()
-        {
-            ["prefix"] = role.Prefix,
-            [role.Scope == CiSecretScope.Repository ? "repository" : "organization"] = role.Owner,
-        };
-        if (role.TokenSecretOverride is not null)
-        {
-            node["tokenSecret"] = role.TokenSecretOverride;
-        }
+        JsonObject node = CiRoleJson.Write(assignment.Role);
 
         node["tokenSetOn"] = DateText(assignment.TokenSetOn);
         node["tokenSetAt"] = InstantText(assignment.TokenSetAt);
@@ -549,7 +509,7 @@ internal sealed partial class RosterFile : IDisposable
 
     private static RosterEntry? FromJson(JsonNode? node)
     {
-        if (node is not JsonObject entry || Text(entry, "email") is not string address)
+        if (node is not JsonObject entry || JsonText.NonBlank(entry, "email") is not string address)
         {
             return null;
         }
@@ -560,25 +520,25 @@ internal sealed partial class RosterFile : IDisposable
             return null;
         }
 
-        DateOnly? ciTokenGeneratedOn = ParseCiTokenDate(Text(entry, "ciTokenGeneratedOn"));
+        DateOnly? ciTokenGeneratedOn = ParseCiTokenDate(JsonText.NonBlank(entry, "ciTokenGeneratedOn"));
         return new RosterEntry(
             email.Value,
-            Text(entry, "alias"),
-            ParseBrowser(Text(entry, "browser")),
-            Text(entry, "browserProfileDirectory"),
+            JsonText.NonBlank(entry, "alias"),
+            ParseBrowser(JsonText.NonBlank(entry, "browser")),
+            JsonText.NonBlank(entry, "browserProfileDirectory"),
             entry["paused"] is JsonValue paused && paused.TryGetValue(out bool value) && value,
-            Text(entry, "notes"),
+            JsonText.NonBlank(entry, "notes"),
             ciTokenGeneratedOn)
         {
             CiRoles = entry["ciRoles"] is JsonArray roles
                 ? [.. roles.Select(RoleFromJson).OfType<CiRoleAssignment>().DistinctBy(static assignment => assignment.Role)]
                 : [.. LegacyRole(entry["ciTokenSecret"], ciTokenGeneratedOn)],
-            ConsoleApiKeySetOn = ParseCiTokenDate(Text(entry, "consoleApiKeySetOn")),
-            AdminKeySetOn = ParseCiTokenDate(Text(entry, "adminKeySetOn")),
-            CiTokenStoredOn = ParseCiTokenDate(Text(entry, "ciTokenStoredOn")),
-            CostSettingsConfirmedOn = ParseCiTokenDate(Text(entry, "costSettingsConfirmedOn")),
+            ConsoleApiKeySetOn = ParseCiTokenDate(JsonText.NonBlank(entry, "consoleApiKeySetOn")),
+            AdminKeySetOn = ParseCiTokenDate(JsonText.NonBlank(entry, "adminKeySetOn")),
+            CiTokenStoredOn = ParseCiTokenDate(JsonText.NonBlank(entry, "ciTokenStoredOn")),
+            CostSettingsConfirmedOn = ParseCiTokenDate(JsonText.NonBlank(entry, "costSettingsConfirmedOn")),
             ApiCreditResetDay = ParseResetDay(entry["apiCreditResetDay"]),
-            ApiCreditExhaustedAt = ParseInstant(Text(entry, "apiCreditExhaustedAt")),
+            ApiCreditExhaustedAt = ParseInstant(JsonText.NonBlank(entry, "apiCreditExhaustedAt")),
         };
     }
 
@@ -597,7 +557,7 @@ internal sealed partial class RosterFile : IDisposable
     {
         if (node is JsonObject secret && tokenSetOn is not null)
         {
-            Result<CiTokenSecret, string> parsed = CiTokenSecret.Parse(Text(secret, "name"), Text(secret, "repository"), Text(secret, "organization"));
+            Result<CiTokenSecret, string> parsed = CiTokenSecret.Parse(JsonText.NonBlank(secret, "name"), JsonText.NonBlank(secret, "repository"), JsonText.NonBlank(secret, "organization"));
             if (parsed.IsSuccess)
             {
                 yield return new CiRoleAssignment(CiRole.FromTokenSecret(parsed.Value), tokenSetOn);
@@ -616,22 +576,21 @@ internal sealed partial class RosterFile : IDisposable
             return null;
         }
 
-        string? prefix = role["prefix"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-        Result<CiRole, string> parsed = CiRole.Parse(prefix, Text(role, "tokenSecret"), Text(role, "repository"), Text(role, "organization"));
+        Result<CiRole, string> parsed = CiRoleJson.Read(role);
         if (parsed.IsFailure)
         {
             return null;
         }
 
-        DateOnly? tokenSetOn = ParseCiTokenDate(Text(role, "tokenSetOn"));
-        DateOnly? keySetOn = parsed.Value.HasKeyHalf ? ParseCiTokenDate(Text(role, "keySetOn")) : null;
+        DateOnly? tokenSetOn = ParseCiTokenDate(JsonText.NonBlank(role, "tokenSetOn"));
+        DateOnly? keySetOn = parsed.Value.HasKeyHalf ? ParseCiTokenDate(JsonText.NonBlank(role, "keySetOn")) : null;
         if (tokenSetOn is null && keySetOn is null)
         {
             return null;
         }
 
-        DateTimeOffset? tokenSetAt = tokenSetOn is null ? null : ParseInstant(Text(role, "tokenSetAt"));
-        DateTimeOffset? keySetAt = keySetOn is null ? null : ParseInstant(Text(role, "keySetAt"));
+        DateTimeOffset? tokenSetAt = tokenSetOn is null ? null : ParseInstant(JsonText.NonBlank(role, "tokenSetAt"));
+        DateTimeOffset? keySetAt = keySetOn is null ? null : ParseInstant(JsonText.NonBlank(role, "keySetAt"));
         return new CiRoleAssignment(parsed.Value, tokenSetOn, tokenSetAt, keySetOn, keySetAt);
     }
 
@@ -647,9 +606,6 @@ internal sealed partial class RosterFile : IDisposable
 
     private static BrowserFamily? ParseBrowser(string? value) =>
         Enum.TryParse(value, ignoreCase: true, out BrowserFamily browser) ? browser : null;
-
-    private static string? Text(JsonObject entry, string key) =>
-        entry[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 
     private async Task<RosterSnapshot> ReadSnapshotUnguardedAsync(CancellationToken cancellationToken)
     {
@@ -668,13 +624,6 @@ internal sealed partial class RosterFile : IDisposable
             return RosterSnapshot.Empty;
         }
 
-        if (parsed is not JsonObject root || root["accounts"] is not JsonArray accounts)
-        {
-            return RosterSnapshot.Empty;
-        }
-
-        Roster roster = new(accounts.Select(FromJson).OfType<RosterEntry>());
-        RosterSyncMetadata metadata = SyncMetadataFromJson(root["sync"]);
-        return new RosterSnapshot(roster, metadata);
+        return DeserializeFleetSnapshot(parsed) ?? RosterSnapshot.Empty;
     }
 }

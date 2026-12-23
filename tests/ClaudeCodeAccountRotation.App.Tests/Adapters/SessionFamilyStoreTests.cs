@@ -253,4 +253,109 @@ public sealed class SessionFamilyStoreTests : IDisposable
         Task<string?> FindAsync(SideName side, MachineId localMachine) => SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(
             accountFolder, side, fingerprint: null, localMachine, TestContext.Current.CancellationToken);
     }
+
+    [Fact]
+    public void SlotPathsMapBackToTheirAccountFolderFamilyAndKey()
+    {
+        string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
+        string s2Folder = Path.Combine(accountFolder, "sessions", "s2");
+        string otherNested = Path.Combine(accountFolder, "other", "s2");
+        string outside = Path.Combine(_root, "outside");
+
+        SessionFamilyStore.AccountFolderFor(_profilesRoot, accountFolder + Path.DirectorySeparatorChar).ShouldBe(accountFolder);
+        SessionFamilyStore.AccountFolderFor(_profilesRoot, s2Folder).ShouldBe(accountFolder);
+        SessionFamilyStore.AccountFolderFor(_profilesRoot, outside).ShouldBe(outside);
+        SessionFamilyStore.AccountFolderFor(_profilesRoot, _profilesRoot).ShouldBe(_profilesRoot);
+        SessionFamilyStore.FamilyIdFor(_profilesRoot, s2Folder).Value.ShouldBe("s2");
+        SessionFamilyStore.FamilyIdFor(_profilesRoot, otherNested).IsDefault.ShouldBeTrue();
+        SessionFamilyStore.FamilyIdFor(_profilesRoot, outside).IsDefault.ShouldBeTrue();
+        SessionFamilyStore.SlotKey(_profilesRoot, accountFolder).ShouldBe("alice@example.com");
+        SessionFamilyStore.SlotKey(_profilesRoot, s2Folder).ShouldBe("alice@example.com~s2");
+    }
+
+    [Fact]
+    public async Task AFingerprintMatchOutranksAnEarlierSlotThatOnlyNamesTheSide()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
+        string s2Folder = Path.Combine(accountFolder, "sessions", "s2");
+        string s3Folder = Path.Combine(accountFolder, "sessions", "s3");
+        RefreshTokenFingerprint wanted = CredentialFiles.Pair("refresh-s3").Fingerprint;
+        HolderRecord sideOnly = new(SideName.Wsl, CredentialFiles.Pair("refresh-other").Fingerprint, _clock.GetUtcNow());
+        HolderRecord exact = sideOnly with { Fingerprint = wanted };
+        MachineId local = MachineId.Parse("desktop-01").Value;
+
+        await SupersededFamilyFile.WriteAsync(s2Folder, sideOnly, token);
+        await SupersededFamilyFile.WriteAsync(s3Folder, exact, token);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, localMachine: null, token)).ShouldBeNull();
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, wanted, localMachine: null, token)).ShouldBe(s3Folder);
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, localMachine: null, token)).ShouldBe(s2Folder);
+
+        await HolderRecordFile.WriteAsync(accountFolder, exact with { Machine = MachineId.Parse("laptop-01").Value }, token);
+        await HolderRecordFile.WriteAsync(s2Folder, sideOnly, token);
+        await HolderRecordFile.WriteAsync(s3Folder, exact, token);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, local, token)).ShouldBe(s3Folder);
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, local, token)).ShouldBe(s2Folder);
+
+        await CredentialFiles.WriteAsync(s3Folder, "refresh-s3", token);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, local, token)).ShouldBe(s2Folder);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, wanted, local, token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public void BothSlotChecksRefuseWithTheSameTextForTheSameLinkProblem()
+    {
+        Assert.SkipUnless(!OperatingSystem.IsWindows(), "Creating symbolic links needs a privilege on Windows.");
+        string aliceFolder = Path.Combine(_profilesRoot, "alice@example.com");
+        Directory.CreateDirectory(aliceFolder);
+        string rootLink = Path.Combine(_root, "root-link");
+        Directory.CreateSymbolicLink(rootLink, _profilesRoot);
+        string folderLink = Path.Combine(_profilesRoot, "bob@example.com");
+        Directory.CreateSymbolicLink(folderLink, aliceFolder);
+        string dangling = Path.Combine(_root, "dangling");
+        Directory.CreateSymbolicLink(dangling, Path.Combine(_root, "missing"));
+
+        const string rootIsALink = "The profiles root is a junction or symbolic link; credentials are not stored through one.";
+        DirectoryLinks.DirectChild(rootLink, aliceFolder).Error.ShouldBe(rootIsALink);
+        DirectoryLinks.ProfileOrSessionSlot(rootLink, aliceFolder).Error.ShouldBe(rootIsALink);
+
+        const string folderIsALink = "A profile folder is a junction or symbolic link; credentials are not stored through one.";
+        DirectoryLinks.DirectChild(_profilesRoot, folderLink).Error.ShouldBe(folderIsALink);
+        DirectoryLinks.ProfileOrSessionSlot(_profilesRoot, folderLink).Error.ShouldBe(folderIsALink);
+
+        const string rootTargetMissing = "The profiles root has a junction or symbolic link whose target is missing.";
+        DirectoryLinks.DirectChild(Path.Combine(dangling, "profiles"), aliceFolder).Error.ShouldBe(rootTargetMissing);
+        DirectoryLinks.ProfileOrSessionSlot(Path.Combine(dangling, "profiles"), aliceFolder).Error.ShouldBe(rootTargetMissing);
+
+        const string folderTargetMissing = "A profile folder has a junction or symbolic link whose target is missing.";
+        DirectoryLinks.DirectChild(_profilesRoot, Path.Combine(dangling, "alice")).Error.ShouldBe(folderTargetMissing);
+        DirectoryLinks.ProfileOrSessionSlot(_profilesRoot, Path.Combine(dangling, "alice")).Error.ShouldBe(folderTargetMissing);
+
+        string outside = Path.Combine(_root, "outside");
+        DirectoryLinks.DirectChild(_profilesRoot, outside).Error.ShouldBe("A profile folder must sit directly under the profiles root.");
+        DirectoryLinks.ProfileOrSessionSlot(_profilesRoot, outside).Error.ShouldBe("A profile folder must sit under the profiles root.");
+    }
+
+    [Fact]
+    public async Task AFamilyInUseIsRefusedWithTheReasonByBothTheMoveAndTheDelete()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        SessionFamilyStore store = new(_profilesRoot);
+        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
+        string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
+        string s2Folder = SessionFamilyStore.SlotPathFor(accountFolder, s2);
+        string staging = Path.Combine(_root, "staging");
+        await CredentialFiles.WriteAsync(staging, "refresh-staged", token);
+        string transitFolder = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
+        Directory.CreateDirectory(transitFolder);
+        await File.WriteAllTextAsync(Path.Combine(transitFolder, FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2")), "{}", token);
+        await HolderRecordFile.WriteAsync(s2Folder, new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-held").Fingerprint, _clock.GetUtcNow()), token);
+
+        (await store.MoveStagedCredentialToFamilyAsync(staging, accountFolder, s2, token)).Error.ShouldBe("Session family s2 is currently held by a target.");
+        store.DeleteIdleFamily(accountFolder, s2).Error.ShouldBe("Session family s2 is currently held by a target.");
+
+        await HolderRecordFile.DeleteAsync(s2Folder, token);
+        (await store.MoveStagedCredentialToFamilyAsync(staging, accountFolder, s2, token)).Error.ShouldBe("Session family s2 has a credential hand-off in transit.");
+        store.DeleteIdleFamily(accountFolder, s2).Error.ShouldBe("Session family s2 has a credential hand-off in transit.");
+    }
 }

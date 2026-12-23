@@ -491,7 +491,7 @@ test("ledger-grid renders machine-qualified holder pills, peer-pull badge, and r
     const betaRow = gridAll.findAll((n) => n.className.includes("ledger-row"))[1];
     const pullPill = betaRow.findAll((n) => n.className.includes("peer-pull"))[0];
     assert.equal(pullPill.textContent, "Available via Desktop");
-    assert.match(pullPill.title, /pulls a spare parked login from Desktop/);
+    assert.match(pullPill.title, /pulls a parked token family from Desktop/);
 
     const gridLocalOnly = renderLedgerGrid({
       items: [{ account: alpha, hidden: false }],

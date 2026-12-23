@@ -200,7 +200,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
         else if (quarantineBlocks)
         {
-            banner = "A duplicate credential lineage was quarantined under " + _quarantineDirectory + "; delete them under Old credentials, or restore them, before switching.";
+            banner = "Credential files are in quarantine under " + _quarantineDirectory + "; restore them, or delete them under Old credentials, before switching.";
         }
         else
         {
@@ -812,7 +812,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     [LoggerMessage(Level = LogLevel.Warning, Message = "switch to {Target} refused: refresh lock not acquired ({Detail})")]
     private partial void LogLockRefused(string target, string detail);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "quarantined a duplicate credential lineage {Fingerprint}: {Source} -> {Destination}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "quarantined a credential file ({Fingerprint}): {Source} -> {Destination}")]
     private partial void LogQuarantined(string source, string destination, string fingerprint);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "set aside the older credential family {Fingerprint} found in {Slot}, whose account is live from a login made outside this tool: moved to {Destination}")]

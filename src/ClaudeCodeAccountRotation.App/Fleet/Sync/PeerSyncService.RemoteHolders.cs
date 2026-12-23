@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -10,6 +11,25 @@ namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
 internal sealed partial class PeerSyncService
 {
+    private async Task<DateTimeOffset?> CaptureRemoteHolderObservationBoundAsync(
+        MachineId machine,
+        CancellationToken cancellationToken)
+    {
+        RemoteSwitchJournal remoteJournal = _localSources.RemoteJournal
+            ?? new RemoteSwitchJournal(_localSources.SwitchOptions.AppDataDirectory);
+        try
+        {
+            return await HasOpenRemoteSwitchForAsync(remoteJournal, machine, cancellationToken)
+                ? null
+                : _clock.GetUtcNow();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            LogRemoteJournalUnreadableForObservationBound(machine.Value, exception);
+            return null;
+        }
+    }
+
     /// <summary>
     /// Drops stale remote-machine <c>holder.json</c> records whenever fresh
     /// online telemetry collected after the holder was written proves that
@@ -165,4 +185,7 @@ internal sealed partial class PeerSyncService
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Dropped stale remote holder record for {Account} ({Family}) previously held by {Machine}/{Side}; remote side now reports {RemoteLive}")]
     private partial void LogRemoteHolderDropped(string account, string family, string machine, string side, string remoteLive);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipped remote-holder reconciliation for {Machine} because remote-switch-journal.json could not be read")]
+    private partial void LogRemoteJournalUnreadableForObservationBound(string machine, Exception exception);
 }

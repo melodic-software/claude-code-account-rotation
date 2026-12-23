@@ -235,14 +235,14 @@ internal sealed class PeerKeyMaterial : IDisposable
         {
             san.AddIpAddress(address);
         }
-        else if (!string.IsNullOrWhiteSpace(hostName))
-        {
-            san.AddDnsName(hostName);
-        }
-        else
+        else if (string.IsNullOrWhiteSpace(hostName))
         {
             san.AddDnsName("localhost");
             san.AddIpAddress(IPAddress.Loopback);
+        }
+        else
+        {
+            san.AddDnsName(hostName);
         }
 
         request.CertificateExtensions.Add(san.Build());

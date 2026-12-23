@@ -71,9 +71,9 @@ internal sealed class FleetRuntimeConfig : IDisposable
             }
         }
 
-        return !string.IsNullOrWhiteSpace(Environment.MachineName)
-            ? Environment.MachineName.Trim()
-            : "This machine";
+        return string.IsNullOrWhiteSpace(Environment.MachineName)
+            ? "This machine"
+            : Environment.MachineName.Trim();
     }
 
     /// <summary>

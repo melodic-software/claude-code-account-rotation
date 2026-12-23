@@ -81,12 +81,8 @@ internal static class ShutdownEndpoints
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(lifetime);
 
-        IDisposable permit;
-        try
-        {
-            permit = await gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-        }
-        catch (TimeoutException)
+        IDisposable? permit = await gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        if (permit is null)
         {
             return ErrorConflict(CredentialChangeInProgress);
         }

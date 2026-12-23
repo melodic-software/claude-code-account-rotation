@@ -252,6 +252,24 @@ public sealed class FollowerConfigurationTests : IDisposable
         loaded.Value.Mailbox.ShouldBe(Mailbox);
     }
 
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("86401")]
+    [InlineData("1e300")]
+    public async Task ARefreshLockWaitOutsideItsRangeIsRefusedNamingTheKey(string seconds)
+    {
+        string path = Path.Combine(_root, "config.json");
+        await File.WriteAllTextAsync(path, "{\"refreshLockWaitSeconds\":" + seconds + "}", Token);
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
+            path,
+            ConfigurationDefaults.ForUser(_root, _root, Live),
+            Token);
+
+        loaded.IsFailure.ShouldBeTrue();
+        loaded.Error.ShouldContain("refreshLockWaitSeconds");
+    }
+
     [Fact]
     public async Task AnAbsentOrUnrecognizedRoleLeavesTheProcessTheLeader()
     {

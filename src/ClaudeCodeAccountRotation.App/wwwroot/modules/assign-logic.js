@@ -15,7 +15,7 @@ export const SEND_CHOICES = [
 const ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
 
 export function refused(body) {
-  return `Refused: ${body.message || body.error || body.refusal || "unknown reason"}`;
+  return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
 }
 
 export function costSettingsBody(autoReload, extraUsage, email) {
@@ -378,7 +378,7 @@ export function roleCheckLines(view) {
   for (const role of view.released || []) {
     lines.push({
       kind: "ok",
-      text: `Released ${role} from the roster: the lane catalog no longer lists it and neither of its secrets is left.`,
+      text: `Removed ${role} from the roster: the lane catalog no longer lists it and neither of its secrets is left.`,
       title: "",
     });
   }

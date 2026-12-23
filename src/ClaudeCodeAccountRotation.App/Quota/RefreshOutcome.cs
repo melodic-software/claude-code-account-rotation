@@ -169,7 +169,7 @@ internal static class RefreshMessages
 
     /// <summary>The recovery warning for a file whose folder was legitimately rewritten since.</summary>
     public static string RestoreStale(AccountEmail account) =>
-        "A recovery file for " + account.Value + " no longer matches that account's parked credentials and was moved aside; the parked pair on disk is the live lineage.";
+        "A recovery file for " + account.Value + " no longer matches that account's parked credentials and was moved aside; the parked pair on disk is the current one.";
 
     /// <summary>The recovery warning for a file that could not be read at all.</summary>
     public const string RestoreUnreadable =

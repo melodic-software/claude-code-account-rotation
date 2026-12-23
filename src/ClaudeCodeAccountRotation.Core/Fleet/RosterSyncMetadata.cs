@@ -18,9 +18,9 @@ public readonly record struct FieldStamp(DateTimeOffset UpdatedAt, MachineId Upd
     public int CompareTo(FieldStamp other)
     {
         int instant = UpdatedAt.CompareTo(other.UpdatedAt);
-        return instant != 0
-            ? instant
-            : string.CompareOrdinal(UpdatedBy.Value, other.UpdatedBy.Value);
+        return instant == 0
+            ? string.CompareOrdinal(UpdatedBy.Value, other.UpdatedBy.Value)
+            : instant;
     }
 
     public static bool operator >(FieldStamp left, FieldStamp right) => left.CompareTo(right) > 0;
@@ -137,8 +137,6 @@ public sealed record AccountTombstone(
         DeletedCiRoleHalves ?? ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty;
 
     public DateTimeOffset DeletedAt => Deleted.UpdatedAt;
-
-    public MachineId DeletedBy => Deleted.UpdatedBy;
 
     internal AccountTombstone WithRoleHalvesWhere(Func<FieldStamp, bool> keep) =>
         this with

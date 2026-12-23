@@ -41,7 +41,7 @@ internal sealed partial class ParkedFamilyHandoffService
     public const string PendingAcksDirectoryName = "pending-handoff-acks";
     public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
-    private const string LineageAlreadyHeld = "this machine already holds a credential pair with that refresh-token lineage";
+    private const string LineageAlreadyHeld = "this machine already holds a credential pair of that token family";
     private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
 
     private readonly IPeerTransport _transport;

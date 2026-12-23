@@ -23,7 +23,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 | `GET /` | Leader | Open (loopback Host only) | `200 text/html` dashboard shell; `<meta name="ccar-instance-token">` populated only when authenticated, empty otherwise |
 | `GET /app.js`, `/app.css`, `/favicon.svg` | Leader | Open (loopback Host only) | `200` same-origin static assets (not mapped in follower mode) |
 | `GET /api/dashboard` | Leader | Bearer or cookie | `DashboardView` JSON (`liveAccount`, `accounts`, `warnings`, `capturedAt`, `refresh`, `alerts`, `alertThresholds`, `laneCatalog`) |
-| `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | WSL/Windows peer side state summaries |
+| `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | State of each other side of this machine |
 | `GET /api/lane-catalog`, `/api/lane-history` | Leader | Bearer or cookie | Configured CI role catalog and lane assignment history |
 | `GET /api/browser-profiles`, `/api/remote-control` | Leader | Bearer or cookie | Local browser profiles and Remote Control task status |
 | `GET /api/dashboard` | Follower | Bearer or cookie | `FollowerDashboardView` JSON (`role: "follower"`, `side`, `liveAccount`, `liveLoginDead`) |
@@ -38,6 +38,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 3. **Security Headers** ([SecurityHeadersMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/SecurityHeadersMiddleware.cs)): Responses include `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'`.
 4. **No Token Exposure on Dashboard Views** ([DashboardViews.cs](src/ClaudeCodeAccountRotation.App/Dashboard/DashboardViews.cs)): Dashboard payloads carry account metadata and refresh telemetry without raw secret tokens.
 5. **Bounded Loopback Latency**: Loopback `/healthz` and read API probes complete within `--max-latency-ms` (default `2000` ms).
+6. **No Timed Usage Reads or Token Refreshes** ([RefreshRequest.cs](src/ClaudeCodeAccountRotation.App/Quota/RefreshRequest.cs)): Only a request route starts a refresh pass. No background service reads usage or refreshes a parked login, so a usage alert comes only after a read that someone started.
 
 ## Live Verification Gate
 

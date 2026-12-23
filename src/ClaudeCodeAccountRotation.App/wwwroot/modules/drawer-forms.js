@@ -351,7 +351,7 @@ export function buildAcrossFleetSection(account, dashboard, api) {
     peerLogins,
   );
   if (loggedInMachines.length) {
-    appendFact(list, "Local logins", loggedInMachines.join(", "));
+    appendFact(list, "Signed in on", loggedInMachines.join(", "));
   }
 
   const hasLocalSecret = Boolean(
@@ -368,7 +368,7 @@ export function buildAcrossFleetSection(account, dashboard, api) {
     appendFact(
       list,
       "Peer pull",
-      `Available via ${account.peerPullAvailableFrom} (switching a local lane pulls a spare parked login)`,
+      `Available via ${account.peerPullAvailableFrom} (switching a side of this machine pulls a parked token family)`,
     );
   }
 

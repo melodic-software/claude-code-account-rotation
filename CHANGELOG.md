@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.12.1] - 2026-12-23
+
+### Fixed
+
+- **Symlink & reparse-point safety on peer-v2 imports:** Validates incoming profile folders before
+  staging or swapping credentials, checks `DirectoryLinks.ProfileOrSessionSlot` before creating
+  newly allocated secondary slots (`sessions/sN`), and isolates post-swap slot bookkeeping from
+  state-file patching so a pre-existing link cannot strand a committed swap or block startup
+  recovery.
+- **Remote hand-off vs sync causal race:** Re-stamps the incoming remote `holder.json` `Since`
+  timestamp on hand-off completion (`CompleteParkAsync`) before clearing
+  `remote-switch-journal.json`, and skips remote-holder reconciliation for any outbound sync or
+  probe initiated while a remote hand-off journal was open for that peer.
+
+## [3.12.0] - 2026-12-23
+
+### Removed
+
+- **Timed usage reads:** The leader no longer reads the usage of CI-role accounts every 15 minutes, or
+  of a roster account just after a usage window resets. Usage is read when the page opens, on Refresh,
+  for `--read-ci-usage`, and, for the live account, when the rate-limit stop hook fires. A parked
+  login's tokens are refreshed only inside a read or switch that someone asked for. Usage alerts and
+  their desktop notifications come only from reads that someone starts.
+- **Unused switches:** the CI check no longer reads or shows `LOCAL_CODEX_RUNNER_ENABLED`,
+  `LOCAL_GEMINI_RUNNER_ENABLED` and `GOOGLE_PROVIDER_DISABLED`. The CI lanes have no Codex or
+  Gemini runner and no Google provider.
+
 ## [3.11.2] - 2026-12-23
 
 ### Fixed

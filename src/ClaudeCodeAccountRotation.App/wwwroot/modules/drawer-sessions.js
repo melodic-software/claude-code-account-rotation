@@ -1,6 +1,5 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, el, iconTextButton } from "./dom.js";
 import { MAX_SESSION_FAMILIES, multiActiveBadge } from "./domain.js";
-import { icon } from "./icons.js";
 
 function sessionStateMeta(family) {
   if (family.state === "active") {
@@ -31,7 +30,7 @@ function buildFamilyRow(account, family, api) {
       api.removeSessionFamily(account.email, family.id),
     );
     removeBtn.disabled = api.isBusy();
-    removeBtn.setAttribute("aria-label", `Remove session ${family.id}`);
+    removeBtn.setAttribute("aria-label", `Remove token family ${family.id}`);
     row.appendChild(removeBtn);
   }
   return row;
@@ -48,7 +47,7 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
   const sec = el("section", "drawer-section sessions-section");
   const head = el("div", "sessions-head");
   head.appendChild(
-    el("h3", "section-label", count > 0 ? `Session families (${count})` : "Session families"),
+    el("h3", "section-label", count > 0 ? `Token families (${count})` : "Token families"),
   );
   const multi = multiActiveBadge(account);
   if (multi) {
@@ -69,22 +68,17 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
     sec.appendChild(list);
   } else {
     sec.appendChild(
-      el("p", "muted subpanel-copy", "No active or parked session families recorded yet."),
+      el("p", "muted subpanel-copy", "No active or parked token families recorded yet."),
     );
   }
 
   if (canAdd) {
     const actions = el("div", "action-grid");
-    const addBtn = el("button", "btn secondary sm icon-inline");
-    addBtn.type = "button";
-    addBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
-    addBtn.appendChild(icon("plus", { size: 14 }));
-    addBtn.appendChild(el("span", null, "Add session login"));
-    addBtn.title =
-      "Create an independent session login so multiple lanes can use this account together";
-    addBtn.addEventListener("click", () =>
+    const addBtn = iconTextButton("Add token family", "plus", "btn secondary sm icon-inline", () =>
       api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session)),
     );
+    addBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
+    addBtn.title = "Sign in once more so several sides can use this account at the same time";
     actions.appendChild(addBtn);
     sec.appendChild(actions);
   }

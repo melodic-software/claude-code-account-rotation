@@ -166,32 +166,23 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
             }
 
             ImmutableHashSet<string> recorded = Organizations(root["disabledOrganizations"]);
-            bool canonicalFile = root["costGate"] is JsonValue gateValue
-                && gateValue.TryGetValue(out string? gateName)
-                && string.Equals(gateName, CostGateName, StringComparison.Ordinal)
+            bool canonicalFile = string.Equals(JsonText.NonBlank(root, "costGate"), CostGateName, StringComparison.Ordinal)
                 && root["disabledVariables"] is null;
             var varsObject = root["disabledVariables"] as JsonObject;
             ImmutableHashSet<string> disabled = canonicalFile
                 ? recorded
                 : recorded.Except(recorded.Where(org => !HasCanonicalCostGateOwnership(varsObject, org)));
 
-            DateTimeOffset? lastCheckedAt = root["lastCheckedAt"] is JsonValue checkedValue
-                && checkedValue.TryGetValue(out string? checkedText)
-                && DateTimeOffset.TryParse(checkedText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
+            DateTimeOffset? lastCheckedAt =
+                DateTimeOffset.TryParse(JsonText.NonBlank(root, "lastCheckedAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
                     ? parsed
                     : null;
-            string? lastSummary = root["lastSummary"] is JsonValue summaryValue && summaryValue.TryGetValue(out string? summaryText) && !string.IsNullOrWhiteSpace(summaryText)
-                ? summaryText
-                : null;
-            string? lastError = root["lastError"] is JsonValue errorValue && errorValue.TryGetValue(out string? errorText) && !string.IsNullOrWhiteSpace(errorText)
-                ? errorText
-                : null;
 
             return new ApiKeyAutoRotationSnapshot(
                 disabled,
                 lastCheckedAt,
-                lastSummary,
-                lastError,
+                JsonText.NonBlank(root, "lastSummary"),
+                JsonText.NonBlank(root, "lastError"),
                 Organizations(root["droppedRecords"]).Union(recorded.Except(disabled)),
                 Organizations(root["unexpectedValueNotified"]),
                 Counts(root["failedStopPasses"]));
@@ -202,32 +193,11 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         }
     }
 
-    private static bool HasCanonicalCostGateOwnership(JsonObject? disabledVariables, string organization)
-    {
-        if (disabledVariables is null)
-        {
-            return false;
-        }
-
-        foreach (KeyValuePair<string, JsonNode?> pair in disabledVariables)
-        {
-            if (!string.Equals(pair.Key, organization, StringComparison.OrdinalIgnoreCase)
-                || pair.Value is not JsonArray names)
-            {
-                continue;
-            }
-
-            foreach (JsonNode? item in names)
-            {
-                if (item is JsonValue value
-                    && value.TryGetValue(out string? name)
-                    && string.Equals(name, CostGateName, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
+    private static bool HasCanonicalCostGateOwnership(JsonObject? disabledVariables, string organization) =>
+        disabledVariables?.Any(pair =>
+            string.Equals(pair.Key, organization, StringComparison.OrdinalIgnoreCase)
+            && pair.Value is JsonArray names
+            && names.Any(static item => item is JsonValue value
+                && value.TryGetValue(out string? name)
+                && string.Equals(name, CostGateName, StringComparison.Ordinal))) == true;
 }

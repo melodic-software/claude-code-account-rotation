@@ -6,7 +6,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>The exact name and text of every file an open transaction leaves for the next start, which may be another version.</summary>
 public sealed class JournalFileTests : IDisposable
 {
     private const string At = "2026-12-01T10:00:00+00:00";

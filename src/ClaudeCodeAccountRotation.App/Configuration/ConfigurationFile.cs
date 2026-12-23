@@ -15,6 +15,8 @@ namespace ClaudeCodeAccountRotation.App.Configuration;
 /// </summary>
 internal static class ConfigurationFile
 {
+    private const double MaxRefreshLockWaitSeconds = 86_400;
+
     public static async Task<Result<ClaudeCodeAccountRotationConfiguration, string>> LoadOrCreateAsync(
         string path,
         ClaudeCodeAccountRotationConfiguration defaults,
@@ -76,6 +78,11 @@ internal static class ConfigurationFile
         if (raw["apiKeyAutoRotation"] is JsonNode autoRotation && ApiKeyAutoRotation(autoRotation) is null)
         {
             return Refused(" has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
+        }
+
+        if (Number(raw, "refreshLockWaitSeconds") is < 0 or > MaxRefreshLockWaitSeconds)
+        {
+            return Refused($" has refreshLockWaitSeconds that is not between 0 and {MaxRefreshLockWaitSeconds}");
         }
 
         if (raw["admittedSubscriptionTiers"] is JsonNode subscriptionTiers && !IsStringArray(subscriptionTiers))
@@ -208,9 +215,9 @@ internal static class ConfigurationFile
         string? configuredLive = Text(raw, "liveConfigDirectory");
         string liveConfigDirectory = configuredLive ?? defaults.LiveConfigDirectory;
         string stateFilePath = Text(raw, "stateFilePath")
-            ?? (configuredLive is not null
-                ? Path.Combine(liveConfigDirectory, ".claude.json")
-                : defaults.StateFilePath);
+            ?? (configuredLive is null
+                ? defaults.StateFilePath
+                : Path.Combine(liveConfigDirectory, ".claude.json"));
         return new ClaudeCodeAccountRotationConfiguration(
             liveConfigDirectory,
             stateFilePath,

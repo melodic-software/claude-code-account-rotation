@@ -234,7 +234,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 else
                 {
                     bool anyUnexhaustedHolder = orgRoles.Any(role => KeyHolder(roster, role) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, now));
-                    if (!anyUnexhaustedHolder)
+                    if (anyUnexhaustedHolder)
+                    {
+                        string note = $"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.";
+                        notes.Add(note);
+                    }
+                    else
                     {
                         CostGateWrite write = await TrySetCostGateAsync(organization, costGateRead.Value, running: false, errors, cancellationToken);
                         if (write is CostGateWrite.Written or CostGateWrite.WrittenWithoutRecord)
@@ -258,11 +263,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                             rateLimited = true;
                             break;
                         }
-                    }
-                    else
-                    {
-                        string note = $"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.";
-                        notes.Add(note);
                     }
                 }
             }
@@ -640,7 +640,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private async Task<Result<string?, GhApiFailure>> ReadCostGateAsync(string organization, List<string> errors, CancellationToken cancellationToken)
     {
-        Result<string?, GhApiFailure> read = await reader.GetVariableAsync(CostGatePath(organization), cancellationToken);
+        Result<string?, GhApiFailure> read = await reader.GetVariableAsync(GitHubScopeTarget.Organization(organization), CostGate.Name, cancellationToken);
         if (read.IsFailure)
         {
             errors.Add($"{organization}: could not read {CostGate.Name}: {read.Error.Message}");
@@ -757,21 +757,16 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         bool disabled,
         List<string> errors)
     {
-        try
+        string? failure = await TryUpdateMarksAsync(snapshot => disabled
+            ? snapshot.WithAutoDisabled(organization)
+            : snapshot.WithoutAutoDisabled(organization));
+        if (failure is null)
         {
-            await stateFile.UpdateAsync(
-                snapshot => disabled
-                    ? snapshot.WithAutoDisabled(organization)
-                    : snapshot.WithoutAutoDisabled(organization),
-                CancellationToken.None);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            LogStateWriteFailed(logger, exception.GetType().Name);
-            errors.Add($"{organization}: could not persist auto-rotation state ({exception.GetType().Name}); {CostGate.Name} was not changed.");
-            return false;
-        }
+
+        errors.Add($"{organization}: could not persist auto-rotation state ({failure}); {CostGate.Name} was not changed.");
+        return false;
     }
 
     /// <summary>One notification per organization until its switch holds a normal value again, also across a restart.</summary>
@@ -810,37 +805,27 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         }
     }
 
-    private async Task TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
+    private async Task RecordOutcomeAsync(DateTimeOffset checkedAt, string summary, string? error) =>
+        await TryUpdateMarksAsync(snapshot => snapshot with
+        {
+            LastCheckedAt = checkedAt,
+            LastSummary = summary,
+            LastError = error,
+        });
+
+    /// <summary>Null once the state file is written, or the type name of the failure, which is logged.</summary>
+    private async Task<string?> TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
     {
         try
         {
             await stateFile.UpdateAsync(change, CancellationToken.None);
+            return null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            LogStateWriteFailed(logger, exception.GetType().Name);
-        }
-    }
-
-    private static string CostGatePath(string organization) =>
-        "orgs/" + organization + "/actions/variables/" + CostGate.Name;
-
-    private async Task RecordOutcomeAsync(DateTimeOffset checkedAt, string summary, string? error)
-    {
-        try
-        {
-            await stateFile.UpdateAsync(
-                snapshot => snapshot with
-                {
-                    LastCheckedAt = checkedAt,
-                    LastSummary = summary,
-                    LastError = error,
-                },
-                CancellationToken.None);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            LogStateWriteFailed(logger, exception.GetType().Name);
+            string failure = exception.GetType().Name;
+            LogStateWriteFailed(logger, failure);
+            return failure;
         }
     }
 

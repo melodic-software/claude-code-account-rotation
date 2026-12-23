@@ -311,11 +311,6 @@ internal sealed partial class QuotaRefresh
         Roster roster = await _rosterFile.ReadAsync(stopping);
         bool Wanted(AccountEmail email)
         {
-            if (request.Accounts is { } named)
-            {
-                return named.Contains(email);
-            }
-
             if (request.CiRoles)
             {
                 return roster.Find(email) is { BacksCiRole: true };
