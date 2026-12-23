@@ -98,45 +98,46 @@ const VALUE_FLAG_HANDLERS = {
 };
 
 function collectVerifyFlags(args) {
-  const given = {};
+  const given = new Map();
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i];
     if (token === "-h" || token === "--help") {
-      given.help = true;
+      given.set("help", true);
       continue;
     }
     if (token === "--json") {
-      given.json = true;
+      given.set("json", true);
       continue;
     }
     const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
     if (!handler) throw new Error(`Unknown option: ${token}`);
     i += 1;
     const [key, val] = handler(args[i]);
-    given[key] = val;
+    given.set(key, val);
   }
-  return {
-    explicitUrl: null,
-    instanceFile: null,
-    tokenEnv: null,
-    role: "auto",
-    maxLatencyMs: DEFAULT_MAX_LATENCY_MS,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    json: false,
-    help: false,
-    ...given,
-  };
+  return given;
 }
 
 export function parseVerifyArgs(argv, env = process.env) {
-  const parsed = collectVerifyFlags(Array.isArray(argv) ? argv : []);
-  const { tokenEnv } = parsed;
+  const given = collectVerifyFlags(Array.isArray(argv) ? argv : []);
+  const tokenEnv = given.get("tokenEnv") ?? null;
   const tokenFromEnv = tokenEnv ? String(env?.[tokenEnv] ?? "").trim() : null;
   if (tokenEnv && !tokenFromEnv) {
     throw new Error(`Environment variable ${tokenEnv} is empty or unset`);
   }
 
-  return { ...parsed, tokenFromEnv };
+  return {
+    explicitUrl: null,
+    instanceFile: null,
+    role: "auto",
+    maxLatencyMs: DEFAULT_MAX_LATENCY_MS,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    json: false,
+    help: false,
+    ...Object.fromEntries(given),
+    tokenEnv,
+    tokenFromEnv,
+  };
 }
 
 function readHeader(headers, name) {
