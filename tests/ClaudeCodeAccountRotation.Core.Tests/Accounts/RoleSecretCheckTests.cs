@@ -26,71 +26,76 @@ public sealed class RoleSecretCheckTests
     private static RoleCatalog Listing(params (string Name, DateTimeOffset? UpdatedAt)[] secrets) =>
         RoleCatalog.From([new OrganizationSecrets("octo", [.. secrets.Select(static secret => new ListedSecret(secret.Name, secret.UpdatedAt))])]);
 
+    private static RoleCatalog TokenListedAt(DateTimeOffset? updatedAt) =>
+        Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", updatedAt));
+
+    private static CiRoleAssignment Recorded() => new(_automations, _setOn, _setAt);
+
     private static ClaimedHalf TokenHalf(CiRoleAssignment assignment, RoleCatalog listing, TimeZoneInfo? zone = null) =>
         RoleSecretCheck.Evaluate(Holding(assignment), listing, _now, zone ?? TimeZoneInfo.Utc).Claimed.Single(static half => half.Half == RoleHalf.Token);
 
     private static RoleSecretVerdict TokenVerdict(CiRoleAssignment assignment, RoleCatalog listing, TimeZoneInfo? zone = null) =>
         TokenHalf(assignment, listing, zone).Verdict;
 
-    private static (RoleSecretVerdict, UnknownReason?) TokenOutcome(CiRoleAssignment assignment, RoleCatalog listing, TimeZoneInfo? zone = null)
+    private static (RoleSecretVerdict, UnknownReason?) TokenOutcome(CiRoleAssignment assignment, RoleCatalog listing)
     {
-        ClaimedHalf half = TokenHalf(assignment, listing, zone);
+        ClaimedHalf half = TokenHalf(assignment, listing);
         return (half.Verdict, half.Reason);
     }
 
     [Fact]
     public void TenMinutesAfterTheToolsWriteIsAChangeOutsideTheTool() =>
         TokenVerdict(
-            new CiRoleAssignment(_automations, _setOn, _setAt),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", _setAt.AddMinutes(10)))).ShouldBe(RoleSecretVerdict.ChangedOutsideTool);
+            Recorded(),
+            TokenListedAt(_setAt.AddMinutes(10))).ShouldBe(RoleSecretVerdict.ChangedOutsideTool);
 
     [Fact]
     public void ThirtySecondsAfterTheToolsWriteIsTheToolsOwn() =>
         TokenOutcome(
-            new CiRoleAssignment(_automations, _setOn, _setAt),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", _setAt.AddSeconds(30)))).ShouldBe((RoleSecretVerdict.Ok, null));
+            Recorded(),
+            TokenListedAt(_setAt.AddSeconds(30))).ShouldBe((RoleSecretVerdict.Ok, null));
 
     [Fact]
     public void ExactlyTwoMinutesAfterTheToolsWriteIsStillTheToolsOwn() =>
         TokenVerdict(
-            new CiRoleAssignment(_automations, _setOn, _setAt),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", _setAt.AddMinutes(2)))).ShouldBe(RoleSecretVerdict.Ok);
+            Recorded(),
+            TokenListedAt(_setAt.AddMinutes(2))).ShouldBe(RoleSecretVerdict.Ok);
 
     [Fact]
     public void ASecretOlderThanTheToolsWriteIsUnknownAsNeverRecorded() =>
         TokenOutcome(
-            new CiRoleAssignment(_automations, _setOn, _setAt),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", _setAt.AddMinutes(-3)))).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.OlderThanWrite));
+            Recorded(),
+            TokenListedAt(_setAt.AddMinutes(-3))).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.OlderThanWrite));
 
     [Fact]
     public void ASecretListedWithNoReadableTimeIsUnknownForWantOfATime() =>
         TokenOutcome(
-            new CiRoleAssignment(_automations, _setOn, _setAt),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", null))).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.NoListedTime));
+            Recorded(),
+            TokenListedAt(null)).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.NoListedTime));
 
     [Fact]
     public void AHalfWithNoInstantUpdatedTheSameDayIsUnknownForWantOfAnInstant() =>
         TokenOutcome(
             new CiRoleAssignment(_automations, _setOn),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", new DateTimeOffset(2026, 10, 1, 23, 0, 0, TimeSpan.Zero)))).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.NoInstant));
+            TokenListedAt(new DateTimeOffset(2026, 10, 1, 23, 0, 0, TimeSpan.Zero))).ShouldBe((RoleSecretVerdict.Unknown, UnknownReason.NoInstant));
 
     [Fact]
     public void AHalfWithNoInstantUpdatedOnALaterLocalDayChangedOutsideTheTool() =>
         TokenVerdict(
             new CiRoleAssignment(_automations, _setOn),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", new DateTimeOffset(2026, 10, 2, 8, 0, 0, TimeSpan.Zero))),
+            TokenListedAt(new DateTimeOffset(2026, 10, 2, 8, 0, 0, TimeSpan.Zero)),
             _west).ShouldBe(RoleSecretVerdict.ChangedOutsideTool);
 
     [Fact]
     public void AnEveningWriteWestOfUtcIsTheSameLocalDay() =>
         TokenVerdict(
             new CiRoleAssignment(_automations, _setOn),
-            Listing(("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", new DateTimeOffset(2026, 10, 2, 3, 0, 0, TimeSpan.Zero))),
+            TokenListedAt(new DateTimeOffset(2026, 10, 2, 3, 0, 0, TimeSpan.Zero)),
             _west).ShouldBe(RoleSecretVerdict.Unknown);
 
     [Fact]
     public void AnAbsentSecretIsMissing() =>
-        TokenVerdict(new CiRoleAssignment(_automations, _setOn, _setAt), Listing(("APP_PRIVATE_KEY", _setAt))).ShouldBe(RoleSecretVerdict.Missing);
+        TokenVerdict(Recorded(), Listing(("APP_PRIVATE_KEY", _setAt))).ShouldBe(RoleSecretVerdict.Missing);
 
     [Fact]
     public void TheKeyHalfIsJudgedByItsOwnSecret()
@@ -111,7 +116,7 @@ public sealed class RoleSecretCheckTests
     public void ARoleWhoseSecretsExistButNobodyClaimsIsUnclaimed()
     {
         RoleSecretReport report = RoleSecretCheck.Evaluate(
-            Holding(new CiRoleAssignment(_automations, _setOn, _setAt)),
+            Holding(Recorded()),
             Listing(
                 ("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", _setAt),
                 ("ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", _setAt),
