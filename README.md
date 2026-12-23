@@ -96,7 +96,7 @@ Code session open on that side follows the switch on its next request. The [glos
 
 ### Terms of service and compliance
 
-Last reviewed: 2026-10-05.
+Last reviewed: 2026-12-23.
 
 This is the maintainer's reading of public sources, not legal advice. Anthropic "reserves the right
 to take measures to enforce these restrictions and may do so without prior notice"
@@ -113,10 +113,10 @@ its terms at any time.
 | Claude Code legal and compliance | <https://code.claude.com/docs/en/legal-and-compliance> | checked 2026-12-23 |
 | Claude Code authentication | <https://code.claude.com/docs/en/authentication> | checked 2026-12-23 |
 | Claude Code GitHub Actions | <https://code.claude.com/docs/en/github-actions> | checked 2026-12-23 |
-| Claude Code desktop app | <https://code.claude.com/docs/en/desktop> | checked 2026-10-06 |
-| Log in to your Claude account | <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account> | checked 2026-10-06 |
-| Supported countries | <https://www.anthropic.com/supported-countries> | checked 2026-10-05 |
-| Safeguards warnings and appeals | <https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals> | checked 2026-10-05 |
+| Claude Code desktop app | <https://code.claude.com/docs/en/desktop> | checked 2026-12-23 |
+| Log in to your Claude account | <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account> | checked 2026-12-23 |
+| Supported regions | <https://www.anthropic.com/legal/supported-regions> | effective 2026-11-12, checked 2026-12-23 |
+| Safeguards warnings and appeals | <https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals> | checked 2026-12-23 |
 
 #### What the terms say
 
@@ -137,8 +137,8 @@ its terms at any time.
 - Authentication docs: "To stay signed in to multiple accounts at once, such as work and personal
   accounts, give each account its own configuration directory."
 - GitHub Actions docs: a `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` works on Pro, Max,
-  Ultra, Team and Enterprise plans. For a secret shared across repositories the docs advise an
-  API key instead, "since an OAuth token is tied to the subscription of the person who ran `claude setup-token`."
+  Ultra, Team and Enterprise plans. For a secret shared across repositories the docs say to use an
+  API key and to avoid an OAuth token, because it is tied to one person's subscription.
 - No term in these sources limits how many subscriptions one person may hold, and none names
   usage-limit or rate-limit circumvention.
 
@@ -167,7 +167,7 @@ its terms at any time.
   on purpose ([Assigning accounts to CI roles](#assigning-accounts-to-ci-roles)). Re-read the
   [GitHub Actions docs](https://code.claude.com/docs/en/github-actions), which advise an API key for
   a secret shared across repositories.
-- [ ] Use Claude only from a [supported country](https://www.anthropic.com/supported-countries),
+- [ ] Use Claude only from a [supported country or region](https://www.anthropic.com/legal/supported-regions),
   and avoid VPN exits that change your region: account creation from an unsupported location is a
   listed [suspension reason](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
 - [ ] On the 1st of each month, confirm on every account that Console Billing auto-reload
@@ -188,7 +188,7 @@ its terms at any time.
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
 | Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
 | Refreshes a parked token | Only inside a read or switch that someone asked for. A read refreshes it when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read; a switch tries once more when earlier refreshes failed without a clear reason. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
-| Usage reads | Bounded: at most once a minute per account, only on request. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
+| Usage reads | Bounded: at most once a minute per account, only on request or from the optional stop hook. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
 | Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
@@ -216,8 +216,6 @@ Three points are gray:
   Claude Code client: <https://x.com/trq212/status/2009689809875591565>.
 - Account creation from an unsupported location is a listed reason for suspension:
   [safeguards warnings and appeals](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
-- Not confirmed by Anthropic: community reports link bans to automatic multi-account rotation that
-  refreshes tokens in the background and polls usage for idle accounts: <https://www.reddit.com/r/ClaudeCode/comments/1uouvo8/> (2026-07-06).
 
 #### Claude Desktop is out of scope
 
@@ -393,9 +391,9 @@ refresh is already running).
 
 An account that backs a CI role spends its windows on CI runs as well as on your sessions, often
 while nobody is watching its card. The leader does not watch it either: no timer reads usage, so an
-alert comes only from a read that someone starts, and a window that has reset shows no figure
-until the next read. `claude-code-account-rotation --read-ci-usage` asks the running instance to read
-every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
+alert comes only from a read that someone or the optional stop hook starts, and a window that has
+reset shows no figure until the next read. `claude-code-account-rotation --read-ci-usage` asks the
+running instance to read every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
 `POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. It is
 the same refresh pass the page starts, under the same once-a-minute budget and lockouts; an account
 the WSL side holds is read there. The instance answers when the pass ends, and the command prints
