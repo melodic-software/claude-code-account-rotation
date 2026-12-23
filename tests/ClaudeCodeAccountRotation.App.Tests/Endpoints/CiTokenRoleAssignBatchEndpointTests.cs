@@ -81,10 +81,7 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, PathReader reader) = await StartAsync(withKey, TestContext.Current.CancellationToken);
         await SeedAsync(factory, new RosterEntry(Parse(Previous)));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         if (previousHasToken)
         {
@@ -153,7 +150,7 @@ public sealed partial class CiTokenRoleEndpointTests
         });
 
         assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await assigned.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoStoredToken");
+        (await RefusalAsync(assigned)).ShouldBe("NoStoredToken");
         factory.Secrets.Sets.ShouldBeEmpty();
         (await RosterAsync(factory)).Find(Parse(Email))!.CiRoles.ShouldBeEmpty();
     }
@@ -388,16 +385,16 @@ public sealed partial class CiTokenRoleEndpointTests
         ]);
     }
 
-    /// <summary>The started account with its token pasted, on a leader whose one side is <paramref name="side"/>.</summary>
-    private static async Task<AppFactory> OneAccountBesideAsync(FakePeerRotationInstance side)
+    private static async Task<AppFactory> StartWithAsync(PathReader reader, bool withKey, Action<IServiceCollection> replace)
     {
-        AppFactory factory = new();
-        PathReader reader = new();
-        factory.Overrides = services =>
+        AppFactory factory = new()
         {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(side, null, "unused")])));
+            Overrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
+                replace(services);
+            },
         };
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
@@ -405,9 +402,32 @@ public sealed partial class CiTokenRoleEndpointTests
             added.StatusCode.ShouldBe(HttpStatusCode.OK);
         }
 
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
+        if (withKey)
         {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
+            using HttpResponseMessage stored = await client.PutAsJsonAsync(Account(Email, "/api-key"), new { key = PlantedKey }, TestContext.Current.CancellationToken);
+            stored.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        return factory;
+    }
+
+    /// <summary>The started account with its token pasted, on a leader whose one side is <paramref name="side"/>.</summary>
+    private static async Task<AppFactory> OneAccountBesideAsync(FakePeerRotationInstance side)
+    {
+        PathReader reader = new();
+        AppFactory factory = await StartWithAsync(
+            reader,
+            withKey: false,
+            services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(side, null, "unused")]))));
+        try
+        {
+            using HttpClient client = factory.CreateMutatingClient();
+            await StoreTokenAsync(client);
+        }
+        catch
+        {
+            await factory.DisposeAsync();
+            throw;
         }
 
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN");
@@ -473,7 +493,7 @@ public sealed partial class CiTokenRoleEndpointTests
         });
 
         assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await assigned.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe(CostGate.Unconfirmed);
+        (await RefusalAsync(assigned)).ShouldBe(CostGate.Unconfirmed);
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
@@ -516,26 +536,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task TwoKeyRowsForOneAccountPassTheCostGateOnce()
     {
-        AppFactory factory = new();
-        await using AppFactory host = factory;
         PathReader reader = new();
         HookedReader hooked = new(reader);
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(hooked));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
-        };
+        await using AppFactory factory = await StartWithAsync(reader, withKey: true, services => services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(hooked)));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
-        {
-            added.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
-
-        using (HttpResponseMessage stored = await client.PutAsJsonAsync(Account(Email, "/api-key"), new { key = PlantedKey }, TestContext.Current.CancellationToken))
-        {
-            stored.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
-
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY");
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
         hooked.OnRead = async path =>
@@ -560,27 +564,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task TheKeyCreditResetRunsOnceForTheKeySecretsOfEveryRow()
     {
-        AppFactory factory = new();
-        await using AppFactory host = factory;
         PathReader reader = new();
         AwaitedVariableWriter variables = new(expected: 2);
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
-            services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(variables));
-        };
+        await using AppFactory factory = await StartWithAsync(reader, withKey: true, services => services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(variables)));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email, browser = "edge", browserProfileDirectory = "Profile 2" }, TestContext.Current.CancellationToken))
-        {
-            added.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
-
-        using (HttpResponseMessage stored = await client.PutAsJsonAsync(Account(Email, "/api-key"), new { key = PlantedKey }, TestContext.Current.CancellationToken))
-        {
-            stored.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
-
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY");
         reader.Answers["orgs/tako/actions/secrets/TAKO_LANE_CLAUDE_API_KEY"] = PathReader.Secret("TAKO_LANE_CLAUDE_API_KEY", "all");
         reader.Answers[ResetPath] = ResetVariable("all");

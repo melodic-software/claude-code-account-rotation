@@ -12,6 +12,8 @@ internal sealed class InMemorySecretStore : ISecretStore
 
     public int Reads { get; private set; }
 
+    public string DisplayName { get; init; } = "the OS store";
+
     public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
