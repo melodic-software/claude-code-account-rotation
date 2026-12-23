@@ -32,27 +32,17 @@ internal static class SecretWrites
         List<(TItem Item, SecretTarget Secret, DateTimeOffset SetAt)> sent = [];
         List<string> failed = [];
         bool rateLimited = false;
-        string? refusal = null;
+        string? stop = null;
         foreach ((TItem item, SecretTarget secret, string value) in writes)
         {
-            if (maySend is not null && !rateLimited && refusal is null && await maySend() is { IsFailure: true } refused)
+            if (stop is null && maySend is not null && await maySend() is { IsFailure: true } refused)
             {
-                refusal = refused.Error;
+                stop = refused.Error;
             }
 
-            Result<Unit, string> set;
-            if (rateLimited)
-            {
-                set = Result<Unit, string>.Failure(RateLimitStop);
-            }
-            else if (refusal is not null)
-            {
-                set = Result<Unit, string>.Failure(refusal);
-            }
-            else
-            {
-                set = await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None);
-            }
+            Result<Unit, string> set = stop is null
+                ? await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None)
+                : Result<Unit, string>.Failure(stop);
             if (set.IsSuccess)
             {
                 onSet(item, secret);
@@ -62,7 +52,11 @@ internal static class SecretWrites
 
             onFailed(item, secret);
             failed.Add(secret.Secret + ": " + set.Error);
-            rateLimited |= set.Error == GhSecretWriter.RateLimitMessage;
+            if (set.Error == GhSecretWriter.RateLimitMessage)
+            {
+                rateLimited = true;
+                stop = RateLimitStop;
+            }
         }
 
         return new SecretWriteBatch<TItem>(sent, failed, rateLimited);

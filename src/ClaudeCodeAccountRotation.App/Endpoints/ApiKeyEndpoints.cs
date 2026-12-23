@@ -35,35 +35,15 @@ internal static partial class ApiKeyEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        mutations.MapPut("/accounts/{email}/api-key", static (
-            string email,
-            JsonObject body,
-            RosterFile rosterFile,
-            QuotaState quota,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            TimeProvider clock,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
-            CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.ConsoleApiKey, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
-
-        mutations.MapDelete("/accounts/{email}/api-key", static (
-            string email,
-            bool? keepStoredKey,
-            RosterFile rosterFile,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
-            CancellationToken cancellationToken) =>
-            DeleteKeyAsync(SecretKind.ConsoleApiKey, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
-
+        MapStoredKey(mutations, "/accounts/{email}/api-key", SecretKind.ConsoleApiKey);
         MapAdminKey(mutations);
+        MapStoredKey(mutations, "/accounts/{email}/ci-token-value", SecretKind.CiToken);
+    }
 
-        mutations.MapPut("/accounts/{email}/ci-token-value", static (
+    /// <summary>The PUT that stores a pasted secret of <paramref name="kind"/> and the DELETE that removes it.</summary>
+    private static void MapStoredKey(RouteGroupBuilder mutations, string route, SecretKind kind)
+    {
+        mutations.MapPut(route, (
             string email,
             JsonObject body,
             RosterFile rosterFile,
@@ -75,9 +55,9 @@ internal static partial class ApiKeyEndpoints
             ILoggerFactory loggers,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.CiToken, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
+            PutKeyAsync(kind, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
 
-        mutations.MapDelete("/accounts/{email}/ci-token-value", static (
+        mutations.MapDelete(route, (
             string email,
             bool? keepStoredKey,
             RosterFile rosterFile,
@@ -87,7 +67,7 @@ internal static partial class ApiKeyEndpoints
             ILoggerFactory loggers,
             LaneCatalogStore laneCatalog,
             CancellationToken cancellationToken) =>
-            DeleteKeyAsync(SecretKind.CiToken, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
+            DeleteKeyAsync(kind, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
     }
 
     /// <summary>
@@ -99,31 +79,7 @@ internal static partial class ApiKeyEndpoints
     /// </summary>
     private static void MapAdminKey(RouteGroupBuilder mutations)
     {
-        mutations.MapPut("/accounts/{email}/admin-key", static (
-            string email,
-            JsonObject body,
-            RosterFile rosterFile,
-            QuotaState quota,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            TimeProvider clock,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
-            CancellationToken cancellationToken) =>
-            PutKeyAsync(SecretKind.AdminKey, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
-
-        mutations.MapDelete("/accounts/{email}/admin-key", static (
-            string email,
-            bool? keepStoredKey,
-            RosterFile rosterFile,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
-            CancellationToken cancellationToken) =>
-            DeleteKeyAsync(SecretKind.AdminKey, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
+        MapStoredKey(mutations, "/accounts/{email}/admin-key", SecretKind.AdminKey);
 
         mutations.MapPost("/accounts/{email}/api-key/check", static async (
             string email,
@@ -270,11 +226,8 @@ internal static partial class ApiKeyEndpoints
         IReadOnlyList<CiRole> roles;
         if (picked.Value is IReadOnlyList<CiRole> chosen)
         {
-            LaneCatalog? catalog = laneCatalog.Source is null ? null : laneCatalog.Snapshot.Catalog;
-            bool Listed(CiRole role) => catalog is null
-                || (role.Scope == CiSecretScope.Organization
-                    && string.Equals(role.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase)
-                    && catalog.Roles.Any(named => string.Equals(named.Prefix, role.Prefix, StringComparison.OrdinalIgnoreCase)));
+            LaneCatalog? catalog = laneCatalog.Snapshot.Catalog;
+            bool Listed(CiRole role) => catalog is null || catalog.Lists(role);
             if (chosen.FirstOrDefault(role => !Listed(role) || !keying.Value(role)) is CiRole refused)
             {
                 return Results.BadRequest(new
@@ -508,10 +461,10 @@ internal static partial class ApiKeyEndpoints
 
         string label = Label(kind);
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        using IDisposable? permit = await TryAcquireAsync(gate, options, cancellationToken);
+        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
-            return Busy();
+            return MutationInProgress();
         }
 
         if ((await rosterFile.ReadAsync(cancellationToken)).Find(target) is null)
@@ -572,10 +525,10 @@ internal static partial class ApiKeyEndpoints
         AccountEmail target = parsed.Value;
         string label = Label(kind);
         ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        using IDisposable? permit = await TryAcquireAsync(gate, options, cancellationToken);
+        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
-            return Busy();
+            return MutationInProgress();
         }
 
         RosterEntry? existing = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
@@ -647,21 +600,6 @@ internal static partial class ApiKeyEndpoints
     private static readonly System.Buffers.SearchValues<char> _ciTokenCharacters =
         System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-");
 
-    private static async Task<IDisposable?> TryAcquireAsync(CredentialMutationGate gate, SwitchOptions options, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-        }
-        catch (TimeoutException)
-        {
-            return null;
-        }
-    }
-
-    private static IResult Busy() =>
-        Refused("MutationInProgress", "Another credential change is in progress; try again in a moment.");
-
     private static IResult Failed(string message) =>
         Results.Json(new { error = message }, statusCode: StatusCodes.Status500InternalServerError);
 
@@ -714,7 +652,7 @@ internal static partial class ApiKeyEndpoints
         {
             Result<Unit, string> deleted = await store.DeleteAsync(kind, entry.Email, cancellationToken);
             allDeleted &= deleted.IsSuccess;
-            if (deleted.IsSuccess || !Recorded(entry, kind))
+            if (deleted.IsSuccess || entry.StoredOn(kind) is null)
             {
                 continue;
             }
@@ -737,14 +675,6 @@ internal static partial class ApiKeyEndpoints
 
         return new StoredKeyRemoval(null, left.Count == 0 ? null : string.Join(" ", left), allDeleted);
     }
-
-    private static bool Recorded(RosterEntry entry, SecretKind kind) =>
-        kind switch
-        {
-            SecretKind.AdminKey => entry.AdminKeySetOn,
-            SecretKind.CiToken => entry.CiTokenStoredOn,
-            _ => entry.ConsoleApiKeySetOn,
-        } is not null;
 
     /// <summary>The command that removes a stored key by hand, on this platform.</summary>
     internal static string ManualRemoval(SecretKind kind, AccountEmail email) => OperatingSystem.IsWindows()
@@ -788,9 +718,6 @@ internal static partial class ApiKeyEndpoints
             cancellationToken);
         return updated;
     }
-
-    private static IResult NotOnRoster(AccountEmail email) =>
-        Results.NotFound(new { error = email.Value + " is not on the roster." });
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Key} for {Account} stored")]
     private static partial void LogKeyStored(ILogger logger, string key, string account);

@@ -106,13 +106,10 @@ internal static class SessionFamilyEndpoints
             IDisposable? permit = null;
             try
             {
-                try
+                permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+                if (permit is null)
                 {
-                    permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-                }
-                catch (TimeoutException)
-                {
-                    return EndpointRefusals.Refused("MutationInProgress", "Another credential change is in progress; try again in a moment.");
+                    return EndpointRefusals.MutationInProgress();
                 }
 
                 if (logins.IsRunningAgainst(slotPath))

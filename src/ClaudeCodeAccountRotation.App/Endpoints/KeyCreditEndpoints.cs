@@ -1,5 +1,4 @@
 using ClaudeCodeAccountRotation.App.Accounts;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -26,17 +25,13 @@ internal static class KeyCreditEndpoints
             ArgumentNullException.ThrowIfNull(coordinator);
             if (!coordinator.IsEnabled)
             {
-                return Results.Json(
-                    new SwitchRefusalView("AutoRotationDisabled", "API key auto-rotation is disabled in config.json (apiKeyAutoRotation.enabled)."),
-                    statusCode: StatusCodes.Status409Conflict);
+                return EndpointRefusals.Refused("AutoRotationDisabled", "API key auto-rotation is disabled in config.json (apiKeyAutoRotation.enabled).");
             }
 
             ApiKeyAutoRotationPassResult result = await coordinator.RunPassAsync(cancellationToken);
             if (result.Skipped)
             {
-                return Results.Json(
-                    new SwitchRefusalView("CheckInProgress", result.Summary),
-                    statusCode: StatusCodes.Status409Conflict);
+                return EndpointRefusals.Refused("CheckInProgress", result.Summary);
             }
 
             return Results.Ok(result);

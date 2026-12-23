@@ -60,7 +60,7 @@ internal sealed class SessionFamilyLoginAdmission(
                 return (LoginSessionState.Failed, "That login wrote unreadable credentials: " + stagedPair.Error + ".");
             }
 
-            CredentialPair? livePair = await TryReadLivePairAsync(cancellationToken);
+            CredentialPair? livePair = pairs is null ? null : await pairs.TryReadLiveAsync(cancellationToken);
             HashSet<RefreshTokenFingerprint> existing = await sessionFamilies.CollectKnownFingerprintsAsync(
                 expectedEmail, livePair, pairs, cancellationToken);
             if (existing.Contains(stagedPair.Value.Fingerprint))
@@ -111,23 +111,6 @@ internal sealed class SessionFamilyLoginAdmission(
         }
     }
 
-    private async Task<CredentialPair?> TryReadLivePairAsync(CancellationToken cancellationToken)
-    {
-        if (pairs is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
     private static async Task<Result<CredentialPair, string>> ReadStagedPairAsync(string folder, CancellationToken cancellationToken)
     {
         string path = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
@@ -151,22 +134,7 @@ internal sealed class SessionFamilyLoginAdmission(
 
     private static async Task<OAuthAccountBlock?> ReadStagedAccountBlockAsync(string folder, CancellationToken cancellationToken)
     {
-        string statePath = Path.Combine(folder, ".claude.json");
-        if (!File.Exists(statePath))
-        {
-            return null;
-        }
-
-        try
-        {
-            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(statePath, cancellationToken);
-            return JsonNode.Parse(bytes) is JsonObject state && state["oauthAccount"] is JsonObject block
-                ? OAuthAccountBlock.FromJson(block)
-                : null;
-        }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        JsonObject? state = await SharedFileReader.TryReadJsonObjectAsync(Path.Combine(folder, ".claude.json"), cancellationToken);
+        return state?["oauthAccount"] is JsonObject block ? OAuthAccountBlock.FromJson(block) : null;
     }
 }

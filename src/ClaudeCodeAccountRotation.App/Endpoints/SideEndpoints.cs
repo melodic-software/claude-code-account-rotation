@@ -312,7 +312,7 @@ internal static class SideEndpoints
             string nowEmail = PeerSyncJson.Text(body, "now") ?? email.Value;
             string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
             DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
-            await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
+            await syncService.SyncPeerBestEffortAsync(target.Machine, cancellationToken);
 
             return Results.Ok(new RemoteSideSwitchView(
                 target.Machine.Value,
@@ -407,7 +407,7 @@ internal static class SideEndpoints
         {
             string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
             DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
-            await TrySyncPeerAfterMutationAsync(syncService, target.Machine, cancellationToken);
+            await syncService.SyncPeerBestEffortAsync(target.Machine, cancellationToken);
             return Results.Ok(new RemoteSideReleaseView(target.Machine.Value, target.Side.Value, parkedAs, at));
         }
 
@@ -424,23 +424,6 @@ internal static class SideEndpoints
         catch (JsonException)
         {
             return [];
-        }
-    }
-
-    private static async Task TrySyncPeerAfterMutationAsync(
-        PeerSyncService syncService,
-        MachineId machine,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            _ = await syncService.SyncPeerAsync(machine, cancellationToken);
-        }
-#pragma warning disable CA1031 // Best-effort immediate telemetry sync after remote control-plane mutation.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            _ = exception;
         }
     }
 

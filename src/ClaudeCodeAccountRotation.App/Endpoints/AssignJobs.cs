@@ -199,10 +199,7 @@ internal sealed partial class AssignJobs(TimeProvider clock, ILogger<AssignJobs>
             {
                 foreach (CiRole role in roles)
                 {
-                    if (_holders.TryGetValue(role, out string? current) && current == holder)
-                    {
-                        _holders.Remove(role);
-                    }
+                    Release(holder, role);
                 }
 
                 _activeHolds--;
