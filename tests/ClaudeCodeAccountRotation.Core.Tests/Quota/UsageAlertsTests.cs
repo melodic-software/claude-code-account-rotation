@@ -39,6 +39,9 @@ public sealed class UsageAlertsTests
     private static IReadOnlyList<UsageAlert> Evaluate(Roster roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> limits) =>
         UsageAlerts.Evaluate(roster, limits, _now);
 
+    private static IReadOnlyList<UsageAlert> ForCi(params UsageLimit[] limits) =>
+        Evaluate(Roster(), email => email == _ci ? limits : []);
+
     private static IReadOnlyList<UsageAlert> SevenDay(double ci, double plain) =>
         Evaluate(Roster(), email => email == _ci ? [Weekly(ci)] : [Weekly(plain)]);
 
@@ -72,11 +75,11 @@ public sealed class UsageAlertsTests
 
     [Fact]
     public void TheFiveHourWindowAlertsToo() =>
-        Evaluate(Roster(), email => email == _ci ? [Session(91)] : []).Single()
+        FiveHour(91).Single()
             .ShouldBe(new UsageAlert(_ci, AlertLevel.Critical, 91m, "5-hour", _now.AddHours(2), LimitKind.Session));
 
     private static IReadOnlyList<UsageAlert> FiveHour(double percent) =>
-        Evaluate(Roster(), email => email == _ci ? [Session(percent)] : []);
+        ForCi(Session(percent));
 
     [Fact]
     public void JustUnderFiftyRaisesNothingOnTheFiveHourWindow() => FiveHour(49.9).ShouldBeEmpty();
@@ -105,19 +108,19 @@ public sealed class UsageAlertsTests
 
     [Fact]
     public void TheWeeklyWindowsKeepTheirSeventyWarning() =>
-        Evaluate(Roster(), email => email == _ci ? [Weekly(69.9), Scoped(69.9, "Fable")] : []).ShouldBeEmpty();
+        ForCi(Weekly(69.9), Scoped(69.9, "Fable")).ShouldBeEmpty();
 
     [Fact]
     public void EachModelsWeeklyWindowAlertsUnderItsOwnName()
     {
-        IReadOnlyList<UsageAlert> alerts = Evaluate(Roster(), email => email == _ci ? [Scoped(75, "Fable"), Scoped(10, "Other")] : []);
+        IReadOnlyList<UsageAlert> alerts = ForCi(Scoped(75, "Fable"), Scoped(10, "Other"));
 
         alerts.Single().Window.ShouldBe("Fable");
     }
 
     [Fact]
     public void AWindowThatHasResetRaisesNothing() =>
-        Evaluate(Roster(), email => email == _ci ? [Weekly(95, _now.AddMinutes(-1))] : []).ShouldBeEmpty();
+        ForCi(Weekly(95, _now.AddMinutes(-1))).ShouldBeEmpty();
 
     [Fact]
     public void AHandSetTokenDateWithNoRoleIsNotACiRole()
