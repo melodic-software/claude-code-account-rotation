@@ -151,7 +151,14 @@
     },
     "recover-red-main": {
       "enabled": true,
-      "allowedEffects": ["read-only", "comment", "label", "issue-write", "branch-push", "pull-request-write"]
+      "allowedEffects": [
+        "read-only",
+        "comment",
+        "label",
+        "issue-write",
+        "branch-push",
+        "pull-request-write"
+      ]
     }
   },
   "telemetry": {
