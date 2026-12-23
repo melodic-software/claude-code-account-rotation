@@ -250,11 +250,8 @@ internal static partial class RosterEndpoints
         IDisposable? permit = null;
         try
         {
-            try
-            {
-                permit = await gate.AcquireAsync(options.MutationGateTimeout, cancellationToken);
-            }
-            catch (TimeoutException)
+            permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+            if (permit is null)
             {
                 return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
             }
@@ -795,9 +792,9 @@ internal static partial class RosterEndpoints
         Result<DateTimeOffset?, string> tokenSetAt = ParseInstant(item, "tokenSetAt");
         Result<DateTimeOffset?, string> keySetAt = ParseInstant(item, "keySetAt");
         string? invalid = ValidateCiRoleHalves(role.Value, tokenSetOn, keySetOn, tokenSetAt, keySetAt);
-        return invalid is not null
-            ? Result<CiRoleAssignment, string>.Failure(invalid)
-            : Result<CiRoleAssignment, string>.Success(new CiRoleAssignment(role.Value, tokenSetOn.Value, tokenSetAt.Value, keySetOn.Value, keySetAt.Value));
+        return invalid is null
+            ? Result<CiRoleAssignment, string>.Success(new CiRoleAssignment(role.Value, tokenSetOn.Value, tokenSetAt.Value, keySetOn.Value, keySetAt.Value))
+            : Result<CiRoleAssignment, string>.Failure(invalid);
     }
 
     private static string? ValidateCiRoleHalves(

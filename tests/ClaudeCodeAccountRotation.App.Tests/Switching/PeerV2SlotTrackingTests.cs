@@ -25,6 +25,8 @@ public sealed class PeerV2SlotTrackingTests
 
     private static SideName RemoteLocalSide => PeerV2ImportHandler.LocalSideName;
 
+    public static bool OnUnix => !OperatingSystem.IsWindows();
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -297,6 +299,150 @@ public sealed class PeerV2SlotTrackingTests
         preserved.ShouldNotBeNull();
         preserved.Side.ShouldBe(SideName.Wsl);
         preserved.Fingerprint.ShouldBe(existingDefaultFp);
+    }
+
+    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
+    public async Task PeerV2ImportRefusesIncomingAccountFolderThatIsASymlinkBeforeSwapping()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
+        string outside = Path.Combine(harness.Root, "outside");
+        Directory.CreateDirectory(outside);
+        Directory.CreateSymbolicLink(harness.FolderFor(Outgoing), outside);
+
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
+        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+
+        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+        {
+            SharedStore = true,
+            ProfilesRoot = harness.Store,
+            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+        };
+        ClaudeStateFile stateFile = new(harness.StateFilePath);
+        using PeerRegistry localPeers = new([]);
+        await using PeerV2ImportHandler handler = new(
+            laptopCrypto,
+            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
+            config,
+            harness.Clock);
+
+        byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-music-link").ToJsonString());
+        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-music-link").Fingerprint;
+        byte[] aad = PeerV2Protocol.ImportAad(Outgoing, RemoteLocalSide.Value, incomingFp.Sha256Hex);
+        PeerV2Protocol.PeerV2ImportRequestBody body = new()
+        {
+            Email = Outgoing,
+            TargetSide = RemoteLocalSide.Value,
+            Fingerprint = incomingFp.Sha256Hex,
+            Account = AppFactory.AccountJson(Outgoing),
+            SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
+        };
+
+        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(_desktopMachine, body, Token);
+
+        imported.IsFailure.ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(harness.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-prev").Fingerprint);
+        (await stateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Previous);
+        File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
+    }
+
+    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
+    public async Task PeerV2ImportSkipsSymlinkedSecondarySlotAndAllocatesNextCleanSlot()
+    {
+        using WslSwitchHarness harness = new();
+        await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
+        _ = await harness.ParkedSlotAsync(Outgoing, "refresh-music-parked", Token);
+
+        string outside = Path.Combine(harness.Root, "outside-s2");
+        Directory.CreateDirectory(outside);
+        string sessionsRoot = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName);
+        Directory.CreateDirectory(sessionsRoot);
+        Directory.CreateSymbolicLink(Path.Combine(sessionsRoot, "s2"), outside);
+
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
+        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+
+        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+        {
+            SharedStore = true,
+            ProfilesRoot = harness.Store,
+            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+        };
+        ClaudeStateFile stateFile = new(harness.StateFilePath);
+        using PeerRegistry localPeers = new([]);
+        await using PeerV2ImportHandler handler = new(
+            laptopCrypto,
+            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
+            config,
+            harness.Clock);
+
+        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-remote");
+
+        File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
+        string musicS3 = Path.Combine(sessionsRoot, "s3");
+        HolderRecord? s3Holder = await HolderRecordFile.ReadAsync(musicS3, Token);
+        s3Holder.ShouldNotBeNull();
+        s3Holder.Side.ShouldBe(SideName.Windows);
+        s3Holder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s3").Value);
+    }
+
+    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
+    public async Task PendingPatchRecoveryCompletesStatePatchEvenWhenIncomingProfileFolderIsALink()
+    {
+        using WslSwitchHarness harness = new();
+        await CredentialFiles.WriteAsync(harness.LiveDirectory, "refresh-music-swapped", Token);
+        await File.WriteAllTextAsync(
+            harness.StateFilePath,
+            System.Text.Json.JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Previous) }),
+            Token);
+
+        string outside = Path.Combine(harness.Root, "outside-recovery");
+        Directory.CreateDirectory(outside);
+        Directory.CreateSymbolicLink(harness.FolderFor(Outgoing), outside);
+
+        PeerV2PendingPatchStore patchStore = new(harness.AppData);
+        await patchStore.WriteAsync(
+            new PeerV2PendingPatch(
+                new AccountEmail(Outgoing),
+                RemoteLocalSide,
+                CredentialFiles.Pair("refresh-music-swapped").Fingerprint,
+                AppFactory.AccountJson(Outgoing),
+                new AccountEmail(Previous))
+            {
+                Caller = _desktopMachine,
+                OutgoingFingerprint = CredentialFiles.Pair("refresh-prev").Fingerprint,
+                Swapped = true,
+            },
+            Token);
+
+        using var desktopKeys = PeerKeyMaterial.Generate();
+        using var laptopKeys = PeerKeyMaterial.Generate();
+        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+        {
+            SharedStore = true,
+            ProfilesRoot = harness.Store,
+            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+        };
+        ClaudeStateFile stateFile = new(harness.StateFilePath);
+        using PeerRegistry localPeers = new([]);
+        await using PeerV2ImportHandler handler = new(
+            laptopCrypto,
+            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
+            config,
+            harness.Clock);
+
+        Result<string, string> recovered = await handler.RecoverPendingPatchAsync(Token);
+
+        recovered.IsSuccess.ShouldBeTrue(recovered.IsFailure ? recovered.Error : null);
+        patchStore.Exists.ShouldBeFalse();
+        (await stateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+        File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
     }
 
     private static async Task ImportAndCommitAsync(

@@ -41,8 +41,8 @@ public static class UsageAlerts
 {
     /// <summary>
     /// The 5-hour window's thresholds. Basis: lane-funding 24 h usage analysis,
-    /// 2026-10-26: the steepest measured climb was about 22 points per
-    /// 15-minute read on one account, so 70 to 90 left less than one read to act.
+    /// 2026-10-26: the steepest measured climb was about 22 points in
+    /// 15 minutes on one account, so 70 to 90 left about 15 minutes to act.
     /// </summary>
     public static AlertThresholds FiveHour { get; } = new(50m, 75m);
 

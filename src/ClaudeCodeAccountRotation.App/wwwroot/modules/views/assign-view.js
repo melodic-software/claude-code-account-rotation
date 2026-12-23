@@ -1,15 +1,15 @@
 import {
   actionButton,
   addOption,
+  appendFilterChips,
   checkLimitStops,
   confirmAction,
   costQuestions,
   el,
-  iconButton,
+  iconTextButton,
   labeled,
 } from "../dom.js";
 import { pluralize, uniqueName } from "../domain.js";
-import { icon } from "../icons.js";
 import {
   applyState,
   assignGroups,
@@ -174,17 +174,12 @@ function buildAssignHeader(options) {
   headerActions.appendChild(guardLabel);
 
   if (roles.length) {
-    const smartBtn = iconButton(
-      icon("sparkles", { size: 14 }),
-      "Smart fill",
-      "btn secondary sm",
-      onSmartFill,
-    );
+    const smartBtn = iconTextButton("Smart fill", "sparkles", "btn secondary sm", onSmartFill);
     smartBtn.title = "Fill roles with eligible CI accounts with highest headroom";
     headerActions.appendChild(smartBtn);
 
     headerActions.appendChild(
-      iconButton(icon("shield", { size: 14 }), "Kill switches", "btn quiet sm", onJumpKillSwitches),
+      iconTextButton("Kill switches", "shield", "btn quiet sm", onJumpKillSwitches),
     );
   }
   header.appendChild(headerActions);
@@ -436,15 +431,10 @@ export function createAssignView() {
     });
     filterBar.appendChild(searchInput);
 
-    for (const [val, label] of FILTER_CHIPS) {
-      const active = filterMode === val;
-      const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () => {
-        filterMode = val;
-        onRerender();
-      });
-      btn.setAttribute("aria-pressed", String(active));
-      filterBar.appendChild(btn);
-    }
+    appendFilterChips(filterBar, FILTER_CHIPS, filterMode, (value) => {
+      filterMode = value;
+      onRerender();
+    });
     bar.appendChild(filterBar);
     return bar;
   }

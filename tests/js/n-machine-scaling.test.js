@@ -266,12 +266,12 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
     assert.equal(grouped.dataset.layout, "carousel");
     assert.equal(grouped.dataset.laneCount, "10");
     assert.equal(grouped.dataset.machineCount, "5");
-    assert.match(grouped.collectText(), /5 machines · 10 lanes/);
+    assert.match(grouped.collectText(), /5 machines · 10 sides/);
 
     const groups = grouped.findAll((n) => n.className === "lane-machine-group");
     assert.equal(groups.length, 5);
     assert.equal(groups[0].getAttribute("role"), "group");
-    assert.equal(groups[0].getAttribute("aria-label"), "Mac Studio lanes");
+    assert.equal(groups[0].getAttribute("aria-label"), "Mac Studio sides");
     assert.match(groups[0].collectText(), /Mac Studio · Ubu/);
 
     const track = grouped.findAll((n) => n.className === "fleet-strip-track")[0];
@@ -290,11 +290,11 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
       api,
       onInspect: () => {},
     });
-    assert.equal(unsynced.getAttribute("data-lane-count"), "1");
-    assert.equal(unsynced.getAttribute("data-chip-count"), "2");
+    assert.equal(unsynced.dataset.laneCount, "1");
+    assert.equal(unsynced.dataset.chipCount, "2");
     const emptyChip = unsynced.findAll((n) => n.dataset.emptyPeer === "true")[0];
     assert.ok(emptyChip, "peer with empty sides renders empty-peer status chip");
-    assert.match(emptyChip.collectText(), /No lanes reported yet/);
+    assert.match(emptyChip.collectText(), /No sides reported yet/);
     assert.equal(emptyChip.collectText().includes("Win"), false);
   });
 });
@@ -402,7 +402,7 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
       api,
     });
     assert.equal(drawerLanes.findAll((n) => n.className === "drawer-lane-seg-wrap").length, 1);
-    assert.match(drawerLanes.collectText(), /No lanes synced yet/);
+    assert.match(drawerLanes.collectText(), /No sides synced yet/);
   });
 });
 
@@ -553,9 +553,10 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
   const { fleetSummary, isBurnNow, loginOffered, matchesLocation, sentence } =
     await loadMod("domain.js");
   const { arrange, filterCounts, needsAttention } = await loadMod("roles.js");
-  const { liveHoldersMap, smartFillAssignments } = await loadMod("assign-logic.js");
+  const { liveHoldersMap, refused, smartFillAssignments } = await loadMod("assign-logic.js");
   const { buildQuickActionsSection } = await loadMod("drawer-forms.js");
 
+  assert.equal(refused(null), "Refused: unknown reason");
   assert.equal(localMachineLabel({}), "This machine");
   assert.equal(localNativeSideName({}), "local");
   assert.equal(shortSideLabel(""), "Local");

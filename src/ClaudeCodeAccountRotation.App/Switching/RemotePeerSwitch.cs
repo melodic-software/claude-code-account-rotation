@@ -387,7 +387,11 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         }
 
         RemoteSwitchJournalEntry verifiedEntry;
-        if (!string.IsNullOrWhiteSpace(answer.ExportedFingerprint))
+        if (string.IsNullOrWhiteSpace(answer.ExportedFingerprint))
+        {
+            verifiedEntry = entry with { StepReached = WslSwitchStep.ExportVerified };
+        }
+        else
         {
             Result<RemoteSwitchSlotRef, SwitchRefusal> verifiedExport =
                 await VerifyAndWriteExportAsync(entry, answer, cancellationToken);
@@ -403,10 +407,6 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                 Outgoing = verifiedExport.Value,
                 StepReached = WslSwitchStep.ExportVerified,
             };
-        }
-        else
-        {
-            verifiedEntry = entry with { StepReached = WslSwitchStep.ExportVerified };
         }
 
         await _storage.Journal.WriteAsync(verifiedEntry, CancellationToken.None);

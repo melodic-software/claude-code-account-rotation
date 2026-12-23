@@ -337,9 +337,9 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
     public async Task<Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken)
     {
         Calls.Add("LogOut");
-        return OnLogOut is not null
-            ? await OnLogOut()
-            : Result<LogOutAnswer, string>.Success(new LogOutAnswer(true, email.Value + " is logged out of this side"));
+        return OnLogOut is null
+            ? Result<LogOutAnswer, string>.Success(new LogOutAnswer(true, email.Value + " is logged out of this side"))
+            : await OnLogOut();
     }
 
     /// <summary>The usage reads the leader asked this side for, in order, with the fingerprint each named.</summary>

@@ -8,6 +8,7 @@ import {
   reading,
   resetLine,
 } from "./domain.js";
+import { icon } from "./icons.js";
 import { limitStopGate } from "./roles.js";
 
 const BROWSERS = ["", "chrome", "edge", "brave"];
@@ -269,34 +270,38 @@ export function actionButton(label, className, onClick) {
   return button;
 }
 
-export function iconButton(glyph, label, className, onClick) {
-  const button = actionButton(undefined, className, onClick);
-  button.appendChild(glyph);
-  if (label) {
-    button.appendChild(el("span", null, label));
-  }
+export function iconTextButton(label, iconName, className, onClick) {
+  const button = el("button", className);
+  button.type = "button";
+  button.appendChild(icon(iconName, { size: 14 }));
+  button.appendChild(el("span", null, label));
+  button.addEventListener("click", onClick);
   return button;
 }
 
-function appendMark(track, className, percent) {
-  const mark = el("b", className);
-  mark.style.left = `${percent}%`;
-  track.appendChild(mark);
+export function appendFilterChips(container, choices, current, onPick) {
+  for (const [value, label] of choices) {
+    const active = current === value;
+    const chip = actionButton(label, `filter-chip${active ? " active" : ""}`, () => onPick(value));
+    chip.setAttribute("aria-pressed", String(active));
+    container.appendChild(chip);
+  }
+  return container;
 }
 
-export function usageMeter(limit, at, options) {
-  const { className, ticks = [], showPaceTick, namesTicks } = options;
+export function buildMeterBar(limit, at, options) {
+  const { className = "bar", ticks = [], showPaceTick, note = null } = options;
+  const track = el("div", className);
   const pace =
     showPaceTick && limit.kind === "weekly_all" ? elapsedWeekPercent(limit.resetsAt, at) : null;
   const summary = [
     `${limit.label}: ${reading(limit)}`,
     resetLine(limit, at),
     pace === null ? null : `elapsed week pace ${percentText(pace)}`,
-    namesTicks && ticks.length ? `CI alert at ${ticks.map(percentText).join(", ")}` : null,
+    note,
   ]
     .filter(Boolean)
     .join(" \u00b7 ");
-  const track = el("div", className);
   track.title = summary;
   track.setAttribute("role", "meter");
   track.setAttribute("aria-label", summary);
@@ -313,10 +318,14 @@ export function usageMeter(limit, at, options) {
   }
   track.appendChild(fill);
   if (pace !== null) {
-    appendMark(track, "pace-tick", pace);
+    const marker = el("b", "pace-tick");
+    marker.style.left = `${pace}%`;
+    track.appendChild(marker);
   }
   for (const percent of ticks) {
-    appendMark(track, "tick", percent);
+    const tick = el("b", "tick");
+    tick.style.left = `${percent}%`;
+    track.appendChild(tick);
   }
   return track;
 }
@@ -332,13 +341,10 @@ export function appendFact(list, term, text, className) {
   return list.appendChild(el("dd", className, text));
 }
 
-export function indexOfProfile(profileCatalog, browser, directory) {
-  for (let i = 0; i < profileCatalog.length; i += 1) {
-    if (profileCatalog[i].browser === browser && profileCatalog[i].directory === directory) {
-      return i;
-    }
-  }
-  return -1;
+function indexOfProfile(profileCatalog, browser, directory) {
+  return profileCatalog.findIndex(
+    (found) => found.browser === browser && found.directory === directory,
+  );
 }
 
 export function profileCardLabel(profileCatalog, browser, directory) {
@@ -346,7 +352,7 @@ export function profileCardLabel(profileCatalog, browser, directory) {
   return index >= 0 ? `${profileCatalog[index].name} (${directory})` : directory;
 }
 
-export function profileSelect(profileCatalog) {
+function profileSelect(profileCatalog) {
   const select = el("select");
   const none = el("option", null, "No browser profile mapped");
   none.value = "";
@@ -407,13 +413,14 @@ export function accountFields(container, entry, profileCatalog) {
   }
 
   let handPicked = false;
+  const selectedProfile = () =>
+    profile.value !== "" && profile.value !== OTHER ? catalog[Number(profile.value)] : null;
   function sync() {
     typedRow.hidden = profile.value !== OTHER;
   }
   profile.addEventListener("change", () => {
     handPicked = true;
-    const found =
-      profile.value !== "" && profile.value !== OTHER ? catalog[Number(profile.value)] : null;
+    const found = selectedProfile();
     if (found) {
       browser.value = found.browser;
     }
@@ -423,8 +430,7 @@ export function accountFields(container, entry, profileCatalog) {
 
   return {
     read() {
-      const found =
-        profile.value !== "" && profile.value !== OTHER ? catalog[Number(profile.value)] : null;
+      const found = selectedProfile();
       return {
         alias: alias.value.trim() || null,
         browser: browser.value || null,
@@ -484,14 +490,7 @@ export function costQuestions(form, account) {
     read() {
       return {
         autoReload: autoBox.checked ? "off" : "on",
-        extraUsage:
-          extra.state === "on"
-            ? "on"
-            : extra.state === "off"
-              ? "off"
-              : extraBox.checked
-                ? "off"
-                : "",
+        extraUsage: extraBox ? (extraBox.checked ? "off" : "") : extra.state,
       };
     },
   };

@@ -1,8 +1,7 @@
-import { actionButton, el } from "../dom.js";
+import { actionButton, el, iconTextButton } from "../dom.js";
 import { localStamps, passState, sideLabel, unbroken } from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
 import { shortVersion } from "../fleet-domain.js";
-import { icon } from "../icons.js";
 import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
 
@@ -35,12 +34,8 @@ function buildServiceCard(dashboard, remoteControl, api) {
   const serviceCard = el("section", "surface-card");
   const head = el("div", "card-head-row");
   head.appendChild(el("h2", "card-title", "Service and refresh state"));
-  const stopBtn = el("button", "btn danger sm");
-  stopBtn.type = "button";
-  stopBtn.appendChild(icon("power", { size: 14 }));
-  stopBtn.appendChild(el("span", null, "Stop service"));
+  const stopBtn = iconTextButton("Stop service", "power", "btn danger sm", () => api.stopService());
   stopBtn.disabled = api.isBusy();
-  stopBtn.addEventListener("click", () => api.stopService());
   head.appendChild(stopBtn);
   serviceCard.appendChild(head);
 

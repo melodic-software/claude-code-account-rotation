@@ -1,11 +1,10 @@
-import { actionButton, confirmAction, el, iconButton } from "../dom.js";
+import { actionButton, confirmAction, el, iconTextButton } from "../dom.js";
 import {
   historyEntryParts,
   oldCredentialLine,
   oldCredentialQuestion,
   pluralize,
 } from "../domain.js";
-import { icon } from "../icons.js";
 import {
   buildActiveFilterPills,
   buildArrangedItems,
@@ -61,9 +60,7 @@ export function createAccountsView() {
     header.appendChild(titles);
 
     const actions = el("div", "header-actions");
-    actions.appendChild(
-      iconButton(icon("plus", { size: 14 }), "Add an account", "btn primary sm", onAddAccount),
-    );
+    actions.appendChild(iconTextButton("Add an account", "plus", "btn primary sm", onAddAccount));
     header.appendChild(actions);
     root.appendChild(header);
 

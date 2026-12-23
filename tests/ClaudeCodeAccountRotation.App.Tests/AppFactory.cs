@@ -272,7 +272,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
             services.Replace(ServiceDescriptor.Singleton<Func<TimeSpan, CancellationToken, Task>>(Waits.RecordAsync));
             services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(Desktop));
-            services.Replace(ServiceDescriptor.Singleton<UsageResetDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(Cli));
             services.Replace(ServiceDescriptor.Singleton<ILiveUsageReader>(LiveUsage));
@@ -312,9 +311,23 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
-        if (Directory.Exists(Root))
+        await DeleteRootAsync();
+    }
+
+    private async Task DeleteRootAsync()
+    {
+        int attemptsLeft = 20;
+        while (Directory.Exists(Root))
         {
-            Directory.Delete(Root, recursive: true);
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            catch (IOException) when (attemptsLeft > 0)
+            {
+                attemptsLeft--;
+                await Task.Delay(TimeSpan.FromMilliseconds(50));
+            }
         }
     }
 

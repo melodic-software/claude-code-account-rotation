@@ -3,7 +3,7 @@ import {
   addOption,
   confirmAction,
   el,
-  iconButton,
+  iconTextButton,
   labeled,
   restoreFocus,
 } from "../dom.js";
@@ -30,7 +30,6 @@ import {
   shortSideLabel,
   shortVersion,
 } from "../fleet-domain.js";
-import { icon } from "../icons.js";
 import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
 import { refused, toastResult } from "../roles.js";
 
@@ -422,9 +421,9 @@ export function buildThisMachineCard(options) {
 
   const bundleText = config?.pairingBundle ? JSON.stringify(config.pairingBundle, null, 2) : "";
   const bundleActions = el("div", "bundle-actions");
-  const copyBtn = iconButton(
-    icon("key", { size: 14 }),
+  const copyBtn = iconTextButton(
     "Copy pairing bundle",
+    "key",
     "btn secondary sm icon-inline",
     () => {
       void copyPairingBundle(bundleText, api, () => onToggleBundlePreview?.(true));
@@ -805,30 +804,22 @@ export function buildPairedMachinesCard(options) {
   head.appendChild(el("h2", "card-title", "Paired machines"));
 
   const actions = el("div", "header-actions");
-  const syncBtn = iconButton(
-    icon("refresh", { size: 14 }),
-    "Sync now",
-    "btn secondary sm icon-inline",
-    () => {
-      void syncAllPeers(api, (res) => {
-        if (!res.ok) {
-          api.showToast?.(refused(res.body), "error");
-          return;
-        }
-        const msg = summarizeSyncAll(res.body);
-        api.showToast?.(msg.text, msg.kind);
-        onConfigChanged?.();
-      });
-    },
-  );
+  const syncBtn = iconTextButton("Sync now", "refresh", "btn secondary sm icon-inline", () => {
+    void syncAllPeers(api, (res) => {
+      if (!res.ok) {
+        api.showToast?.(refused(res.body), "error");
+        return;
+      }
+      const msg = summarizeSyncAll(res.body);
+      api.showToast?.(msg.text, msg.kind);
+      onConfigChanged?.();
+    });
+  });
   syncBtn.disabled = api.isBusy() || syncPaused || peers.length === 0;
   actions.appendChild(syncBtn);
 
-  const pairBtn = iconButton(
-    icon("plus", { size: 14 }),
-    "Pair a machine",
-    "btn primary sm icon-inline",
-    () => openPairMachineDialog({ api, onPaired: onConfigChanged }),
+  const pairBtn = iconTextButton("Pair a machine", "plus", "btn primary sm icon-inline", () =>
+    openPairMachineDialog({ api, onPaired: onConfigChanged }),
   );
   pairBtn.disabled = api.isBusy();
   actions.appendChild(pairBtn);

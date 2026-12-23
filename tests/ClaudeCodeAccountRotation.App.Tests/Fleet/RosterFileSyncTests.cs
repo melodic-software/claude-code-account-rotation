@@ -1,3 +1,7 @@
+using System.Collections.Immutable;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -181,5 +185,69 @@ public sealed class RosterFileSyncTests : IDisposable
         tombstoneSnapshot.Metadata.Tombstones[alice].DeletedCiRoleHalves
             .ContainsKey(new CiRoleHalfKey(_automations, CiRoleHalf.Token))
             .ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task TheWireAndDiskFormsKeepTheirPropertyNamesAndOrder()
+    {
+        FieldStamp stamp = new(_clock.GetUtcNow(), _desktop);
+        CiRole repositoryRole = new("AUTOMATIONS", CiSecretScope.Repository, "octo/lanes");
+        CiRole literalRole = new(string.Empty, CiSecretScope.Organization, "acme", "MY_TOKEN");
+        RosterSnapshot snapshot = new(
+            new Roster([new RosterEntry(Email("alice@example.com"), Alias: "Work")
+            {
+                Browser = BrowserFamily.Chrome,
+                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
+                ApiCreditResetDay = 8,
+            }.ClaimingToken(_automations, new DateOnly(2026, 12, 10), _clock.GetUtcNow())]),
+            new RosterSyncMetadata(
+                ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Empty.Add(
+                    Email("alice@example.com"),
+                    RosterEntrySyncMetadata.Empty with
+                    {
+                        CreatedAt = stamp,
+                        CiRoleHalves = ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Empty
+                            .Add(new CiRoleHalfKey(_automations, CiRoleHalf.Key), new CiRoleHalfStamp(stamp, IsDeleted: true))
+                            .Add(new CiRoleHalfKey(_automations, CiRoleHalf.Token), new CiRoleHalfStamp(stamp))
+                            .Add(new CiRoleHalfKey(literalRole, CiRoleHalf.Token), new CiRoleHalfStamp(stamp)),
+                    }),
+                ImmutableDictionary<AccountEmail, AccountTombstone>.Empty.Add(
+                    Email("bob@example.com"),
+                    new AccountTombstone(
+                        Email("bob@example.com"),
+                        stamp,
+                        ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty
+                            .Add(new CiRoleHalfKey(repositoryRole, CiRoleHalf.Token), stamp)
+                            .Add(new CiRoleHalfKey(literalRole, CiRoleHalf.Token), stamp)))));
+        const string at = "\"at\":\"2026-12-10T12:00:00.0000000+00:00\",\"by\":\"desktop-01\"";
+        const string literalHalf = "{\"role\":{\"prefix\":\"\",\"organization\":\"acme\",\"tokenSecret\":\"MY_TOKEN\"},\"half\":\"token\"," + at;
+        const string sync =
+            "{\"entries\":{\"alice@example.com\":{\"createdAt\":{" + at + "},\"ciRoleHalves\":["
+            + literalHalf + ",\"deleted\":false},"
+            + "{\"role\":{\"prefix\":\"AUTOMATIONS\",\"organization\":\"octo\"},\"half\":\"token\"," + at + ",\"deleted\":false},"
+            + "{\"role\":{\"prefix\":\"AUTOMATIONS\",\"organization\":\"octo\"},\"half\":\"key\"," + at + ",\"deleted\":true}]}},"
+            + "\"tombstones\":{\"bob@example.com\":{" + at + ",\"deletedCiRoleHalves\":["
+            + literalHalf + "},"
+            + "{\"role\":{\"prefix\":\"AUTOMATIONS\",\"repository\":\"octo/lanes\"},\"half\":\"token\"," + at + "}]}}}";
+        const string role = """[{"prefix":"AUTOMATIONS","organization":"octo","tokenSetOn":"2026-12-10","tokenSetAt":"2026-12-10T12:00:00.0000000+00:00","keySetOn":null,"keySetAt":null}]""";
+        const string wire =
+            """{"accounts":[{"email":"alice@example.com","alias":"Work","paused":false,"notes":null,"ciTokenGeneratedOn":"2026-12-10","ciTokenSecret":{"name":"AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN","organization":"octo"},"costSettingsConfirmedOn":null,"apiCreditResetDay":8,"apiCreditExhaustedAt":null,"ciRoles":"""
+            + role + "}],\"sync\":" + sync + "}";
+        JsonSerializerOptions unescaped = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        RosterFile.SerializeFleetSnapshot(snapshot).ToJsonString(unescaped).ShouldBe(wire);
+        RosterFile.SerializeFleetSnapshot(RosterFile.DeserializeFleetSnapshot(JsonNode.Parse(wire))!).ToJsonString(unescaped).ShouldBe(wire);
+
+        string appData = Path.Combine(_root, "disk-form");
+        Directory.CreateDirectory(appData);
+        string rosterPath = Path.Combine(appData, RosterFile.FileName);
+        await File.WriteAllTextAsync(rosterPath, wire, Token);
+        using RosterFile file = new(appData, _clock, localMachine: _desktop);
+        await file.UpdateAsync(
+            static roster => roster.With(roster.Find(Email("alice@example.com"))! with { Browser = BrowserFamily.Chrome, ConsoleApiKeySetOn = new DateOnly(2026, 12, 1) }),
+            Token);
+        JsonNode.Parse(await File.ReadAllTextAsync(rosterPath, Token))!.ToJsonString(unescaped).ShouldBe(
+            """{"accounts":[{"email":"alice@example.com","alias":"Work","browser":"chrome","browserProfileDirectory":null,"paused":false,"notes":null,"ciTokenGeneratedOn":"2026-12-10","ciTokenSecret":{"name":"AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN","organization":"octo"},"consoleApiKeySetOn":"2026-12-01","adminKeySetOn":null,"ciTokenStoredOn":null,"costSettingsConfirmedOn":null,"apiCreditResetDay":8,"apiCreditExhaustedAt":null,"ciRoles":"""
+            + role + "}],\"sync\":" + sync + "}");
     }
 }

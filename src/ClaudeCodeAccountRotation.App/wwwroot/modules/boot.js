@@ -1,4 +1,4 @@
-import { confirmAction, el, pushToast } from "./dom.js";
+import { confirmAction, el, iconTextButton, pushToast } from "./dom.js";
 import {
   passState,
   pluralize,
@@ -111,6 +111,19 @@ function buildNavLink(tab, active, badgeCount, compact, onSelect) {
   return btn;
 }
 
+function buildSegControl(choices, current, onPick) {
+  const seg = el("div", "seg-control");
+  for (const [value, label, iconName] of choices) {
+    const active = current === value;
+    const btn = iconTextButton(label, iconName, `seg-choice${active ? " active" : ""}`, () =>
+      onPick(value),
+    );
+    btn.setAttribute("aria-pressed", String(active));
+    seg.appendChild(btn);
+  }
+  return seg;
+}
+
 function buildViewSettingsPopover(state, onStateChange, wasOpen) {
   const details = el("details", "settings-flyout");
   details.open = Boolean(wasOpen);
@@ -124,39 +137,19 @@ function buildViewSettingsPopover(state, onStateChange, wasOpen) {
   const pop = el("div", "flyout-popover settings-popover");
 
   pop.appendChild(el("p", "flyout-heading", "Navigation layout"));
-  const shellSeg = el("div", "seg-control");
-  for (const [val, label, ic] of [
+  const shells = [
     ["sidebar", "Sidebar", "sidebar"],
     ["topbar", "Top bar", "topbar"],
-  ]) {
-    const active = state.shell === val;
-    const btn = el("button", `seg-choice${active ? " active" : ""}`);
-    btn.type = "button";
-    btn.setAttribute("aria-pressed", String(active));
-    btn.appendChild(icon(ic, { size: 14 }));
-    btn.appendChild(el("span", null, label));
-    btn.addEventListener("click", () => onStateChange({ shell: val }));
-    shellSeg.appendChild(btn);
-  }
-  pop.appendChild(shellSeg);
+  ];
+  pop.appendChild(buildSegControl(shells, state.shell, (shell) => onStateChange({ shell })));
 
   pop.appendChild(el("p", "flyout-heading", "Theme"));
-  const themeSeg = el("div", "seg-control");
-  for (const [val, label, ic] of [
+  const themes = [
     ["system", "Auto", "monitor"],
     ["light", "Light", "sun"],
     ["dark", "Dark", "moon"],
-  ]) {
-    const active = state.theme === val;
-    const btn = el("button", `seg-choice${active ? " active" : ""}`);
-    btn.type = "button";
-    btn.setAttribute("aria-pressed", String(active));
-    btn.appendChild(icon(ic, { size: 14 }));
-    btn.appendChild(el("span", null, label));
-    btn.addEventListener("click", () => onStateChange({ theme: val }));
-    themeSeg.appendChild(btn);
-  }
-  pop.appendChild(themeSeg);
+  ];
+  pop.appendChild(buildSegControl(themes, state.theme, (theme) => onStateChange({ theme })));
 
   details.appendChild(pop);
   return details;
@@ -547,36 +540,39 @@ export function startApp(runtime) {
     inner.appendChild(links);
 
     const tools = el("div", "nav-tools");
-    const refreshBtn = el("button", "btn secondary sm icon-inline nav-busy-target nav-refresh-btn");
-    refreshBtn.type = "button";
+    const refreshBtn = iconTextButton(
+      "Refresh",
+      "refresh",
+      "btn secondary sm icon-inline nav-busy-target nav-refresh-btn",
+      () => api.refreshAll(),
+    );
     refreshBtn.disabled = api.isBusy();
     refreshBtn.setAttribute("aria-busy", String(api.isBusy()));
     refreshBtn.setAttribute("aria-label", "Refresh all accounts");
-    refreshBtn.appendChild(icon("refresh", { size: 14 }));
-    refreshBtn.appendChild(el("span", null, "Refresh"));
     refreshBtn.title = "Refresh all accounts (press r)";
-    refreshBtn.addEventListener("click", () => api.refreshAll());
     tools.appendChild(refreshBtn);
 
-    const addBtn = el("button", "btn quiet sm icon-inline");
-    addBtn.type = "button";
+    const addBtn = iconTextButton(
+      "Add an account",
+      "plus",
+      "btn quiet sm icon-inline",
+      openAddAccount,
+    );
     addBtn.setAttribute("aria-label", "Add an account");
     addBtn.title = "Add an account";
-    addBtn.appendChild(icon("plus", { size: 14 }));
-    addBtn.appendChild(el("span", null, "Add an account"));
-    addBtn.addEventListener("click", openAddAccount);
     tools.appendChild(addBtn);
 
     tools.appendChild(buildViewSettingsPopover(state, onStateChange, settingsWasOpen));
 
-    const stopBtn = el("button", "btn quiet sm icon-inline stop-btn nav-busy-target");
-    stopBtn.type = "button";
+    const stopBtn = iconTextButton(
+      "Stop",
+      "power",
+      "btn quiet sm icon-inline stop-btn nav-busy-target",
+      () => api.stopService(),
+    );
     stopBtn.disabled = api.isBusy();
     stopBtn.setAttribute("aria-label", "Stop service");
     stopBtn.title = "Stop service";
-    stopBtn.appendChild(icon("power", { size: 14 }));
-    stopBtn.appendChild(el("span", null, "Stop"));
-    stopBtn.addEventListener("click", () => api.stopService());
     tools.appendChild(stopBtn);
     inner.appendChild(tools);
     navHost.appendChild(inner);
@@ -776,10 +772,10 @@ export function startApp(runtime) {
       focusActiveSearch(event);
       return;
     }
-    const idx = Number(event.key) - 1;
-    if (event.key >= "1" && event.key <= "4" && NAV_TABS[idx]) {
+    const tab = NAV_TABS.find((candidate) => candidate.shortcut === event.key);
+    if (tab) {
       event.preventDefault();
-      onStateChange({ tab: NAV_TABS[idx].id });
+      onStateChange({ tab: tab.id });
       return;
     }
     if (event.key === "r" && !api.isBusy()) {

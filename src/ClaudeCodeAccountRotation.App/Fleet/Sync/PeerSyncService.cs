@@ -426,9 +426,9 @@ internal sealed partial class PeerSyncService : IDisposable
                 }
 
                 TargetId target = new(peer.Machine, SideName.Windows);
-                DateTimeOffset requestStartedAt = _clock.GetUtcNow();
+                DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
                 Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-                    new PeerTransportRequest(target, "POST /api/peer/v2/sync", payloadBytes, requestStartedAt),
+                    new PeerTransportRequest(target, "POST /api/peer/v2/sync", payloadBytes, _clock.GetUtcNow()),
                     cancellationToken);
                 if (response.IsFailure)
                 {
@@ -457,7 +457,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 }
 
                 DateTimeOffset now = _clock.GetUtcNow();
-                await MergeIncomingPayloadAsync(peer, responseObj, now, cancellationToken, requestStartedAt);
+                await MergeIncomingPayloadAsync(peer, responseObj, now, cancellationToken, observedNotBefore);
 
                 DateTimeOffset? nextInboundCursor = PeerSyncJson.ParseInstant(PeerSyncJson.Text(responseObj, "laneHistoryCursor"));
                 string? nextInboundAfterKey = PeerSyncJson.Text(responseObj, "laneHistoryAfterKey");
@@ -467,9 +467,9 @@ internal sealed partial class PeerSyncService : IDisposable
                     peer.Machine,
                     current => new PeerSyncCursor(
                         OutboundCursor: outboundBatch.NextCursor ?? current.OutboundCursor,
-                        OutboundAfterKey: outboundBatch.NextCursor is not null ? outboundBatch.NextAfterKey : current.OutboundAfterKey,
+                        OutboundAfterKey: outboundBatch.NextCursor is null ? current.OutboundAfterKey : outboundBatch.NextAfterKey,
                         InboundCursor: nextInboundCursor ?? current.InboundCursor,
-                        InboundAfterKey: nextInboundCursor is not null ? nextInboundAfterKey : current.InboundAfterKey),
+                        InboundAfterKey: nextInboundCursor is null ? current.InboundAfterKey : nextInboundAfterKey),
                     cancellationToken);
 
                 pages++;
@@ -508,16 +508,16 @@ internal sealed partial class PeerSyncService : IDisposable
 
         var stopwatch = Stopwatch.StartNew();
         TargetId target = new(peer.Machine, SideName.Windows);
-        DateTimeOffset requestStartedAt = _clock.GetUtcNow();
+        DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(target, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, requestStartedAt),
+            new PeerTransportRequest(target, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
             cancellationToken);
 
         if (response.IsSuccess && response.Value.StatusCode == 404)
         {
-            requestStartedAt = _clock.GetUtcNow();
+            observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
             response = await _transport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, requestStartedAt),
+                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
                 cancellationToken);
         }
 
@@ -548,7 +548,10 @@ internal sealed partial class PeerSyncService : IDisposable
                 if (PeerSyncJson.TelemetryFromJson(obj, peer.Machine, peer.Label, now, existing?.LastSyncedAt) is PeerTelemetrySnapshot parsed)
                 {
                     _ = await _telemetryCache.UpsertAsync(parsed, cancellationToken);
-                    await ReconcileRemoteHoldersAsync(parsed, requestStartedAt, cancellationToken);
+                    if (observedNotBefore is DateTimeOffset bound)
+                    {
+                        await ReconcileRemoteHoldersAsync(parsed, bound, cancellationToken);
+                    }
                 }
             }
         }
@@ -762,15 +765,8 @@ internal sealed partial class PeerSyncService : IDisposable
                 Detail: "offline",
                 CanRelease: PeerSideTelemetry.ResolveCanRelease(side.Value, explicitCanRelease: null)))];
 
-        PeerTelemetrySnapshot offline = existing is not null
-            ? existing with
-            {
-                Label = peer.Label,
-                Online = false,
-                LastSyncError = sanitizedError,
-                Sides = offlineSides,
-            }
-            : new PeerTelemetrySnapshot(
+        PeerTelemetrySnapshot offline = existing is null
+            ? new PeerTelemetrySnapshot(
                 peer.Machine,
                 peer.Label,
                 Online: false,
@@ -782,7 +778,14 @@ internal sealed partial class PeerSyncService : IDisposable
                 LoggedInAccounts: [],
                 StoredSecretAccounts: [],
                 ApiKeyAutoRotation: null,
-                ParkedPullableAccounts: []);
+                ParkedPullableAccounts: [])
+            : existing with
+            {
+                Label = peer.Label,
+                Online = false,
+                LastSyncError = sanitizedError,
+                Sides = offlineSides,
+            };
 
         _ = await _telemetryCache.UpsertAsync(offline, cancellationToken);
     }

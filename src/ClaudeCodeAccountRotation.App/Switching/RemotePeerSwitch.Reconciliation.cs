@@ -29,7 +29,24 @@ internal sealed partial class RemotePeerSwitch
             DeleteDirectoryIfEmpty(machineDir);
         }
 
+        await StampIncomingHolderCompletionLockedAsync(entry, cancellationToken);
         await _storage.Journal.ClearAsync(cancellationToken);
+    }
+
+    private async Task StampIncomingHolderCompletionLockedAsync(
+        RemoteSwitchJournalEntry entry,
+        CancellationToken cancellationToken)
+    {
+        HolderRecord? holder = await HolderRecordFile.ReadAsync(entry.Incoming.FolderPath, cancellationToken);
+        if (holder is null || !IsHeldBy(holder, entry.Target))
+        {
+            return;
+        }
+
+        await HolderRecordFile.WriteAsync(
+            entry.Incoming.FolderPath,
+            holder with { Since = _clock.GetUtcNow() },
+            CancellationToken.None);
     }
 
     private async Task CompleteOutgoingParkLockedAsync(
@@ -51,13 +68,13 @@ internal sealed partial class RemotePeerSwitch
             if (File.Exists(exportPath))
             {
                 CredentialPair? exported = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
-                if (exported is not null)
+                if (exported is null)
                 {
-                    await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
+                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
                 }
                 else
                 {
-                    StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
+                    await MoveToSupersededQuarantineAsync(exportPath, outgoing.FolderPath, exported.Fingerprint, cancellationToken);
                 }
             }
 

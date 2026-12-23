@@ -5,16 +5,19 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
 internal sealed partial class PeerV2ImportHandler
 {
+    private MachineId? LocalMachineId => (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
+
     /// <summary>
     /// Backfills missing local <c>holder.json</c> records for active sides whose
     /// live account arrived via a recorded peer-v2 import before slot tracking ran.
-    /// Never overwrites an occupied slot.
+    /// Never overwrites an occupied slot or traverses a linked path.
     /// </summary>
     public async Task<int> ReconcileUntrackedReceiptHoldersAsync(CancellationToken cancellationToken)
     {
@@ -45,16 +48,30 @@ internal sealed partial class PeerV2ImportHandler
             return 0;
         }
 
+        LocalSlotStores stores = CreateLocalSlotStores(_storage.Options.ProfilesRoot);
         int healed = 0;
         foreach (PeerV2ImportReceipt receipt in latestBySide.Values)
         {
-            if (await TryHealSideReceiptLockedAsync(receipt, cancellationToken))
+            if (await TryHealSideReceiptLockedAsync(stores, receipt, cancellationToken))
             {
                 healed++;
             }
         }
 
         return healed;
+    }
+
+    private string? ValidateIncomingProfilePath(AccountEmail incoming)
+    {
+        string profilesRoot = _storage.Options.ProfilesRoot;
+        if (string.IsNullOrWhiteSpace(profilesRoot))
+        {
+            return null;
+        }
+
+        string accountFolder = Path.Combine(Path.GetFullPath(profilesRoot), ProfileFolderName.FromEmail(incoming));
+        Result<string, string> validated = DirectoryLinks.DirectChild(profilesRoot, accountFolder);
+        return validated.IsFailure ? validated.Error : null;
     }
 
     private async Task<SessionFamilyId?> SyncLocalSlotsOnCommitLockedAsync(
@@ -68,25 +85,27 @@ internal sealed partial class PeerV2ImportHandler
         }
 
         SideName localSlotSide = LocalSlotSideFor(pending.Side);
-        MachineId? localMachine = (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
-        SessionFamilyStore familyStore = new(profilesRoot);
-        ProfileFolderStore profileStore = new(profilesRoot, NullLogger<ProfileFolderStore>.Instance);
+        LocalSlotStores stores = CreateLocalSlotStores(profilesRoot);
 
         if (pending.Outgoing is AccountEmail outgoing)
         {
             await ReleaseOutgoingLocalHolderLockedAsync(
-                familyStore,
+                stores,
                 outgoing,
                 localSlotSide,
-                pending.OutgoingFingerprint,
-                localMachine);
+                pending.OutgoingFingerprint);
         }
 
-        await EnsureIncomingProfileAsync(profileStore, pending.Email, pending.IncomingAccount);
+        if (ValidateIncomingProfilePath(pending.Email) is string pathRefusal)
+        {
+            LogSlotTrackingSkippedForLinkedPath(pending.Email.Value, localSlotSide.Value, pathRefusal);
+            return null;
+        }
+
+        await EnsureIncomingProfileAsync(stores.Profiles, pending.Email, pending.IncomingAccount);
 
         (SessionFamilyId FamilyId, string SlotPath)? allocated = await AllocateIncomingSlotLockedAsync(
-            familyStore,
-            profileStore,
+            stores,
             pending.Email,
             localSlotSide,
             effectiveFingerprint);
@@ -108,6 +127,7 @@ internal sealed partial class PeerV2ImportHandler
     }
 
     private async Task<bool> TryHealSideReceiptLockedAsync(
+        LocalSlotStores stores,
         PeerV2ImportReceipt receipt,
         CancellationToken cancellationToken)
     {
@@ -118,27 +138,26 @@ internal sealed partial class PeerV2ImportHandler
             return false;
         }
 
-        string profilesRoot = _storage.Options.ProfilesRoot;
         SideName localSlotSide = LocalSlotSideFor(receipt.Side);
-        MachineId? localMachine = (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
-        ProfileFolderStore profileStore = new(profilesRoot, NullLogger<ProfileFolderStore>.Instance);
-        SessionFamilyStore familyStore = new(profilesRoot);
-        string accountFolder = profileStore.FolderPathFor(receipt.Email);
+        string accountFolder = stores.Profiles.FolderPathFor(receipt.Email);
+        if (DirectoryLinks.DirectChild(stores.ProfilesRoot, accountFolder).IsFailure)
+        {
+            return false;
+        }
 
         if (Directory.Exists(accountFolder)
-            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, cancellationToken, localMachine) is not null)
+            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, cancellationToken, LocalMachineId) is not null)
         {
             return false;
         }
 
         if (liveBlock is not null)
         {
-            await EnsureIncomingProfileAsync(profileStore, receipt.Email, liveBlock.Raw);
+            await EnsureIncomingProfileAsync(stores.Profiles, receipt.Email, liveBlock.Raw);
         }
 
         (SessionFamilyId FamilyId, string SlotPath)? allocated = await AllocateIncomingSlotLockedAsync(
-            familyStore,
-            profileStore,
+            stores,
             receipt.Email,
             localSlotSide,
             currentFp);
@@ -190,14 +209,19 @@ internal sealed partial class PeerV2ImportHandler
         return (childDash.Value.LiveAccount, childDash.Value.LiveFingerprint, childBlock);
     }
 
-    private static async Task ReleaseOutgoingLocalHolderLockedAsync(
-        SessionFamilyStore familyStore,
+    private async Task ReleaseOutgoingLocalHolderLockedAsync(
+        LocalSlotStores stores,
         AccountEmail outgoing,
         SideName localSlotSide,
-        RefreshTokenFingerprint? outgoingFingerprint,
-        MachineId? localMachine)
+        RefreshTokenFingerprint? outgoingFingerprint)
     {
-        string outgoingAccountFolder = familyStore.SlotPathFor(outgoing, SessionFamilyId.Default);
+        string outgoingAccountFolder = stores.Families.SlotPathFor(outgoing, SessionFamilyId.Default);
+        if (DirectoryLinks.DirectChild(stores.ProfilesRoot, outgoingAccountFolder) is { IsFailure: true } linkCheck)
+        {
+            LogSlotTrackingSkippedForLinkedPath(outgoing.Value, localSlotSide.Value, linkCheck.Error);
+            return;
+        }
+
         if (!Directory.Exists(outgoingAccountFolder))
         {
             return;
@@ -208,14 +232,14 @@ internal sealed partial class PeerV2ImportHandler
             localSlotSide,
             outgoingFingerprint,
             CancellationToken.None,
-            localMachine);
+            LocalMachineId);
         if (heldSlot is null)
         {
             return;
         }
 
         if (File.Exists(Path.Combine(heldSlot, FileSystemCredentialPairStore.FileName))
-            || familyStore.HasTransitFile(heldSlot))
+            || stores.Families.HasTransitFile(heldSlot))
         {
             return;
         }
@@ -247,35 +271,33 @@ internal sealed partial class PeerV2ImportHandler
     }
 
     private async Task<(SessionFamilyId FamilyId, string SlotPath)?> AllocateIncomingSlotLockedAsync(
-        SessionFamilyStore familyStore,
-        ProfileFolderStore profileStore,
+        LocalSlotStores stores,
         AccountEmail incoming,
         SideName localSlotSide,
         RefreshTokenFingerprint incomingFingerprint)
     {
-        MachineId? localMachine = (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
-        string accountFolder = (await profileStore.EnsureFolderAsync(incoming, CancellationToken.None)).FolderPath;
+        string accountFolder = (await stores.Profiles.EnsureFolderAsync(incoming, CancellationToken.None)).FolderPath;
 
         string? existingHeld = await SessionFamilyStore.FindHeldSlotForSideAsync(
             accountFolder,
             localSlotSide,
             incomingFingerprint,
             CancellationToken.None,
-            localMachine);
+            LocalMachineId);
         if (existingHeld is not null)
         {
-            return (familyStore.FamilyIdFor(existingHeld), existingHeld);
+            return (stores.Families.FamilyIdFor(existingHeld), existingHeld);
         }
 
         WindowsHold? windowsHold = localSlotSide == SideName.Windows
             ? null
-            : await ReadWindowsHoldForSlotAllocationAsync(profileStore, localMachine);
+            : await ReadWindowsHoldForSlotAllocationAsync(stores.Profiles, LocalMachineId);
 
         IReadOnlyList<SessionFamilyId> existingIds = SessionFamilyStore.ListFamilyIds(accountFolder);
         foreach (SessionFamilyId familyId in existingIds)
         {
             string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-            if (await IsSlotFreeForImportAsync(familyStore, incoming, familyId, slotPath, windowsHold))
+            if (await IsSlotFreeForImportAsync(stores.Families, incoming, familyId, slotPath, windowsHold))
             {
                 return (familyId, slotPath);
             }
@@ -285,7 +307,8 @@ internal sealed partial class PeerV2ImportHandler
         while (MultiSessionPolicy.AllocateNextFamilyId(reservedIds) is { IsSuccess: true } nextFamily)
         {
             string nextSlotPath = SessionFamilyStore.SlotPathFor(accountFolder, nextFamily.Value);
-            if (_storage.Logins?.IsRunningAgainst(nextSlotPath) == true)
+            if (_storage.Logins?.IsRunningAgainst(nextSlotPath) == true
+                || DirectoryLinks.ProfileOrSessionSlot(stores.ProfilesRoot, nextSlotPath).IsFailure)
             {
                 reservedIds.Add(nextFamily.Value);
                 continue;
@@ -344,4 +367,18 @@ internal sealed partial class PeerV2ImportHandler
 
     private static SideName LocalSlotSideFor(SideName targetSide) =>
         targetSide == LocalSideName ? SideName.Windows : targetSide;
+
+    private static LocalSlotStores CreateLocalSlotStores(string profilesRoot) =>
+        new(
+            profilesRoot,
+            new SessionFamilyStore(profilesRoot),
+            new ProfileFolderStore(profilesRoot, NullLogger<ProfileFolderStore>.Instance));
+
+    private sealed record LocalSlotStores(
+        string ProfilesRoot,
+        SessionFamilyStore Families,
+        ProfileFolderStore Profiles);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipped local peer-import slot tracking for {Account} ({Side}): {Reason}")]
+    private partial void LogSlotTrackingSkippedForLinkedPath(string account, string side, string reason);
 }

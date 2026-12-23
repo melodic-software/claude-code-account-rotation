@@ -190,9 +190,9 @@ internal sealed class UsageSnapshotCache : IDisposable
 
         DateTimeOffset? effectiveSessionlessAt = merged?.SessionlessReadAt
             ?? (UsageBucketState.IsSessionlessRead(snapshot) ? snapshot.CapturedAt : null);
-        DateTimeOffset? effectiveExtraAt = snapshot.ExtraUsage is not null
-            ? merged?.ExtraUsageCapturedAt ?? snapshot.CapturedAt
-            : null;
+        DateTimeOffset? effectiveExtraAt = snapshot.ExtraUsage is null
+            ? null
+            : merged?.ExtraUsageCapturedAt ?? snapshot.CapturedAt;
 
         JsonObject entry = new()
         {
@@ -240,9 +240,9 @@ internal sealed class UsageSnapshotCache : IDisposable
             return state with
             {
                 SessionlessReadAt = JsonInstant.Read(element, "sessionlessReadAt") ?? state.SessionlessReadAt,
-                ExtraUsageCapturedAt = snapshot.ExtraUsage is not null
-                    ? JsonInstant.Read(element, "extraUsageCapturedAt") ?? snapshot.CapturedAt
-                    : null,
+                ExtraUsageCapturedAt = snapshot.ExtraUsage is null
+                    ? null
+                    : JsonInstant.Read(element, "extraUsageCapturedAt") ?? snapshot.CapturedAt,
             };
         }
         catch (JsonException)

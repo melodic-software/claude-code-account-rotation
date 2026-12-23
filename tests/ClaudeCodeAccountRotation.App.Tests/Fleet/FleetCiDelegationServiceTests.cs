@@ -490,9 +490,9 @@ public sealed class FleetCiDelegationServiceTests
         public Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
         {
             Calls.Add(request);
-            return Task.FromResult(Responder is not null
-                ? Responder(request, cancellationToken)
-                : Result<PeerTransportResponse, string>.Failure("no responder configured"));
+            return Task.FromResult(Responder is null
+                ? Result<PeerTransportResponse, string>.Failure("no responder configured")
+                : Responder(request, cancellationToken));
         }
 
         public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>

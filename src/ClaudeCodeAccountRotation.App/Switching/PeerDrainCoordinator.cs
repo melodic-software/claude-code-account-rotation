@@ -164,13 +164,13 @@ internal sealed class PeerDrainCoordinator : IDisposable
             matched.Permit.Dispose();
         };
 
-        if (scheduleStop is not null)
+        if (scheduleStop is null)
         {
-            scheduleStop(stopAction);
+            stopAction();
         }
         else
         {
-            stopAction();
+            scheduleStop(stopAction);
         }
 
         return Task.FromResult(new PeerDrainCommitResult(true, "stopping"));

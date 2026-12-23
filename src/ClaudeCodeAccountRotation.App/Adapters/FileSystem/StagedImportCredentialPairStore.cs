@@ -216,13 +216,7 @@ internal sealed class StagedImportCredentialPairStore
             return null;
         }
 
-        byte[] bytes;
-        await using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        {
-            using MemoryStream buffer = new();
-            await stream.CopyToAsync(buffer, cancellationToken);
-            bytes = buffer.ToArray();
-        }
+        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
 
         JsonNode? node;
         try
@@ -253,13 +247,7 @@ internal sealed class StagedImportCredentialPairStore
             return Result<Unit, string>.Failure("cannot " + what + ": no credential file at " + sourcePath);
         }
 
-        byte[] bytes;
-        await using (FileStream source = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        {
-            using MemoryStream buffer = new();
-            await source.CopyToAsync(buffer, cancellationToken);
-            bytes = buffer.ToArray();
-        }
+        byte[] bytes = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destinationPath))!);
         DeleteIfPresent(destinationPath);

@@ -50,7 +50,7 @@ internal sealed partial class ParkedFamilyHandoffService
     /// </summary>
     public static readonly TimeSpan StartupAckSendLimit = RemotePeerHttpClientPool.SyncProbeTimeout;
 
-    private const string LineageAlreadyHeld = "this machine already holds a credential pair with that refresh-token lineage";
+    private const string LineageAlreadyHeld = "this machine already holds a credential pair of that token family";
     private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
 
     private readonly IPeerTransport _transport;

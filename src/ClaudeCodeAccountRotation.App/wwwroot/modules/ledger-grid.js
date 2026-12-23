@@ -1,4 +1,4 @@
-import { actionButton, el, iconButton, usageMeter } from "./dom.js";
+import { actionButton, buildMeterBar, el, iconTextButton } from "./dom.js";
 import {
   cellReading,
   compactNotice,
@@ -38,7 +38,7 @@ import {
 import { icon } from "./icons.js";
 import { buildMatrixHeaderGroups, buildMatrixRowGroups } from "./matrix-cells.js";
 import { ciRoleBadges, ciSummary, meterTicks, rowNotices } from "./roles.js";
-import { VIEW_PAGE_SIZES } from "./store.js";
+import { FILTER_RESET, VIEW_PAGE_SIZES } from "./store.js";
 
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
@@ -139,7 +139,7 @@ function appendStatusBadges(badgeRow, account, at, dashboard) {
     const pullPill = badgeRow.appendChild(
       el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
     );
-    pullPill.title = `Switching a local lane pulls a spare parked login from ${account.peerPullAvailableFrom}`;
+    pullPill.title = `Switching a side of this machine pulls a parked token family from ${account.peerPullAvailableFrom}`;
   }
   if (account.roster?.paused) {
     badgeRow.appendChild(el("span", "badge paused", "Paused"));
@@ -254,14 +254,9 @@ function buildWeeklyCell(account, dashboard, at, showPaceTick) {
   const weeklyRead = cellReading(weekly);
   const weeklyWrap = el("div", "pace-wrap");
   if (!weeklyRead.muted || weekly?.windowReset) {
-    weeklyWrap.appendChild(
-      usageMeter(weekly, at, {
-        className: "bar",
-        ticks: meterTicks(account, dashboard.alertThresholds),
-        showPaceTick,
-        namesTicks: true,
-      }),
-    );
+    const ticks = meterTicks(account, dashboard.alertThresholds);
+    const note = ticks.length ? `CI alert at ${ticks.map(percentText).join(", ")}` : null;
+    weeklyWrap.appendChild(buildMeterBar(weekly, at, { ticks, showPaceTick, note }));
   }
   const weeklyPct = weeklyWrap.appendChild(
     el("span", `pct ${weeklyRead.muted ? "muted" : meterTone(weekly)}`, weeklyRead.text),
@@ -306,7 +301,7 @@ function buildResetCell(options) {
     event.stopPropagation();
     onInspect(account.email, { focusLanes: true });
   });
-  assignBtn.setAttribute("aria-label", `Assign lanes for ${label}`);
+  assignBtn.setAttribute("aria-label", `Assign a side to ${label}`);
   resetCellEl.appendChild(assignBtn);
   return resetCellEl;
 }
@@ -326,17 +321,15 @@ function buildRowActionsCell(ctx) {
     }),
   );
 
-  const inspectBtn = iconButton(
-    icon("chevronRight", { size: 15 }),
-    null,
-    "btn quiet icon-btn",
-    (event) => {
-      event.stopPropagation();
-      onInspect(account.email);
-    },
-  );
+  const inspectBtn = el("button", "btn quiet icon-btn");
+  inspectBtn.type = "button";
   inspectBtn.setAttribute("aria-label", `Inspect ${uniqueName(account, accounts)}`);
   inspectBtn.title = "Account details and actions";
+  inspectBtn.appendChild(icon("chevronRight", { size: 15 }));
+  inspectBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onInspect(account.email);
+  });
   actCell.appendChild(inspectBtn);
   return actCell;
 }
@@ -456,7 +449,7 @@ function buildPager(paged, state, onStateChange) {
 
   if (paged.totalPages > 1) {
     const nav = el("div", "pager-nav");
-    const prev = iconButton(icon("chevronLeft", { size: 14 }), "Prev", "btn quiet sm", () =>
+    const prev = iconTextButton("Prev", "chevronLeft", "btn quiet sm", () =>
       onStateChange({ page: Math.max(1, paged.page - 1) }),
     );
     prev.disabled = paged.page <= 1;
@@ -506,7 +499,7 @@ function buildLedgerHeader(show5h, sort, groups) {
   }
   const resetHeading =
     sort === "reset5" ? "5-hour reset" : sort === "reset7" ? "7-day reset" : "Next reset";
-  header.appendChild(col("col-reset", resetHeading, { mobileLabel: "Lanes" }));
+  header.appendChild(col("col-reset", resetHeading, { mobileLabel: "Sides" }));
 
   const actCol = el("div", "col-act");
   actCol.setAttribute("role", "columnheader");
@@ -559,15 +552,7 @@ function buildLedgerBody(ctx) {
       empty.appendChild(msgCell);
       const resetCell = buildCell();
       resetCell.appendChild(
-        actionButton("Reset filters", "btn secondary sm", () =>
-          onStateChange({
-            statusFilter: "all",
-            locationFilter: "all",
-            machineFilter: "all",
-            search: "",
-            page: 1,
-          }),
-        ),
+        actionButton("Reset filters", "btn secondary sm", () => onStateChange({ ...FILTER_RESET })),
       );
       empty.appendChild(resetCell);
     } else {

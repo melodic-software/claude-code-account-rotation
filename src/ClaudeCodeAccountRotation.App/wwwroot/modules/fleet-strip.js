@@ -1,8 +1,9 @@
-import { actionButton, el, iconButton, usageMeter } from "./dom.js";
+import { actionButton, buildMeterBar, el } from "./dom.js";
 import {
   countdown,
   headroom,
   multiActiveBadge,
+  pluralize,
   recommended,
   resetTitle,
   secondsUntil,
@@ -16,7 +17,6 @@ import {
   unbroken,
   uniqueName,
 } from "./domain.js";
-import { switchRemotePeerSide } from "./fleet-api.js";
 import {
   accountHolders,
   bestRemoteCandidate,
@@ -27,8 +27,8 @@ import {
   sameEmail,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { confirmAndReleaseRemoteSide, laneTitleOf } from "./matrix-cells.js";
-import { meterTicks, toastResult } from "./roles.js";
+import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
+import { meterTicks } from "./roles.js";
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
   const nonLive = (accounts || []).filter(
@@ -57,24 +57,31 @@ function resolveLaneBeaconClass(lane, account, say, hasPrompt) {
   return "beacon live";
 }
 
+function buildChipWhere(beaconClass, label, versionDrift) {
+  const where = el("div", "lane-chip-where");
+  const beacon = el("span", beaconClass);
+  beacon.setAttribute("aria-hidden", "true");
+  where.appendChild(beacon);
+  const title = el("span", "lane-chip-title", label);
+  title.title = label;
+  where.appendChild(title);
+  if (versionDrift) {
+    const drift = el("span", "badge drift lane-drift", versionDrift);
+    drift.title = `Version drift (${versionDrift})`;
+    where.appendChild(drift);
+  }
+  return where;
+}
+
 function buildChipHead(lane, account, say, hasPrompt) {
   const head = el("div", "lane-chip-head");
-  const left = el("div", "lane-chip-where");
-  const beacon = el("span", resolveLaneBeaconClass(lane, account, say, hasPrompt));
-  beacon.setAttribute("aria-hidden", "true");
-  left.appendChild(beacon);
-
-  const label = laneTitleOf(lane);
-  const titleEl = el("span", "lane-chip-title", label);
-  titleEl.title = label;
-  left.appendChild(titleEl);
-
-  if (lane.versionDrift) {
-    const drift = el("span", "badge drift lane-drift", lane.versionDrift);
-    drift.title = `Version drift (${lane.versionDrift})`;
-    left.appendChild(drift);
-  }
-  head.appendChild(left);
+  head.appendChild(
+    buildChipWhere(
+      resolveLaneBeaconClass(lane, account, say, hasPrompt),
+      laneTitleOf(lane),
+      lane.versionDrift,
+    ),
+  );
 
   const stat = el("span", "lane-chip-stat");
   if (lane.paused) {
@@ -104,17 +111,9 @@ function buildChipHead(lane, account, say, hasPrompt) {
 function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
   const targetName = uniqueName(candidate, accounts);
   const laneTitle = laneTitleOf(lane);
-  const btn = actionButton(`Switch to ${targetName}`, "btn secondary lane-action-btn", () => {
-    if (lane.isLocal && lane.isNative) {
-      api.switchTo(candidate.email);
-    } else if (lane.isLocal) {
-      api.switchSide(lane.side, candidate.email);
-    } else {
-      void switchRemotePeerSide(api, lane.machineId, lane.side, candidate.email, (res) =>
-        toastResult(api, res, `Switched ${laneTitle} to ${targetName}`),
-      );
-    }
-  });
+  const btn = actionButton(`Switch to ${targetName}`, "btn secondary lane-action-btn", () =>
+    switchLane(api, lane, candidate.email, targetName),
+  );
   btn.title = `Switch ${laneTitle} to ${targetName}`;
   btn.disabled =
     lane.isLocal && lane.isNative
@@ -125,23 +124,16 @@ function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
 
 function buildReleaseIconButton(lane, accountName, dashboard, api) {
   const laneTitle = laneTitleOf(lane);
-  const btn = iconButton(icon("x", { size: 13 }), null, "btn quiet lane-release-btn", (event) => {
-    event.stopPropagation();
-    if (lane.isLocal) {
-      api.releaseSide(lane.side, lane.liveAccount);
-    } else {
-      void confirmAndReleaseRemoteSide({
-        machineId: lane.machineId,
-        machineLabel: lane.machineLabel,
-        side: lane.side,
-        accountName,
-        api,
-      });
-    }
-  });
+  const btn = el("button", "btn quiet lane-release-btn");
+  btn.type = "button";
   btn.setAttribute("aria-label", `Release ${laneTitle}`);
   btn.title = `Release ${accountName} from ${laneTitle}`;
   btn.disabled = Boolean(dashboard?.banner) || Boolean(api.isBusy());
+  btn.appendChild(icon("x", { size: 13 }));
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    releaseLane(api, lane, lane.liveAccount, accountName);
+  });
   return btn;
 }
 
@@ -176,7 +168,7 @@ function buildActiveChipMain(main, options) {
   if (onlineHolders.length >= 2 || multi) {
     const count = Math.max(2, onlineHolders.length);
     const pill = el("span", "badge multi-active lane-2x", `${count}x`);
-    pill.title = multi?.title || `Active on ${count} lanes`;
+    pill.title = multi?.title || `Active on ${count} sides`;
     main.appendChild(pill);
   }
 
@@ -266,13 +258,8 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
     foot.appendChild(el("span", "lane-foot-caption", resolveIdleCaption(lane, at)));
     return foot;
   }
-  foot.appendChild(
-    usageMeter(weekly, at, {
-      className: "bar lane-bar",
-      ticks: meterTicks(account, dashboard.alertThresholds),
-      showPaceTick,
-    }),
-  );
+  const ticks = meterTicks(account, dashboard.alertThresholds);
+  foot.appendChild(buildMeterBar(weekly, at, { className: "bar lane-bar", ticks, showPaceTick }));
   const timer = el("span", "lane-reset");
   const hasFutureReset =
     Boolean(weekly.resetsAt) && !weekly.windowReset && Date.parse(weekly.resetsAt) > at;
@@ -327,27 +314,15 @@ function buildEmptyPeerChip(group, at) {
   chip.setAttribute("aria-label", group.machineLabel);
 
   const head = el("div", "lane-chip-head");
-  const left = el("div", "lane-chip-where");
   const beaconCls =
     group.paused || peer.lastSyncError ? "dot warn" : group.online ? "dot idle" : "dot offline";
-  const beacon = el("span", beaconCls);
-  beacon.setAttribute("aria-hidden", "true");
-  left.appendChild(beacon);
-  const titleEl = el("span", "lane-chip-title", group.machineLabel);
-  titleEl.title = group.machineLabel;
-  left.appendChild(titleEl);
-  if (group.versionDrift) {
-    const drift = el("span", "badge drift lane-drift", group.versionDrift);
-    drift.title = `Version drift (${group.versionDrift})`;
-    left.appendChild(drift);
-  }
-  head.appendChild(left);
+  head.appendChild(buildChipWhere(beaconCls, group.machineLabel, group.versionDrift));
   const statText = group.paused ? "Paused" : group.online ? "Unsynced" : "Offline";
   head.appendChild(el("span", "lane-chip-stat muted", statText));
   chip.appendChild(head);
 
   const main = el("div", "lane-chip-main");
-  main.appendChild(el("span", "lane-account-empty muted", "No lanes reported yet"));
+  main.appendChild(el("span", "lane-account-empty muted", "No sides reported yet"));
   chip.appendChild(main);
 
   const foot = el("div", "lane-chip-foot");
@@ -371,23 +346,21 @@ function scrollTrackBy(track, delta) {
 }
 
 function buildScrollButton(track, dir) {
-  const back = dir === "prev";
-  const button = iconButton(
-    icon(back ? "chevronLeft" : "chevronRight", { size: 14 }),
-    null,
-    "btn quiet icon-btn fleet-strip-scroll",
-    () => scrollTrackBy(track, back ? -280 : 280),
-  );
-  button.dataset.dir = dir;
-  button.setAttribute("aria-label", `Scroll fleet strip ${back ? "left" : "right"}`);
-  return button;
+  const [side, iconName, delta] =
+    dir === "prev" ? ["left", "chevronLeft", -280] : ["right", "chevronRight", 280];
+  const btn = el("button", "btn quiet icon-btn fleet-strip-scroll");
+  btn.type = "button";
+  btn.dataset.dir = dir;
+  btn.setAttribute("aria-label", `Scroll fleet strip ${side}`);
+  btn.appendChild(icon(iconName, { size: 14 }));
+  btn.addEventListener("click", () => scrollTrackBy(track, delta));
+  return btn;
 }
 
 function buildStripHeaderBar(machineCount, totalLanes, track) {
   const bar = el("div", "fleet-strip-bar");
-  const machineText = `${machineCount} ${machineCount === 1 ? "machine" : "machines"}`;
-  const laneText = `${totalLanes} ${totalLanes === 1 ? "lane" : "lanes"}`;
-  bar.appendChild(el("span", "fleet-strip-summary", `${machineText} \u00b7 ${laneText}`));
+  const summary = `${pluralize(machineCount, "machine")} \u00b7 ${pluralize(totalLanes, "side")}`;
+  bar.appendChild(el("span", "fleet-strip-summary", summary));
 
   const nav = el("div", "fleet-strip-nav");
   nav.appendChild(buildScrollButton(track, "prev"));
@@ -410,7 +383,7 @@ export function renderFleetStrip(options) {
   const { dashboard, sides, state, api, onInspect } = options;
   const host = el("section", "fleet-strip");
   host.id = "now";
-  host.setAttribute("aria-label", "Active fleet lanes");
+  host.setAttribute("aria-label", "Active fleet sides");
   if (!dashboard) {
     return host;
   }
@@ -435,9 +408,6 @@ export function renderFleetStrip(options) {
   host.dataset.chipCount = String(totalChips);
   host.dataset.machineCount = String(groups.length);
   host.dataset.layout = isCarousel ? "carousel" : "grid";
-  host.setAttribute("data-lane-count", String(totalLanes));
-  host.setAttribute("data-chip-count", String(totalChips));
-  host.setAttribute("data-layout", isCarousel ? "carousel" : "grid");
 
   const chipCtx = {
     accounts,
@@ -456,7 +426,7 @@ export function renderFleetStrip(options) {
     for (const group of groups) {
       const box = el("div", "lane-machine-group");
       box.setAttribute("role", "group");
-      box.setAttribute("aria-label", `${group.machineLabel} lanes`);
+      box.setAttribute("aria-label", `${group.machineLabel} sides`);
       box.dataset.machine = group.machineId;
       appendGroupChips(box, group, chipCtx);
       track.appendChild(box);

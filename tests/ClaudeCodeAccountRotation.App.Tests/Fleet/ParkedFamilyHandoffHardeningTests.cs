@@ -589,7 +589,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
             .TryPullFromFleetAsync(beta, Token);
 
         pulled.IsFailure.ShouldBeTrue();
-        pulled.Error.ShouldBe("this machine already holds a credential pair with that refresh-token lineage");
+        pulled.Error.ShouldBe("this machine already holds a credential pair of that token family");
         SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
     }
 
@@ -700,7 +700,6 @@ public sealed class ParkedFamilyHandoffHardeningTests
     private static JsonObject SingleAck(InProcessPeerMesh mesh) =>
         JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack").Payload)!.AsObject();
 
-    /// <summary>A source that never answers: each send ends when the caller gives up, or fails after <paramref name="timeout"/>.</summary>
     private sealed class SilentPeerTransport(TimeSpan timeout) : IPeerTransport
     {
         private int _asked;

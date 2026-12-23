@@ -13,6 +13,7 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
@@ -72,6 +73,7 @@ internal static partial class AppComposition
         {
             PolicyReader = provider.GetRequiredService<ManagedLoginPolicyReader>(),
             Logins = provider.GetRequiredService<ILoginSessionRunner>(),
+            Logger = provider.GetRequiredService<ILogger<PeerV2ImportHandler>>(),
         });
         services.AddSingleton<PeerV2ImportHandler>();
         services.AddSingleton(static provider => new RemotePeerSwitchStorage(
