@@ -126,9 +126,10 @@ internal sealed partial class PeerV2ImportHandler
         };
         try
         {
+            _ = await SyncLocalSlotsOnCommitLockedAsync(pending, pending.IncomingFingerprint);
             await RecordReceiptAsync(completed, pending.IncomingFingerprint);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
         {
             return Result<CompletedImport, string>.Failure(
                 "child import committed but receipt persistence failed; retry commit to finish: " + exception.Message);
@@ -156,6 +157,7 @@ internal sealed partial class PeerV2ImportHandler
         };
         try
         {
+            SessionFamilyId? chosenFamily = await SyncLocalSlotsOnCommitLockedAsync(pending, effectiveFingerprint);
             if (pending.IncomingAccount.Count > 0)
             {
                 var incomingBlock = OAuthAccountBlock.FromJson(pending.IncomingAccount);
@@ -163,12 +165,12 @@ internal sealed partial class PeerV2ImportHandler
                     incomingBlock,
                     CancellationToken.None);
                 await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
-                    .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None);
+                    .WriteAsync(effectiveFingerprint, pending.Email, incomingBlock, CancellationToken.None, chosenFamily);
             }
 
             await RecordReceiptAsync(completed, pending.IncomingFingerprint);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
         {
             return Result<CompletedImport, string>.Failure(
                 "credentials swapped but state-file account patch failed; retry commit to finish: " + exception.Message);
@@ -188,7 +190,7 @@ internal sealed partial class PeerV2ImportHandler
             active.Email,
             active.Side,
             active.IncomingFingerprint,
-            new JsonObject(),
+            active.IncomingAccount?.DeepClone().AsObject() ?? new JsonObject(),
             active.Outgoing)
         {
             Caller = active.Caller,

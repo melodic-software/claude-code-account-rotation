@@ -148,9 +148,11 @@ internal sealed partial class DashboardAssembler
             }
         }
 
+        bool anyLocalSideNeedsFamily = !card.IsLive
+            || (slotsEnabled && localSides.Any(side => side.Online && side.LiveAccount != email));
         bool canPullForSwitch = pullAvailableFrom is not null
+            && anyLocalSideNeedsFamily
             && LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is null
-            && !card.HeldAway
             && !card.LoginPaused
             && (!card.HasCredentials || card.ParkedSessionCount == 0);
 

@@ -1,0 +1,172 @@
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
+
+public sealed class PeerSyncRemoteHolderCleanupTests
+{
+    private const string MusicEmail = "music@example.com";
+    private const string LoopsEmail = "loops@example.com";
+    private const string LocalEmail = "local@example.com";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task SyncDropsStaleRemoteHoldersAndPrunesEmptySecondarySlotWhenPeerMovesOn()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-local-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(LocalEmail, Token);
+        string deskLocalFolder = Path.Combine(mesh.Desktop.ProfilesRoot, LocalEmail);
+        Directory.CreateDirectory(deskLocalFolder);
+        await HolderRecordFile.WriteAsync(
+            deskLocalFolder,
+            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-local-desk").Fingerprint, mesh.Desktop.Clock.GetUtcNow()),
+            Token);
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        string deskMusicS2 = Path.Combine(deskMusicDefault, SessionFamilyStore.SessionsDirectoryName, "s2");
+        string deskMusicS3 = Path.Combine(deskMusicDefault, SessionFamilyStore.SessionsDirectoryName, "s3");
+        Directory.CreateDirectory(deskMusicS2);
+        Directory.CreateDirectory(deskMusicS3);
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-win").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
+            Token);
+        await HolderRecordFile.WriteAsync(
+            deskMusicS2,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-win-2").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId, SessionFamilyId.Parse("s2").Value),
+            Token);
+        await HolderRecordFile.WriteAsync(
+            deskMusicS3,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-music-wsl").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId, SessionFamilyId.Parse("s3").Value),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
+        outcome.Synced.ShouldBeTrue(outcome.Error);
+
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldBeNull();
+        Directory.Exists(deskMusicS2).ShouldBeFalse();
+        (await HolderRecordFile.ReadAsync(deskLocalFolder, Token)).ShouldNotBeNull();
+        HolderRecord? s3StillHeld = await HolderRecordFile.ReadAsync(deskMusicS3, Token);
+        s3StillHeld.ShouldNotBeNull("wsl was not reported online by laptop in this mesh, so its remote holder must stay");
+    }
+
+    [Fact]
+    public async Task SyncPreservesRemoteHolderWhilePeerStillHoldsAccountOrRemoteSwitchJournalIsOpen()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        Directory.CreateDirectory(deskMusicDefault);
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-lap").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-music-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(MusicEmail, Token);
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        RemoteSwitchJournal journal = mesh.Desktop.Services.GetRequiredService<RemoteSwitchJournal>();
+        await journal.WriteAsync(
+            new RemoteSwitchJournalEntry(
+                new TargetId(InProcessPeerMesh.LaptopId, PeerV2ImportHandler.LocalSideName),
+                new RemoteSwitchSlotRef(new AccountEmail(LoopsEmail), CredentialFiles.Pair("refresh-loops-lap").Fingerprint, Path.Combine(mesh.Desktop.ProfilesRoot, LoopsEmail), null),
+                null,
+                WslSwitchStep.Claimed,
+                mesh.Desktop.Clock.GetUtcNow()),
+            Token);
+
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull("open remote switch journal must defer remote holder cleanup");
+
+        await journal.ClearAsync(Token);
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SyncPreservesRemoteHolderCreatedAtOrAfterSyncRequestStartedAndOnInboundPush()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        Directory.CreateDirectory(deskMusicDefault);
+        DateTimeOffset holderSince = mesh.Desktop.Clock.GetUtcNow();
+        await HolderRecordFile.WriteAsync(
+            deskMusicDefault,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-lap").Fingerprint, holderSince, InProcessPeerMesh.LaptopId),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
+
+        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
+
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(1));
+        (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
+        (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DashboardOffersFleetPullEvenWhenLocalAccountHasHeldAwaySlot()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+
+        AccountEmail loops = new(LoopsEmail);
+        await mesh.Desktop.ParkedProfileAsync(LoopsEmail, "refresh-loops-desk-spare", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(loops, "Loops", null, null, Paused: false, Notes: null)),
+            Token);
+
+        string lapLoopsDefault = Path.Combine(mesh.Laptop.ProfilesRoot, LoopsEmail);
+        Directory.CreateDirectory(lapLoopsDefault);
+        await HolderRecordFile.WriteAsync(
+            lapLoopsDefault,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-loops-wsl").Fingerprint, mesh.Laptop.Clock.GetUtcNow()),
+            Token);
+
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSyncOutcome synced = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+        synced.Synced.ShouldBeTrue(synced.Error);
+
+        using HttpClient client = mesh.Laptop.CreateClient();
+        JsonObject? dash = await client.GetFromJsonAsync<JsonObject>("/api/dashboard", Token);
+        dash.ShouldNotBeNull();
+        JsonObject loopsCard = dash["accounts"]!.AsArray()
+            .Select(static node => node!.AsObject())
+            .First(static card => card["email"]!.GetValue<string>() == LoopsEmail);
+
+        loopsCard["heldAway"]!.GetValue<bool>().ShouldBeTrue();
+        loopsCard["peerPullAvailableFrom"]!.GetValue<string>().ShouldBe("Desktop");
+        loopsCard["canSwitchHere"]!.GetValue<bool>().ShouldBeTrue();
+    }
+}

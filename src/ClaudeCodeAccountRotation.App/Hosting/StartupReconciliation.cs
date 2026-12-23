@@ -76,6 +76,8 @@ internal sealed partial class StartupReconciliation(
             LogPeerReconcileFailed(exception.GetType().Name);
         }
 
+        await ReconcileUntrackedReceiptHoldersAsync(cancellationToken);
+
         try
         {
             RemoteSwitchReconciliation remoteHandOff = await coordinators.RemoteCoordinator.ReconcileAsync(cancellationToken);
@@ -104,6 +106,24 @@ internal sealed partial class StartupReconciliation(
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private async Task ReconcileUntrackedReceiptHoldersAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await coordinators.PeerImportHandler.ReconcileUntrackedReceiptHoldersAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Best-effort startup backfill must never abort host startup.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogPeerReconcileFailed(exception.GetType().Name);
+        }
+    }
 
     /// <summary>
     /// Cleans up any legacy <c>reserve-lease.json</c> files, <c>side: "reserve"</c>

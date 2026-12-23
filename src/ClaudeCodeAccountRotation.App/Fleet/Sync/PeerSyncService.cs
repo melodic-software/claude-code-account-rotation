@@ -34,7 +34,12 @@ internal sealed record PeerLocalTelemetrySources(
     SwitchOptions SwitchOptions,
     ApiKeyAutoRotationStateFile AutoRotationState,
     RecoveryFiles Recovery,
-    ILoginSessionRunner Logins);
+    ILoginSessionRunner Logins)
+{
+    public CredentialMutationGate? Gate { get; init; }
+
+    public RemoteSwitchJournal? RemoteJournal { get; init; }
+}
 
 /// <summary>Result of handling an incoming <c>POST /api/peer/v2/sync</c> request.</summary>
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);
@@ -421,8 +426,9 @@ internal sealed partial class PeerSyncService : IDisposable
                 }
 
                 TargetId target = new(peer.Machine, SideName.Windows);
+                DateTimeOffset requestStartedAt = _clock.GetUtcNow();
                 Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-                    new PeerTransportRequest(target, "POST /api/peer/v2/sync", payloadBytes, _clock.GetUtcNow()),
+                    new PeerTransportRequest(target, "POST /api/peer/v2/sync", payloadBytes, requestStartedAt),
                     cancellationToken);
                 if (response.IsFailure)
                 {
@@ -451,7 +457,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 }
 
                 DateTimeOffset now = _clock.GetUtcNow();
-                await MergeIncomingPayloadAsync(peer, responseObj, now, cancellationToken);
+                await MergeIncomingPayloadAsync(peer, responseObj, now, cancellationToken, requestStartedAt);
 
                 DateTimeOffset? nextInboundCursor = PeerSyncJson.ParseInstant(PeerSyncJson.Text(responseObj, "laneHistoryCursor"));
                 string? nextInboundAfterKey = PeerSyncJson.Text(responseObj, "laneHistoryAfterKey");
@@ -502,14 +508,16 @@ internal sealed partial class PeerSyncService : IDisposable
 
         var stopwatch = Stopwatch.StartNew();
         TargetId target = new(peer.Machine, SideName.Windows);
+        DateTimeOffset requestStartedAt = _clock.GetUtcNow();
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(target, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
+            new PeerTransportRequest(target, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, requestStartedAt),
             cancellationToken);
 
         if (response.IsSuccess && response.Value.StatusCode == 404)
         {
+            requestStartedAt = _clock.GetUtcNow();
             response = await _transport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
+                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, requestStartedAt),
                 cancellationToken);
         }
 
@@ -540,6 +548,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 if (PeerSyncJson.TelemetryFromJson(obj, peer.Machine, peer.Label, now, existing?.LastSyncedAt) is PeerTelemetrySnapshot parsed)
                 {
                     _ = await _telemetryCache.UpsertAsync(parsed, cancellationToken);
+                    await ReconcileRemoteHoldersAsync(parsed, requestStartedAt, cancellationToken);
                 }
             }
         }
@@ -676,7 +685,8 @@ internal sealed partial class PeerSyncService : IDisposable
         RemotePeerConfiguration peer,
         JsonObject payload,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? observedNotBefore = null)
     {
         if (payload["roster"] is JsonObject rosterObj
             && RosterFile.DeserializeFleetSnapshot(rosterObj) is RosterSnapshot remoteRoster)
@@ -717,6 +727,10 @@ internal sealed partial class PeerSyncService : IDisposable
             && PeerSyncJson.TelemetryFromJson(telemetryObj, peer.Machine, peer.Label, now, syncedAt: now) is PeerTelemetrySnapshot snapshot)
         {
             _ = await _telemetryCache.UpsertAsync(snapshot, cancellationToken);
+            if (observedNotBefore is DateTimeOffset bound)
+            {
+                await ReconcileRemoteHoldersAsync(snapshot, bound, cancellationToken);
+            }
         }
     }
 

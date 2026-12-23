@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -154,5 +155,24 @@ public sealed class MultiSessionPolicyTests
         MultiSessionPolicy.AllocateNextFamilyId([]).Value.Value.ShouldBe("s2");
         MultiSessionPolicy.AllocateNextFamilyId(secondaries[..^1]).Value.ShouldBe(secondaries[^1]);
         MultiSessionPolicy.AllocateNextFamilyId(secondaries).Error.ShouldBe("An account supports at most 8 session families.");
+    }
+
+    [Fact]
+    public void EvaluateAssignmentDoesNotTreatRemoteMachineSideAsAlreadyActiveLocally()
+    {
+        MachineId remoteMachine = MachineId.Parse("laptop-01").Value;
+        SessionFamilySlot[] slots =
+        [
+            new(SessionFamilyId.Default, SlotState.HeldElsewhere, SideName.Windows, HeldByMachine: remoteMachine),
+            new(_s2, SlotState.HeldElsewhere, SideName.Wsl, HeldByMachine: remoteMachine),
+        ];
+
+        MultiSessionAssignmentDecision wslDecision = MultiSessionPolicy.EvaluateAssignment(slots, SideName.Wsl);
+        wslDecision.Kind.ShouldBe(MultiSessionAssignmentKind.NeedsAdditionalSession);
+        wslDecision.SelectedFamily.ShouldBeNull();
+
+        MultiSessionAssignmentDecision winDecision = MultiSessionPolicy.EvaluateAssignment(slots, SideName.Windows);
+        winDecision.Kind.ShouldBe(MultiSessionAssignmentKind.NeedsAdditionalSession);
+        winDecision.SelectedFamily.ShouldBeNull();
     }
 }

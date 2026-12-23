@@ -126,6 +126,31 @@ public sealed class StartupReconciliationTests
     }
 
     [Fact]
+    public async Task TruncatedStateFileDuringReceiptBackfillDoesNotCrashHostStartup()
+    {
+        await using AppFactory factory = new(sharedStore: true);
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(factory.StateFilePath, "{truncated", TestContext.Current.CancellationToken);
+        PeerV2ImportReceiptStore receiptStore = new(factory.AppData);
+        await receiptStore.RecordAsync(
+            new PeerV2ImportReceipt(
+                MachineId.Parse("desktop-01").Value,
+                new AccountEmail("a@example.com"),
+                PeerV2ImportHandler.LocalSideName,
+                CredentialFiles.Pair("refresh-live").Fingerprint,
+                null,
+                null,
+                null,
+                factory.Clock.GetUtcNow()),
+            TestContext.Current.CancellationToken);
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ATornParkedCredentialFileDoesNotStopTheAppAndIsLeftInPlace()
     {
         await using AppFactory factory = new();

@@ -22,6 +22,8 @@ internal sealed record PeerV2ImportStorage(
     PeerRegistry LocalPeers)
 {
     public ManagedLoginPolicyReader? PolicyReader { get; init; }
+
+    public ILoginSessionRunner? Logins { get; init; }
 }
 
 /// <summary>
