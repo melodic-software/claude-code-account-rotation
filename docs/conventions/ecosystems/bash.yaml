@@ -3,9 +3,9 @@ globs: ["*.sh", "*.bash", "follower-log"]
 project-discovery: []
 build-cmd: null
 test-cmd: null
-check-cmd: 'shellcheck --rcfile="${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/.shellcheckrc" <files>'
+check-cmd: 'shellcheck --rcfile="${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/.shellcheckrc" <files> && shfmt -d <files>'
 fix-cmd: "shfmt -w <files>"
 code-fix-cmd: null
-opt-in: "shellcheck always applies to shell files"
+opt-in: "shellcheck and shfmt always apply to shell files"
 install-hint: "winget install koalaman.shellcheck mvdan.shfmt | brew install shellcheck shfmt"
 gates: []
