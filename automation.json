@@ -72,9 +72,6 @@
   },
   "execution": {
     "defaultHarness": "claude-code",
-    "policy": {
-      "blockedCapabilityTiers": ["fast"]
-    },
     "stages": {
       "code-review": {
         "profile": {
@@ -85,8 +82,7 @@
       },
       "security-review": {
         "profile": {
-          "workType": "security",
-          "capabilityTier": "frontier"
+          "workType": "security"
         },
         "effort": "high"
       }
