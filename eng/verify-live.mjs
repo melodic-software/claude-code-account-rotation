@@ -138,8 +138,24 @@ export function parseVerifyArgs(argv, env = process.env) {
   return { ...parsed, tokenFromEnv };
 }
 
+function readHeader(headers, name) {
+  if (!headers) {
+    return null;
+  }
+  if (typeof headers.get === "function") {
+    return headers.get(name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      return Array.isArray(v) ? v.join(", ") : String(v);
+    }
+  }
+  return null;
+}
+
 export function validateSecurityHeaders(headers) {
-  const csp = headers.get("content-security-policy");
+  const csp = readHeader(headers, "content-security-policy");
   if (!csp) {
     return "Missing Content-Security-Policy header";
   }
@@ -157,7 +173,7 @@ export function validateSecurityHeaders(headers) {
   if (csp.includes("unsafe-inline") || csp.includes("unsafe-eval")) {
     return "Content-Security-Policy must not permit unsafe-inline or unsafe-eval";
   }
-  const nosniff = headers.get("x-content-type-options");
+  const nosniff = readHeader(headers, "x-content-type-options");
   if (nosniff !== "nosniff") {
     return `Expected X-Content-Type-Options: nosniff, got ${JSON.stringify(nosniff)}`;
   }
@@ -172,7 +188,7 @@ export function validateHealthPayload({ status, headers, text, latencyMs, maxLat
   if (headerErr) {
     return headerErr;
   }
-  const cacheControl = headers.get("cache-control") ?? "";
+  const cacheControl = readHeader(headers, "cache-control") ?? "";
   if (!cacheControl.toLowerCase().includes("no-store")) {
     return `Expected Cache-Control containing no-store, got ${JSON.stringify(cacheControl)}`;
   }
@@ -185,7 +201,7 @@ export function validateHealthPayload({ status, headers, text, latencyMs, maxLat
   return null;
 }
 
-export function validateDashboardShell({ status, headers, html }) {
+export function validateDashboardShell({ status, headers, html, requireEmptyToken = true }) {
   if (status !== 200) {
     return `Expected / status 200, got ${status}`;
   }
@@ -193,7 +209,7 @@ export function validateDashboardShell({ status, headers, html }) {
   if (headerErr) {
     return headerErr;
   }
-  const contentType = headers.get("content-type") ?? "";
+  const contentType = readHeader(headers, "content-type") ?? "";
   if (!contentType.toLowerCase().includes("text/html")) {
     return `Expected text/html content-type, got ${JSON.stringify(contentType)}`;
   }
@@ -205,7 +221,7 @@ export function validateDashboardShell({ status, headers, html }) {
   if (!metaMatch) {
     return "Dashboard HTML missing ccar-instance-token meta tag";
   }
-  if (metaMatch[1] !== "") {
+  if (requireEmptyToken && metaMatch[1] !== "") {
     return "Unauthenticated GET / must render an empty ccar-instance-token meta tag";
   }
   return null;
@@ -219,7 +235,7 @@ export function validateStaticAsset({ status, headers, body, expectedMimeSubstri
   if (headerErr) {
     return headerErr;
   }
-  const contentType = headers.get("content-type") ?? "";
+  const contentType = readHeader(headers, "content-type") ?? "";
   if (!contentType.toLowerCase().includes(expectedMimeSubstring)) {
     return `Expected ${label} content-type containing ${expectedMimeSubstring}, got ${JSON.stringify(contentType)}`;
   }
