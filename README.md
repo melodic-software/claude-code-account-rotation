@@ -206,9 +206,9 @@ Three points are gray:
 - The [legal page](https://code.claude.com/docs/en/legal-and-compliance) says "developers may not
   collect, store, or intermediate Claude.ai credentials or session tokens". The tool stores and
   moves your own tokens between your own folders, and refreshes parked ones with Claude Code's
-  `client_id`, which no source above names. The closest rule is in the Usage Policy: no access to
-  Claude through services that "misrepresent the product or client being used". Both rules are about
-  offering Claude to others, which this tool does not do; neither names your own credentials.
+  `client_id`, which no source above names. The closest rule is on the log-in page, which prohibits
+  "third-party tools that misrepresent their identity to Anthropic's servers". The legal page's rule
+  is about offering Claude to others, which this tool does not do. Neither names your own credentials.
 
 #### Known enforcement (public reports)
 
