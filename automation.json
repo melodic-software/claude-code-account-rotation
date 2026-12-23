@@ -25,7 +25,7 @@
       "gitleaks": true,
       "editorconfig": true,
       "markdown": true,
-      "shellcheck": false,
+      "shellGlobs": "src/ClaudeCodeAccountRotation.App/follower-log",
       "actionlint": true,
       "execBit": true,
       "machineSpecificPaths": true,

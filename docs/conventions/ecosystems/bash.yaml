@@ -3,7 +3,7 @@ globs: ["*.sh", "*.bash", "follower-log"]
 project-discovery: []
 build-cmd: null
 test-cmd: null
-check-cmd: 'rc="${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/.shellcheckrc"; git ls-files -z -- ''*.sh'' | xargs -0 shellcheck --rcfile "$rc" && shellcheck --rcfile "$rc" --shell=sh src/ClaudeCodeAccountRotation.App/follower-log'
+check-cmd: 'shellcheck --rcfile="${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/.shellcheckrc" <files>'
 fix-cmd: "shfmt -w <files>"
 code-fix-cmd: null
 opt-in: "shellcheck always applies to shell files"
