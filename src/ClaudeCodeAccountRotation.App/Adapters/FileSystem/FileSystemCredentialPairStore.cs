@@ -8,25 +8,12 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// The file credential store Windows and Linux share: the live pair at
-/// <c>&lt;live dir&gt;/.credentials.json</c> and one parked pair per profile
-/// folder. Park and unpark are renames on one volume, so at no instant do two
-/// files hold the same refresh token, and there is deliberately no copy path.
-/// </summary>
 internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
 {
     public const string FileName = ".credentials.json";
 
-    /// <summary>
-    /// The mailbox root inside the store, one directory per other side. It sits
-    /// under the profiles root so a claim stays a single-volume rename, and it
-    /// is named with a leading dot so the folder listing, which wants an
-    /// identity file in every directory it reports, passes over it.
-    /// </summary>
     public const string TransitDirectoryName = ".transit";
 
-    /// <summary>What the other side calls a pair it has exported but this side has not promoted yet.</summary>
     public const string IncomingSuffix = ".incoming";
 
     private const string DaemonLockFileName = "daemon.lock";
@@ -104,12 +91,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// The claim: renames a slot's parked pair into the named side's mailbox
-    /// under the store, and answers where it went. One volume, because the
-    /// mailbox is inside the store, so this is the same rename park and unpark
-    /// already are and there is no copy path on this side, ever.
-    /// </summary>
     public Task<string> ClaimToMailboxAsync(string folderPath, SideName side, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -121,21 +102,8 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         return Task.FromResult(destination);
     }
 
-    /// <summary>
-    /// The mailbox exists before the other side is asked to write into it. A
-    /// claim creates it on the way past, and a release makes no claim: without
-    /// this, the first park-back after a fresh install would have the follower
-    /// export into a directory that is not there.
-    /// </summary>
     public void EnsureMailbox(SideName side) => Directory.CreateDirectory(MailboxFor(side));
 
-    /// <summary>
-    /// The claim reversed: renames a claimed file back out of the mailbox into
-    /// the slot it came from. This is the unclaim of design 9.1, and it runs
-    /// only once the other side has answered a definite "not imported": a
-    /// claimed file the follower may already have staged from is never taken
-    /// back blind.
-    /// </summary>
     public Task UnclaimFromMailboxAsync(string folderPath, SideName side, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -145,22 +113,8 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// <b>L3b, the export gate.</b> Reads the file the other side exported,
-    /// <b>natively</b>, on the store's own volume, through a fresh open, and
-    /// answers its fingerprint. An absent file, a short or torn read, and an
-    /// one that will not parse are all failures with a reason, never an exception: the
-    /// gate exists so that a bad crossing costs a refused switch, and a
-    /// refusal is how it says so.
-    /// <para>
-    /// This read is the only check in the design that does not go through the
-    /// layer under suspicion. Section 3 measured <c>fsync</c> over DrvFs
-    /// returning 0 without measuring durability, and the follower's own F4
-    /// read-back is a 9P read that the mount cache can serve; reading here, on
-    /// the volume that owns the bytes, is what turns that assumption into a
-    /// per-switch verification.
-    /// </para>
-    /// </summary>
+    // Read again here, on the store's own volume: the other side's read over its 9P mount can come from the mount's cache:
+    // https://docs.kernel.org/filesystems/9p.html
     public async Task<Result<RefreshTokenFingerprint, string>> ReadExportedFingerprintAsync(
         string folderPath,
         SideName side,
@@ -183,13 +137,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
             : Result<RefreshTokenFingerprint, string>.Success(exported.Fingerprint);
     }
 
-    /// <summary>
-    /// The promote: renames the pair the other side exported into this slot,
-    /// but only once its fingerprint is the one the caller expected. A
-    /// mismatch, a short read, or an absent export is a refusal and moves
-    /// nothing, which is what keeps a lineage the leader has not verified out
-    /// of the store.
-    /// </summary>
     public async Task<Result<Unit, string>> PromoteFromMailboxAsync(
         string folderPath,
         SideName side,
@@ -221,13 +168,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// The one thing that is done with an export nothing may park: it is moved,
-    /// by the same guarded rename every other credential move uses, out of the
-    /// mailbox and into quarantine, where it is neither promoted nor deleted.
-    /// The destination is answered so the banner can name the file the operator
-    /// has to decide about.
-    /// </summary>
     public Task<Result<string, string>> MoveExportToQuarantineAsync(
         string folderPath,
         SideName side,
@@ -313,22 +253,14 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         return null;
     }
 
-    /// <summary>Where a side's mailbox sits under a store: <c>&lt;store&gt;/.transit/&lt;side&gt;</c>.</summary>
     public static string MailboxPath(string profilesRoot, SideName side) =>
         Path.Combine(Path.GetFullPath(profilesRoot), TransitDirectoryName, side.Value);
 
-    /// <summary>
-    /// What a claimed pair is called in the mailbox: the slot's folder name and
-    /// the credential file name it had, so one mailbox holds one file per
-    /// account and the name says which account it belongs to.
-    /// </summary>
     public static string ClaimedFileName(string folderName) => folderName + FileName;
 
-    /// <summary>Where this slot's pair sits while the named side holds the claim.</summary>
     public string ClaimedPathFor(string folderPath, SideName side) =>
         Path.Combine(MailboxFor(side), ClaimedName(ProfileFolder(folderPath)));
 
-    /// <summary>Where the named side puts this slot's pair when it exports it back.</summary>
     public string ExportPathFor(string folderPath, SideName side) =>
         ClaimedPathFor(folderPath, side) + IncomingSuffix;
 
@@ -355,14 +287,6 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
             reason => throw new InvalidDataException("The credential file at " + path + " is unreadable: " + reason));
     }
 
-    /// <summary>
-    /// A rename that fails loudly instead of ever leaving two holders: the
-    /// destination must not exist, the device ids must agree when this
-    /// platform can read them, and the move itself is a rename. On Linux
-    /// <see cref="File.Move"/> is not used: across volumes, and across a bind
-    /// mount whose device ids match, it copies the file and then deletes it.
-    /// <c>renameat2</c> returns <c>EXDEV</c> instead, and that is a refusal.
-    /// </summary>
     private void Rename(string sourcePath, string destinationPath)
     {
         if (!File.Exists(sourcePath))

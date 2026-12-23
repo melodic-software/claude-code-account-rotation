@@ -4,12 +4,6 @@ using System.Security.Principal;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// The byte-level half of <see cref="AtomicJsonFile"/>: temp file beside the
-/// target, flushed to disk, renamed into place, with the same sharing-violation
-/// retry. The state-file patch uses it because it splices bytes rather than
-/// serializing a node.
-/// </summary>
 internal static class AtomicBytesFile
 {
     private static readonly TimeSpan _retryBudget = TimeSpan.FromSeconds(2);
@@ -33,14 +27,6 @@ internal static class AtomicBytesFile
         }
     }
 
-    /// <summary>
-    /// Writes <paramref name="content"/> so the finished file is readable and
-    /// writable by this user alone, including when <paramref name="path"/>
-    /// already exists and is wider. The bytes land in a temp file created with
-    /// <see cref="CreateOwnerOnly"/>, then <see cref="MoveIntoPlace(string, string, Action{string, string, bool})"/>
-    /// puts that file on the target. The move keeps the temp file's owner-only
-    /// mode or access list.
-    /// </summary>
     internal static void WriteOwnerOnly(string path, ReadOnlyMemory<byte> content)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -65,12 +51,6 @@ internal static class AtomicBytesFile
         }
     }
 
-    /// <summary>
-    /// The staging half of <see cref="WriteAsync"/>: writes and flushes the content
-    /// into a temp file beside <paramref name="path"/> and returns its path, for a
-    /// caller that must check something between the staging and the rename. The
-    /// caller owns the temp file from here: it moves it into place or deletes it.
-    /// </summary>
     internal static async Task<string> WriteTemporaryAsync(string path, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
         string temporaryPath = TemporaryPathBeside(Path.GetFullPath(path));
@@ -103,17 +83,6 @@ internal static class AtomicBytesFile
         }
     }
 
-    /// <summary>
-    /// Creates the file readable and writable by this user alone. These files
-    /// hold credential pairs and the recovery copy of a rotated one, and a
-    /// temp inherits the parent directory's permissions unless it is told
-    /// otherwise. A rename carries the permissions with the file, so a target
-    /// this writer creates is owner-only too, including when the target already
-    /// existed. The moved file keeps the temp's owner-only ACL. That replaces
-    /// the old Windows <c>ReplaceFile</c> path, which preserved the previous
-    /// file's DACL and also deleted the destination before the new file was
-    /// renamed.
-    /// </summary>
     internal static FileStream CreateOwnerOnly(string path)
     {
         if (OperatingSystem.IsWindows())
@@ -147,11 +116,6 @@ internal static class AtomicBytesFile
             security);
     }
 
-    /// <summary>
-    /// Deletes a file under the same sharing-violation retry as a replace: a scanner
-    /// holding a just-written file for a moment must not turn a finished operation
-    /// into a failure.
-    /// </summary>
     internal static Task DeleteWithRetryAsync(string path, CancellationToken cancellationToken) =>
         RetrySharingFailureAsync(() => File.Delete(path), cancellationToken);
 
@@ -177,6 +141,8 @@ internal static class AtomicBytesFile
     }
 
     internal static Task MoveIntoPlaceWithRetryAsync(string temporaryPath, string path, CancellationToken cancellationToken) =>
+        // Not File.Replace: without a backup file, a failed rename leaves no file at the target (ERROR_UNABLE_TO_MOVE_REPLACEMENT):
+        // https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew
         MoveIntoPlaceWithRetryAsync(temporaryPath, path, File.Move, cancellationToken);
 
     internal static async Task MoveIntoPlaceWithRetryAsync(string temporaryPath, string path, Action<string, string, bool> move, CancellationToken cancellationToken)
@@ -185,21 +151,6 @@ internal static class AtomicBytesFile
         await RetrySharingFailureAsync(() => MoveIntoPlace(temporaryPath, path, move), cancellationToken);
     }
 
-    /// <summary>
-    /// Puts <paramref name="temporaryPath"/> on <paramref name="path"/> in one
-    /// step on every platform, including Windows when the destination already
-    /// exists. <see cref="File.Replace(string, string, string?)"/> with a null
-    /// backup is not used: that call deletes the destination before the
-    /// replacement is renamed, and Win32 <c>ERROR_UNABLE_TO_MOVE_REPLACEMENT</c>
-    /// (1176) then leaves the destination missing. An exhausted retry would
-    /// delete the temp as well, and the state file would be gone.
-    /// <see cref="File.Move(string, string, bool)"/> is <c>MoveFileEx</c> with
-    /// <c>MOVEFILE_REPLACE_EXISTING</c> on Windows, which leaves the destination
-    /// in place when it fails, so the sharing-violation retry still has a file
-    /// to replace. The delegate is that move in production. A test passes one
-    /// that throws without touching the destination, which is the failure this
-    /// path has to survive.
-    /// </summary>
     internal static void MoveIntoPlace(string temporaryPath, string path, Action<string, string, bool> move)
     {
         ArgumentNullException.ThrowIfNull(move);

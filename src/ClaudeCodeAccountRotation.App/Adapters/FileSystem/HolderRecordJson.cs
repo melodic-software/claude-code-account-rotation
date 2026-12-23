@@ -7,18 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// A <see cref="HolderRecord"/> stored as a named JSON file in a store slot:
-/// the one reader and writer behind <see cref="HolderRecordFile"/> and
-/// <see cref="SupersededFamilyFile"/>, which differ only in the file name.
-/// Written through <see cref="AtomicJsonFile"/>, so it is owner-only on Windows
-/// like every other file this tool creates, and a reader sees the old bytes or
-/// the new bytes and never a torn file.
-/// <para>
-/// The record is an index, never a token, so every way of failing to read one
-/// answers the same: no record.
-/// </para>
-/// </summary>
 internal static class HolderRecordJson
 {
     public static async Task<HolderRecord?> ReadAsync(string folderPath, string fileName, CancellationToken cancellationToken)
@@ -102,7 +90,6 @@ internal static class HolderRecordJson
             cancellationToken);
     }
 
-    /// <summary>Removes the record, if there is one. A slot without one is already in the wanted state.</summary>
     public static Task DeleteAsync(string folderPath, string fileName, CancellationToken cancellationToken)
     {
         string path = Path.Combine(folderPath, fileName);

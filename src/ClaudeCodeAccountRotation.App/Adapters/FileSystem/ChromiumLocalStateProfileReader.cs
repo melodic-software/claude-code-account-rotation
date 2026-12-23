@@ -7,21 +7,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Reads each Chromium-family browser's <c>Local State</c>, the JSON file where
-/// the browser publishes its own profiles under <c>profile.info_cache</c>: the
-/// directory name as the key, the display name and usually the signed-in
-/// address as the value. That is where "which browser profile is this account
-/// already signed into" is answered without anyone guessing.
-/// <para>
-/// Read-only and forgiving, like every other read of a file another program
-/// owns. A running browser is writing this file, so the read goes through
-/// <see cref="SharedFileReader"/>; an absent file, an unreadable one, torn or
-/// malformed JSON, and a file with no <c>info_cache</c> are all one answer, no
-/// profiles for that browser, never a failed request. Nothing here writes into
-/// a browser's user data directory.
-/// </para>
-/// </summary>
 internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
 {
     private readonly Func<BrowserFamily, string?> _localStatePath;
@@ -40,11 +25,6 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         return profiles;
     }
 
-    /// <summary>
-    /// Where a browser keeps <c>Local State</c> on this platform, or null when
-    /// this platform has no known location for it. The Windows vendor segment
-    /// is the launcher's, so the two adapters cannot drift apart.
-    /// </summary>
     internal static string? LocalStatePath(BrowserFamily browser)
     {
         if (OperatingSystem.IsWindows())
@@ -135,12 +115,6 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         return profiles;
     }
 
-    /// <summary>
-    /// <c>Default</c> first, then <c>Profile N</c> by <c>N</c> so that
-    /// <c>Profile 10</c> follows <c>Profile 2</c>, then any other directory name
-    /// in ordinal order after all of those. Case-sensitive on purpose: these are
-    /// directory names the browser wrote, compared as the launcher passes them.
-    /// </summary>
     private static int CompareDirectories(string left, string right)
     {
         (int leftRank, int leftNumber) = Rank(left);
@@ -172,23 +146,11 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         return (2, 0);
     }
 
-    /// <summary>
-    /// The address the browser records for a profile. Written by another
-    /// program, so it goes through <see cref="AccountEmail.Parse"/>: the
-    /// allowlist refuses a display name, an empty string, and a directory-style
-    /// account, and each of those leaves the profile with no address rather
-    /// than throwing.
-    /// </summary>
     private static AccountEmail? SignedInAs(JsonElement profile) =>
         Text(profile, "user_name") is string address
             ? AccountEmail.Parse(address).Match(static parsed => (AccountEmail?)parsed, static _ => null)
             : null;
 
-    /// <summary>
-    /// A string this file carries, or null when it carries nothing usable.
-    /// Blank counts as nothing: an empty name would render an option the
-    /// operator cannot read, and an empty address is not an address.
-    /// </summary>
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value)
         && value.ValueKind == JsonValueKind.String

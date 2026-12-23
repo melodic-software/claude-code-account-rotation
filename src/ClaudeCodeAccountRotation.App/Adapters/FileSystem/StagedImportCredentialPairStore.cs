@@ -4,24 +4,8 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// The follower's half of the hand-off: the four file steps that carry a
-/// credential pair across the volume boundary, F3 to F6 of the design's
-/// section 9.2.
-/// <para>
-/// A rename cannot cross the boundary — <c>rename(2)</c> from <c>/mnt/c</c> to
-/// ext4 is <c>EXDEV</c> — so this is the one place in the product that copies a
-/// credential file. Every copy here is followed by a flush to disk, a read-back
-/// <b>through a fresh open</b>, and a fingerprint comparison; a mismatch fails
-/// and the caller unwinds, so a copy is never trusted on the strength of having
-/// returned. "Moved, never copied" holds as "at most one reachable copy at
-/// every instant": the second copy always lives under a name only this follower
-/// and the leader's coordinator open.
-/// </para>
-/// </summary>
 internal sealed class StagedImportCredentialPairStore
 {
-    /// <summary>The staging name: beside the live file, on the live volume, so F5 is an atomic replace.</summary>
     public const string StagingFileName = ".credentials.json.incoming";
 
     private readonly TimeProvider _timeProvider;
@@ -42,25 +26,12 @@ internal sealed class StagedImportCredentialPairStore
 
     public string StagingPath { get; }
 
-    /// <summary>The live pair as it is on disk right now, read through a fresh open every time.</summary>
     public Task<CredentialPair?> ReadLiveAsync(CancellationToken cancellationToken) =>
         ReadFreshAsync(LivePath, cancellationToken);
 
-    /// <summary>
-    /// Whether the live file is there and is what the CLI leaves behind a
-    /// logout, by <see cref="CredentialPair.IsLoggedOut"/>. A missing file and a
-    /// torn one are not.
-    /// </summary>
     public async Task<bool> LiveIsLoggedOutAsync(CancellationToken cancellationToken) =>
         await ReadObjectAsync(LivePath, cancellationToken) is JsonObject raw && CredentialPair.IsLoggedOut(raw);
 
-    /// <summary>
-    /// The logout's own step: the dead <c>claudeAiOauth</c> block leaves the live
-    /// file and every sibling key (<c>mcpOAuth</c> and whatever else the CLI
-    /// keeps there) stays, written back owner-only. A file left with no key is
-    /// deleted. The caller has already found the file to be a logout, so no
-    /// refresh token of this login is removed; repeating it changes nothing.
-    /// </summary>
     public async Task RemoveLoggedOutLoginAsync(CancellationToken cancellationToken)
     {
         if (await ReadObjectAsync(LivePath, cancellationToken) is not JsonObject raw || !CredentialPair.IsLoggedOut(raw))
@@ -78,36 +49,15 @@ internal sealed class StagedImportCredentialPairStore
         }
     }
 
-    /// <summary>The staged pair, or null when nothing is staged.</summary>
     public Task<CredentialPair?> ReadStagedAsync(CancellationToken cancellationToken) =>
         ReadFreshAsync(StagingPath, cancellationToken);
 
-    /// <summary>
-    /// F3, stage: copy the leader's claimed file into the live volume beside the
-    /// live pair and prove the bytes landed as <paramref name="expected"/>.
-    /// </summary>
     public Task<Result<Unit, string>> StageAsync(string claimedPath, RefreshTokenFingerprint expected, CancellationToken cancellationToken) =>
         CopyVerifiedAsync(claimedPath, StagingPath, expected, "stage", cancellationToken);
 
-    /// <summary>
-    /// F4, export: copy the outgoing live pair to the mailbox and prove the
-    /// bytes landed as <paramref name="expected"/>. The read-back is through a
-    /// fresh open, but it is still a read over the mount under suspicion, which
-    /// is why the leader reads the same file natively before any commit.
-    /// </summary>
     public Task<Result<Unit, string>> ExportAsync(string exportPath, RefreshTokenFingerprint expected, CancellationToken cancellationToken) =>
         CopyVerifiedAsync(LivePath, exportPath, expected, "export", cancellationToken);
 
-    /// <summary>
-    /// F5, swap: replace the live pair with the staged one. The caller has
-    /// already re-read the live file and found the pair it exported; this is the
-    /// step that destroys the outgoing account's last local copy, so it is
-    /// reached only from a commit.
-    /// <para>
-    /// The replace is a same-volume rename, atomic on ext4 and on NTFS: no
-    /// instant exists in which the live name is absent or half written.
-    /// </para>
-    /// </summary>
     public Result<Unit, string> Swap()
     {
         if (!File.Exists(StagingPath))
@@ -120,18 +70,6 @@ internal sealed class StagedImportCredentialPairStore
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// F5 for a release: the live pair goes, and the export the leader has
-    /// already read natively on the store's own volume is what is left.
-    /// <para>
-    /// It is the same act as <see cref="Swap"/> — the step that destroys the
-    /// outgoing account's last local copy — with no incoming pair to put in its
-    /// place, so it is reached only from a commit and only after the gate. The
-    /// one file this product ever deletes on purpose is the redundant copy of a
-    /// lineage that is verified somewhere else; there is no rename to make it
-    /// out of, because a release leaves this directory holding nothing.
-    /// </para>
-    /// </summary>
     public Result<Unit, string> RemoveLive()
     {
         if (!File.Exists(LivePath))
@@ -143,14 +81,12 @@ internal sealed class StagedImportCredentialPairStore
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>F6, release: drop the leader's claimed file, now that the same lineage is live here.</summary>
     public static void Release(string claimedPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimedPath);
         DeleteIfPresent(claimedPath);
     }
 
-    /// <summary>Unwind: the staging file and the export are the only two files an abort ever removes.</summary>
     public void DeleteStaging() => DeleteIfPresent(StagingPath);
 
     public static void DeleteIfPresent(string path)
@@ -161,11 +97,6 @@ internal sealed class StagedImportCredentialPairStore
         }
     }
 
-    /// <summary>
-    /// A credential file read through an open of its own: no cached handle, no
-    /// reused stream. Every fingerprint this class compares comes from here, so
-    /// no verification is ever answered out of a buffer the write left behind.
-    /// </summary>
     public static async Task<CredentialPair?> ReadFreshAsync(string path, CancellationToken cancellationToken)
     {
         if (await ReadObjectAsync(path, cancellationToken) is not JsonObject raw)

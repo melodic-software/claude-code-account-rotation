@@ -9,22 +9,14 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>What one child process run returned, or why it could not run.</summary>
 internal delegate Task<Result<(int ExitCode, string Output), string>> CommandRunner(IReadOnlyList<string> arguments, CancellationToken cancellationToken);
 
-/// <summary>Every process on the machine, or why they could not be listed.</summary>
 internal delegate Task<Result<IReadOnlyList<ProcessEntry>, string>> ProcessLister(CancellationToken cancellationToken);
 
-/// <summary>Ends one recorded process and waits, bounded, for it to exit. Success when it is already gone.</summary>
 internal delegate Task<Result<Unit, string>> ProcessKiller(ProcessEntry process, CancellationToken cancellationToken);
 
-/// <summary>
-/// One row of the process table: <c>Win32_Process</c>'s id, parent id, image
-/// name, command line and creation time. No time is a row that did not report one.
-/// </summary>
 internal sealed record ProcessEntry(int Id, int ParentId, string Name, string? CommandLine, DateTimeOffset? Started = null);
 
-/// <summary>No task configured, or not Windows: never running, and nothing to restart.</summary>
 internal sealed class NoRemoteControlTask : IRemoteControlTask
 {
     public string? Name => null;
@@ -35,44 +27,6 @@ internal sealed class NoRemoteControlTask : IRemoteControlTask
         Task.FromResult(Result<Unit, string>.Failure("no Remote Control task is configured"));
 }
 
-/// <summary>
-/// The Remote Control task through <c>schtasks.exe</c>: <c>/Query</c>,
-/// <c>/End</c>, <c>/Run</c>.
-/// <para>
-/// <c>/End</c> ends only the task's root process. Under it the provisioning
-/// task runs <c>conhost.exe --headless</c>, then <c>pwsh.exe</c>, then the
-/// <c>claude.exe</c> that is the server, and those two keep running, so a
-/// <c>/Run</c> after <c>/End</c> alone starts a second server. The restart
-/// therefore records the task's process tree first: the process whose command
-/// line carries the task action's own arguments, read from <c>/Query /XML</c>,
-/// and its descendants. A <c>claude remote-control</c> started in a terminal
-/// has no such ancestor and is not touched while its terminal runs. After <c>/End</c> the recorded
-/// descendants still running are ended, deepest first; only those ids. A
-/// running task with no such tree is neither ended nor run, and the restart
-/// fails so the operator is told.
-/// </para>
-/// <para>
-/// The task's server can outlive the shell that started it: then its parent
-/// id names no process, and no walk down from the task reaches it. A
-/// <c>claude.exe</c> whose arguments are exactly the server's, as the action's
-/// command names them, and whose parent is gone, or is a later process holding
-/// a reused id, is the task's too. It is ended with the tree, and the task is
-/// never run while one is left. A server with a live parent outside the tree
-/// is someone else's.
-/// </para>
-/// <para>
-/// The task is registered with MultipleInstances IgnoreNew, so a run sent
-/// while the old instance is still stopping is dropped; the restart polls
-/// until the task is no longer Running, within <see cref="StopBound"/>, before
-/// it runs it again.
-/// </para>
-/// <para>
-/// The task's state is read through Windows PowerShell's ScheduledTasks
-/// module, whose <c>State</c> is an enum, never from schtasks' text, which
-/// follows the display language. <c>/End</c> and <c>/Run</c> are judged by
-/// exit code alone.
-/// </para>
-/// </summary>
 internal sealed partial class ScheduledTaskRemoteControl(
     string name,
     CommandRunner schtasks,
@@ -92,21 +46,12 @@ internal sealed partial class ScheduledTaskRemoteControl(
     private static readonly TimeSpan _processTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan _killWait = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// How far a live process's start time may sit from the recorded one and
-    /// still be that process: CIM reports microseconds where the process API
-    /// reports 100 ns. An id reused by a later process starts far outside it.
-    /// </summary>
+    // CIM reports a start time in microseconds, and the process API in 100 ns ticks:
+    // https://learn.microsoft.com/en-us/windows/win32/wmisdk/cim-datetime
     private static readonly TimeSpan _startTolerance = TimeSpan.FromSeconds(1);
 
     public string? Name => name;
 
-    /// <summary>
-    /// Whether the task is Running, or has stopped while a server of its own,
-    /// orphaned when its shell exited, still runs: either needs the restart,
-    /// which ends that server before it runs the task. The process table is
-    /// read only for a task found stopped, once per call.
-    /// </summary>
     public async Task<Result<bool, string>> IsRunningAsync(CancellationToken cancellationToken)
     {
         Result<bool, string> status = await StatusAsync(cancellationToken);
@@ -136,13 +81,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         return Result<bool, string>.Success(Orphans(table.Value, action.Value.Arguments, _expand).Count > 0);
     }
 
-    /// <summary>
-    /// Whether the task is Running, or why that could not be read, from the
-    /// ScheduledTasks module's <c>State</c>: an enum, printed as its number, so
-    /// no display language changes the answer. No output is a task that is not
-    /// registered, which is not running; a run that fails or exits non-zero is
-    /// a failure, and a restart never takes it for stopped.
-    /// </summary>
     private async Task<Result<bool, string>> StatusAsync(CancellationToken cancellationToken)
     {
         Result<(int ExitCode, string Output), string> query = await powershell(
@@ -174,10 +112,10 @@ internal sealed partial class ScheduledTaskRemoteControl(
             : Result<bool, string>.Failure("Get-ScheduledTask printed an unexpected state: " + state);
     }
 
-    /// <summary><c>Microsoft.Management.Infrastructure.CimInstance</c>'s <c>StateEnum</c>: Running is 4.</summary>
+    // TASK_STATE_RUNNING:
+    // https://learn.microsoft.com/en-us/windows/win32/taskschd/registeredtask-state
     internal const int RunningState = 4;
 
-    /// <summary>The state query, with the task name as a single-quoted PowerShell literal.</summary>
     internal static string StateScript(string taskName) =>
         "$task = Get-ScheduledTask -TaskPath '\\' -TaskName '" + taskName.Replace("'", "''", StringComparison.Ordinal)
         + "' -ErrorAction SilentlyContinue; foreach ($t in @($task)) { [int]$t.State }";
@@ -259,6 +197,8 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return endedAll;
         }
 
+        // The task is registered with IgnoreNew, which drops a run while the old instance is still stopping:
+        // https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-multipleinstances
         long started = timeProvider.GetTimestamp();
         while (true)
         {
@@ -279,11 +219,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
     }
 
-    /// <summary>
-    /// Ends each recorded process, deepest first: the server before the shell
-    /// that started it. Any that could not be ended fail the whole, so nothing
-    /// runs the task beside it.
-    /// </summary>
     private async Task<Result<Unit, string>> EndAllAsync(IReadOnlyList<ProcessEntry> tree, string failure, CancellationToken cancellationToken)
     {
         List<string> survivors = [];
@@ -301,7 +236,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             : Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>The first <c>Exec</c> action's command and arguments from <c>/Query /XML</c>, or null when it has none.</summary>
     internal static (string Command, string Arguments)? Action(string xml)
     {
         Match command = CommandElement().Match(xml);
@@ -314,26 +248,9 @@ internal sealed partial class ScheduledTaskRemoteControl(
         return (WebUtility.HtmlDecode(command.Groups[1].Value.Trim()), arguments.Success ? WebUtility.HtmlDecode(arguments.Groups[1].Value.Trim()) : string.Empty);
     }
 
-    /// <summary>
-    /// The task's running tree in breadth-first order, roots first: every
-    /// process whose image is the action's command and whose command line
-    /// carries the action's arguments, every orphaned server of the task, and
-    /// every descendant of those. Empty when the action has no arguments to
-    /// tell its process from any other.
-    /// </summary>
     internal static IReadOnlyList<ProcessEntry> TaskTree(IReadOnlyList<ProcessEntry> table, string command, string arguments, Func<string, string> expand) =>
         Walk(table, [.. Roots(table, command, arguments, expand), .. Orphans(table, arguments, expand)]);
 
-    /// <summary>
-    /// The processes the task itself started: image the action's command,
-    /// command line carrying the action's arguments.
-    /// <para>
-    /// Names are compared without <c>.exe</c>, because a task may name its
-    /// command <c>pwsh</c> while the process table says <c>pwsh.exe</c>; and
-    /// the arguments match as written or with environment variables expanded,
-    /// as Task Scheduler starts them.
-    /// </para>
-    /// </summary>
     private static IReadOnlyList<ProcessEntry> Roots(IReadOnlyList<ProcessEntry> table, string command, string arguments, Func<string, string> expand)
     {
         if (string.IsNullOrWhiteSpace(arguments))
@@ -349,13 +266,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             && (line.Contains(arguments, StringComparison.OrdinalIgnoreCase) || line.Contains(expanded, StringComparison.OrdinalIgnoreCase)))];
     }
 
-    /// <summary>
-    /// The task's servers no walk from its roots reaches: a <c>claude.exe</c>
-    /// whose arguments are exactly those the action passes to <c>claude</c>,
-    /// and whose parent is not in the table or started after it, which is an
-    /// id reused once the real parent exited. A server with a live parent is
-    /// either in the tree or someone else's, and is not one.
-    /// </summary>
     private static IReadOnlyList<ProcessEntry> Orphans(IReadOnlyList<ProcessEntry> table, string arguments, Func<string, string> expand)
     {
         Match server = ServerArguments().Match(expand(arguments));
@@ -375,7 +285,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
                 || parent.Started > process.Started))];
     }
 
-    /// <summary>The given roots and every descendant of them, breadth first, each once.</summary>
     private static List<ProcessEntry> Walk(IReadOnlyList<ProcessEntry> table, IReadOnlyList<ProcessEntry> roots)
     {
         HashSet<int> seen = [];
@@ -392,10 +301,8 @@ internal sealed partial class ScheduledTaskRemoteControl(
         return tree;
     }
 
-    /// <summary>Arguments with their runs of white space as one space, ends trimmed.</summary>
     private static string Spaced(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    /// <summary>A path's file name without directory, quotes or a trailing <c>.exe</c>.</summary>
     private static string ImageName(string path)
     {
         string file = Path.GetFileName(path.Trim().Trim('"').Replace('\\', '/'));
@@ -415,10 +322,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             : Result<Unit, string>.Failure("schtasks " + verb + " exited with code " + step.Value.ExitCode + ": " + step.Value.Output.Trim());
     }
 
-    /// <summary>
-    /// An executable from the system directory, never from PATH, with its
-    /// arguments as a list and a bounded wait. Its combined output is returned.
-    /// </summary>
     public static CommandRunner WindowsRunner(string executable) => async (arguments, cancellationToken) =>
     {
         ProcessStartInfo startInfo = new(executable)
@@ -460,11 +363,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
     };
 
-    /// <summary>
-    /// <c>Win32_Process</c> through Windows PowerShell's <c>Get-CimInstance</c>:
-    /// .NET's own process API has neither the parent id nor the command line.
-    /// One run per restart, never per poll.
-    /// </summary>
     public static ProcessLister WindowsProcessLister(CommandRunner powershell) =>
         async cancellationToken =>
         {
@@ -489,7 +387,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return ParseProcessTable(listed.Value.Output);
         };
 
-    /// <summary>Windows PowerShell from the system directory, never from PATH: present on every Windows, with the ScheduledTasks and CIM cmdlets.</summary>
     public static CommandRunner WindowsPowerShell(string systemDirectory) =>
         WindowsRunner(Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
 
@@ -518,12 +415,6 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
     }
 
-    /// <summary>
-    /// Ends one recorded process. An id now held by a process of another name
-    /// was reused after the recorded one exited, and is left alone. One of the
-    /// same name started at another time is left alone too, but as a failure:
-    /// a start time read wrongly must never let the task run beside its server.
-    /// </summary>
     public static async Task<Result<Unit, string>> KillRecordedAsync(ProcessEntry recorded, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recorded);
@@ -572,16 +463,11 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
     }
 
-    /// <summary>
-    /// Whether a live process is the recorded one: the same image name and,
-    /// when a start time was recorded, a start within <see cref="_startTolerance"/> of it.
-    /// </summary>
     internal static bool IsRecorded(ProcessEntry recorded, string liveName, DateTimeOffset? liveStarted) =>
         string.Equals(liveName, Path.GetFileNameWithoutExtension(recorded.Name), StringComparison.OrdinalIgnoreCase)
         && (recorded.Started is not DateTimeOffset started
             || (liveStarted is DateTimeOffset live && (live - started).Duration() <= _startTolerance));
 
-    /// <summary>One <c>Win32_Process</c> row as <c>ConvertTo-Json</c> writes it, its creation time as a UTC file time.</summary>
     private sealed record CimProcess(int ProcessId, int ParentProcessId, string? Name, string? CommandLine, long? Started);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Remote Control task {Task} restarted")]
@@ -599,11 +485,9 @@ internal sealed partial class ScheduledTaskRemoteControl(
     [GeneratedRegex("<Arguments>(.*?)</Arguments>", RegexOptions.Singleline)]
     private static partial Regex ArgumentsElement();
 
-    /// <summary>What the action passes to <c>claude</c>: from <c>remote-control</c> to the closing quote or the end.</summary>
     [GeneratedRegex("""(?:^|[\s"'\\/])claude(?:\.exe)?"?\s+(remote-control(?:\s[^"']*)?)""", RegexOptions.IgnoreCase)]
     private static partial Regex ServerArguments();
 
-    /// <summary>A command line's executable: quoted, or up to the first <c>claude</c> or <c>claude.exe</c> that ends a word.</summary>
     [GeneratedRegex("""^\s*(?:"[^"]*"|.*?claude(?:\.exe)?(?=\s|$))""", RegexOptions.IgnoreCase)]
     private static partial Regex LeadingImage();
 }

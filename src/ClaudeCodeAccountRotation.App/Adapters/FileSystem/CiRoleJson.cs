@@ -4,10 +4,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// The JSON identity of a <see cref="CiRole"/>, shared by the roster, its sync
-/// metadata and the lane history, on disk and between peers.
-/// </summary>
 internal static class CiRoleJson
 {
     public static JsonObject Write(CiRole role)

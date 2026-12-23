@@ -14,11 +14,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// Direct HTTPS mesh transport implementing <see cref="IPeerTransport"/>.
-/// Signs every request over canonical bytes with <see cref="IPeerCrypto"/>
-/// and never follows HTTP redirects.
-/// </summary>
 internal sealed class DirectMeshHttpsTransport : IPeerTransport
 {
     public static readonly TimeSpan SyncProbeTimeout = RemotePeerHttpClientPool.SyncProbeTimeout;

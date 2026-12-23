@@ -8,24 +8,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 
-/// <summary>
-/// The freedesktop Secret Service through libsecret's
-/// <c>secret_password_*v_sync</c> calls (the non-variadic forms), one item
-/// per key under this tool's schema in the default collection.
-/// <para>
-/// It refuses rather than degrades: with no libsecret, no session bus, no
-/// provider on it, or a locked collection, a key is not kept at all. libsecret
-/// itself switches to its own file backend inside a flatpak or snap, or when
-/// <c>SECRET_BACKEND</c> names another backend, so those are refused before it
-/// is called. A probe stores, reads back and clears an item of its own, since
-/// a provider that is present can still refuse to store.
-/// </para>
-/// <para>
-/// Every buffer this class fills with a key is zeroed before it is freed, and
-/// a key libsecret returns is released with <c>secret_password_free</c>, which
-/// clears it. A call that does not answer within its bound is cancelled.
-/// </para>
-/// </summary>
 internal sealed class LibsecretStore(string libraryName, Func<string, string?> environment, Func<string, bool> pathExists, TimeSpan callBound) : ISecretStore
 {
     public const string DefaultLibrary = "libsecret-1.so.0";
@@ -96,11 +78,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     private static Result<Unit, string> ClearConfirmed(Api api, string kind, string email, nint cancellable) =>
         AfterClear(api.Clear(kind, email, cancellable), () => api.Exists(kind, email, cancellable));
 
-    /// <summary>
-    /// What a delete came to, from the clear's result and, when the clear
-    /// raised no error, a lookup afterwards: found is a refusal, an error is
-    /// that error, and nothing found is the only success.
-    /// </summary>
     internal static Result<Unit, string> AfterClear(Result<bool, string> cleared, Func<Result<bool, string>> stillStored)
     {
         ArgumentNullException.ThrowIfNull(stillStored);
@@ -120,10 +97,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
             : Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// Refuses what must not reach libsecret, then runs <paramref name="call"/>
-    /// on its own thread with a cancellable the bound and the request both cancel.
-    /// </summary>
     private async Task<Result<T, string>> RunAsync<T>(Func<Api, nint, Result<T, string>> call, CancellationToken cancellationToken)
     {
         if (FileBackend() is string fileBackend)
@@ -184,11 +157,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         !string.IsNullOrEmpty(environment("DBUS_SESSION_BUS_ADDRESS"))
         || (environment("XDG_RUNTIME_DIR") is string runtime && runtime.Length > 0 && pathExists(Path.Combine(runtime, "bus")));
 
-    /// <summary>
-    /// Names a GError for the page. Only a failure to reach a provider on the
-    /// bus reads as "no Secret Service provider"; every other error, including
-    /// G_IO_ERROR_DBUS_ERROR, is the provider refusing.
-    /// </summary>
     internal static string Describe(string domain, int code, string message) => domain switch
     {
         // GDBusError: SERVICE_UNKNOWN = 2, NAME_HAS_NO_OWNER = 3, NO_SERVER = 11.
@@ -206,7 +174,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Shape of the libsecret calls, which report failure through a GError** out pointer.")]
     private unsafe delegate T NativeCall<out T>(nint schema, nint attributes, nint* error);
 
-    /// <summary>The libsecret, GLib and GIO entry points, resolved once.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Holds the libsecret, GLib and GIO exports as unmanaged function pointers resolved with NativeLibrary.GetExport; calling them requires unsafe code.")]
     private sealed unsafe class Api
     {
@@ -323,14 +290,9 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                 }
             });
 
-        /// <summary>
-        /// True when an item was removed. FALSE with no GError is either
-        /// nothing matched or every match locked, so the store confirms it with a lookup.
-        /// </summary>
         public Result<bool, string> Clear(string kind, string email, nint cancellable) =>
             With(kind, email, (schema, attributes, error) => _clear(schema, attributes, cancellable, error) != 0);
 
-        /// <summary>Whether an item matches, with any value found freed (and cleared) at once, never decoded.</summary>
         public Result<bool, string> Exists(string kind, string email, nint cancellable) =>
             With(kind, email, (schema, attributes, error) =>
             {
@@ -344,10 +306,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
                 return true;
             });
 
-        /// <summary>
-        /// Builds the schema and the two attributes, runs <paramref name="call"/>,
-        /// turns any GError it set into a refusal, and frees all of it.
-        /// </summary>
         private Result<T, string> With<T>(string kind, string email, NativeCall<T> call)
         {
             using Utf8 schemaName = new(SchemaName);
@@ -395,7 +353,6 @@ internal sealed class LibsecretStore(string libraryName, Func<string, string?> e
         }
     }
 
-    /// <summary>A NUL-terminated UTF-8 copy of a string that is not a secret, freed on dispose.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "Owns a NUL-terminated UTF-8 buffer that libsecret receives as a native char pointer.")]
     private readonly unsafe struct Utf8 : IDisposable
     {

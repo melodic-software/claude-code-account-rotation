@@ -5,13 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Claude Code's state file (<c>~/.claude.json</c>, or <c>&lt;CLAUDE_CONFIG_DIR&gt;/.claude.json</c>
-/// when that variable is set). <c>oauthAccount</c> is rewritten by splicing the new
-/// value into the original bytes. The onboarding flag is the one extra key, and only
-/// when the caller asks and the flag is not already true. Every other byte of the
-/// file, including per-project trust and MCP state, is preserved.
-/// </summary>
 internal sealed class ClaudeStateFile
 {
     private const string AccountPropertyName = "oauthAccount";
@@ -27,11 +20,6 @@ internal sealed class ClaudeStateFile
     {
     }
 
-    /// <summary>
-    /// <paramref name="beforeReplace"/> runs after the patched bytes are staged and
-    /// before the file is re-read and replaced; tests use it to interleave a
-    /// session's rewrite at the one moment the detector must see it.
-    /// </summary>
     internal ClaudeStateFile(string path, Func<CancellationToken, Task>? beforeReplace)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -65,33 +53,9 @@ internal sealed class ClaudeStateFile
         }
     }
 
-    /// <summary>
-    /// Patches against the bytes on disk at the moment of the replace: the file is
-    /// read, the patched bytes are staged in a flushed temp file, then the file is
-    /// read again and replaced only if every byte is still what was read, so a
-    /// session's own rewrite of an unrelated key during the patch is re-read and
-    /// kept rather than overwritten with stale bytes. Bytes, not a length and a
-    /// last-write time: the CLI's rewrites often keep the length and can land
-    /// inside one timestamp tick. The only unguarded window is the rename itself.
-    /// A file that keeps changing across <see cref="MaxPatchAttempts"/> attempts
-    /// fails the patch instead of guessing; the journal then completes it at the
-    /// next startup. A read that lands on a half-written file fails the same way,
-    /// from <see cref="LocateRootValues"/>: splicing a block into bytes that are
-    /// not a whole document would write the file out as garbage.
-    /// This method rewrites the account block only and does not write
-    /// <c>hasCompletedOnboarding</c>.
-    /// </summary>
     public Task PatchAccountBlockAsync(OAuthAccountBlock account, CancellationToken cancellationToken) =>
         PatchAccountBlockCoreAsync(account, recordCompletedOnboarding: false, cancellationToken);
 
-    /// <summary>
-    /// Patches <paramref name="account"/> the way <see cref="PatchAccountBlockAsync"/>
-    /// does, and in that same compare-and-swap sets <c>hasCompletedOnboarding</c> to
-    /// JSON true when the key is absent or not already boolean true. A value that is
-    /// already boolean true is left as it stands, and <c>lastOnboardingVersion</c> is
-    /// never written. A release does not call this: clearing the account must not
-    /// add the key.
-    /// </summary>
     public Task PatchAccountBlockAndOnboardingAsync(OAuthAccountBlock account, CancellationToken cancellationToken) =>
         PatchAccountBlockCoreAsync(account, recordCompletedOnboarding: true, cancellationToken);
 
@@ -111,6 +75,8 @@ internal sealed class ClaudeStateFile
             {
                 await _beforeReplace(cancellationToken);
                 byte[]? current = await ReadBytesOrNullAsync(cancellationToken);
+                // Bytes, not length and mtime: a CLI rewrite can keep the length and land in the same coarse file timestamp:
+                // https://docs.kernel.org/filesystems/multigrain-ts.html
                 bool unchanged = original is null
                     ? current is null
                     : current is not null && current.AsSpan().SequenceEqual(original);
@@ -132,13 +98,6 @@ internal sealed class ClaudeStateFile
         throw new IOException("The state file " + Path + " kept changing while the account block was being patched; the switch is journaled and completes at the next startup.");
     }
 
-    /// <summary>
-    /// Splices the account value, and when asked the onboarding flag, into
-    /// <paramref name="basis"/>. Edits are applied from the last byte backward so
-    /// each earlier offset stays valid. A flag that is already boolean true is
-    /// not an edit. A missing property is inserted before the root object's
-    /// closing brace rather than rewritten over some other key.
-    /// </summary>
     private byte[] BuildPatchedBytes(byte[] basis, byte[] accountValue, bool recordCompletedOnboarding)
     {
         (ValueSpan? account, ValueSpan? onboarding) = LocateRootValues(basis, recordCompletedOnboarding);
@@ -184,23 +143,6 @@ internal sealed class ClaudeStateFile
     private async Task<byte[]?> ReadBytesOrNullAsync(CancellationToken cancellationToken) =>
         File.Exists(Path) ? await SharedFileReader.ReadAllBytesAsync(Path, cancellationToken) : null;
 
-    /// <summary>
-    /// The spans of the root <c>oauthAccount</c> value and, when
-    /// <paramref name="locateOnboarding"/> is true, the root
-    /// <c>hasCompletedOnboarding</c> value. Either is null when the file is a
-    /// JSON object without that property, read out of the whole document every time:
-    /// a file cut off after a block still yields a sound span, so the rest of the
-    /// bytes have to be read before one is handed back. Bytes that are not a whole
-    /// JSON document throw <see cref="InvalidDataException"/> rather than reading
-    /// as null or as a usable span: Claude
-    /// Code truncates this file and rewrites it in place, so a read lands on zero
-    /// bytes or half a document often enough to have taken the tool down, and "no
-    /// account block" is the answer every caller reads as "nobody is logged in". A
-    /// switch planned over that would park the live pair without the outgoing
-    /// account's block. The state file watcher already logs this exception and waits
-    /// for the next change; a switch fails with it and the journal completes at the
-    /// next startup.
-    /// </summary>
     private (ValueSpan? Account, ValueSpan? Onboarding) LocateRootValues(byte[] bytes, bool locateOnboarding)
     {
         try
@@ -275,14 +217,6 @@ internal sealed class ClaudeStateFile
         return result;
     }
 
-    /// <summary>
-    /// Inserts each <c>"name": value</c> before the root object's closing brace.
-    /// A comma separates a new property from one already in the object, and from
-    /// a property inserted just before it. A comma already sitting between the
-    /// last value and that brace is the separator, so it is not written again:
-    /// the reader accepts that trailing comma, and a second one would make the
-    /// document unreadable.
-    /// </summary>
     private static byte[] AppendProperties(byte[] original, List<(string Name, byte[] Value)> properties)
     {
         int closingBrace = Array.LastIndexOf(original, (byte)'}');
@@ -307,11 +241,6 @@ internal sealed class ClaudeStateFile
         return Splice(original, closingBrace, 0, insertion);
     }
 
-    /// <summary>
-    /// True when the last non-whitespace byte before the root object's closing
-    /// brace is a comma. JSON whitespace is space, tab, line feed, and carriage
-    /// return; anything else, including a comma inside a string, stays put.
-    /// </summary>
     private static bool HasTrailingComma(byte[] original, int closingBrace)
     {
         int index = closingBrace - 1;

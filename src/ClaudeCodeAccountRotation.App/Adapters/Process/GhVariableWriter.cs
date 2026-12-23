@@ -6,25 +6,13 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Which repositories may use an organization variable, as GitHub last
-/// answered: <c>all</c>, <c>private</c> or <c>selected</c>, and for
-/// <c>selected</c> the ids of those repositories.
-/// </summary>
 internal sealed record VariableVisibility(string Kind, IReadOnlyList<long> SelectedRepositoryIds);
 
-/// <summary>
-/// Changes the value of an organization's Actions variable that already
-/// exists, sending back the visibility read just before. Never creates or
-/// deletes one, and never writes a repository or environment variable.
-/// </summary>
 internal interface IGhVariableWriter
 {
-    /// <summary>A 404 comes back as a failure with that status: the variable does not exist and is not created.</summary>
     Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken);
 }
 
-/// <summary>The kill switches' form: a value of exactly <c>true</c> or <c>false</c>.</summary>
 internal static class GhVariableWriterExtensions
 {
     public static Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(this IGhVariableWriter writer, string organization, string name, bool value, VariableVisibility visibility, CancellationToken cancellationToken)
@@ -34,7 +22,6 @@ internal static class GhVariableWriterExtensions
     }
 }
 
-/// <summary>The writer when no <c>gh</c> could be found: every write fails with the reason.</summary>
 internal sealed class UnavailableGhVariableWriter(string reason) : IGhVariableWriter
 {
     public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken) =>
@@ -49,59 +36,21 @@ internal sealed class UnavailableGhVariableWriter(string reason) : IGhVariableWr
     }
 }
 
-/// <summary>
-/// <c>gh api --method PATCH orgs/&lt;org&gt;/actions/variables/&lt;name&gt; -f value=&lt;value&gt; -f visibility=&lt;kind&gt;</c>,
-/// plus <c>-F selected_repository_ids[]=&lt;id&gt;</c> per id when the kind is
-/// <c>selected</c>, through the shared <see cref="GhWriteGate"/>: one gh write
-/// at a time, at least a second apart.
-/// <para>
-/// "Update an organization variable" marks <c>visibility</c> optional but
-/// does not say an omitted one is kept, so the caller reads the current
-/// visibility first and this sends it back unchanged. Basis:
-/// https://docs.github.com/en/rest/actions/variables#update-an-organization-variable.
-/// <c>gh variable set</c> is never used: it sets visibility to private when
-/// none is given.
-/// </para>
-/// <para>
-/// Without <c>--include</c>, a refusal is told by gh's exit code, the
-/// <c>(HTTP nnn)</c> it prints on its error stream, and the body it prints on
-/// its output. Nothing gh prints is relayed.
-/// </para>
-/// </summary>
 internal sealed partial class GhVariableWriter(string executable, TimeSpan timeout, GhWriteGate gate) : IGhVariableWriter
 {
-    /// <summary>The gate this writer's PATCHes pass.</summary>
     internal GhWriteGate Gate => gate;
 
-    /// <summary>Why enterprise-scoped Actions variables are refused before invoking <c>gh api</c>.</summary>
     public const string EnterpriseVariableRefusal = ActionsScopePath.EnterpriseVariablesRefusal;
 
-    /// <summary>
-    /// <c>-f</c> for the value and the visibility, which GitHub takes as
-    /// strings; <c>-F</c> for each repository id, an integer. A selected
-    /// variable with no repositories sends <c>selected_repository_ids[]</c>
-    /// alone, which gh sends as an empty array (<c>gh api --help</c>).
-    /// </summary>
     public static IReadOnlyList<string> Arguments(string organization, string name, bool value, VariableVisibility visibility) =>
         Arguments(GitHubScopeTarget.Organization(organization), name, Flag(value), visibility);
 
-    /// <summary>
-    /// The value as one <c>-f</c> field, so gh sends it as a string. It is
-    /// one argument, never parsed by a shell, and the caller builds it from
-    /// a fixed shape (a flag or a timestamp), never from page input.
-    /// </summary>
     public static IReadOnlyList<string> Arguments(string organization, string name, string value, VariableVisibility visibility) =>
         Arguments(GitHubScopeTarget.Organization(organization), name, value, visibility);
 
-    /// <summary>Builds <c>gh api --method PATCH</c> arguments for a boolean variable at <paramref name="target"/>.</summary>
     public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, bool value, VariableVisibility? visibility = null) =>
         Arguments(target, name, Flag(value), visibility);
 
-    /// <summary>
-    /// Builds <c>gh api --method PATCH</c> arguments for <paramref name="target"/>.
-    /// Organization variables always carry visibility; repository variables omit
-    /// visibility fields; enterprise targets are refused.
-    /// </summary>
     public static IReadOnlyList<string> Arguments(GitHubScopeTarget target, string name, string value, VariableVisibility? visibility = null)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -122,7 +71,6 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
         return arguments;
     }
 
-    /// <summary>A kill switch's value as GitHub stores it.</summary>
     public static string Flag(bool value) => value ? "true" : "false";
 
     public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken)
@@ -148,7 +96,6 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
             : Read(path, run.Value);
     }
 
-    /// <summary>Exit 0 is GitHub's 204. Otherwise the status gh names, or the body's own <c>status</c>, decides.</summary>
     public static Result<Unit, GhApiFailure> Read(string path, GhExit exit)
     {
         ArgumentNullException.ThrowIfNull(exit);
@@ -180,6 +127,8 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
 
     private static void AppendVisibility(List<string> arguments, VariableVisibility visibility)
     {
+        // GitHub makes visibility optional but does not say that it keeps an omitted one, so the current one is sent back:
+        // https://docs.github.com/en/rest/actions/variables#update-an-organization-variable
         arguments.AddRange(["-f", "visibility=" + visibility.Kind]);
         if (visibility.Kind != "selected")
         {
@@ -188,6 +137,8 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
 
         if (visibility.SelectedRepositoryIds.Count == 0)
         {
+            // gh sends a key[] without a value as an empty array:
+            // https://cli.github.com/manual/gh_api
             arguments.AddRange(["-F", "selected_repository_ids[]"]);
             return;
         }

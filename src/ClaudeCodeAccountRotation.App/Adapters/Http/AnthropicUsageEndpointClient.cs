@@ -6,11 +6,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Http;
 
-/// <summary>
-/// One honest GET of the usage endpoint per read. The tool names itself in the
-/// User-Agent, sends the account's own access token, and makes no other request
-/// to any Anthropic service: nothing here touches the model API.
-/// </summary>
 internal sealed class AnthropicUsageEndpointClient : IUsageEndpointClient
 {
     private readonly HttpClient _http;

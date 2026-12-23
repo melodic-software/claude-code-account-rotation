@@ -5,14 +5,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Reads the <c>rate-limits</c> tee file that live sessions write, the
-/// free tier of the refresh contract. Every failure mode is an absent snapshot
-/// rather than an error: the file may not exist (no session has run with the
-/// rate-limits plugin), it may be mid-rewrite, it may carry no <c>rate_limits</c> (the
-/// session observed no subscription windows), and its values are written by
-/// other processes, so they are parsed and range-checked, never trusted.
-/// </summary>
 internal sealed class RateLimitsTeeFileReader(string teeFilePath)
 {
     private readonly string _teeFilePath = Path.GetFullPath(teeFilePath);
@@ -62,12 +54,6 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
             sevenDayResetsAt);
     }
 
-    /// <summary>
-    /// The tee's account identity. The reader contract calls every value in this
-    /// file untrusted and warns that a future account field may be an object of
-    /// arbitrary strings, so the e-mail goes through <see cref="AccountEmail.Parse"/>
-    /// and an unparsable one leaves the snapshot unattributed.
-    /// </summary>
     private static AccountEmail? AccountEmailOf(JsonElement root)
     {
         if (!root.TryGetProperty("account", out JsonElement account) || account.ValueKind != JsonValueKind.Object)
@@ -79,11 +65,6 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
         return email is null ? null : AccountEmail.Parse(email).Match(static parsed => (AccountEmail?)parsed, static _ => null);
     }
 
-    /// <summary>
-    /// One window, fail-open per the reader contract: a percentage outside 0 to
-    /// 100, or a non-numeric one, leaves that window unknown rather than making
-    /// the whole snapshot unreadable.
-    /// </summary>
     private static (double? Percent, DateTimeOffset? ResetsAt) Window(JsonElement windows, string name)
     {
         if (!windows.TryGetProperty(name, out JsonElement window) || window.ValueKind != JsonValueKind.Object)
