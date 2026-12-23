@@ -4,10 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.12.0] - 2026-12-23
 
 ### Removed
 
+- **Timed usage reads:** The leader no longer reads the usage of CI-role accounts every 15 minutes, or
+  of a roster account just after a usage window resets. Usage is read when the page opens, on Refresh,
+  for `--read-ci-usage`, and, for the live account, when the rate-limit stop hook fires. A parked
+  login's tokens are refreshed only inside a read or switch that someone asked for. Usage alerts and
+  their desktop notifications come only from reads that someone starts.
 - **Unused switches:** the CI check no longer reads or shows `LOCAL_CODEX_RUNNER_ENABLED`,
   `LOCAL_GEMINI_RUNNER_ENABLED` and `GOOGLE_PROVIDER_DISABLED`. The CI lanes have no Codex or
   Gemini runner and no Google provider.

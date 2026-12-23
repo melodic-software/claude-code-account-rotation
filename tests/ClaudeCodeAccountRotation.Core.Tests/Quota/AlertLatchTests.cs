@@ -5,7 +5,7 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
 /// <summary>
 /// The owner's rule: each threshold fires once per window reset, not on every
-/// fifteen-minute read. A window is told apart from the next one by its reset
+/// read. A window is told apart from the next one by its reset
 /// instant having passed.
 /// </summary>
 public sealed class AlertLatchTests

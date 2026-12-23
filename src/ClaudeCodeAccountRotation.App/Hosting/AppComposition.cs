@@ -345,11 +345,7 @@ internal static partial class AppComposition
         services.AddHostedService<StateFileWatcher>();
         services.AddSingleton<QuotaRefreshWorker>();
         services.AddHostedService(static provider => provider.GetRequiredService<QuotaRefreshWorker>());
-        services.AddSingleton<ScheduleDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddSingleton<CiRoleWaitDelay>(static (ceiling, cancellationToken) => Task.Delay(ceiling, cancellationToken));
-        services.AddHostedService<CiUsageSchedule>();
-        services.AddSingleton<UsageResetDelay>(static (wait, cancellationToken) => Task.Delay(wait, cancellationToken));
-        services.AddHostedService<UsageResetSchedule>();
         services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<ApiKeyAutoRotationSchedule>();
         services.AddHealthChecks();
@@ -594,9 +590,7 @@ internal static partial class AppComposition
     }
 
     /// <summary>
-    /// The outbound calls the tool ever makes, on demand or from the scheduled
-    /// usage reads (<see cref="CiUsageSchedule"/>, <see cref="UsageResetSchedule"/>),
-    /// each through the factory so no captive HttpClient outlives DNS.
+    /// The outbound calls the tool ever makes, each on demand and through the factory so no captive HttpClient outlives DNS.
     /// The factory's logging handler names every header at Trace and redacts
     /// every value unless told otherwise, which is what keeps a bearer token out
     /// of a log file. Naming headers to redact would *narrow* that default, so
