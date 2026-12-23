@@ -20,7 +20,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
-public sealed class ApiKeyAutoRotationTests
+public sealed partial class ApiKeyAutoRotationTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -1235,56 +1235,6 @@ public sealed class ApiKeyAutoRotationTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(" ")]
-    public async Task ATopRankedSpareWithoutAUsableStoredKeyGivesWayToTheNextOne(string? storedKey)
-    {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, _, _, _, TestClock clock) = await StartWithSwitchAsync("true", creditLeft: false, withSpare: true);
-        await using AppFactory app = factory;
-        AccountEmail first = Email("first@example.com");
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            roster => roster.With(new RosterEntry(first)
-            {
-                ConsoleApiKeySetOn = new DateOnly(2026, 12, 1),
-                CostSettingsConfirmedOn = new DateOnly(2026, 12, 1),
-                ApiCreditResetDay = 10,
-            }),
-            Token);
-        RecordExtraUsage(factory, first.Value, _extraOff, clock.GetUtcNow());
-        if (storedKey is not null)
-        {
-            await factory.Services.GetRequiredService<ISecretStore>().WriteAsync(SecretKind.ConsoleApiKey, first, storedKey, Token);
-        }
-
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
-
-        pass.RolesRotated.ShouldBe(1);
-        secretWriter.Writes.ShouldHaveSingleItem().Value.ShouldBe("sk-ant-spare@example.com");
-    }
-
-    [Fact]
-    public async Task ASpareWhoseExtraUsageTurnsOnWhileItsKeyIsReadIsNotUsed()
-    {
-        (AppFactory factory, _, ScriptedSecretWriter secretWriter, _, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchAsync("true", creditLeft: false, withSpare: true);
-        await using AppFactory app = factory;
-        MemorySecretStore secretStore = factory.Services.GetRequiredService<ISecretStore>().ShouldBeOfType<MemorySecretStore>();
-        List<AccountEmail> keysRead = [];
-        secretStore.OnRead = email =>
-        {
-            keysRead.Add(email);
-            RecordExtraUsage(factory, email.Value, _extraOn, clock.GetUtcNow().AddSeconds(1));
-        };
-
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
-
-        keysRead.ShouldHaveSingleItem().ShouldBe(Email("spare@example.com"));
-        pass.RolesRotated.ShouldBe(0);
-        pass.OrganizationsDisabled.ShouldBe(1);
-        secretWriter.Writes.ShouldBeEmpty();
-        switches[Metered].ShouldBe("false");
-    }
-
-    [Theory]
     [InlineData("false")]
     [InlineData("True")]
     public async Task ASwitchChangedDuringARotationStopsTheRolesStillToCome(string changedTo)
@@ -1635,11 +1585,9 @@ public sealed class ApiKeyAutoRotationTests
         }
     }
 
-    private sealed class MemorySecretStore : ISecretStore
+    private sealed partial class MemorySecretStore : ISecretStore
     {
         public Dictionary<(SecretKind Kind, AccountEmail Email), string> Stored { get; } = [];
-
-        public Action<AccountEmail>? OnRead { get; set; }
 
         public void Set(SecretKind kind, AccountEmail email, string value) => Stored[(kind, email)] = value;
 
@@ -1652,11 +1600,8 @@ public sealed class ApiKeyAutoRotationTests
             return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
 
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            OnRead?.Invoke(email);
-            return Task.FromResult(Result<string?, string>.Success(Stored.GetValueOrDefault((kind, email))));
-        }
+        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<string?, string>.Success(ReadStored(kind, email)));
 
         public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
         {
