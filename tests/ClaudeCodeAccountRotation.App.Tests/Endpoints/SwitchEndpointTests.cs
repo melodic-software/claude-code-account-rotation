@@ -81,6 +81,76 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
+    public async Task ActiveSessionsEndpointReportsRunningSessionsAndProbeErrors()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.ActiveSessions.Sessions = [new ActiveClaudeSession(4242, "claude")];
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/active-sessions", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["count"]!.GetValue<int>().ShouldBe(1);
+        JsonArray sessions = body["sessions"]!.AsArray();
+        sessions.Count.ShouldBe(1);
+        sessions[0]!["processId"]!.GetValue<int>().ShouldBe(4242);
+        sessions[0]!["processName"]!.GetValue<string>().ShouldBe("claude");
+        body["probeError"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ASwitchRefusesWithConflictWhenActiveClaudeSessionsAreRunning()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.ActiveSessions.Sessions =
+        [
+            new ActiveClaudeSession(1001, "claude"),
+            new ActiveClaudeSession(1002, "claude"),
+        ];
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.ActiveSessionsRunning));
+        body["message"]!.GetValue<string>().ShouldContain("2 active Claude Code sessions");
+        body["activeSessions"]!.AsArray().Count.ShouldBe(2);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+    }
+
+    [Fact]
+    public async Task AForcedSwitchProceedsEvenWhenActiveClaudeSessionsAreRunning()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.ActiveSessions.Sessions = [new ActiveClaudeSession(1001, "claude")];
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString("b@example.com") + "/switch?force=true", UriKind.Relative),
+            content: null,
+            TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        factory.ActiveSessions.DetectCalls.ShouldBe(0);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+    }
+
+    [Fact]
+    public async Task ASwitchFailsOpenWhenActiveSessionProbeReportsAnError()
+    {
+        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
+        factory.ActiveSessions.ProbeError = "cannot read /proc";
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+    }
+
+    [Fact]
     public async Task ASwitchRestartsARunningRemoteControlTask()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);

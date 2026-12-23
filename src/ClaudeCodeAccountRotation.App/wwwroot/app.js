@@ -100,6 +100,15 @@
       ? `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`
       : null;
   };
+  const activeSessionsForceQuestion = (body, name) => {
+    if (hooks?.activeSessionsForceQuestion) {
+      return hooks.activeSessionsForceQuestion(body, name);
+    }
+    if (body?.refusal !== "ActiveSessionsRunning") {
+      return null;
+    }
+    return `${body.message || "Active Claude Code sessions are running on this machine."}\n\nForce switch to ${name} anyway?`;
+  };
 
   function askConfirm(options) {
     if (hooks?.confirmAction) {
@@ -311,6 +320,34 @@
     return true;
   }
 
+  async function maybeForceActiveSessionsSwitch(email, name, body) {
+    const question = activeSessionsForceQuestion(body, name);
+    if (!question) {
+      return false;
+    }
+    const confirmed = await askConfirm({
+      title: `Force switch to ${name}?`,
+      body: question,
+      confirmLabel: "Force switch",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return true;
+    }
+    await mutate(accountPath(email, "/switch?force=true"), "POST", null, async (forced) => {
+      if (!forced.ok) {
+        if (!(await maybeStartAdditionalSession(email, forced.body))) {
+          showToast(refused(forced.body), "error");
+        }
+        return null;
+      }
+      const msg = switchedToast(forced.body);
+      showToast(msg.text, msg.kind);
+      return null;
+    });
+    return true;
+  }
+
   function switchTo(email, displayLabel) {
     const accounts = lastDashboard?.accounts || [];
     const account = accounts.find((c) => c.email === email);
@@ -339,6 +376,9 @@
         }
         return mutate(accountPath(email, "/switch"), "POST", null, async (result) => {
           if (!result.ok) {
+            if (await maybeForceActiveSessionsSwitch(email, name, result.body)) {
+              return null;
+            }
             if (!(await maybeStartAdditionalSession(email, result.body))) {
               showToast(refused(result.body), "error");
             }

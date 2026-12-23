@@ -137,6 +137,9 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     /// <summary>The Remote Control task, doubled so no test reads or restarts this machine's own.</summary>
     public FakeRemoteControlTask RemoteControl { get; } = new();
 
+    /// <summary>Active Claude Code session detector, doubled so tests never observe live host processes.</summary>
+    public FakeActiveClaudeSessionDetector ActiveSessions { get; } = new();
+
     /// <summary>The scripted <c>claude setup-token</c> every CI token test drives.</summary>
     public SetupTokenScript SetupToken { get; } = new();
 
@@ -279,6 +282,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliLogout>(Cli));
             services.Replace(ServiceDescriptor.Singleton<IBrowserLauncher>(Browser));
             services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(RemoteControl));
+            services.Replace(ServiceDescriptor.Singleton<IActiveClaudeSessionDetector>(ActiveSessions));
             services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader>(BrowserProfiles));
             services.Replace(ServiceDescriptor.Singleton(provider => new ClaudeCliLoginSessionRunner(
                 LoginChild.Start,
@@ -485,6 +489,22 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             return Task.FromResult(LogoutError is string error
                 ? Result<Unit, string>.Failure(error)
                 : Result<Unit, string>.Success(Unit.Value));
+        }
+    }
+
+    /// <summary>Configurable active Claude Code session detector for switch endpoint tests.</summary>
+    internal sealed class FakeActiveClaudeSessionDetector : IActiveClaudeSessionDetector
+    {
+        public IReadOnlyList<ActiveClaudeSession> Sessions { get; set; } = [];
+
+        public string? ProbeError { get; set; }
+
+        public int DetectCalls { get; private set; }
+
+        public Task<ActiveClaudeSessionsSnapshot> DetectAsync(CancellationToken cancellationToken)
+        {
+            DetectCalls++;
+            return Task.FromResult(new ActiveClaudeSessionsSnapshot(Sessions, ProbeError));
         }
     }
 }

@@ -171,4 +171,12 @@ public enum SwitchRefusal
     /// simultaneously, or switch another target off it first.
     /// </summary>
     NoFreeSessionFamily,
+
+    /// <summary>
+    /// One or more Claude Code CLI sessions or workflows are currently running
+    /// on this machine. Switching credentials mid-workflow invalidates the live
+    /// token under active sessions; wait for workflows to drain or pass
+    /// <c>force=true</c> to switch anyway.
+    /// </summary>
+    ActiveSessionsRunning,
 }

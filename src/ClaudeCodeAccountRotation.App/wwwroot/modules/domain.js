@@ -174,6 +174,18 @@ export function remoteControlQuestion(remoteControl, name) {
   return `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
 }
 
+export function activeSessionsForceQuestion(body, name) {
+  if (body?.refusal !== "ActiveSessionsRunning") {
+    return null;
+  }
+  const count = Array.isArray(body.activeSessions) ? body.activeSessions.length : 0;
+  const countLine =
+    count > 0
+      ? `${pluralize(count, "active Claude Code session")} ${count === 1 ? "is" : "are"} running on this machine.`
+      : body.message || "Active Claude Code sessions are running on this machine.";
+  return `${countLine}\n\nSwitching to ${name} mid-workflow invalidates the live credentials under those sessions. Wait for active workflows to drain, or force the switch anyway?`;
+}
+
 export function switchedToast(body) {
   let text = `Switched to ${body.now}`;
   if (body.parkedAs) {

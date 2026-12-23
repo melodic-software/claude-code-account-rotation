@@ -320,6 +320,26 @@ internal static partial class AppComposition
                 provider.GetRequiredService<ILogger<ScheduledTaskRemoteControl>>())
             : new NoRemoteControlTask());
         services.AddSingleton<RemoteControlRestartLock>();
+        services.AddSingleton<IActiveClaudeSessionDetector>(static provider =>
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                return new ProcessActiveClaudeSessionDetector(
+                    ProcessActiveClaudeSessionDetector.LinuxProcProcessLister(),
+                    static () => Environment.ProcessId,
+                    provider.GetRequiredService<ILogger<ProcessActiveClaudeSessionDetector>>());
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                return new ProcessActiveClaudeSessionDetector(
+                    ScheduledTaskRemoteControl.WindowsProcessLister(ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory)),
+                    static () => Environment.ProcessId,
+                    provider.GetRequiredService<ILogger<ProcessActiveClaudeSessionDetector>>());
+            }
+
+            return new NoActiveClaudeSessionDetector();
+        });
         ComposePeers(services, configuration);
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));

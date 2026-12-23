@@ -44,14 +44,23 @@ internal static class SwitchEndpoints
             return Results.Ok(new RemoteControlView(remoteControl.Name, running.IsSuccess ? running.Value : null, running.IsFailure ? running.Error : null));
         });
 
+        routes.MapGet("/api/active-sessions", static async (IActiveClaudeSessionDetector activeSessions, CancellationToken cancellationToken) =>
+        {
+            ActiveClaudeSessionsSnapshot snapshot = await activeSessions.DetectAsync(cancellationToken);
+            ActiveClaudeSessionView[] sessions = [.. snapshot.Sessions.Select(static s => new ActiveClaudeSessionView(s.ProcessId, s.ProcessName))];
+            return Results.Ok(new ActiveClaudeSessionsView(snapshot.Count, sessions, snapshot.ProbeError));
+        });
+
         mutations.MapPost("/accounts/{email}/switch", static async (
             string email,
+            bool? force,
             LiveDirectorySwitch executor,
             RateLimitsTeeFileReader tee,
             DashboardState state,
             QuotaRefreshWorker worker,
             QuotaRefresh refresh,
             IRemoteControlTask remoteControl,
+            IActiveClaudeSessionDetector activeSessions,
             RemoteControlRestartLock restartLock,
             ProfileFolderStore profiles,
             ClaudeStateFile stateFile,
@@ -67,6 +76,15 @@ internal static class SwitchEndpoints
             if (target.IsFailure)
             {
                 return Results.BadRequest(new { error = target.Error });
+            }
+
+            if (force != true)
+            {
+                ActiveClaudeSessionsSnapshot running = await activeSessions.DetectAsync(cancellationToken);
+                if (running.HasActiveSessions)
+                {
+                    return RefusedActiveSessions(running.Sessions);
+                }
             }
 
             await worker.YieldAsync(cancellationToken);

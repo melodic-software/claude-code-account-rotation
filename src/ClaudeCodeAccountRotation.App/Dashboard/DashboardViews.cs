@@ -3,6 +3,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -508,17 +509,39 @@ internal sealed record RemoteControlView(string? Task, bool? Running, string? Er
 /// thing this type exists to stop.
 /// </para>
 /// </summary>
+internal sealed record ActiveClaudeSessionView(int ProcessId, string ProcessName);
+
+internal sealed record ActiveClaudeSessionsView(
+    int Count,
+    IReadOnlyList<ActiveClaudeSessionView> Sessions,
+    string? ProbeError);
+
 internal sealed record SwitchRefusalView(
     string Refusal,
     string Message,
     bool NeedsAdditionalSession = false,
-    IReadOnlyList<string>? ActiveHolders = null)
+    IReadOnlyList<string>? ActiveHolders = null,
+    IReadOnlyList<ActiveClaudeSessionView>? ActiveSessions = null)
 {
     public static SwitchRefusalView Of(SwitchRefusal refusal, IReadOnlyList<string>? activeHolders = null) => new(
         refusal.ToString(),
         Describe(refusal),
         NeedsAdditionalSession: refusal == SwitchRefusal.NoFreeSessionFamily,
         ActiveHolders: refusal == SwitchRefusal.NoFreeSessionFamily ? activeHolders ?? [] : activeHolders);
+
+    public static SwitchRefusalView OfActiveSessions(IReadOnlyList<ActiveClaudeSession> sessions)
+    {
+        ArgumentNullException.ThrowIfNull(sessions);
+        int count = sessions.Count;
+        string noun = count == 1 ? "session is" : "sessions are";
+        string message = count + " active Claude Code " + noun
+            + " running on this machine. Wait for active workflows to drain before switching, or retry with force=true to switch anyway.";
+        ActiveClaudeSessionView[] views = [.. sessions.Select(static s => new ActiveClaudeSessionView(s.ProcessId, s.ProcessName))];
+        return new SwitchRefusalView(
+            SwitchRefusal.ActiveSessionsRunning.ToString(),
+            message,
+            ActiveSessions: views);
+    }
 
     private static string Describe(SwitchRefusal refusal) => refusal switch
     {
@@ -550,6 +573,7 @@ internal sealed record SwitchRefusalView(
         SwitchRefusal.MutationInProgress => "Another credential change is in progress.",
         SwitchRefusal.RefreshInProgress => "A usage refresh is reading this machine's accounts right now; switch again when it finishes.",
         SwitchRefusal.LoginInProgress => "A login is running against one of those folders; finish it or let it expire first.",
+        SwitchRefusal.ActiveSessionsRunning => "Active Claude Code sessions are running on this machine. Wait for active workflows to drain before switching, or retry with force=true to switch anyway.",
         _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
     };
 }

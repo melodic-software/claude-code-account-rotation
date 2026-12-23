@@ -1,5 +1,6 @@
 import { confirmAction, el, pushToast } from "./dom.js";
 import {
+  activeSessionsForceQuestion,
   passState,
   pluralize,
   remoteControlQuestion,
@@ -341,6 +342,7 @@ export function startApp(runtime) {
     pushToast,
     refused,
     remoteControlQuestion,
+    activeSessionsForceQuestion,
     switchedToast,
     keptKeyToast,
     formatApiKeyCheck: apiKeyCheckToast,
