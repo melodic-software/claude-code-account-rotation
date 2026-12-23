@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -453,15 +454,14 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         }
 
         string exportPath = RemoteExportPath(entry.Target, outgoingFolder);
-        byte[] exportPlaintext = unsealed.Value.ToArray();
         try
         {
             Directory.CreateDirectory(RemoteMailboxPath(entry.Target));
-            AtomicBytesFile.WriteOwnerOnly(exportPath, exportPlaintext);
+            AtomicBytesFile.WriteOwnerOnly(exportPath, unsealed.Value);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(exportPlaintext);
+            CryptographicOperations.ZeroMemory(MemoryMarshal.AsMemory(unsealed.Value).Span);
         }
 
         CredentialPair? readBack = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);

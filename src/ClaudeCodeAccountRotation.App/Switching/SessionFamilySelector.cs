@@ -22,6 +22,11 @@ internal static class SessionFamilySelector
         QuotaState Quota,
         DateTimeOffset Now);
 
+    internal sealed record PullContext(
+        SelectionContext Selection,
+        SessionFamilyStore Families,
+        IReadOnlySet<RefreshTokenFingerprint> LiveFingerprints);
+
     public static async Task<SessionFamilySlotDetail?> PickParkedAsync(
         AccountEmail account,
         IReadOnlyList<SessionFamilySlotDetail> slots,
@@ -57,7 +62,7 @@ internal static class SessionFamilySelector
             return false;
         }
 
-        CredentialPair? pair = await TryReadParkedAsync(slotPath, context, cancellationToken);
+        CredentialPair? pair = await context.Pairs.TryReadParkedAsync(slotPath, cancellationToken);
         if (pair is null)
         {
             return false;
@@ -71,18 +76,27 @@ internal static class SessionFamilySelector
         return !context.Quota.IsLoginDead(account, pair.Fingerprint, context.Now);
     }
 
-    public static async Task<CredentialPair?> TryReadParkedAsync(
-        string slotPath,
-        SelectionContext context,
+    public static async Task<CredentialPair?> TryReadPullableAsync(
+        AccountEmail account,
+        SessionFamilySlotDetail slot,
+        PullContext context,
         CancellationToken cancellationToken)
     {
-        try
-        {
-            return await context.Pairs.ReadParkedAsync(slotPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        if (slot.EffectiveState != SlotState.Parked
+            || !slot.HasCredentials
+            || slot.HeldBy is not null
+            || slot.Returning
+            || context.Families.HasTransitFile(slot.SlotPath)
+            || await HolderRecordFile.ReadAsync(slot.SlotPath, cancellationToken) is not null)
         {
             return null;
         }
+
+        CredentialPair? pair = await context.Selection.Pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
+        return pair is not null
+            && !context.LiveFingerprints.Contains(pair.Fingerprint)
+            && await IsUsableParkedAsync(account, slot.SlotPath, context.Selection, cancellationToken)
+                ? pair
+                : null;
     }
 }

@@ -1,4 +1,13 @@
-import { capitalizeBrowser, extraUsageStatus } from "./domain.js";
+import {
+  barWidth,
+  capitalizeBrowser,
+  elapsedWeekPercent,
+  extraUsageStatus,
+  meterTone,
+  percentText,
+  reading,
+  resetLine,
+} from "./domain.js";
 import { limitStopGate } from "./roles.js";
 
 const BROWSERS = ["", "chrome", "edge", "brave"];
@@ -258,6 +267,58 @@ export function actionButton(label, className, onClick) {
   button.type = "button";
   button.addEventListener("click", onClick);
   return button;
+}
+
+export function iconButton(glyph, label, className, onClick) {
+  const button = actionButton(undefined, className, onClick);
+  button.appendChild(glyph);
+  if (label) {
+    button.appendChild(el("span", null, label));
+  }
+  return button;
+}
+
+function appendMark(track, className, percent) {
+  const mark = el("b", className);
+  mark.style.left = `${percent}%`;
+  track.appendChild(mark);
+}
+
+export function usageMeter(limit, at, options) {
+  const { className, ticks = [], showPaceTick, namesTicks } = options;
+  const pace =
+    showPaceTick && limit.kind === "weekly_all" ? elapsedWeekPercent(limit.resetsAt, at) : null;
+  const summary = [
+    `${limit.label}: ${reading(limit)}`,
+    resetLine(limit, at),
+    pace === null ? null : `elapsed week pace ${percentText(pace)}`,
+    namesTicks && ticks.length ? `CI alert at ${ticks.map(percentText).join(", ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" \u00b7 ");
+  const track = el("div", className);
+  track.title = summary;
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-label", summary);
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  if (limit.known && !limit.windowReset && limit.percent !== null) {
+    track.setAttribute("aria-valuenow", String(Math.round(limit.percent)));
+  }
+  const width = barWidth(limit);
+  const fill = el("i", meterTone(limit));
+  fill.style.width = `${width}%`;
+  if (width > 0) {
+    fill.dataset.nonzero = "";
+  }
+  track.appendChild(fill);
+  if (pace !== null) {
+    appendMark(track, "pace-tick", pace);
+  }
+  for (const percent of ticks) {
+    appendMark(track, "tick", percent);
+  }
+  return track;
 }
 
 export function addOption(select, value, label) {

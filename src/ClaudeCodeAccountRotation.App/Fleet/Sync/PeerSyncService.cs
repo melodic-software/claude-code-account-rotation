@@ -148,7 +148,7 @@ internal sealed partial class PeerSyncService : IDisposable
             loggedIn.Add(live.Value);
         }
 
-        HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
+        HashSet<RefreshTokenFingerprint> liveFingerprints = livePair is null ? [] : [livePair.Fingerprint];
         foreach (Peer child in _localSources.LocalPeers.All)
         {
             using var childCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -165,7 +165,7 @@ internal sealed partial class PeerSyncService : IDisposable
 
                     if (childView.Value.LiveFingerprint is RefreshTokenFingerprint childFp)
                     {
-                        childLiveFingerprints.Add(childFp);
+                        liveFingerprints.Add(childFp);
                     }
 
                     sides.Add(new PeerSideTelemetry(
@@ -202,7 +202,10 @@ internal sealed partial class PeerSyncService : IDisposable
             candidateEmails.Add(entry.Email);
         }
 
-        SessionFamilySelector.SelectionContext context = new(_localSources.Pairs, _localSources.Recovery, _localSources.Logins, _quota, now);
+        SessionFamilySelector.PullContext context = new(
+            new(_localSources.Pairs, _localSources.Recovery, _localSources.Logins, _quota, now),
+            _localSources.SessionFamilies,
+            liveFingerprints);
         foreach (AccountEmail email in candidateEmails)
         {
             string accountFolder = _localSources.Profiles.FolderPathFor(email);
@@ -225,21 +228,9 @@ internal sealed partial class PeerSyncService : IDisposable
                     loggedIn.Add(email.Value);
                 }
 
-                if (slot.EffectiveState == SlotState.Parked
-                    && slot.HasCredentials
-                    && slot.HeldBy is null
-                    && !slot.Returning
-                    && !_localSources.SessionFamilies.HasTransitFile(slot.SlotPath)
-                    && await HolderRecordFile.ReadAsync(slot.SlotPath, cancellationToken) is null)
+                if (await SessionFamilySelector.TryReadPullableAsync(email, slot, context, cancellationToken) is not null)
                 {
-                    CredentialPair? pair = await _localSources.Pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
-                    if (pair is not null
-                        && livePair?.Fingerprint != pair.Fingerprint
-                        && !childLiveFingerprints.Contains(pair.Fingerprint)
-                        && await SessionFamilySelector.IsUsableParkedAsync(email, slot.SlotPath, context, cancellationToken))
-                    {
-                        parkedPullable.Add(email.Value);
-                    }
+                    parkedPullable.Add(email.Value);
                 }
             }
         }

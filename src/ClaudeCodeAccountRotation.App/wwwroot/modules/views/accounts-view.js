@@ -1,4 +1,4 @@
-import { actionButton, confirmAction, el } from "../dom.js";
+import { actionButton, confirmAction, el, iconButton } from "../dom.js";
 import {
   historyEntryParts,
   oldCredentialLine,
@@ -11,6 +11,8 @@ import {
   buildArrangedItems,
   buildFiltersFlyout,
   buildMachineFilterControl,
+  buildSearchBox,
+  buildStatusChips,
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { filterCounts, refused } from "../roles.js";
@@ -27,7 +29,6 @@ export function createAccountsView() {
   let oldCreds = null;
   let oldCredsLoaded = false;
   let historyState = null;
-  let historyLoaded = false;
 
   function render(ctx) {
     const {
@@ -60,47 +61,23 @@ export function createAccountsView() {
     header.appendChild(titles);
 
     const actions = el("div", "header-actions");
-    const addBtn = el("button", "btn primary sm");
-    addBtn.type = "button";
-    addBtn.appendChild(icon("plus", { size: 14 }));
-    addBtn.appendChild(el("span", null, "Add an account"));
-    addBtn.addEventListener("click", onAddAccount);
-    actions.appendChild(addBtn);
+    actions.appendChild(
+      iconButton(icon("plus", { size: 14 }), "Add an account", "btn primary sm", onAddAccount),
+    );
     header.appendChild(actions);
     root.appendChild(header);
 
     const toolbar = el("div", "view-toolbar");
-    const searchWrap = el("label", "search-box");
-    searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
-    const search = el("input");
-    search.type = "search";
-    search.setAttribute("data-focus-key", "accounts-search");
-    search.placeholder = "Search accounts, emails, or notes (/)";
-    search.setAttribute("aria-label", "Search accounts directory");
-    search.value = state.search || "";
-    search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
-    searchWrap.appendChild(search);
-    toolbar.appendChild(searchWrap);
+    toolbar.appendChild(
+      buildSearchBox(state, onStateChange, {
+        focusKey: "accounts-search",
+        placeholder: "Search accounts, emails, or notes (/)",
+        label: "Search accounts directory",
+      }),
+    );
 
     const controls = el("div", "toolbar-controls");
-    const chips = el("div", "chip-group");
-    for (const [val, label] of [
-      ["all", "All"],
-      ["usable", "Usable"],
-      ["attention", "Needs attention"],
-      ["spent", "Spent"],
-      ["paused", "Paused"],
-    ]) {
-      const active = state.statusFilter === val;
-      const btn = actionButton(
-        `${label} (${counts[val] ?? 0})`,
-        `filter-chip${active ? " active" : ""}`,
-        () => onStateChange({ statusFilter: val, page: 1 }),
-      );
-      btn.setAttribute("aria-pressed", String(active));
-      chips.appendChild(btn);
-    }
-    controls.appendChild(chips);
+    controls.appendChild(buildStatusChips(state, counts, onStateChange));
     controls.appendChild(
       buildFiltersFlyout({
         dashboard,
@@ -191,14 +168,10 @@ export function createAccountsView() {
       box.dataset.area = entry.area;
       label.appendChild(box);
       const textWrap = el("span");
-      const fullLine = oldCredentialLine(entry);
-      const pathEnd = entry.path.length;
-      if (fullLine.startsWith(entry.path)) {
-        textWrap.appendChild(el("span", "mono", entry.path));
-        textWrap.appendChild(document.createTextNode(fullLine.slice(pathEnd)));
-      } else {
-        textWrap.textContent = fullLine;
-      }
+      textWrap.appendChild(el("span", "mono", entry.path));
+      textWrap.appendChild(
+        document.createTextNode(oldCredentialLine(entry).slice(entry.path.length)),
+      );
       label.appendChild(textWrap);
       li.appendChild(label);
       list.appendChild(li);
@@ -250,12 +223,11 @@ export function createAccountsView() {
     const head = el("div", "card-head-row");
     head.appendChild(el("h2", "card-title", "Role activity log (last 30 days)"));
     const loadBtn = actionButton(
-      historyLoaded ? "Reload" : "Load history",
+      historyState ? "Reload" : "Load history",
       "btn secondary sm",
       async () => {
         loadBtn.disabled = true;
         historyState = await api.fetchLaneHistory();
-        historyLoaded = true;
         loadBtn.disabled = false;
         onRerender();
       },
@@ -263,7 +235,7 @@ export function createAccountsView() {
     head.appendChild(loadBtn);
     card.appendChild(head);
 
-    if (!historyLoaded) {
+    if (!historyState) {
       card.appendChild(
         el("p", "muted", "View CI token and API key role changes from the last 30 days."),
       );
@@ -271,8 +243,8 @@ export function createAccountsView() {
     }
 
     const list = el("ul", "history-list");
-    if (!historyState?.ok) {
-      const suffix = historyState?.status ? ` (HTTP ${historyState.status})` : "";
+    if (!historyState.ok) {
+      const suffix = historyState.status ? ` (HTTP ${historyState.status})` : "";
       list.appendChild(el("li", null, `Could not read the history${suffix}`));
     } else if (historyState.entries?.length) {
       for (const entry of historyState.entries.slice().reverse()) {

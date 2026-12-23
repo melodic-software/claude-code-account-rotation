@@ -14,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
@@ -404,6 +405,54 @@ public sealed class ParkedFamilyHandoffHardeningTests
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
         (await CredentialFiles.FingerprintAsync(desktopBetaFolder, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-beta-malformed-plain").Fingerprint);
+    }
+
+    [Fact]
+    public async Task APullLeavesNoDecryptedCredentialsInMemoryItOwned()
+    {
+        List<ReadOnlyMemory<byte>> unsealed = [];
+        await using var mesh = InProcessPeerMesh.Create(laptopOverrides: services =>
+        {
+            ServiceDescriptor real = services.Last(static service => service.ServiceType == typeof(IPeerCrypto));
+            services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(provider =>
+                new RecordingCrypto((IPeerCrypto)real.ImplementationFactory!(provider), unsealed)));
+        });
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-zeroed", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(beta)), Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+        byte[] left = unsealed.ShouldHaveSingleItem().ToArray();
+        left.ShouldNotBeEmpty();
+        left.ShouldAllBe(static value => value == 0);
+    }
+
+    private sealed class RecordingCrypto(IPeerCrypto inner, List<ReadOnlyMemory<byte>> unsealed) : IPeerCrypto
+    {
+        public Result<PeerSignature, string> Sign(ReadOnlyMemory<byte> message) => inner.Sign(message);
+
+        public Result<bool, string> Verify(ReadOnlyMemory<byte> message, PeerSignature signature, MachineId expectedSigner) =>
+            inner.Verify(message, signature, expectedSigner);
+
+        public Result<SealedPeerPayload, string> Seal(ReadOnlyMemory<byte> plaintext, MachineId recipient, ReadOnlyMemory<byte> associatedData) =>
+            inner.Seal(plaintext, recipient, associatedData);
+
+        public Result<ReadOnlyMemory<byte>, string> Unseal(SealedPeerPayload payload, MachineId expectedSender, ReadOnlyMemory<byte> associatedData)
+        {
+            Result<ReadOnlyMemory<byte>, string> opened = inner.Unseal(payload, expectedSender, associatedData);
+            unsealed.Add(opened.Value);
+            return opened;
+        }
     }
 
     [Fact]

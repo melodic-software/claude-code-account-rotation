@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
@@ -347,29 +346,7 @@ internal sealed partial class StartupReconciliation(
             quarantineDir,
             parsed is not null ? FileSystemCredentialPairStore.FileName : Path.GetFileName(sourcePath));
 
-        if (File.Exists(destination))
-        {
-            StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
-            return;
-        }
-
-        Directory.CreateDirectory(quarantineDir);
-        if (SameVolume.MoveByRename(sourcePath, destination, rename: null) == 0)
-        {
-            return;
-        }
-
-        byte[] content = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
-        try
-        {
-            AtomicBytesFile.WriteOwnerOnly(destination, content);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(content);
-        }
-
-        StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+        await StagedImportCredentialPairStore.QuarantineAsync(sourcePath, destination, cancellationToken);
     }
 
     /// <summary>

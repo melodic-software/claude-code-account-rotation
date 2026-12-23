@@ -1,11 +1,9 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, el, iconButton, usageMeter } from "./dom.js";
 import {
-  barWidth,
   cellReading,
   compactNotice,
   countdown,
   credentialBlocked,
-  elapsedWeekPercent,
   fiveHourShown,
   isBurnNow,
   loginExpired,
@@ -15,7 +13,6 @@ import {
   multiActiveBadge,
   paginateItems,
   percentText,
-  reading,
   recommended,
   resetLine,
   resetTitle,
@@ -82,49 +79,10 @@ function statusGlyph(tone, burnNow, isPaused) {
   return dot;
 }
 
-function buildBurnBar(limit, at, ticks, showPaceTick) {
-  const track = el("div", "bar");
-  const summaryParts = [`${limit.label}: ${reading(limit)}`];
-  const reset = resetLine(limit, at);
-  if (reset) {
-    summaryParts.push(reset);
-  }
-  const pace =
-    showPaceTick && limit.kind === "weekly_all" ? elapsedWeekPercent(limit.resetsAt, at) : null;
-  if (pace !== null) {
-    summaryParts.push(`elapsed week pace ${percentText(pace)}`);
-  }
-  if ((ticks || []).length) {
-    summaryParts.push(`CI alert at ${ticks.map(percentText).join(", ")}`);
-  }
-  const summary = summaryParts.join(" \u00b7 ");
-  track.title = summary;
-  track.setAttribute("role", "meter");
-  track.setAttribute("aria-label", summary);
-  track.setAttribute("aria-valuemin", "0");
-  track.setAttribute("aria-valuemax", "100");
-  if (limit.known && !limit.windowReset && limit.percent !== null) {
-    track.setAttribute("aria-valuenow", String(Math.round(limit.percent)));
-  }
-
-  const width = barWidth(limit);
-  const fill = el("i", meterTone(limit));
-  fill.style.width = `${width}%`;
-  if (width > 0) {
-    fill.dataset.nonzero = "";
-  }
-  track.appendChild(fill);
-  if (pace !== null) {
-    const marker = el("b", "pace-tick");
-    marker.style.left = `${pace}%`;
-    track.appendChild(marker);
-  }
-  for (const percent of ticks || []) {
-    const tick = el("b", "tick");
-    tick.style.left = `${percent}%`;
-    track.appendChild(tick);
-  }
-  return track;
+function buildCell(className) {
+  const cell = el("div", className);
+  cell.setAttribute("role", "cell");
+  return cell;
 }
 
 function computeRowTone(account, say, alerted, at, dashboard) {
@@ -292,13 +250,17 @@ function resolveRowSubline(options) {
 
 function buildWeeklyCell(account, dashboard, at, showPaceTick) {
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
-  const weeklyCell = el("div", "cell cell-7d");
-  weeklyCell.setAttribute("role", "cell");
+  const weeklyCell = buildCell("cell cell-7d");
   const weeklyRead = cellReading(weekly);
   const weeklyWrap = el("div", "pace-wrap");
   if (!weeklyRead.muted || weekly?.windowReset) {
     weeklyWrap.appendChild(
-      buildBurnBar(weekly, at, meterTicks(account, dashboard.alertThresholds), showPaceTick),
+      usageMeter(weekly, at, {
+        className: "bar",
+        ticks: meterTicks(account, dashboard.alertThresholds),
+        showPaceTick,
+        namesTicks: true,
+      }),
     );
   }
   const weeklyPct = weeklyWrap.appendChild(
@@ -316,8 +278,7 @@ function buildWeeklyCell(account, dashboard, at, showPaceTick) {
 
 function buildSessionCell(account) {
   const session = account.usage.limits.find((limit) => limit.kind === "session");
-  const h5Cell = el("div", "cell cell-5h");
-  h5Cell.setAttribute("role", "cell");
+  const h5Cell = buildCell("cell cell-5h");
   const h5Read = cellReading(session);
   const h5Pct = h5Cell.appendChild(
     el("span", `pct ${h5Read.muted ? "muted" : meterTone(session)}`, h5Read.text),
@@ -330,8 +291,7 @@ function buildSessionCell(account) {
 
 function buildResetCell(options) {
   const { item, sort, account, label, at, onInspect } = options;
-  const resetCellEl = el("div", "cell cell-reset");
-  resetCellEl.setAttribute("role", "cell");
+  const resetCellEl = buildCell("cell cell-reset");
   const resetWindow = resetWindowOf(sort, account);
   if (item.resetAt && Date.parse(item.resetAt) > at) {
     const when = resetCellEl.appendChild(
@@ -354,8 +314,7 @@ function buildResetCell(options) {
 function buildRowActionsCell(ctx) {
   const { item, groups, dashboard, accounts, api, onInspect } = ctx;
   const account = item.account;
-  const actCell = el("div", "cell cell-actions");
-  actCell.setAttribute("role", "cell");
+  const actCell = buildCell("cell cell-actions");
   actCell.appendChild(
     buildMatrixRowGroups({
       account,
@@ -367,15 +326,17 @@ function buildRowActionsCell(ctx) {
     }),
   );
 
-  const inspectBtn = el("button", "btn quiet icon-btn");
-  inspectBtn.type = "button";
+  const inspectBtn = iconButton(
+    icon("chevronRight", { size: 15 }),
+    null,
+    "btn quiet icon-btn",
+    (event) => {
+      event.stopPropagation();
+      onInspect(account.email);
+    },
+  );
   inspectBtn.setAttribute("aria-label", `Inspect ${uniqueName(account, accounts)}`);
   inspectBtn.title = "Account details and actions";
-  inspectBtn.appendChild(icon("chevronRight", { size: 15 }));
-  inspectBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    onInspect(account.email);
-  });
   actCell.appendChild(inspectBtn);
   return actCell;
 }
@@ -417,13 +378,11 @@ function buildAccountRow(ctx) {
   rowEl.setAttribute("role", "row");
   rowEl.dataset.email = account.email;
 
-  const slotCell = el("div", "cell cell-slot");
-  slotCell.setAttribute("role", "cell");
+  const slotCell = buildCell("cell cell-slot");
   slotCell.appendChild(statusGlyph(tone, burnNow, paused));
   rowEl.appendChild(slotCell);
 
-  const idCell = el("div", "cell cell-account");
-  idCell.setAttribute("role", "cell");
+  const idCell = buildCell("cell cell-account");
   const nameRow = el("div", "account-name-row");
   const label = uniqueName(account, accounts);
   const openBtn = el("button", "account-open-btn");
@@ -497,13 +456,11 @@ function buildPager(paged, state, onStateChange) {
 
   if (paged.totalPages > 1) {
     const nav = el("div", "pager-nav");
-    const prev = el("button", "btn quiet sm");
-    prev.type = "button";
+    const prev = iconButton(icon("chevronLeft", { size: 14 }), "Prev", "btn quiet sm", () =>
+      onStateChange({ page: Math.max(1, paged.page - 1) }),
+    );
     prev.disabled = paged.page <= 1;
     prev.setAttribute("aria-label", "Previous page");
-    prev.appendChild(icon("chevronLeft", { size: 14 }));
-    prev.appendChild(el("span", null, "Prev"));
-    prev.addEventListener("click", () => onStateChange({ page: Math.max(1, paged.page - 1) }));
 
     const pageText = el("span", "pager-page", `Page ${paged.page} of ${paged.totalPages}`);
 
@@ -566,8 +523,7 @@ function buildLedgerHeader(show5h, sort, groups) {
 function buildGroupHeader(heading) {
   const gh = el("div", `ledger-group ${heading.key}`);
   gh.setAttribute("role", "row");
-  const cell = el("div");
-  cell.setAttribute("role", "cell");
+  const cell = buildCell();
   cell.appendChild(el("span", "g-label", heading.label));
   cell.appendChild(el("span", "g-count", ` \u00b7 ${heading.count}`));
   if (heading.meaning) {
@@ -597,13 +553,11 @@ function buildLedgerBody(ctx) {
   if (!paged.slice.length) {
     const empty = el("div", "ledger-empty");
     empty.setAttribute("role", "row");
-    const msgCell = el("div");
-    msgCell.setAttribute("role", "cell");
+    const msgCell = buildCell();
     if (accounts.length) {
       msgCell.appendChild(el("p", null, "No accounts match the active filters."));
       empty.appendChild(msgCell);
-      const resetCell = el("div");
-      resetCell.setAttribute("role", "cell");
+      const resetCell = buildCell();
       resetCell.appendChild(
         actionButton("Reset filters", "btn secondary sm", () =>
           onStateChange({
@@ -626,8 +580,7 @@ function buildLedgerBody(ctx) {
       );
       empty.appendChild(msgCell);
       if (onAddAccount) {
-        const ctaCell = el("div");
-        ctaCell.setAttribute("role", "cell");
+        const ctaCell = buildCell();
         ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
         empty.appendChild(ctaCell);
       }

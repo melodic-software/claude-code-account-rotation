@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -237,6 +238,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             }
 
             byte[] plaintext = unsealed.Value.ToArray();
+            CryptographicOperations.ZeroMemory(MemoryMarshal.AsMemory(unsealed.Value).Span);
             try
             {
                 Result<CredentialPair, string> parsedPair = ParseAndVerifyPair(plaintext, expected);

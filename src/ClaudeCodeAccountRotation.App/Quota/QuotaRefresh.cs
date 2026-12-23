@@ -303,6 +303,11 @@ internal sealed partial class QuotaRefresh
         {
             repair = null;
         }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
+        {
+            LogLiveRepairFailed(exception.GetType().Name);
+            repair = IdentityRepair.NoProfileBlock;
+        }
 
         RefreshTokenFingerprint? liveFingerprint = repair is null ? null : await LiveFingerprintAsync(stopping);
         OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(stopping);
@@ -392,17 +397,8 @@ internal sealed partial class QuotaRefresh
         _state.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
     /// <summary>The live pair's fingerprint, or null when there is no pair to name: absent, logged out, or torn.</summary>
-    private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping)
-    {
-        try
-        {
-            return (await _pairs.ReadLiveAsync(stopping))?.Fingerprint;
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException)
-        {
-            return null;
-        }
-    }
+    private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping) =>
+        (await _pairs.TryReadLiveAsync(stopping))?.Fingerprint;
 
     /// <summary>
     /// One account's turn. The order of the guards is the whole of the safety
@@ -997,6 +993,9 @@ internal sealed partial class QuotaRefresh
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the live account {Account} was not read: a credential change held the gate past the pass's wait")]
     private partial void LogLiveRepairBusy(string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the live account was not read: its credential or state file could not be ({Failure})")]
+    private partial void LogLiveRepairFailed(string failure);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh pass could not be built ({Failure})")]
     private partial void LogPassFailed(string failure);

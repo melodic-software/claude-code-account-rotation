@@ -5,6 +5,7 @@ import {
   confirmAction,
   costQuestions,
   el,
+  iconButton,
   labeled,
 } from "../dom.js";
 import { pluralize, uniqueName } from "../domain.js";
@@ -173,20 +174,18 @@ function buildAssignHeader(options) {
   headerActions.appendChild(guardLabel);
 
   if (roles.length) {
-    const smartBtn = el("button", "btn secondary sm");
-    smartBtn.type = "button";
-    smartBtn.appendChild(icon("sparkles", { size: 14 }));
-    smartBtn.appendChild(el("span", null, "Smart fill"));
+    const smartBtn = iconButton(
+      icon("sparkles", { size: 14 }),
+      "Smart fill",
+      "btn secondary sm",
+      onSmartFill,
+    );
     smartBtn.title = "Fill roles with eligible CI accounts with highest headroom";
-    smartBtn.addEventListener("click", onSmartFill);
     headerActions.appendChild(smartBtn);
 
-    const ksJump = el("button", "btn quiet sm");
-    ksJump.type = "button";
-    ksJump.appendChild(icon("shield", { size: 14 }));
-    ksJump.appendChild(el("span", null, "Kill switches"));
-    ksJump.addEventListener("click", onJumpKillSwitches);
-    headerActions.appendChild(ksJump);
+    headerActions.appendChild(
+      iconButton(icon("shield", { size: 14 }), "Kill switches", "btn quiet sm", onJumpKillSwitches),
+    );
   }
   header.appendChild(headerActions);
   return header;

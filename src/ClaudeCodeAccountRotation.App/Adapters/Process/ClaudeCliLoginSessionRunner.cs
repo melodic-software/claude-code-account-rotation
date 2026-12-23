@@ -79,10 +79,10 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         "What kind of account signed in could not be checked, and the folder held a login before this one, so its credentials were"
         + " left in place rather than deleted. Remove the account from the roster, which logs it out and deletes its folder, before switching to it.";
 
-    private const string RefusedPrefix = "That login was refused: ";
-    private const string UnreadableTierReason =
+    internal const string RefusedPrefix = "That login was refused: ";
+    internal const string UnreadableTierReason =
         "the CLI did not report what kind of account signed in, and a tier that cannot be read is refused rather than admitted";
-    private const string UnnamedAddressReason =
+    internal const string UnnamedAddressReason =
         "the CLI did not report which address signed in, and a login that cannot be tied to this row is refused rather than admitted";
     private const string PickMaxRetry = " Log in again and pick the Max account at the sign-in step.";
     private const string LoggedOutSuffix =

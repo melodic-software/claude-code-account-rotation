@@ -1,15 +1,9 @@
-import { actionButton, el } from "./dom.js";
+import { actionButton, el, iconButton, usageMeter } from "./dom.js";
 import {
-  barWidth,
   countdown,
-  elapsedWeekPercent,
   headroom,
-  meterTone,
   multiActiveBadge,
-  percentText,
-  reading,
   recommended,
-  resetLine,
   resetTitle,
   secondsUntil,
   sentence,
@@ -33,7 +27,7 @@ import {
   sameEmail,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { confirmAndReleaseRemoteSide } from "./matrix-cells.js";
+import { confirmAndReleaseRemoteSide, laneTitleOf } from "./matrix-cells.js";
 import { meterTicks, toastResult } from "./roles.js";
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
@@ -70,7 +64,7 @@ function buildChipHead(lane, account, say, hasPrompt) {
   beacon.setAttribute("aria-hidden", "true");
   left.appendChild(beacon);
 
-  const label = `${lane.machineLabel} \u00b7 ${lane.label}`;
+  const label = laneTitleOf(lane);
   const titleEl = el("span", "lane-chip-title", label);
   titleEl.title = label;
   left.appendChild(titleEl);
@@ -109,7 +103,7 @@ function buildChipHead(lane, account, say, hasPrompt) {
 
 function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
   const targetName = uniqueName(candidate, accounts);
-  const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
+  const laneTitle = laneTitleOf(lane);
   const btn = actionButton(`Switch to ${targetName}`, "btn secondary lane-action-btn", () => {
     if (lane.isLocal && lane.isNative) {
       api.switchTo(candidate.email);
@@ -130,14 +124,8 @@ function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
 }
 
 function buildReleaseIconButton(lane, accountName, dashboard, api) {
-  const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
-  const btn = el("button", "btn quiet lane-release-btn");
-  btn.type = "button";
-  btn.setAttribute("aria-label", `Release ${laneTitle}`);
-  btn.title = `Release ${accountName} from ${laneTitle}`;
-  btn.disabled = Boolean(dashboard?.banner) || Boolean(api.isBusy());
-  btn.appendChild(icon("x", { size: 13 }));
-  btn.addEventListener("click", (event) => {
+  const laneTitle = laneTitleOf(lane);
+  const btn = iconButton(icon("x", { size: 13 }), null, "btn quiet lane-release-btn", (event) => {
     event.stopPropagation();
     if (lane.isLocal) {
       api.releaseSide(lane.side, lane.liveAccount);
@@ -151,6 +139,9 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
       });
     }
   });
+  btn.setAttribute("aria-label", `Release ${laneTitle}`);
+  btn.title = `Release ${accountName} from ${laneTitle}`;
+  btn.disabled = Boolean(dashboard?.banner) || Boolean(api.isBusy());
   return btn;
 }
 
@@ -246,44 +237,6 @@ function buildChipMain(options) {
   return main;
 }
 
-function buildWeeklyTrack(weekly, account, dashboard, at, showPaceTick) {
-  const track = el("div", "bar lane-bar");
-  const pace =
-    showPaceTick && weekly.kind === "weekly_all" ? elapsedWeekPercent(weekly.resetsAt, at) : null;
-  const summaryParts = [
-    `${weekly.label}: ${reading(weekly)}`,
-    resetLine(weekly, at),
-    pace === null ? null : `elapsed week pace ${percentText(pace)}`,
-  ].filter(Boolean);
-  const summary = summaryParts.join(" \u00b7 ");
-  track.title = summary;
-  track.setAttribute("role", "meter");
-  track.setAttribute("aria-label", summary);
-  track.setAttribute("aria-valuemin", "0");
-  track.setAttribute("aria-valuemax", "100");
-  if (weekly.known && !weekly.windowReset && weekly.percent !== null) {
-    track.setAttribute("aria-valuenow", String(Math.round(weekly.percent)));
-  }
-  const width = barWidth(weekly);
-  const fill = el("i", meterTone(weekly));
-  fill.style.width = `${width}%`;
-  if (width > 0) {
-    fill.dataset.nonzero = "";
-  }
-  track.appendChild(fill);
-  if (pace !== null) {
-    const marker = el("b", "pace-tick");
-    marker.style.left = `${pace}%`;
-    track.appendChild(marker);
-  }
-  for (const tickPct of meterTicks(account, dashboard.alertThresholds)) {
-    const tick = el("b", "tick");
-    tick.style.left = `${tickPct}%`;
-    track.appendChild(tick);
-  }
-  return track;
-}
-
 function resolveIdleCaption(lane, at) {
   if (!lane.peer) {
     return lane.online ? "Ready for assignment" : lane.sideObj?.detail || "Offline";
@@ -313,7 +266,13 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
     foot.appendChild(el("span", "lane-foot-caption", resolveIdleCaption(lane, at)));
     return foot;
   }
-  foot.appendChild(buildWeeklyTrack(weekly, account, dashboard, at, showPaceTick));
+  foot.appendChild(
+    usageMeter(weekly, at, {
+      className: "bar lane-bar",
+      ticks: meterTicks(account, dashboard.alertThresholds),
+      showPaceTick,
+    }),
+  );
   const timer = el("span", "lane-reset");
   const hasFutureReset =
     Boolean(weekly.resetsAt) && !weekly.windowReset && Date.parse(weekly.resetsAt) > at;
@@ -351,7 +310,7 @@ function buildLaneChip(lane, ctx) {
   const chip = el("article", cls);
   chip.dataset.machine = lane.machineId;
   chip.dataset.side = lane.side;
-  chip.setAttribute("aria-label", `${lane.machineLabel} \u00b7 ${lane.label}`);
+  chip.setAttribute("aria-label", laneTitleOf(lane));
   chip.appendChild(buildChipHead(lane, account, say, hasPrompt));
   chip.appendChild(
     buildChipMain({ lane, account, accounts, dashboard, sides, at, api, onInspect, needsSwitch }),
@@ -411,6 +370,19 @@ function scrollTrackBy(track, delta) {
   track.scrollLeft = Math.max(0, Number(track.scrollLeft || 0) + delta);
 }
 
+function buildScrollButton(track, dir) {
+  const back = dir === "prev";
+  const button = iconButton(
+    icon(back ? "chevronLeft" : "chevronRight", { size: 14 }),
+    null,
+    "btn quiet icon-btn fleet-strip-scroll",
+    () => scrollTrackBy(track, back ? -280 : 280),
+  );
+  button.dataset.dir = dir;
+  button.setAttribute("aria-label", `Scroll fleet strip ${back ? "left" : "right"}`);
+  return button;
+}
+
 function buildStripHeaderBar(machineCount, totalLanes, track) {
   const bar = el("div", "fleet-strip-bar");
   const machineText = `${machineCount} ${machineCount === 1 ? "machine" : "machines"}`;
@@ -418,22 +390,8 @@ function buildStripHeaderBar(machineCount, totalLanes, track) {
   bar.appendChild(el("span", "fleet-strip-summary", `${machineText} \u00b7 ${laneText}`));
 
   const nav = el("div", "fleet-strip-nav");
-  const prev = el("button", "btn quiet icon-btn fleet-strip-scroll");
-  prev.type = "button";
-  prev.dataset.dir = "prev";
-  prev.setAttribute("aria-label", "Scroll fleet strip left");
-  prev.appendChild(icon("chevronLeft", { size: 14 }));
-  prev.addEventListener("click", () => scrollTrackBy(track, -280));
-
-  const next = el("button", "btn quiet icon-btn fleet-strip-scroll");
-  next.type = "button";
-  next.dataset.dir = "next";
-  next.setAttribute("aria-label", "Scroll fleet strip right");
-  next.appendChild(icon("chevronRight", { size: 14 }));
-  next.addEventListener("click", () => scrollTrackBy(track, 280));
-
-  nav.appendChild(prev);
-  nav.appendChild(next);
+  nav.appendChild(buildScrollButton(track, "prev"));
+  nav.appendChild(buildScrollButton(track, "next"));
   bar.appendChild(nav);
   return bar;
 }

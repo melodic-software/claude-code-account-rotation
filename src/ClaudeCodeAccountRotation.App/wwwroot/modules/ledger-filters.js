@@ -50,6 +50,44 @@ function baseMachineChoices(hasRemotePeers) {
   return choices;
 }
 
+function filterChip(label, active, onClick) {
+  const chip = actionButton(label, `filter-chip${active ? " active" : ""}`, onClick);
+  chip.setAttribute("aria-pressed", String(active));
+  return chip;
+}
+
+export function buildStatusChips(state, counts, onStateChange) {
+  const group = el("div", "chip-group");
+  for (const [val, label] of [
+    ["all", "All"],
+    ["usable", "Usable"],
+    ["attention", "Needs attention"],
+    ["spent", "Spent"],
+    ["paused", "Paused"],
+  ]) {
+    group.appendChild(
+      filterChip(`${label} (${counts[val] ?? 0})`, state.statusFilter === val, () =>
+        onStateChange({ statusFilter: val, page: 1 }),
+      ),
+    );
+  }
+  return group;
+}
+
+export function buildSearchBox(state, onStateChange, { focusKey, placeholder, label }) {
+  const box = el("label", "search-box");
+  box.appendChild(icon("search", { size: 15, className: "search-icon" }));
+  const search = el("input");
+  search.type = "search";
+  search.setAttribute("data-focus-key", focusKey);
+  search.placeholder = placeholder;
+  search.setAttribute("aria-label", label);
+  search.value = state.search || "";
+  search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
+  box.appendChild(search);
+  return box;
+}
+
 export function buildMachineFilterControl(dashboard, state, onStateChange) {
   const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
   const current = resolveEffectiveMachineFilter(state.machineFilter, dashboard);
@@ -89,12 +127,9 @@ export function buildMachineFilterControl(dashboard, state, onStateChange) {
     choices.push([mId, peer.label || mId]);
   }
   for (const [val, label] of choices) {
-    const active = current === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ machineFilter: val, page: 1 }),
+    group.appendChild(
+      filterChip(label, current === val, () => onStateChange({ machineFilter: val, page: 1 })),
     );
-    btn.setAttribute("aria-pressed", String(active));
-    group.appendChild(btn);
   }
   return group;
 }
@@ -145,25 +180,7 @@ export function buildFiltersFlyout(options) {
 
   const pop = el("div", "flyout-popover");
   pop.appendChild(el("p", "flyout-heading", "Status"));
-  const statusGroup = el("div", "chip-group");
-  const statuses = [
-    ["all", "All"],
-    ["usable", "Usable"],
-    ["attention", "Needs attention"],
-    ["spent", "Spent"],
-    ["paused", "Paused"],
-  ];
-  for (const [val, label] of statuses) {
-    const active = state.statusFilter === val;
-    const btn = actionButton(
-      `${label} (${counts[val] ?? 0})`,
-      `filter-chip${active ? " active" : ""}`,
-      () => onStateChange({ statusFilter: val, page: 1 }),
-    );
-    btn.setAttribute("aria-pressed", String(active));
-    statusGroup.appendChild(btn);
-  }
-  pop.appendChild(statusGroup);
+  pop.appendChild(buildStatusChips(state, counts, onStateChange));
 
   pop.appendChild(el("p", "flyout-heading", "Location and role"));
   const locGroup = el("div", "chip-group");
@@ -173,12 +190,11 @@ export function buildFiltersFlyout(options) {
     ["parked", "Parked"],
     ["ci", "CI enabled"],
   ]) {
-    const active = state.locationFilter === val;
-    const btn = actionButton(label, `filter-chip${active ? " active" : ""}`, () =>
-      onStateChange({ locationFilter: val, page: 1 }),
+    locGroup.appendChild(
+      filterChip(label, state.locationFilter === val, () =>
+        onStateChange({ locationFilter: val, page: 1 }),
+      ),
     );
-    btn.setAttribute("aria-pressed", String(active));
-    locGroup.appendChild(btn);
   }
   pop.appendChild(locGroup);
 

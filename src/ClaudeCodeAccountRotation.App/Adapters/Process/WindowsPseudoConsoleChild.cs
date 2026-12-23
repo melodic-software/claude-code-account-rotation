@@ -178,17 +178,7 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
     }
 
-    public async Task<string?> ReadAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _output.Reader.ReadAsync(cancellationToken);
-        }
-        catch (ChannelClosedException)
-        {
-            return null;
-        }
-    }
+    public Task<string?> ReadAsync(CancellationToken cancellationToken) => _output.Reader.ReadOrEndAsync(cancellationToken);
 
     public async Task WriteCodeAsync(string code, CancellationToken cancellationToken)
     {

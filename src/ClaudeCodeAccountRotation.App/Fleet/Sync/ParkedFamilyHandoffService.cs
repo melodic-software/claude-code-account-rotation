@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -530,6 +531,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             byte[] plaintext = unsealed.Value.ToArray();
+            CryptographicOperations.ZeroMemory(MemoryMarshal.AsMemory(unsealed.Value).Span);
             try
             {
                 string actualSha256 = Convert.ToHexStringLower(SHA256.HashData(plaintext));
@@ -815,7 +817,7 @@ internal sealed partial class ParkedFamilyHandoffService
         CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
         WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
 
-        HashSet<RefreshTokenFingerprint> childLiveFingerprints = [];
+        HashSet<RefreshTokenFingerprint> liveFingerprints = livePair is null ? [] : [livePair.Fingerprint];
         foreach (Peer child in _localPeers.All)
         {
             using var childCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -825,7 +827,7 @@ internal sealed partial class ParkedFamilyHandoffService
                 Result<PeerDashboard, string> childView = await child.Instance.ReadDashboardAsync(childCts.Token);
                 if (childView.IsSuccess && childView.Value.LiveFingerprint is RefreshTokenFingerprint childFp)
                 {
-                    childLiveFingerprints.Add(childFp);
+                    liveFingerprints.Add(childFp);
                 }
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
@@ -841,33 +843,13 @@ internal sealed partial class ParkedFamilyHandoffService
             _slots,
             cancellationToken);
 
-        SessionFamilySelector.SelectionContext context = new(_pairs, _recovery, _logins, _quota, now);
+        SessionFamilySelector.PullContext context = new(new(_pairs, _recovery, _logins, _quota, now), _sessionFamilies, liveFingerprints);
         foreach (SessionFamilySlotDetail slot in slots.OrderBy(static s => s.Id.IsDefault ? 1 : 0).ThenBy(static s => s.Id.Value, StringComparer.Ordinal))
         {
-            if (slot.EffectiveState != SlotState.Parked
-                || !slot.HasCredentials
-                || slot.HeldBy is not null
-                || slot.Returning
-                || _sessionFamilies.HasTransitFile(slot.SlotPath))
+            if (await SessionFamilySelector.TryReadPullableAsync(email, slot, context, cancellationToken) is CredentialPair pair)
             {
-                continue;
+                return Result<StagedPullCandidate, string>.Success(new StagedPullCandidate(accountFolder, slot.SlotPath, slot.Id, pair));
             }
-
-            if (await HolderRecordFile.ReadAsync(slot.SlotPath, cancellationToken) is not null)
-            {
-                continue;
-            }
-
-            CredentialPair? pair = await _pairs.TryReadParkedAsync(slot.SlotPath, cancellationToken);
-            if (pair is null
-                || livePair?.Fingerprint == pair.Fingerprint
-                || childLiveFingerprints.Contains(pair.Fingerprint)
-                || !await SessionFamilySelector.IsUsableParkedAsync(email, slot.SlotPath, context, cancellationToken))
-            {
-                continue;
-            }
-
-            return Result<StagedPullCandidate, string>.Success(new StagedPullCandidate(accountFolder, slot.SlotPath, slot.Id, pair));
         }
 
         return Result<StagedPullCandidate, string>.Failure("no idle parked session family is available for " + email.Value);

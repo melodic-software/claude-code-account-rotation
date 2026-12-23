@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -53,16 +52,7 @@ internal static class WindowsHoldResolver
         ArgumentNullException.ThrowIfNull(stateFile);
         ArgumentNullException.ThrowIfNull(pairs);
         OAuthAccountBlock? account = await stateFile.ReadAccountBlockAsync(cancellationToken);
-        CredentialPair? pair = null;
-        try
-        {
-            pair = await pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            _ = exception;
-        }
-
+        CredentialPair? pair = await pairs.TryReadLiveAsync(cancellationToken);
         return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, cancellationToken, localMachine);
     }
 }

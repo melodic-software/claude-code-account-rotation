@@ -85,7 +85,7 @@ internal sealed partial class UsageAlertNotifier
         body.Append("Past the ").Append(Percent(alert.Threshold)).Append(alert.Level == AlertLevel.Critical ? " critical threshold. " : " warning. ");
         if (UsageAlerts.BestSpare(roster, alert.Account, limits, now) is AccountEmail spare)
         {
-            double used = limits(spare).Where(limit => !limit.HasResetBy(now)).Max(static limit => limit.Percent);
+            double used = UsageAlerts.Open(limits(spare), now).Max(static limit => limit.Percent);
             body.Append("Best spare: ").Append(Name(roster.Find(spare), spare)).Append(" (").Append(Percent((decimal)used)).Append(" used).");
         }
         else

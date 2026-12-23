@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -152,6 +153,30 @@ internal sealed class StagedImportCredentialPairStore
 
     /// <summary>Unwind: the staging file and the export are the only two files an abort ever removes.</summary>
     public void DeleteStaging() => DeleteIfPresent(StagingPath);
+
+    public static async Task QuarantineAsync(string source, string destination, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(destination))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            if (SameVolume.MoveByRename(source, destination, rename: null) == 0)
+            {
+                return;
+            }
+
+            byte[] content = await SharedFileReader.ReadAllBytesAsync(source, cancellationToken);
+            try
+            {
+                AtomicBytesFile.WriteOwnerOnly(destination, content);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(content);
+            }
+        }
+
+        DeleteIfPresent(source);
+    }
 
     public static void DeleteIfPresent(string path)
     {
