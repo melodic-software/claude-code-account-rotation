@@ -776,10 +776,9 @@ so a catalog read alone never releases a role, and the check names each role it 
 
 The same click reads the canonical lane kill switches from `switches.json`: the organization
 variables `AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`, `PR_REVIEW_DISABLED`,
-`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, `OPENAI_PROVIDER_DISABLED`, and
-`GOOGLE_PROVIDER_DISABLED` of each organization it read, and the repository-scoped variables
-(`AUTOMATION_LANES_REPO_ENABLED`, `LOCAL_CODEX_RUNNER_ENABLED`, `LOCAL_GEMINI_RUNNER_ENABLED`,
-plus repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, and the three
+`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, and `OPENAI_PROVIDER_DISABLED` of each
+organization it read, and the repository-scoped variables (`AUTOMATION_LANES_REPO_ENABLED`, plus
+repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, and the two
 `*_PROVIDER_DISABLED` circuit breakers) of each repository listed in
 `laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
 Fail-closed `*_ENABLED` switches show running when `true` and
