@@ -10,12 +10,7 @@
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
     "staticAnalysis": {
-      "mode": "enforcing",
-      "tools": {
-        "biome": {
-          "mode": "auto"
-        }
-      }
+      "mode": "enforcing"
     },
     "runChecks": {
       "typos": true,
@@ -36,11 +31,7 @@
       "checkJsonschemaBuiltinSchema": "vendor.dependabot",
       "osvScanner": true,
       "biome": true,
-      "astGrep": true,
-      "ruff": false,
-      "golangci": false,
-      "knip": false,
-      "vulture": false
+      "astGrep": true
     },
     "codeql": {
       "languages": ["actions", "csharp", "javascript-typescript"]
