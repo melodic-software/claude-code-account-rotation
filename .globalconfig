@@ -1,11 +1,4 @@
-# Repository-owned analyzer relaxations layered over the strict base in
-# eng/dotnet-analysis/dotnet.globalconfig (that pair is sync-managed and never
-# edited here). Each entry names a context-specific rule the base component's
-# README expects consumers to carve out, with the reason recorded at the site.
-
 is_global = true
 
-# CA2007 (ConfigureAwait): an ASP.NET Core host and a console entry point have
-# no synchronization context to capture, so the call is noise everywhere in
-# this solution.
+# outside-limit: ASP.NET Core and console entry points have no synchronization context to capture: https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2007#when-to-suppress-warnings
 dotnet_diagnostic.CA2007.severity = none
