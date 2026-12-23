@@ -72,13 +72,23 @@ public sealed class CredentialAuditLogTests
     {
         ArgumentNullException.ThrowIfNull(child);
         _ = code;
-        Directory.CreateDirectory(child.ConfigDirectory);
+        await WritePlantedLoginAsync(child, CancellationToken.None);
+        child.Exit();
+    }
+
+    private static async Task WritePlantedLoginAsync(ScriptedLoginChild child, CancellationToken cancellationToken)
+    {
+        await WritePlantedPairAsync(child.ConfigDirectory, cancellationToken);
+        JsonObject state = new() { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) };
+        await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, ".claude.json"), state.ToJsonString(), cancellationToken);
+    }
+
+    private static async Task WritePlantedPairAsync(string directory, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(directory);
         JsonObject pair = CredentialFiles.Shape(RefreshToken);
         pair["claudeAiOauth"]!.AsObject()["clientSecret"] = ClientSecret;
-        await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, CredentialFiles.FileName), pair.ToJsonString(), CancellationToken.None);
-        JsonObject state = new() { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) };
-        await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, ".claude.json"), state.ToJsonString(), CancellationToken.None);
-        child.Exit();
+        await File.WriteAllTextAsync(Path.Combine(directory, CredentialFiles.FileName), pair.ToJsonString(), cancellationToken);
     }
 
     private static void ShouldRecord(AppFactory factory, string text) =>
@@ -164,12 +174,7 @@ public sealed class CredentialAuditLogTests
         JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
         string id = started["id"]!.GetValue<string>();
         ScriptedLoginChild child = factory.LoginChild.Last;
-        Directory.CreateDirectory(child.ConfigDirectory);
-        JsonObject pair = CredentialFiles.Shape(RefreshToken);
-        pair["claudeAiOauth"]!.AsObject()["clientSecret"] = ClientSecret;
-        await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, CredentialFiles.FileName), pair.ToJsonString(), TestContext.Current.CancellationToken);
-        JsonObject state = new() { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) };
-        await File.WriteAllTextAsync(Path.Combine(child.ConfigDirectory, ".claude.json"), state.ToJsonString(), TestContext.Current.CancellationToken);
+        await WritePlantedLoginAsync(child, TestContext.Current.CancellationToken);
 
         factory.Clock.Advance(TimeSpan.FromMinutes(10));
         using HttpResponseMessage response = await client.GetAsync(SessionPath(id), TestContext.Current.CancellationToken);
@@ -215,9 +220,7 @@ public sealed class CredentialAuditLogTests
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, RefreshToken, TestContext.Current.CancellationToken);
-        JsonObject pair = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken))!.AsObject();
-        pair["claudeAiOauth"]!.AsObject()["clientSecret"] = ClientSecret;
-        await File.WriteAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), pair.ToJsonString(), TestContext.Current.CancellationToken);
+        await WritePlantedPairAsync(folder, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.DeleteAsync(Account(ParkedEmail), TestContext.Current.CancellationToken);
@@ -234,9 +237,7 @@ public sealed class CredentialAuditLogTests
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
         string folder = await factory.ParkedProfileAsync(ParkedEmail, RefreshToken, TestContext.Current.CancellationToken);
-        JsonObject pair = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken))!.AsObject();
-        pair["claudeAiOauth"]!.AsObject()["clientSecret"] = ClientSecret;
-        await File.WriteAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), pair.ToJsonString(), TestContext.Current.CancellationToken);
+        await WritePlantedPairAsync(folder, TestContext.Current.CancellationToken);
         factory.Cli.LogoutError = "printed " + RefreshToken + " " + AccessToken + " " + ClientSecret + " " + OneTimeCode;
         using HttpClient client = factory.CreateMutatingClient();
 

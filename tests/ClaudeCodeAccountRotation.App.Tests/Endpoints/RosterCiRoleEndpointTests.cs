@@ -18,6 +18,9 @@ public sealed class RosterCiRoleEndpointTests
     private static readonly CiRole _automations = new("AUTOMATIONS", CiSecretScope.Organization, "octo");
     private static readonly CiRole _reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
 
+    private const string RepairAutomations =
+        """{ "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "organization": "octo" } }""";
+
     private static Uri Account(string email) => new("/api/accounts/" + Uri.EscapeDataString(email), UriKind.Relative);
 
     private static async Task<AppFactory> LiveOnAsync(CancellationToken cancellationToken)
@@ -43,6 +46,27 @@ public sealed class RosterCiRoleEndpointTests
 
     private static Task<Roster> SeedAsync(AppFactory factory, Func<Roster, Roster> change, string via = LaneVia.Edit) =>
         factory.Services.GetRequiredService<RosterFile>().UpdateAsync(change, TestContext.Current.CancellationToken, via);
+
+    private static async Task AddThenClaimAsync(AppFactory factory, HttpClient client, Func<RosterEntry, RosterEntry> claim, string via = LaneVia.Edit)
+    {
+        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
+        await SeedAsync(factory, roster => roster.With(claim(roster.Find(AccountEmail.Parse(NewEmail).Value)!)), via);
+    }
+
+    private static Task<Roster> RosterAsync(AppFactory factory) =>
+        factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+
+    private static async Task<List<(string? Previous, string? Account)>> MovesAsync(HttpClient client)
+    {
+        JsonArray history = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/lane-history", UriKind.Relative), TestContext.Current.CancellationToken))!;
+        return [.. history.Select(static line => ((string?)line!["previous"], (string?)line["account"]))];
+    }
+
+    private static async Task<JsonObject> DashboardAsync(HttpClient client) =>
+        (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
+
+    private static JsonNode RosterOf(JsonObject dashboard) =>
+        dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == NewEmail)!["roster"]!;
 
     [Fact]
     public async Task ARoleHalfTheAccountDoesNotHoldIsRefusedAndNothingChanges()
@@ -98,11 +122,10 @@ public sealed class RosterCiRoleEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("TokenHalfHeldElsewhere");
-        Roster roster = await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+        Roster roster = await RosterAsync(factory);
         roster.Find(a)!.CiRoles.ShouldBeEmpty();
         roster.Find(b)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
-        JsonArray history = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/lane-history", UriKind.Relative), TestContext.Current.CancellationToken))!;
-        List<(string?, string?)> moves = [.. history.Select(static line => ((string?)line!["previous"], (string?)line["account"]))];
+        List<(string?, string?)> moves = await MovesAsync(client);
         moves.ShouldNotContain((b.Value, a.Value));
     }
 
@@ -117,12 +140,10 @@ public sealed class RosterCiRoleEndpointTests
         await SeedAsync(factory, roster => roster.With(new RosterEntry(a)));
         await SeedAsync(factory, roster => roster.With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 1, 15), assignedAt)), LaneVia.Assign);
 
-        using HttpResponseMessage response = await PatchAsync(
-            client,
-            """{ "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "organization": "octo" } }""");
+        using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        Roster roster = await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+        Roster roster = await RosterAsync(factory);
         roster.Find(a)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
         roster.Find(b)!.CiRoles.ShouldBeEmpty();
     }
@@ -137,12 +158,10 @@ public sealed class RosterCiRoleEndpointTests
         DateTimeOffset assignedAt = new(2026, 10, 6, 9, 0, 0, TimeSpan.Zero);
         await SeedAsync(factory, roster => roster.With(new RosterEntry(a)).With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt)));
 
-        using HttpResponseMessage response = await PatchAsync(
-            client,
-            """{ "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "organization": "octo" } }""");
+        using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken)).Find(b)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
+        (await RosterAsync(factory)).Find(b)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
     }
 
     [Fact]
@@ -154,12 +173,10 @@ public sealed class RosterCiRoleEndpointTests
         AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         await SeedAsync(factory, roster => roster.With(new RosterEntry(a)).With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 1, 15), null)));
 
-        using HttpResponseMessage response = await PatchAsync(
-            client,
-            """{ "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "organization": "octo" } }""");
+        using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        Roster roster = await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+        Roster roster = await RosterAsync(factory);
         roster.Find(a)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
         roster.Find(b)!.CiRoles.ShouldBeEmpty();
     }
@@ -251,14 +268,13 @@ public sealed class RosterCiRoleEndpointTests
 
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         removed.StatusCode.ShouldBe(HttpStatusCode.OK);
-        Roster roster = await factory.Services.GetRequiredService<RosterFile>().ReadAsync(TestContext.Current.CancellationToken);
+        Roster roster = await RosterAsync(factory);
         roster.Find(a)!.CiRoles.ShouldBeEmpty();
         CiRoleAssignment kept = roster.Find(b)!.CiRoles.Single();
         kept.Role.ShouldBe(_automations);
         kept.TokenSetAt.ShouldBe(assignedAt);
         kept.KeySetAt.ShouldBe(assignedAt);
-        JsonArray history = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/lane-history", UriKind.Relative), TestContext.Current.CancellationToken))!;
-        List<(string?, string?)> moves = [.. history.Select(static line => ((string?)line!["previous"], (string?)line["account"]))];
+        List<(string?, string?)> moves = await MovesAsync(client);
         moves.ShouldContain((a.Value, b.Value));
         moves.ShouldNotContain((b.Value, a.Value));
     }
@@ -286,10 +302,9 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!
+        await AddThenClaimAsync(factory, client, static entry => entry
             .ClaimingToken(_automations, new DateOnly(2026, 10, 6), null)
-            .ClaimingToken(_reviews, new DateOnly(2026, 9, 1), null).ClaimingKey(_reviews, new DateOnly(2026, 9, 1), null)));
+            .ClaimingToken(_reviews, new DateOnly(2026, 9, 1), null).ClaimingKey(_reviews, new DateOnly(2026, 9, 1), null));
 
         (await PatchAsync(
             client,
@@ -310,8 +325,7 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!.ClaimingToken(_automations, new DateOnly(2026, 1, 15), null)));
+        await AddThenClaimAsync(factory, client, static entry => entry.ClaimingToken(_automations, new DateOnly(2026, 1, 15), null));
 
         using HttpResponseMessage response = await PatchAsync(
             client,
@@ -328,8 +342,7 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!.ClaimingToken(_automations, new DateOnly(2026, 10, 6), null)), LaneVia.Assign);
+        await AddThenClaimAsync(factory, client, static entry => entry.ClaimingToken(_automations, new DateOnly(2026, 10, 6), null), LaneVia.Assign);
 
         (await PatchAsync(client, """{ "notes": "edited" }""")).StatusCode.ShouldBe(HttpStatusCode.OK);
 
@@ -343,10 +356,9 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!
+        await AddThenClaimAsync(factory, client, static entry => entry
             .ClaimingToken(_automations, new DateOnly(2026, 10, 6), null)
-            .ClaimingToken(_reviews, new DateOnly(2026, 3, 1), null)));
+            .ClaimingToken(_reviews, new DateOnly(2026, 3, 1), null));
 
         using HttpResponseMessage response = await PatchAsync(client, """{ "ciTokenGeneratedOn": "2026-01-15" }""");
 
@@ -359,14 +371,13 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!
+        await AddThenClaimAsync(factory, client, static entry => entry
             .ClaimingToken(_automations, new DateOnly(2026, 10, 6), new DateTimeOffset(2026, 10, 6, 14, 30, 5, TimeSpan.Zero))
             .ClaimingKey(_automations, new DateOnly(2026, 10, 2), null)
-            .ClaimingToken(new CiRole(string.Empty, CiSecretScope.Repository, "octo/lane-one"), new DateOnly(2026, 9, 1), null)));
+            .ClaimingToken(new CiRole(string.Empty, CiSecretScope.Repository, "octo/lane-one"), new DateOnly(2026, 9, 1), null));
 
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
-        JsonNode roster = dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == NewEmail)!["roster"]!;
+        JsonObject dashboard = await DashboardAsync(client);
+        JsonNode roster = RosterOf(dashboard);
 
         roster["ciTokenGeneratedOn"]!.GetValue<string>().ShouldBe("2026-10-06");
         roster["ciTokenSecret"]!["name"]!.GetValue<string>().ShouldBe("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN");
@@ -386,13 +397,12 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(roster.Find(AccountEmail.Parse(NewEmail).Value)!
+        await AddThenClaimAsync(factory, client, static entry => entry
             .ClaimingToken(_reviews, new DateOnly(2026, 10, 6), null)
-            .ClaimingKey(_reviews, new DateOnly(2026, 10, 2), null)));
+            .ClaimingKey(_reviews, new DateOnly(2026, 10, 2), null));
 
-        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
-        JsonNode role = dashboard["accounts"]!.AsArray().Single(card => card!["email"]!.GetValue<string>() == NewEmail)!["roster"]!["ciRoles"]!.AsArray().Single()!;
+        JsonObject dashboard = await DashboardAsync(client);
+        JsonNode role = RosterOf(dashboard)["ciRoles"]!.AsArray().Single()!;
 
         role["tokenSecret"]!.GetValue<string>().ShouldBe("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         role["tokenSetOn"]!.GetValue<string>().ShouldBe("2026-10-06");

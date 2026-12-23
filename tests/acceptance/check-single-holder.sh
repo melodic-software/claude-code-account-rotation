@@ -88,17 +88,12 @@ else
 
 fi
 
-declare -a quarantine_roots=()
-if [[ ${#roots[@]} -gt 0 ]]; then
-  for root in "${roots[@]}"; do
-    quarantine_roots+=("$root/quarantine")
-  done
-else
-  quarantine_roots+=("$app_data/quarantine")
-fi
+declare -a state_dirs=("$app_data")
+[[ ${#roots[@]} -eq 0 ]] || state_dirs=("${roots[@]}")
 
 declare -a quarantine_files=()
-for directory in "${quarantine_roots[@]}"; do
+for state_dir in "${state_dirs[@]}"; do
+  directory="$state_dir/quarantine"
   [[ -d "$directory" ]] || continue
   while IFS= read -r -d '' entry; do
     quarantine_files+=("$entry")
@@ -109,13 +104,14 @@ done
 declare -A holders=()
 duplicates=0
 unreadable=0
+empty_hash="$(printf '' | sha256sum | cut -c1-64)"
 for file in "${files[@]}"; do
   if ! hash="$(jq -j '.claudeAiOauth.refreshToken // empty' -- "$file" 2>/dev/null | sha256sum | cut -c1-64)"; then
     echo "unreadable $file" >&2
     unreadable=$((unreadable + 1))
     continue
   fi
-  if [[ -z "$hash" || "$hash" == "$(printf '' | sha256sum | cut -c1-64)" ]]; then
+  if [[ -z "$hash" || "$hash" == "$empty_hash" ]]; then
     echo "no refresh token in $file" >&2
     continue
   fi
@@ -130,13 +126,9 @@ done
 echo "files=${#files[@]} distinct=${#holders[@]} duplicates=$duplicates unreadable=$unreadable"
 
 declare -a recovery_roots=()
-if [[ ${#roots[@]} -gt 0 ]]; then
-  for root in "${roots[@]}"; do
-    recovery_roots+=("$root/recovery" "$root/recovery/stale")
-  done
-else
-  recovery_roots+=("$app_data/recovery" "$app_data/recovery/stale")
-fi
+for directory in "${state_dirs[@]}"; do
+  recovery_roots+=("$directory/recovery" "$directory/recovery/stale")
+done
 
 declare -a recovery_files=()
 for directory in "${recovery_roots[@]}"; do

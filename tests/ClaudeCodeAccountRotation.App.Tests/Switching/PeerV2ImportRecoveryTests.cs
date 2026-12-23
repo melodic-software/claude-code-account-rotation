@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
@@ -126,7 +125,7 @@ public sealed class PeerV2ImportRecoveryTests
             EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
             EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
             using CredentialMutationGate gate = new();
-            TimerClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
+            PeerDrainTests.TimerDrivenClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
             SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
             ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
             using PeerRegistry localPeers = new([]);
@@ -137,17 +136,7 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(_desktopMachine, importBody, Token);
             imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
@@ -282,17 +271,8 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
             PeerV2Protocol.PeerV2CommitBody commitBody = new() { Email = Incoming, TargetSide = RemoteLocalSide.Value };
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> firstImport = await handler.ImportAsync(_desktopMachine, importBody, Token);
@@ -377,17 +357,8 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             (await handler.ImportAsync(_desktopMachine, importBody, Token)).IsSuccess.ShouldBeTrue();
             (await handler.CommitAsync(_desktopMachine, new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value }, Token)).IsSuccess.ShouldBeTrue();
@@ -475,17 +446,7 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, SideName.Wsl.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = SideName.Wsl.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, SideName.Wsl, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> rejected = await handler.ImportAsync(_desktopMachine, importBody, Token);
             rejected.IsFailure.ShouldBeTrue();
@@ -544,17 +505,8 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> started = await handler.ImportAsync(_desktopMachine, importBody, Token);
             started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
@@ -797,17 +749,7 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> refused = await handler.ImportAsync(_desktopMachine, importBody, Token);
 
@@ -867,17 +809,7 @@ public sealed class PeerV2ImportRecoveryTests
                 config,
                 clock);
 
-            byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-b").ToJsonString());
-            RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            byte[] aad = PeerV2Protocol.ImportAad(Incoming, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = new()
-            {
-                Email = Incoming,
-                TargetSide = RemoteLocalSide.Value,
-                Fingerprint = incomingFp.Sha256Hex,
-                Account = AppFactory.AccountJson(Incoming),
-                SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-            };
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = await handler.ImportAsync(_desktopMachine, importBody, Token);
 
@@ -900,94 +832,6 @@ public sealed class PeerV2ImportRecoveryTests
             if (Directory.Exists(root))
             {
                 Directory.Delete(root, recursive: true);
-            }
-        }
-    }
-
-    private sealed class TimerClock(DateTimeOffset start) : TimeProvider
-    {
-        private readonly Lock _mutex = new();
-        private readonly List<ScheduledTimer> _timers = [];
-        private DateTimeOffset _now = start;
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            lock (_mutex)
-            {
-                return _now;
-            }
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            ScheduledTimer timer = new(this, callback, state);
-            lock (_mutex)
-            {
-                _timers.Add(timer);
-            }
-
-            _ = timer.Change(dueTime, period);
-            return timer;
-        }
-
-        public void Advance(TimeSpan amount)
-        {
-            List<ScheduledTimer> ready = [];
-            lock (_mutex)
-            {
-                _now += amount;
-                foreach (ScheduledTimer timer in _timers)
-                {
-                    if (!timer.Disposed && timer.DueAt is DateTimeOffset dueAt && _now >= dueAt)
-                    {
-                        timer.DueAt = null;
-                        ready.Add(timer);
-                    }
-                }
-            }
-
-            foreach (ScheduledTimer timer in ready)
-            {
-                timer.Invoke();
-            }
-        }
-
-        private sealed class ScheduledTimer(TimerClock owner, TimerCallback callback, object? state) : ITimer
-        {
-            public DateTimeOffset? DueAt { get; set; }
-
-            public bool Disposed { get; private set; }
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                _ = period;
-                lock (owner._mutex)
-                {
-                    if (Disposed)
-                    {
-                        return false;
-                    }
-
-                    DueAt = dueTime == Timeout.InfiniteTimeSpan ? null : owner._now + dueTime;
-                    return true;
-                }
-            }
-
-            public void Invoke() => callback(state);
-
-            public void Dispose()
-            {
-                lock (owner._mutex)
-                {
-                    Disposed = true;
-                    DueAt = null;
-                }
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
             }
         }
     }

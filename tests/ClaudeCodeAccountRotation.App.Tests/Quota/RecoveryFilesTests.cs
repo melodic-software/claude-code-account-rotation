@@ -21,15 +21,15 @@ public sealed class RecoveryFilesTests
     public async Task ATornParkedFileCostsItsOwnFolderAndNotTheSweep()
     {
         using RefreshHarness harness = new();
-        string torn = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2", Token);
-        string sound = await StrandAsync(harness, "b@example.com", "refresh-b", "refresh-b2", Token);
+        string torn = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2");
+        string sound = await StrandAsync(harness, "b@example.com", "refresh-b", "refresh-b2");
         await File.WriteAllTextAsync(Path.Combine(torn, CredentialFiles.FileName), """{"claudeAiOauth": {"refresh""", Token);
 
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Recovery.HasRecoveryFor(torn).ShouldBeTrue();
         harness.Recovery.HasRecoveryFor(sound).ShouldBeFalse();
-        (await RefreshHarness.ParkedOAuthAsync(sound, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-b2");
+        (await RefreshHarness.ParkedRefreshTokenAsync(sound, Token)).ShouldBe("refresh-b2");
         harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreKept]);
     }
 
@@ -39,14 +39,14 @@ public sealed class RecoveryFilesTests
         using RefreshHarness harness = new();
         string owner = await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         string other = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
-        await WriteEnvelopeAsync(harness, filedUnder: "a@example.com", folder: other, expected: "refresh-b", pair: "refresh-b2", cancellationToken: Token);
+        await WriteEnvelopeAsync(harness, filedUnder: "a@example.com", folder: other, expected: "refresh-b", pair: "refresh-b2");
 
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Recovery.HasRecoveryFor(owner).ShouldBeFalse();
         Directory.GetFiles(StaleDirectory(harness)).Length.ShouldBe(1);
-        (await RefreshHarness.ParkedOAuthAsync(other, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-b");
-        (await RefreshHarness.ParkedOAuthAsync(owner, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
+        (await RefreshHarness.ParkedRefreshTokenAsync(other, Token)).ShouldBe("refresh-b");
+        (await RefreshHarness.ParkedRefreshTokenAsync(owner, Token)).ShouldBe("refresh-a");
         harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreMisfiled]);
     }
 
@@ -55,11 +55,11 @@ public sealed class RecoveryFilesTests
     {
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
-        await WriteEnvelopeAsync(harness, "a@example.com", folder, expected: "refresh-older", pair: "refresh-orphan1", cancellationToken: Token);
+        await WriteEnvelopeAsync(harness, "a@example.com", folder, expected: "refresh-older", pair: "refresh-orphan1");
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Clock.Advance(TimeSpan.FromMinutes(5));
-        await WriteEnvelopeAsync(harness, "a@example.com", folder, expected: "refresh-older", pair: "refresh-orphan2", cancellationToken: Token);
+        await WriteEnvelopeAsync(harness, "a@example.com", folder, expected: "refresh-older", pair: "refresh-orphan2");
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
@@ -85,7 +85,7 @@ public sealed class RecoveryFilesTests
     public async Task ATransientFailureThenASuccessfulRestoreLeavesNoWarning()
     {
         using RefreshHarness harness = new();
-        string folder = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2", Token);
+        string folder = await StrandAsync(harness, "a@example.com", "refresh-a", "refresh-a2");
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
         await harness.Recovery.RestoreAllAsync(Token);
         harness.State.RecoveryWarnings().ShouldBe([RefreshMessages.RestoreKept]);
@@ -94,7 +94,7 @@ public sealed class RecoveryFilesTests
         await harness.Recovery.RestoreAllAsync(Token);
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-a2");
         harness.State.RecoveryWarnings().ShouldBeEmpty();
     }
 
@@ -106,15 +106,14 @@ public sealed class RecoveryFilesTests
         RefreshHarness harness,
         string email,
         string refreshToken,
-        string rotatedRefreshToken,
-        CancellationToken cancellationToken)
+        string rotatedRefreshToken)
     {
-        string folder = await harness.ParkAsync(email, refreshToken, harness.Valid, cancellationToken);
+        string folder = await harness.ParkAsync(email, refreshToken, harness.Valid, Token);
         (await harness.Recovery.WriteAsync(
             folder,
             RefreshTokenFingerprint.FromRefreshToken(refreshToken),
             CredentialFiles.Pair(rotatedRefreshToken),
-            cancellationToken)).ShouldBeTrue();
+            Token)).ShouldBeTrue();
         return folder;
     }
 
@@ -128,8 +127,7 @@ public sealed class RecoveryFilesTests
         string filedUnder,
         string folder,
         string expected,
-        string pair,
-        CancellationToken cancellationToken)
+        string pair)
     {
         string directory = Path.Combine(harness.AppData, RecoveryFiles.DirectoryName);
         Directory.CreateDirectory(directory);
@@ -142,6 +140,6 @@ public sealed class RecoveryFilesTests
         await File.WriteAllTextAsync(
             Path.Combine(directory, filedUnder + FileSuffix),
             envelope.ToJsonString(),
-            cancellationToken);
+            Token);
     }
 }

@@ -14,8 +14,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
 /// <summary>
-/// The kill switches: read on the Check roles click, seven organization
-/// switches the page may flip and eight repository switches it only shows, and a
+/// The kill switches: read on the Check roles click, organization
+/// switches the page may flip and repository switches it only shows, and a
 /// toggle that sends only the value of an organization variable that exists.
 /// </summary>
 public sealed class KillSwitchEndpointTests
@@ -32,9 +32,7 @@ public sealed class KillSwitchEndpointTests
         AppFactory factory = new();
         if (laneRepositories.Length > 0)
         {
-            JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-            configuration["laneRepositories"] = new JsonArray([.. laneRepositories.Select(static repository => (JsonNode)repository)]);
-            await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), Token);
+            factory.EditConfiguration(configuration => configuration["laneRepositories"] = new JsonArray([.. laneRepositories.Select(static repository => (JsonNode)repository)]));
         }
 
         SpyReader reader = new();
@@ -50,19 +48,6 @@ public sealed class KillSwitchEndpointTests
         return (factory, reader, writer);
     }
 
-    /// <summary>"List organization secrets", documented shape, with one role secret.</summary>
-    private static JsonObject SecretsPage() => new()
-    {
-        ["total_count"] = 1,
-        ["secrets"] = new JsonArray(new JsonObject
-        {
-            ["name"] = "AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN",
-            ["created_at"] = "2026-01-01T00:00:00Z",
-            ["updated_at"] = "2026-10-01T09:00:00Z",
-            ["visibility"] = "all",
-        }),
-    };
-
     /// <summary>"Get an organization variable", documented shape: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable.</summary>
     private static Result<JsonNode, GhApiFailure> Variable(string name, string value, string visibility = "all") => Result<JsonNode, GhApiFailure>.Success(new JsonObject
     {
@@ -73,14 +58,22 @@ public sealed class KillSwitchEndpointTests
         ["visibility"] = visibility,
     });
 
-    private static Result<JsonNode, GhApiFailure> NotFound() =>
-        Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 404", RateLimited: false, 404));
-
     private static Task<Roster> HoldAsync(AppFactory factory) =>
         factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
             roster => roster.With(new RosterEntry(AccountEmail.Parse(HolderEmail).Value).WithCiRoles(
                 [new CiRoleAssignment(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1))])),
             Token);
+
+    private static JsonObject OneRoleSecret() => SpyReader.SecretsPage(1, ("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T09:00:00Z"));
+
+    private static async Task ArrangeCheckAsync(AppFactory factory, SpyReader reader)
+    {
+        await HoldAsync(factory);
+        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(OneRoleSecret());
+    }
+
+    private static Task<HttpResponseMessage> ToggleAsync(HttpClient client, string name, object value, string org = "octo") =>
+        client.PostAsJsonAsync(_toggle, new { org, name, value }, Token);
 
     private static List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> Switches(JsonObject body) =>
         [.. body["killSwitches"]!.AsArray().Select(static item => (
@@ -90,15 +83,19 @@ public sealed class KillSwitchEndpointTests
             item["writable"]!.GetValue<bool>(),
             item["toggleValue"]?.GetValue<string>()))];
 
+    private static void ShouldShow(
+        List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> shown,
+        (string Name, string Owner, string? State, bool Writable, string? ToggleValue)[] expected) =>
+        shown.Where(row => expected.Any(known => known.Name == row.Name)).ShouldBe(expected);
+
     [Fact]
     public async Task TheCheckReadsTheOrganizationSwitchesAndEachLaneRepositorySwitch()
     {
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync("octo/lanes", "octo/other");
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        await HoldAsync(factory);
+        await ArrangeCheckAsync(factory, reader);
         reader.FallbackToNotFound = true;
-        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
         reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = Variable("AUTOMATION_LANES_ENABLED", "true");
         reader.ByPath["orgs/octo/actions/variables/METERED_API_KEYS_ENABLED"] = Variable("METERED_API_KEYS_ENABLED", "false");
         reader.ByPath["orgs/octo/actions/variables/PR_REVIEW_DISABLED"] = Variable("PR_REVIEW_DISABLED", "true");
@@ -117,7 +114,9 @@ public sealed class KillSwitchEndpointTests
             .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/lanes")),
             .. KillSwitches.ForScope(KillSwitchScope.Repository).Select(static kill => kill.PathIn("octo/other")),
         ]);
-        Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!).ShouldBe([
+        List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> shown = Switches((await response.Content.ReadFromJsonAsync<JsonObject>(Token))!);
+        shown.Count.ShouldBe(reader.Paths.Count - 1);
+        ShouldShow(shown, [
             ("AUTOMATION_LANES_ENABLED", "octo", "running", true, "false"),
             ("METERED_API_KEYS_ENABLED", "octo", "stopped", true, "true"),
             ("PR_REVIEW_DISABLED", "octo", "stopped", true, "false"),
@@ -149,18 +148,13 @@ public sealed class KillSwitchEndpointTests
     {
         (string Name, string StopValue)[] stops =
         [
-            ("AUTOMATION_LANES_ENABLED", "false"),
-            ("METERED_API_KEYS_ENABLED", "false"),
-            ("PR_REVIEW_DISABLED", "true"),
-            ("SECURITY_REVIEW_DISABLED", "true"),
-            ("ANTHROPIC_PROVIDER_DISABLED", "true"),
-            ("OPENAI_PROVIDER_DISABLED", "true"),
+            .. KillSwitches.ForScope(KillSwitchScope.Organization)
+                .Select(static kill => (kill.Name, kill.Name.EndsWith("_ENABLED", StringComparison.Ordinal) ? "false" : "true")),
         ];
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        await HoldAsync(factory);
-        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
+        await ArrangeCheckAsync(factory, reader);
         foreach ((string name, string _) in stops)
         {
             reader.ByPath["orgs/octo/actions/variables/" + name] = Variable(name, value);
@@ -176,7 +170,7 @@ public sealed class KillSwitchEndpointTests
         foreach ((string name, string stopValue) in stops)
         {
             reader.ByPath["orgs/octo/actions/variables/" + name] = Variable(name, stopValue);
-            using HttpResponseMessage stopped = await client.PostAsJsonAsync(_toggle, new { org = "octo", name, value = stopValue }, Token);
+            using HttpResponseMessage stopped = await ToggleAsync(client, name, stopValue);
             stopped.StatusCode.ShouldBe(HttpStatusCode.OK);
             (await stopped.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!.GetValue<string>().ShouldBe("stopped");
         }
@@ -190,9 +184,8 @@ public sealed class KillSwitchEndpointTests
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        await HoldAsync(factory);
+        await ArrangeCheckAsync(factory, reader);
         reader.FallbackToNotFound = true;
-        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
         reader.ByPath["orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED"] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403));
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
@@ -211,7 +204,7 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await HoldAsync(factory);
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SecretsPage()));
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(OneRoleSecret()));
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, 403)));
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, Token);
@@ -245,7 +238,7 @@ public sealed class KillSwitchEndpointTests
         KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
         KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name && candidate.Scope == internalScope);
         SpyReader reader = new();
-        reader.Answers.Enqueue(value is null ? NotFound() : Variable(name, value));
+        reader.Answers.Enqueue(value is null ? SpyReader.NotFound() : Variable(name, value));
         string owner = internalScope == KillSwitchScope.Organization ? "octo" : "octo/lanes";
 
         var view = KillSwitchView.Of(kill, owner, await reader.GetVariableAsync(kill.PathIn(owner), Token));
@@ -269,9 +262,8 @@ public sealed class KillSwitchEndpointTests
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync("octo/lanes");
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        await HoldAsync(factory);
+        await ArrangeCheckAsync(factory, reader);
         reader.FallbackToNotFound = true;
-        reader.ByPath["orgs/octo/actions/secrets?per_page=100&page=1"] = Result<JsonNode, GhApiFailure>.Success(SecretsPage());
         if (value is not null)
         {
             reader.ByPath["repos/octo/lanes/actions/variables/" + name] = Variable(name, value);
@@ -301,7 +293,7 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name, value = "true" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, name, "true");
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         writer.Calls.ShouldBeEmpty();
@@ -339,7 +331,7 @@ public sealed class KillSwitchEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo/../repos/octo/lanes", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false", org: "octo/../repos/octo/lanes");
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         writer.Calls.ShouldBeEmpty();
@@ -355,7 +347,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "true", "private"));
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "false", "private"));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         writer.Calls.Count.ShouldBe(1);
@@ -377,7 +369,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "true"));
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "false"));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         writer.Cancellable.ShouldBe([false]);
@@ -399,7 +391,7 @@ public sealed class KillSwitchEndpointTests
         }));
         reader.Answers.Enqueue(Variable("PR_REVIEW_DISABLED", "true", "selected"));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "PR_REVIEW_DISABLED", value = true }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "PR_REVIEW_DISABLED", true);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         writer.Calls.Count.ShouldBe(1);
@@ -415,7 +407,7 @@ public sealed class KillSwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403)));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false");
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
         (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!["error"]!.GetValue<string>().ShouldStartWith("nothing was written");
@@ -432,7 +424,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "true", "selected"));
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500)));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false");
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
         writer.Calls.ShouldBeEmpty();
@@ -444,9 +436,9 @@ public sealed class KillSwitchEndpointTests
         (AppFactory factory, SpyReader reader, SpyWriter writer) = await StartAsync();
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        reader.Answers.Enqueue(NotFound());
+        reader.Answers.Enqueue(SpyReader.NotFound());
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "PR_REVIEW_DISABLED", value = false }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "PR_REVIEW_DISABLED", false);
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         string error = (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!["error"]!.GetValue<string>();
@@ -465,7 +457,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("PR_REVIEW_DISABLED", "false", "all"));
         writer.Answer = Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 404: the variable does not exist", RateLimited: false, 404));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "PR_REVIEW_DISABLED", value = false }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "PR_REVIEW_DISABLED", false);
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         writer.Calls.Count.ShouldBe(1);
@@ -482,7 +474,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("AUTOMATION_LANES_ENABLED", "false", "all"));
         writer.Answer = Result<Unit, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, 403));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "true" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "true");
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         writer.Calls.Count.ShouldBe(1);
@@ -495,7 +487,7 @@ public sealed class KillSwitchEndpointTests
         await using FollowerAppFactory factory = new();
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "AUTOMATION_LANES_ENABLED", value = "false" }, Token);
+        using HttpResponseMessage response = await ToggleAsync(client, "AUTOMATION_LANES_ENABLED", "false");
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
@@ -514,7 +506,7 @@ public sealed class KillSwitchEndpointTests
         reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "false", "private"));
         reader.Answers.Enqueue(Variable("METERED_API_KEYS_ENABLED", "true", "private"));
 
-        using HttpResponseMessage toggled = await client.PostAsJsonAsync(_toggle, new { org = "octo", name = "METERED_API_KEYS_ENABLED", value = "true" }, Token);
+        using HttpResponseMessage toggled = await ToggleAsync(client, "METERED_API_KEYS_ENABLED", "true");
 
         toggled.StatusCode.ShouldBe(HttpStatusCode.OK);
         writer.Calls.ShouldBe([("octo", "METERED_API_KEYS_ENABLED", "true", "private", "")]);
@@ -522,36 +514,6 @@ public sealed class KillSwitchEndpointTests
         body["state"]!.GetValue<string>().ShouldBe("running");
         body["toggleValue"]!.GetValue<string>().ShouldBe("false");
         autoState.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
-    }
-
-    /// <summary>Records every path it is asked for and answers by path or from a queue.</summary>
-    private sealed class SpyReader : IGhApiReader
-    {
-        public List<string> Paths { get; } = [];
-
-        public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = new(StringComparer.Ordinal);
-
-        public Queue<Result<JsonNode, GhApiFailure>> Answers { get; } = new();
-
-        public bool FallbackToNotFound { get; set; }
-
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
-        {
-            Paths.Add(path);
-            if (ByPath.TryGetValue(path, out Result<JsonNode, GhApiFailure> mapped))
-            {
-                return Task.FromResult(mapped);
-            }
-
-            if (Answers.TryDequeue(out Result<JsonNode, GhApiFailure> answer))
-            {
-                return Task.FromResult(answer);
-            }
-
-            return Task.FromResult(FallbackToNotFound
-                ? NotFound()
-                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("no answer scripted", RateLimited: false)));
-        }
     }
 
     /// <summary>Records every write it is handed, the visibility as its kind and joined ids, and gives the one scripted answer.</summary>

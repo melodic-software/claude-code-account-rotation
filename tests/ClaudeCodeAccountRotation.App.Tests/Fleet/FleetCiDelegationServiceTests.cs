@@ -21,11 +21,19 @@ public sealed class FleetCiDelegationServiceTests
     private const string AlphaEmail = "alpha@example.com";
     private const string OrgName = "acme-org";
 
+    private static readonly AccountEmail _alpha = AccountEmail.Parse(AlphaEmail).Value;
     private static readonly MachineId _peer1 = MachineId.Parse("peer-01").Value;
     private static readonly MachineId _peer2 = MachineId.Parse("peer-02").Value;
     private static readonly MachineId _pausedPeer = MachineId.Parse("peer-paused").Value;
     private static readonly MachineId _offlinePeer = MachineId.Parse("peer-offline").Value;
     private static readonly MachineId _readOnlyPeer = MachineId.Parse("peer-ro").Value;
+
+    private enum PeerState
+    {
+        Ready,
+        Paused,
+        Offline,
+    }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -34,25 +42,13 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport();
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
         var store = new InMemorySecretStore();
-        await store.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('L', 60), Token);
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        await roster.UpdateAsync(r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }), Token);
+        await store.WriteAsync(SecretKind.CiToken, _alpha, SetupTokenScript.FakeToken('L', 60), Token);
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(_alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }), Token);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-        IResult? result = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            store,
-            factory.Secrets,
-            new StubGhApiReader(),
-            Token);
+        IResult? result = await AssignTokenAsync(factory, store, new StubGhApiReader());
 
         result.ShouldBeNull();
         transport.Calls.ShouldBeEmpty();
@@ -63,30 +59,16 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport
         {
-            Responder = (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
-                ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(StatusCodes.Status200OK, """{"assigned":true}"""u8.ToArray()))
-                : Result<PeerTransportResponse, string>.Failure("sync skipped"),
+            Responder = AnswerAssign(StatusCodes.Status200OK, """{"assigned":true}"""),
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
         var store = new InMemorySecretStore();
-        await store.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('M', 60), Token);
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        await roster.UpdateAsync(r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }), Token);
+        await store.WriteAsync(SecretKind.CiToken, _alpha, SetupTokenScript.FakeToken('M', 60), Token);
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(_alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }), Token);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-        IResult? result = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            store,
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? result = await AssignTokenAsync(factory, store);
 
         result.ShouldNotBeNull();
         (int statusCode, string body) = await ExecuteResultAsync(result, factory.Services);
@@ -100,30 +82,15 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport
         {
-            Responder = (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
-                ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(StatusCodes.Status200OK, """{"ok":true}"""u8.ToArray()))
-                : Result<PeerTransportResponse, string>.Failure("sync skipped"),
+            Responder = AnswerAssign(StatusCodes.Status200OK, """{"ok":true}"""),
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _pausedPeer, online: true, paused: true, PeerScope.FullOperator, hasCiToken: true);
-        await SeedPeerAsync(factory, _offlinePeer, online: false, paused: false, PeerScope.FullOperator, hasCiToken: true);
-        await SeedPeerAsync(factory, _readOnlyPeer, online: true, paused: false, PeerScope.ReadOnlyTelemetry, hasCiToken: true);
-        await SeedPeerAsync(factory, _peer2, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _pausedPeer, PeerState.Paused);
+        await SeedPeerAsync(factory, _offlinePeer, PeerState.Offline);
+        await SeedPeerAsync(factory, _readOnlyPeer, scope: PeerScope.ReadOnlyTelemetry);
+        await SeedPeerAsync(factory, _peer2);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-
-        IResult? result = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? result = await AssignTokenAsync(factory);
 
         result.ShouldNotBeNull();
         (int statusCode, _) = await ExecuteResultAsync(result, factory.Services);
@@ -157,45 +124,21 @@ public sealed class FleetCiDelegationServiceTests
             },
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
-        await SeedPeerAsync(factory, _peer2, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
+        await SeedPeerAsync(factory, _peer2);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-
-        IResult? failoverResult = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? failoverResult = await AssignTokenAsync(factory);
 
         failoverResult.ShouldNotBeNull();
         (int statusCode, string body) = await ExecuteResultAsync(failoverResult, factory.Services);
         statusCode.ShouldBe(StatusCodes.Status200OK);
         body.ShouldContain("peer-02");
 
-        await SeedPeerAsync(factory, _peer2, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer2);
         transport.Calls.Clear();
-        transport.Responder = (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
-            ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(badStatus, Encoding.UTF8.GetBytes(badBody)))
-            : Result<PeerTransportResponse, string>.Failure("sync skipped");
+        transport.Responder = AnswerAssign(badStatus, badBody);
 
-        IResult? fallbackLocal = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? fallbackLocal = await AssignTokenAsync(factory);
 
         fallbackLocal.ShouldBeNull();
         transport.Calls.Count(static c => c.Operation.Contains("/assign", StringComparison.Ordinal)).ShouldBe(2);
@@ -209,28 +152,13 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport
         {
-            Responder = (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
-                ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(passThroughStatus, """{"refusal":"InvalidRequest"}"""u8.ToArray()))
-                : Result<PeerTransportResponse, string>.Failure("sync skipped"),
+            Responder = AnswerAssign(passThroughStatus, """{"refusal":"InvalidRequest"}"""),
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
-        await SeedPeerAsync(factory, _peer2, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
+        await SeedPeerAsync(factory, _peer2);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-
-        IResult? result = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? result = await AssignTokenAsync(factory);
 
         result.ShouldNotBeNull();
         (int statusCode, _) = await ExecuteResultAsync(result, factory.Services);
@@ -253,20 +181,11 @@ public sealed class FleetCiDelegationServiceTests
             },
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
         FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
 
-        IResult? accepted = await delegation.TryDelegateBatchAssignAsync(
-            [(alpha, WantToken: true, WantKey: false)],
-            new JsonObject { ["rows"] = new JsonArray() },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? accepted = await BatchAssignTokenAsync(factory);
 
         accepted.ShouldNotBeNull();
         (int acceptedStatus, string acceptedBody) = await ExecuteResultAsync(accepted, factory.Services);
@@ -289,27 +208,12 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport
         {
-            Responder = (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
-                ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(StatusCodes.Status200OK, """{"refreshToken":"leaked"}"""u8.ToArray()))
-                : Result<PeerTransportResponse, string>.Failure("sync skipped"),
+            Responder = AnswerAssign(StatusCodes.Status200OK, """{"refreshToken":"leaked"}"""),
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
-
-        IResult? result = await delegation.TryDelegateSingleAssignAsync(
-            alpha,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["halves"] = "token" },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? result = await AssignTokenAsync(factory);
 
         result.ShouldNotBeNull();
         (int statusCode, _) = await ExecuteResultAsync(result, factory.Services);
@@ -331,20 +235,11 @@ public sealed class FleetCiDelegationServiceTests
             },
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        RosterFile roster = factory.Services.GetRequiredService<RosterFile>();
         FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
 
-        IResult? accepted = await delegation.TryDelegateBatchAssignAsync(
-            [(alpha, WantToken: true, WantKey: false)],
-            new JsonObject { ["rows"] = new JsonArray() },
-            roster,
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
-            Token);
+        IResult? accepted = await BatchAssignTokenAsync(factory);
         accepted.ShouldNotBeNull();
 
         IResult? polled = await delegation.TryGetDelegatedAssignJobAsync("job-leak", Token);
@@ -358,7 +253,7 @@ public sealed class FleetCiDelegationServiceTests
     {
         var transport = new StubPeerTransport();
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: true);
+        await SeedPeerAsync(factory, _peer1);
 
         FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
 
@@ -392,8 +287,8 @@ public sealed class FleetCiDelegationServiceTests
             },
         };
         await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _readOnlyPeer, online: true, paused: false, PeerScope.ReadOnlyTelemetry, hasCiToken: true);
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: false, includeStoredSecretSummary: false);
+        await SeedPeerAsync(factory, _readOnlyPeer, scope: PeerScope.ReadOnlyTelemetry);
+        await SeedPeerAsync(factory, _peer1, storesCiToken: false);
 
         FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
 
@@ -405,7 +300,7 @@ public sealed class FleetCiDelegationServiceTests
         (int checkStatus, _) = await ExecuteResultAsync(roleCheck, factory.Services);
         checkStatus.ShouldBe(StatusCodes.Status200OK);
 
-        await SeedPeerAsync(factory, _peer1, online: true, paused: false, PeerScope.FullOperator, hasCiToken: false, includeStoredSecretSummary: false);
+        await SeedPeerAsync(factory, _peer1, storesCiToken: false);
         IResult? killSwitch = await delegation.TryDelegateKillSwitchAsync(
             new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["org"] = OrgName, ["value"] = false },
             new StubGhApiReader(),
@@ -430,14 +325,39 @@ public sealed class FleetCiDelegationServiceTests
         return factory;
     }
 
+    private static Func<PeerTransportRequest, CancellationToken, Result<PeerTransportResponse, string>> AnswerAssign(int status, string body) =>
+        (req, _) => req.Operation.Contains("/assign", StringComparison.Ordinal)
+            ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(status, Encoding.UTF8.GetBytes(body)))
+            : Result<PeerTransportResponse, string>.Failure("sync skipped");
+
+    private static Task<IResult?> AssignTokenAsync(AppFactory factory, ISecretStore? store = null, IGhApiReader? gh = null) =>
+        factory.Services.GetRequiredService<FleetCiDelegationService>().TryDelegateSingleAssignAsync(
+            _alpha,
+            wantToken: true,
+            wantKey: false,
+            new JsonObject { ["halves"] = "token" },
+            factory.Services.GetRequiredService<RosterFile>(),
+            store ?? new InMemorySecretStore(),
+            factory.Secrets,
+            gh ?? new UnavailableGhApiReader("gh missing"),
+            Token);
+
+    private static Task<IResult?> BatchAssignTokenAsync(AppFactory factory) =>
+        factory.Services.GetRequiredService<FleetCiDelegationService>().TryDelegateBatchAssignAsync(
+            [(_alpha, WantToken: true, WantKey: false)],
+            new JsonObject { ["rows"] = new JsonArray() },
+            factory.Services.GetRequiredService<RosterFile>(),
+            new InMemorySecretStore(),
+            factory.Secrets,
+            new UnavailableGhApiReader("gh missing"),
+            Token);
+
     private static async Task SeedPeerAsync(
         AppFactory factory,
         MachineId machine,
-        bool online,
-        bool paused,
-        PeerScope scope,
-        bool hasCiToken,
-        bool includeStoredSecretSummary = true)
+        PeerState state = PeerState.Ready,
+        PeerScope scope = PeerScope.FullOperator,
+        bool storesCiToken = true)
     {
         using var keys = PeerKeyMaterial.Generate();
         factory.Services.GetRequiredService<RemotePeerRegistry>().Upsert(new RemotePeerConfiguration(
@@ -445,21 +365,21 @@ public sealed class FleetCiDelegationServiceTests
             machine.Value,
             new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://100.64.0.10:48215"), keys.PublicBundle.ToPinnedString()),
             new RemotePeerPolicy(scope, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget),
-            paused));
+            Paused: state == PeerState.Paused));
 
         await factory.Services.GetRequiredService<PeerTelemetryCache>().UpsertAsync(
             new PeerTelemetrySnapshot(
                 machine,
                 machine.Value,
-                Online: online,
+                Online: state != PeerState.Offline,
                 LastSeenAt: factory.Clock.GetUtcNow(),
                 LastSyncedAt: factory.Clock.GetUtcNow(),
                 LastSyncError: null,
                 AppVersion: "3.7.0",
                 Sides: [],
                 LoggedInAccounts: [AlphaEmail],
-                StoredSecretAccounts: includeStoredSecretSummary
-                    ? [new PeerStoredSecretSummary(AlphaEmail, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: hasCiToken)]
+                StoredSecretAccounts: storesCiToken
+                    ? [new PeerStoredSecretSummary(AlphaEmail, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: true)]
                     : [],
                 ApiKeyAutoRotation: null),
             Token);

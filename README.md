@@ -236,8 +236,8 @@ What Desktop does:
   ([desktop](https://code.claude.com/docs/en/desktop#coming-from-the-cli)). A request to share the
   CLI's login with Desktop was closed as not planned
   ([anthropics/claude-code#62206](https://github.com/anthropics/claude-code/issues/62206)).
-- **Its Code tab counts against Desktop's account.** Desktop's usage ring shows "your plan usage
-  for the period", and "plan usage is shared across all your Claude Code surfaces"
+- **Its Code tab counts against Desktop's account.** Desktop's usage ring shows the plan
+  usage, which all Claude Code surfaces share
   ([desktop](https://code.claude.com/docs/en/desktop#check-usage)).
 - **Anthropic documents one account switch only.** An individual account and a Team or Enterprise
   account on the same email can be switched from the initials menu

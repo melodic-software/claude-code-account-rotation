@@ -197,7 +197,7 @@ internal sealed partial class StartupReconciliation(
                 LogLegacyReserveCleaned(cleanedMarkers, restoredTransit);
             }
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The app must start whatever a leftover reserve file holds; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -398,7 +398,7 @@ internal sealed partial class StartupReconciliation(
                 LogStagingSwept(swept, quarantined);
             }
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The app must start whatever a crashed login left behind; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -431,7 +431,7 @@ internal sealed partial class StartupReconciliation(
 
             await services.Recovery.RestoreAllAsync(cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The app must start to show the page that explains a stranded pair; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -458,7 +458,7 @@ internal sealed partial class StartupReconciliation(
 
             LogCacheLoaded(cached.Count);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The app must start without its cached usage figures; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -477,7 +477,7 @@ internal sealed partial class StartupReconciliation(
                 LogPeerTelemetryLoaded(loaded.Count);
             }
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The app must start without its cached peer telemetry; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {

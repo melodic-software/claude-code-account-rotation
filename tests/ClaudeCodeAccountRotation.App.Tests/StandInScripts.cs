@@ -9,7 +9,6 @@ namespace ClaudeCodeAccountRotation.App.Tests;
 /// forks.
 /// </summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1515:Consider making public types internal", Justification = "xUnit1027 requires a collection definition class to be public.")]
 public sealed class StandInScripts
 {
     public const string Name = "stand-in scripts";

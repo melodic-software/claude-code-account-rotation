@@ -12,6 +12,13 @@ public sealed class CiRoleTests
 
     private static CiRole Org(string prefix, string organization = "octo") => CiRole.Parse(prefix, null, null, organization).Value;
 
+    private static (RosterEntry TokenHolder, RosterEntry KeyHolder, Roster Split) SplitRole()
+    {
+        RosterEntry tokenHolder = new RosterEntry(Email("b@example.com")).ClaimingToken(Org("AUTOMATIONS"), _june, null);
+        var keyHolder = new RosterEntry(Email("a@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january)] };
+        return (tokenHolder, keyHolder, new Roster([tokenHolder, keyHolder]));
+    }
+
     [Theory]
     [InlineData("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "AUTOMATIONS", "AUTOMATIONS", "AUTOMATIONS_CLAUDE_API_KEY")]
     [InlineData("CLAUDE_CODE_OAUTH_TOKEN", "", "legacy (review lanes)", null)]
@@ -133,9 +140,7 @@ public sealed class CiRoleTests
     [Fact]
     public void ARoleAnEntryAlreadyHeldUnchangedTakesNothingFromTheHolderOfItsOtherHalf()
     {
-        RosterEntry tokenHolder = new RosterEntry(Email("b@example.com")).ClaimingToken(Org("AUTOMATIONS"), _june, null);
-        var keyHolder = new RosterEntry(Email("a@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january)] };
-        Roster split = new([tokenHolder, keyHolder]);
+        (RosterEntry tokenHolder, RosterEntry keyHolder, Roster split) = SplitRole();
 
         Roster edited = split.With(keyHolder with { Alias = "renamed" }).With(tokenHolder with { Notes = "edited" });
 
@@ -150,9 +155,7 @@ public sealed class CiRoleTests
     [Fact]
     public void ReSendingOneHalfOfASplitRoleTakesOnlyThatHalf()
     {
-        RosterEntry tokenHolder = new RosterEntry(Email("b@example.com")).ClaimingToken(Org("AUTOMATIONS"), _june, null);
-        var keyHolder = new RosterEntry(Email("a@example.com")) { CiRoles = [new CiRoleAssignment(Org("AUTOMATIONS"), KeySetOn: _january)] };
-        Roster split = new([tokenHolder, keyHolder]);
+        (RosterEntry tokenHolder, RosterEntry keyHolder, Roster split) = SplitRole();
 
         Roster keyResent = split.With(keyHolder.ClaimingKey(Org("AUTOMATIONS"), _june, null));
         Roster tokenResent = split.With(tokenHolder.ClaimingToken(Org("AUTOMATIONS"), new DateOnly(2026, 10, 6), null));

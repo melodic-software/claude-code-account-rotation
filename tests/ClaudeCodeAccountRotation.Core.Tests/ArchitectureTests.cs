@@ -46,8 +46,7 @@ public sealed class ArchitectureTests
     }
 
     private static bool IsBclAssembly(string name) =>
-        string.Equals(name, "System.Runtime", StringComparison.Ordinal)
-        || string.Equals(name, "netstandard", StringComparison.Ordinal)
+        string.Equals(name, "netstandard", StringComparison.Ordinal)
         || string.Equals(name, "mscorlib", StringComparison.Ordinal)
         || name.StartsWith("System.", StringComparison.Ordinal);
 }

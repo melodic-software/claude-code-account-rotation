@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
@@ -7,23 +8,57 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 /// Contract and polarity tests for the canonical <c>switches.json</c> manifest
 /// embedded from <c>standards/components/configuration-switches/switches.json</c>.
 /// </summary>
-public sealed class ConfigurationSwitchCatalogTests
+public sealed partial class ConfigurationSwitchCatalogTests
 {
     [Fact]
-    public void EmbeddedCatalogLoadsAllCanonicalSwitches()
+    public void EverySwitchNamedInTheSourceIsInTheCatalog()
     {
-        ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
+        string root = LocateRepositoryRoot();
+        string[] files =
+        [
+            .. Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
+                .Where(static file => Path.GetExtension(file) is ".cs" or ".js"),
+        ];
 
-        catalog.Switches.Select(static item => item.Name).ShouldBe([
-            "AUTOMATION_LANES_ENABLED",
-            "AUTOMATION_LANES_REPO_ENABLED",
-            "METERED_API_KEYS_ENABLED",
-            "PR_REVIEW_DISABLED",
-            "SECURITY_REVIEW_DISABLED",
-            "ANTHROPIC_PROVIDER_DISABLED",
-            "OPENAI_PROVIDER_DISABLED",
-        ]);
+        files.ShouldNotBeEmpty("src holds no .cs or .js file, so this test checks nothing. Point it at the folder that holds the source; deleting this assertion is not a fix.");
+        files.SelectMany(file => SwitchNamesIn(File.ReadAllText(file))
+                .Where(static name => ConfigurationSwitchCatalog.Default.Find(name) is null)
+                .Select(name => Path.GetRelativePath(root, file) + " names " + name + ", which is not in switches.json."))
+            .ShouldBeEmpty(
+                "Names that end in _ENABLED or _DISABLED are for switches in the switch catalog. "
+                + "Correct the name, or stop using a switch that was removed. "
+                + "For a new switch, add it to components/configuration-switches/switches.json in melodic-software/standards and bring that file here unchanged. "
+                + "For an environment variable of another program, write the name directly in Environment[\"NAME\"], GetEnvironmentVariable(\"NAME\") or SetEnvironmentVariable(\"NAME\", ...). "
+                + "Adding the name only to the copy here, or excluding it from this test, is not a fix.");
     }
+
+    [Theory]
+    [InlineData("Find(\"PR_REVIEW_DISABLED\")", "PR_REVIEW_DISABLED")]
+    [InlineData("\"orgs/o/actions/variables/PR_REVIEW_DISABLED\"", "PR_REVIEW_DISABLED")]
+    [InlineData("<c>METERED_API_KEYS_ENABLED=false</c>", "METERED_API_KEYS_ENABLED")]
+    [InlineData("name.EndsWith(\"_ENABLED\")", null)]
+    [InlineData("startInfo.Environment[\"GH_PROMPT_DISABLED\"] = \"1\";", null)]
+    [InlineData("Environment.GetEnvironmentVariable(\"OTEL_SDK_DISABLED\")", null)]
+    [InlineData("Environment.SetEnvironmentVariable(\"OTEL_SDK_DISABLED\", \"true\")", null)]
+    public void SwitchNamesAreFoundExceptInEnvironmentVariableAccess(string source, string? expected) =>
+        SwitchNamesIn(source).ShouldBe(expected is null ? [] : [expected]);
+
+    private static IEnumerable<string> SwitchNamesIn(string source) =>
+        SwitchName().Matches(source).Select(static match => match.Value);
+
+    private static string LocateRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.ShouldNotBeNull().FullName;
+    }
+
+    [GeneratedRegex(@"(?<!Environment(?:\[|Variable\()"")\b[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED)\b")]
+    private static partial Regex SwitchName();
 
     [Fact]
     public void EmbeddedCatalogEnforcesSuffixPolarityAndOrgLockInvariants()
