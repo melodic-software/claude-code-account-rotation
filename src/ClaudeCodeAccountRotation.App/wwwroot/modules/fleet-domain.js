@@ -1,12 +1,19 @@
-import { isOnlineHolder, recommended } from "./domain.js";
-import { shortSideLabel } from "./format.js";
+import {
+  hasActiveAccountHolder,
+  isLiveOnLocalOrRemoteSide,
+  isOnlineHolder,
+  peerMachineId,
+  recommended,
+  sameEmail,
+} from "./domain.js";
+import { joinNames, normalizeKey, pluralize, shortSideLabel } from "./format.js";
 import { MACHINE_ID_PATTERN } from "./store.js";
 
 const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
 const CHIP_HOLDER_PATTERN = /^in use by ([^(\s]+)(?:\s*\((offline)\))?$/i;
 const NATIVE_SIDE_NAMES = new Set(["windows", "win", "macos", "mac", "darwin", "linux", "local"]);
 
-export { isOnlineHolder, MACHINE_ID_PATTERN, shortSideLabel };
+export { isOnlineHolder, MACHINE_ID_PATTERN, peerMachineId, sameEmail, shortSideLabel };
 
 export function shortVersion(version) {
   const text = String(version || "").trim();
@@ -19,10 +26,6 @@ export function localMachineLabel(dashboard) {
   return label || "This machine";
 }
 
-export function peerMachineId(peer) {
-  return String(peer?.machineId || peer?.machine || "").trim();
-}
-
 export function localNativeSideName(dashboard) {
   const raw = String(dashboard?.localSide || "").trim();
   return raw || "local";
@@ -33,11 +36,7 @@ export function localNativeSideLabel(dashboard) {
 }
 
 export function isNativeSideName(side) {
-  return NATIVE_SIDE_NAMES.has(
-    String(side || "")
-      .trim()
-      .toLowerCase(),
-  );
+  return NATIVE_SIDE_NAMES.has(normalizeKey(side));
 }
 
 export function compactAgo(instant, at) {
@@ -67,9 +66,7 @@ export function compactAgo(instant, at) {
 }
 
 export function peerLabelForMachine(machineId, dashboard) {
-  const needle = String(machineId || "")
-    .trim()
-    .toLowerCase();
+  const needle = normalizeKey(machineId);
   if (!needle) {
     return localMachineLabel(dashboard);
   }
@@ -104,39 +101,24 @@ function fallbackHolders(account, dashboard) {
   const localId = dashboard?.machineId || "local";
   const localLabel = localMachineLabel(dashboard);
   const nativeSide = localNativeSideName(dashboard);
+  const localHolder = (side, online = true) => ({
+    machineId: localId,
+    machineLabel: localLabel,
+    side,
+    isLocal: true,
+    online,
+  });
   const activeNames = Array.isArray(account?.activeHolders) ? account.activeHolders : [];
   if (activeNames.length > 0 && !account?.cliLoggedOut) {
-    return activeNames.map((side) => ({
-      machineId: localId,
-      machineLabel: localLabel,
-      side: String(side),
-      isLocal: true,
-      online: true,
-    }));
+    return activeNames.map((side) => localHolder(String(side)));
   }
   if (account?.isLive && !account?.cliLoggedOut) {
-    return [
-      {
-        machineId: localId,
-        machineLabel: localLabel,
-        side: nativeSide,
-        isLocal: true,
-        online: true,
-      },
-    ];
+    return [localHolder(nativeSide)];
   }
   if (account?.chip && account.chip !== "parked") {
     const match = CHIP_HOLDER_PATTERN.exec(String(account.chip).trim());
     if (match) {
-      return [
-        {
-          machineId: localId,
-          machineLabel: localLabel,
-          side: match[1],
-          isLocal: true,
-          online: !match[2],
-        },
-      ];
+      return [localHolder(match[1], !match[2])];
     }
   }
   return [];
@@ -164,12 +146,7 @@ export function sharedHoldersTooltip(holders) {
   if (list.length < 2) {
     return "";
   }
-  const labels = list.map(formatHolderLabel);
-  const joined =
-    labels.length === 2
-      ? `${labels[0]} and ${labels[1]}`
-      : `${labels.slice(0, -1).join(", ")}, and ${labels[labels.length - 1]}`;
-  return `Shared quota burn across ${joined}`;
+  return `Shared quota burn across ${joinNames(list.map(formatHolderLabel))}`;
 }
 
 function matchesPeerMachine(account, needle, peerLabel, holders) {
@@ -267,11 +244,10 @@ export function fleetSyncSummary(dashboard, at) {
     };
   }
   if (offlinePeers.length > 0) {
-    const onlineNoun = onlinePeers.length === 1 ? "peer" : "peers";
     return {
       tone: "warn",
       label: `${onlinePeers.length}/${activePeers.length} peers synced \u00b7 ${offlinePeers[0].label} offline`,
-      title: `${onlinePeers.length} ${onlineNoun} online, ${offlinePeers.length} offline`,
+      title: `${pluralize(onlinePeers.length, "peer")} online, ${offlinePeers.length} offline`,
     };
   }
   const latest = newestSyncStamp(onlinePeers);
@@ -282,13 +258,6 @@ export function fleetSyncSummary(dashboard, at) {
     label: `Synced with ${who}${rel ? ` \u00b7 ${rel}` : ""}`,
     title: "Bidirectional peer sync is active",
   };
-}
-
-export function sameEmail(left, right) {
-  if (!left || !right) {
-    return false;
-  }
-  return String(left).trim().toLowerCase() === String(right).trim().toLowerCase();
 }
 
 export function hasPeerPullForLocalSwitch(account) {
@@ -373,9 +342,7 @@ function uniqueMachinePrefix(machine, allMachines) {
   }
   const used = new Set(sameFirst.map((name) => twoCharPrefixOf(name).toLowerCase()));
   used.delete(two.toLowerCase());
-  const needle = String(machine || "")
-    .trim()
-    .toLowerCase();
+  const needle = normalizeKey(machine);
   const sorted = sameTwo.slice().sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   for (const name of sorted) {
     const code = resolveTwoCharPrefix(cleanMachineLetters(name), used);
@@ -394,41 +361,16 @@ export function compactHolderLabel(holder, allMachines) {
   return `${prefix}:${side}`;
 }
 
-function hasActiveAccountHolder(account, dashboard) {
-  const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
-  if (structuredHolders.length > 0) {
-    return structuredHolders.some((holder) => isOnlineHolder(holder, dashboard));
-  }
-  return (account.activeHolders?.length ?? 0) > 0;
-}
-
-function isLiveOnOnlineRemotePeer(email, dashboard) {
-  for (const peer of dashboard?.remotePeers || []) {
-    if (!peer.online || peer.paused) {
-      continue;
-    }
-    if ((peer.sides || []).some((side) => side.online && sameEmail(side.liveAccount, email))) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function isActiveOnAnyLane(account, dashboard, sides) {
   if (!account) {
     return false;
   }
-  if ((account.isLive && !account.cliLoggedOut) || account.liveOn) {
-    return true;
-  }
-  if (hasActiveAccountHolder(account, dashboard)) {
-    return true;
-  }
-  const email = account.email;
-  const localSideLive = (sides || []).some(
-    (side) => side.online && sameEmail(side.liveAccount, email),
+  return Boolean(
+    (account.isLive && !account.cliLoggedOut) ||
+      account.liveOn ||
+      hasActiveAccountHolder(account, dashboard) ||
+      isLiveOnLocalOrRemoteSide(account.email, sides, dashboard),
   );
-  return localSideLive || isLiveOnOnlineRemotePeer(email, dashboard);
 }
 
 export function canReleaseRemoteLane(peer, side, accounts, canControl) {
@@ -551,16 +493,10 @@ export function buildFleetMachineGroups(dashboard, sides) {
 }
 
 export function isLoggedInOnPeer(account, machineId, machineLabel) {
-  const idLower = String(machineId || "")
-    .trim()
-    .toLowerCase();
-  const labelLower = String(machineLabel || "")
-    .trim()
-    .toLowerCase();
+  const idLower = normalizeKey(machineId);
+  const labelLower = normalizeKey(machineLabel);
   return (account?.peerLoggedInMachines || []).some((entry) => {
-    const value = String(entry || "")
-      .trim()
-      .toLowerCase();
+    const value = normalizeKey(entry);
     return Boolean(value) && (value === idLower || (Boolean(labelLower) && value === labelLower));
   });
 }

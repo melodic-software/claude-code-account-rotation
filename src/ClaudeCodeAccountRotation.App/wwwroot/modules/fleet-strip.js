@@ -34,7 +34,7 @@ import {
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { confirmAndReleaseRemoteSide } from "./matrix-cells.js";
-import { meterTicks, refused } from "./roles.js";
+import { meterTicks, toastResult } from "./roles.js";
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
   const nonLive = (accounts || []).filter(
@@ -116,12 +116,9 @@ function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
     } else if (lane.isLocal) {
       api.switchSide(lane.side, candidate.email);
     } else {
-      void switchRemotePeerSide(api, lane.machineId, lane.side, candidate.email, (res) => {
-        api.showToast?.(
-          res.ok ? `Switched ${laneTitle} to ${targetName}` : refused(res.body),
-          res.ok ? "ok" : "error",
-        );
-      });
+      void switchRemotePeerSide(api, lane.machineId, lane.side, candidate.email, (res) =>
+        toastResult(api, res, `Switched ${laneTitle} to ${targetName}`),
+      );
     }
   });
   btn.title = `Switch ${laneTitle} to ${targetName}`;

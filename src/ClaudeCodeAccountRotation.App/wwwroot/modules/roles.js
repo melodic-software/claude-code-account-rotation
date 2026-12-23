@@ -7,6 +7,7 @@ import {
   groupHeading,
   groupOf,
   headroom,
+  isAccountWindow,
   isRefreshError,
   localPart,
   loginLine,
@@ -580,7 +581,7 @@ export function limitStopSources(picked, accounts, email) {
 function accountLimitStopLines(from, account) {
   const known = (account?.usage?.limits || []).filter(
     (limit) =>
-      (limit.kind === "session" || limit.kind === "weekly_all") &&
+      isAccountWindow(limit) &&
       limit.known &&
       (limit.windowReset || typeof limit.percent === "number"),
   );

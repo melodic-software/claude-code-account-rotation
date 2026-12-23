@@ -11,6 +11,22 @@ const OLD_CREDENTIAL_AREAS = {
 const STALE_RECOVERY_WARNING =
   "may be the only remaining copy of this login; delete only if you have signed in to it since";
 
+export function normalizeKey(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase();
+}
+
+export function joinNames(names) {
+  return names.length === 2
+    ? `${names[0]} and ${names[1]}`
+    : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+export function isAccountWindow(limit) {
+  return limit.kind === "session" || limit.kind === "weekly_all";
+}
+
 export function localPart(email) {
   const at = email.indexOf("@");
   return at > 0 ? email.slice(0, at) : email;
@@ -185,6 +201,16 @@ export function resetTitle(instant, locale, zone) {
   });
 }
 
+function shortStamp(instant, locale, zone) {
+  return instant.toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+  });
+}
+
 export function localStamps(text, locale, zone) {
   return String(text).replace(
     /\b(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)Z\b/g,
@@ -193,13 +219,7 @@ export function localStamps(text, locale, zone) {
       if (Number.isNaN(instant.getTime())) {
         return stamp;
       }
-      return instant.toLocaleString(locale, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        timeZone: zone,
-      });
+      return shortStamp(instant, locale, zone);
     },
   );
 }
@@ -243,26 +263,24 @@ export function browserLine(browser, profile) {
   return browser + (profile ? ` / ${profile}` : "");
 }
 
-export function historyEntryParts(entry, locale, zone) {
+function historyNames(entry) {
   const role = entry.role || {};
-  const secretName = role.tokenSecret || role.prefix || "legacy (review lanes)";
-  const moved = `${entry.previous || "no account"} \u2192 ${entry.account || "no account"}`;
+  return {
+    secretName: role.tokenSecret || role.prefix || "legacy (review lanes)",
+    where: roleWhere(role),
+    moved: `${entry.previous || "no account"} \u2192 ${entry.account || "no account"}`,
+  };
+}
+
+export function historyEntryParts(entry, locale, zone) {
   const instant = new Date(entry.at);
   const stamp = Number.isNaN(instant.getTime())
     ? String(entry.at || "")
-    : instant.toLocaleString(locale, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        timeZone: zone,
-      });
+    : shortStamp(instant, locale, zone);
   return {
     stamp,
-    secretName,
-    where: roleWhere(role),
+    ...historyNames(entry),
     half: entry.half || "",
-    moved,
     via: entry.via || "",
   };
 }
@@ -272,10 +290,8 @@ export function historyLines(entries) {
     .slice()
     .reverse()
     .map((entry) => {
-      const role = entry.role || {};
-      const name = `${role.tokenSecret || role.prefix || "legacy (review lanes)"} in ${roleWhere(role)}`;
-      const moved = `${entry.previous || "no account"} \u2192 ${entry.account || "no account"}`;
-      return `${String(entry.at).slice(0, 16).replace("T", " ")} UTC \u00b7 ${name} ${entry.half}: ${moved} (${entry.via})`;
+      const { secretName, where, moved } = historyNames(entry);
+      return `${String(entry.at).slice(0, 16).replace("T", " ")} UTC \u00b7 ${secretName} in ${where} ${entry.half}: ${moved} (${entry.via})`;
     });
 }
 
@@ -302,9 +318,8 @@ export function oldCredentialLine(entry) {
 }
 
 export function oldCredentialQuestion(entries) {
-  const plural = entries.length === 1 ? "" : "s";
   const lines = entries.map((entry) => `${entry.path}${oldCredentialWarning(entry)}`);
-  return `Delete ${entries.length} old credential file${plural}? This cannot be undone.\n\n${lines.join("\n")}`;
+  return `Delete ${pluralize(entries.length, "old credential file")}? This cannot be undone.\n\n${lines.join("\n")}`;
 }
 
 export function cellReading(limit) {

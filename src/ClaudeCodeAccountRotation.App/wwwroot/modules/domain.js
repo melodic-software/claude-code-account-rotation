@@ -1,8 +1,12 @@
 import {
   ago,
   displayName,
+  isAccountWindow,
+  joinNames,
   LOGIN_WARN_SECONDS,
   meterTone,
+  normalizeKey,
+  pluralize,
   relative,
   resetIn,
   resetLine,
@@ -32,27 +36,11 @@ export function switchBlocked(account, dashboard, isBusy) {
   return !account.canSwitchHere || isBusy || Boolean(dashboard.banner);
 }
 
-export function takeTokenFromHash(loc, hist) {
-  if (loc.hash.indexOf("#t=") !== 0) {
-    return "";
-  }
-  const raw = loc.hash.slice(3);
-  hist.replaceState(null, "", loc.pathname + loc.search);
-  try {
-    return decodeURIComponent(raw).trim();
-  } catch {
-    return "";
-  }
-}
-
 export function headroom(account) {
   const used = account.usage.limits
     .filter(
       (limit) =>
-        (limit.kind === "session" || limit.kind === "weekly_all") &&
-        limit.known &&
-        !limit.windowReset &&
-        limit.percent !== null,
+        isAccountWindow(limit) && limit.known && !limit.windowReset && limit.percent !== null,
     )
     .map((limit) => limit.percent);
   return used.length ? Math.max(0, Math.round(100 - Math.max(...used))) : null;
@@ -61,8 +49,7 @@ export function headroom(account) {
 export function usageAge(account, from) {
   let oldest = null;
   for (const limit of account.usage.limits) {
-    const trackedKind =
-      limit.kind === "session" || limit.kind === "weekly_all" || limit.kind === "weekly_scoped";
+    const trackedKind = isAccountWindow(limit) || limit.kind === "weekly_scoped";
     const usableReading = Boolean(limit.known || limit.notApplicable);
     if (!trackedKind || !usableReading) {
       continue;
@@ -128,10 +115,7 @@ export function switchPrompts(accounts, sides, at) {
       return true;
     }
     return account.usage.limits.some(
-      (limit) =>
-        (limit.kind === "session" || limit.kind === "weekly_all") &&
-        limit.percent >= 100 &&
-        !limit.windowReset,
+      (limit) => isAccountWindow(limit) && limit.percent >= 100 && !limit.windowReset,
     );
   }
   function prompt(side, from, takes) {
@@ -241,6 +225,17 @@ export function loginLine(account, at) {
   return parts.length ? parts.join(" \u00b7 ") : null;
 }
 
+export function peerMachineId(peer) {
+  return String(peer?.machineId || peer?.machine || "").trim();
+}
+
+export function sameEmail(left, right) {
+  if (!left || !right) {
+    return false;
+  }
+  return normalizeKey(left) === normalizeKey(right);
+}
+
 export function isOnlineHolder(holder, dashboard) {
   if (!holder || !(holder.online ?? true)) {
     return false;
@@ -248,38 +243,24 @@ export function isOnlineHolder(holder, dashboard) {
   if (holder.isLocal) {
     return true;
   }
-  const needle = String(holder.machineId || "")
-    .trim()
-    .toLowerCase();
+  const needle = normalizeKey(holder.machineId);
   const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : null;
   if (!needle || !peers) {
     return true;
   }
-  const peer = peers.find(
-    (item) =>
-      String(item.machineId || item.machine || "")
-        .trim()
-        .toLowerCase() === needle,
-  );
+  const peer = peers.find((item) => normalizeKey(peerMachineId(item)) === needle);
   if (!peer) {
     return true;
   }
   if (!peer.online || peer.paused) {
     return false;
   }
-  const sideNeedle = String(holder.side || "")
-    .trim()
-    .toLowerCase();
-  const matchingSide = (peer.sides || []).find(
-    (side) =>
-      String(side.side || "")
-        .trim()
-        .toLowerCase() === sideNeedle,
-  );
+  const sideNeedle = normalizeKey(holder.side);
+  const matchingSide = (peer.sides || []).find((side) => normalizeKey(side.side) === sideNeedle);
   return matchingSide ? Boolean(matchingSide.online) : true;
 }
 
-function hasRemoteHolder(account, dashboard) {
+export function hasRemoteHolder(account, dashboard) {
   return (account.holders || []).some(
     (holder) => !holder.isLocal && isOnlineHolder(holder, dashboard),
   );
@@ -330,10 +311,7 @@ export function nearestLimit(limits) {
   return limits
     .filter((limit) => {
       const tone = meterTone(limit);
-      return (
-        (limit.kind === "session" || limit.kind === "weekly_all") &&
-        (tone === "crit" || tone === "high")
-      );
+      return isAccountWindow(limit) && (tone === "crit" || tone === "high");
     })
     .reduce((worst, limit) => {
       if (!worst || limit.percent > worst.percent) {
@@ -506,22 +484,21 @@ export function groupHeading(key, count, order, model) {
   return { key, label: heading[0], count, meaning: heading[1], text: parts.join(" \u00b7 ") };
 }
 
-export function creditsLine(credits) {
+function creditsText(credits, on, off) {
   const reason =
     credits.disabledReason && credits.disabledReason !== "disabled_by_user"
       ? ` (${String(credits.disabledReason).replace(/_/g, " ")})`
       : "";
-  const text = `Extra usage: ${credits.enabled ? "on" : `off${reason}`}`;
+  const text = credits.enabled ? on : `${off}${reason}`;
   return credits.spendLimitReached ? `${text}; spend limit reached` : text;
 }
 
+export function creditsLine(credits) {
+  return `Extra usage: ${creditsText(credits, "on", "off")}`;
+}
+
 export function creditsValue(credits) {
-  const reason =
-    credits.disabledReason && credits.disabledReason !== "disabled_by_user"
-      ? ` (${String(credits.disabledReason).replace(/_/g, " ")})`
-      : "";
-  const text = credits.enabled ? "On" : `Off${reason}`;
-  return credits.spendLimitReached ? `${text}; spend limit reached` : text;
+  return creditsText(credits, "On", "Off");
 }
 
 export function extraUsageStatus(account) {
@@ -594,13 +571,7 @@ export function figuresAsOf(accounts) {
 export function extraDetailLimits(limits) {
   const list = limits || [];
   const shownScoped = list.find((limit) => limit.kind === "weekly_scoped") || null;
-  return list.filter(
-    (limit) =>
-      limit.known &&
-      limit.kind !== "session" &&
-      limit.kind !== "weekly_all" &&
-      limit !== shownScoped,
-  );
+  return list.filter((limit) => limit.known && !isAccountWindow(limit) && limit !== shownScoped);
 }
 
 export function resetWindowOf(order, account) {
@@ -730,10 +701,9 @@ export function viewAnnouncement(view, shown, total) {
   if (typeof view.group === "boolean" && !view.group) {
     parts.push("not grouped");
   }
-  const noun = shown === 1 ? "account" : "accounts";
   parts.push(
     showKey === "all"
-      ? `${shown} ${noun} shown`
+      ? `${pluralize(shown, "account")} shown`
       : `${shown} of ${total} accounts shown: ${filters[showKey]}`,
   );
   if (view.density === "detailed") {
@@ -775,41 +745,38 @@ export function elapsedWeekPercent(resetsAt, at) {
   return Math.max(2, Math.min(98, Math.round(elapsed)));
 }
 
-function isHeldByOnlineRemotePeer(emailLower, dashboard) {
-  for (const peer of dashboard?.remotePeers || []) {
-    if (!peer.online || peer.paused) {
-      continue;
-    }
-    const matched = (peer.sides || []).some(
-      (side) =>
-        side.online && Boolean(side.liveAccount) && side.liveAccount.toLowerCase() === emailLower,
-    );
-    if (matched) {
-      return true;
-    }
+export function hasActiveAccountHolder(account, dashboard) {
+  const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
+  if (structuredHolders.length > 0) {
+    return structuredHolders.some((holder) => isOnlineHolder(holder, dashboard));
   }
-  return false;
+  return (account.activeHolders?.length ?? 0) > 0;
+}
+
+function isLiveOnAnySide(email, sides) {
+  return (sides || []).some((side) => side.online && sameEmail(side.liveAccount, email));
+}
+
+function isLiveOnOnlineRemotePeer(email, dashboard) {
+  return (dashboard?.remotePeers || []).some(
+    (peer) => peer.online && !peer.paused && isLiveOnAnySide(email, peer.sides),
+  );
+}
+
+export function isLiveOnLocalOrRemoteSide(email, sides, dashboard) {
+  return isLiveOnAnySide(email, sides) || isLiveOnOnlineRemotePeer(email, dashboard);
 }
 
 export function isBurnNow(account, at, sides, dashboard) {
   if (!usableNow(account, at, dashboard)) {
     return false;
   }
-  const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
-  const hasHolders =
-    structuredHolders.length > 0
-      ? structuredHolders.some((holder) => isOnlineHolder(holder, dashboard))
-      : (account.activeHolders?.length ?? 0) > 0;
-  const emailLower = String(account.email || "").toLowerCase();
-  const liveOnSide =
-    Boolean(account.liveOn) ||
-    (Array.isArray(sides) &&
-      sides.some(
-        (side) =>
-          side.online && Boolean(side.liveAccount) && side.liveAccount.toLowerCase() === emailLower,
-      )) ||
-    isHeldByOnlineRemotePeer(emailLower, dashboard);
-  if (account.isLive || hasHolders || liveOnSide) {
+  if (
+    account.isLive ||
+    account.liveOn ||
+    hasActiveAccountHolder(account, dashboard) ||
+    isLiveOnLocalOrRemoteSide(account.email, sides, dashboard)
+  ) {
     return false;
   }
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
@@ -859,7 +826,6 @@ export function matchesLocation(account, locationFilter, dashboard) {
   if (!locationFilter || locationFilter === "all") {
     return true;
   }
-  const emailLower = String(account.email || "").toLowerCase();
   const hasOnlineStructuredHolder = (account.holders || []).some((holder) =>
     isOnlineHolder(holder, dashboard),
   );
@@ -868,7 +834,7 @@ export function matchesLocation(account, locationFilter, dashboard) {
       account.liveOn ||
       account.heldAway ||
       hasOnlineStructuredHolder ||
-      isHeldByOnlineRemotePeer(emailLower, dashboard),
+      isLiveOnOnlineRemotePeer(account.email, dashboard),
   );
   if (locationFilter === "live") {
     return isActive;
@@ -886,9 +852,7 @@ export function matchesLocation(account, locationFilter, dashboard) {
 }
 
 export function matchesSearch(account, query) {
-  const needle = String(query || "")
-    .trim()
-    .toLowerCase();
+  const needle = normalizeKey(query);
   if (!needle) {
     return true;
   }
@@ -930,14 +894,10 @@ export function multiActiveBadge(account) {
   if (!account?.isMultiActive || holders.length < 2) {
     return null;
   }
-  const joined =
-    holders.length === 2
-      ? `${holders[0]} and ${holders[1]}`
-      : `${holders.slice(0, -1).join(", ")}, and ${holders[holders.length - 1]}`;
   const pronoun = holders.length === 2 ? "both" : "all";
   return {
     text: `${holders.length}x active`,
-    title: `Active on ${joined}; ${pronoun} share this account's quota`,
+    title: `Active on ${joinNames(holders)}; ${pronoun} share this account's quota`,
   };
 }
 
