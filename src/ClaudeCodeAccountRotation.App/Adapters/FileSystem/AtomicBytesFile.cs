@@ -45,9 +45,7 @@ internal static class AtomicBytesFile
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         string fullPath = Path.GetFullPath(path);
-        string directory = Path.GetDirectoryName(fullPath)
-            ?? throw new ArgumentException("The path has no parent directory.", nameof(path));
-        string temporaryPath = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        string temporaryPath = TemporaryPathBeside(fullPath);
         try
         {
             using (FileStream stream = CreateOwnerOnly(temporaryPath))
@@ -56,7 +54,7 @@ internal static class AtomicBytesFile
                 stream.Flush(flushToDisk: true);
             }
 
-            MoveIntoPlace(temporaryPath, fullPath);
+            MoveIntoPlace(temporaryPath, fullPath, File.Move);
         }
         finally
         {
@@ -75,10 +73,7 @@ internal static class AtomicBytesFile
     /// </summary>
     internal static async Task<string> WriteTemporaryAsync(string path, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
-        string fullPath = Path.GetFullPath(path);
-        string directory = Path.GetDirectoryName(fullPath)
-            ?? throw new ArgumentException("The path has no parent directory.", nameof(path));
-        string temporaryPath = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        string temporaryPath = TemporaryPathBeside(Path.GetFullPath(path));
         try
         {
             await WriteTemporaryFileAsync(temporaryPath, content, cancellationToken);
@@ -157,7 +152,10 @@ internal static class AtomicBytesFile
     /// holding a just-written file for a moment must not turn a finished operation
     /// into a failure.
     /// </summary>
-    internal static async Task DeleteWithRetryAsync(string path, CancellationToken cancellationToken)
+    internal static Task DeleteWithRetryAsync(string path, CancellationToken cancellationToken) =>
+        RetrySharingFailureAsync(() => File.Delete(path), cancellationToken);
+
+    private static async Task RetrySharingFailureAsync(Action action, CancellationToken cancellationToken)
     {
         TimeSpan waited = TimeSpan.Zero;
         TimeSpan backoff = _initialBackoff;
@@ -165,7 +163,7 @@ internal static class AtomicBytesFile
         {
             try
             {
-                File.Delete(path);
+                action();
                 return;
             }
             catch (Exception exception) when (IsTransientSharingFailure(exception) && waited < _retryBudget)
@@ -179,36 +177,13 @@ internal static class AtomicBytesFile
     }
 
     internal static Task MoveIntoPlaceWithRetryAsync(string temporaryPath, string path, CancellationToken cancellationToken) =>
-        MoveIntoPlaceWithRetryAsync(
-            temporaryPath,
-            path,
-            static (source, destination, overwrite) => File.Move(source, destination, overwrite),
-            cancellationToken);
+        MoveIntoPlaceWithRetryAsync(temporaryPath, path, File.Move, cancellationToken);
 
     internal static async Task MoveIntoPlaceWithRetryAsync(string temporaryPath, string path, Action<string, string, bool> move, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(move);
-        TimeSpan waited = TimeSpan.Zero;
-        TimeSpan backoff = _initialBackoff;
-        while (true)
-        {
-            try
-            {
-                MoveIntoPlace(temporaryPath, path, move);
-                return;
-            }
-            catch (Exception exception) when (IsTransientSharingFailure(exception) && waited < _retryBudget)
-            {
-                TimeSpan delay = backoff + TimeSpan.FromMilliseconds(RandomNumberGenerator.GetInt32(25));
-                await Task.Delay(delay, cancellationToken);
-                waited += delay;
-                backoff = backoff * 2 > _maximumBackoff ? _maximumBackoff : backoff * 2;
-            }
-        }
+        await RetrySharingFailureAsync(() => MoveIntoPlace(temporaryPath, path, move), cancellationToken);
     }
-
-    private static void MoveIntoPlace(string temporaryPath, string path) =>
-        MoveIntoPlace(temporaryPath, path, static (source, destination, overwrite) => File.Move(source, destination, overwrite));
 
     /// <summary>
     /// Puts <paramref name="temporaryPath"/> on <paramref name="path"/> in one
@@ -229,6 +204,13 @@ internal static class AtomicBytesFile
     {
         ArgumentNullException.ThrowIfNull(move);
         move(temporaryPath, path, true);
+    }
+
+    private static string TemporaryPathBeside(string path)
+    {
+        string directory = Path.GetDirectoryName(path)
+            ?? throw new ArgumentException("The path has no parent directory.", nameof(path));
+        return Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
     }
 
     private static bool IsTransientSharingFailure(Exception exception) =>

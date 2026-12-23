@@ -20,7 +20,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
-public sealed class ApiKeyAutoRotationTests
+public sealed partial class ApiKeyAutoRotationTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -1585,7 +1585,7 @@ public sealed class ApiKeyAutoRotationTests
         }
     }
 
-    private sealed class MemorySecretStore : ISecretStore
+    private sealed partial class MemorySecretStore : ISecretStore
     {
         public Dictionary<(SecretKind Kind, AccountEmail Email), string> Stored { get; } = [];
 
@@ -1601,7 +1601,7 @@ public sealed class ApiKeyAutoRotationTests
         }
 
         public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(Stored.GetValueOrDefault((kind, email))));
+            Task.FromResult(Result<string?, string>.Success(ReadStored(kind, email)));
 
         public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
         {
