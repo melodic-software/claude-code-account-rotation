@@ -22,6 +22,28 @@ public sealed class QuotaRefreshTests
 
     private static long Epoch(DateTimeOffset instant) => instant.ToUnixTimeMilliseconds();
 
+    private static Result<RefreshedTokens, UsageReadFailure> Rotated(RefreshHarness harness, string suffix) =>
+        ScriptedTokens.Rotated(suffix, harness.Valid, harness.Clock.GetUtcNow().AddDays(28));
+
+    private static bool IsLoginDead(RefreshHarness harness, string email, RefreshTokenFingerprint pair) =>
+        harness.State.IsLoginDead(RefreshHarness.Email(email), pair, harness.Clock.GetUtcNow());
+
+    private static void ShouldHaveOutcome(RefreshHarness harness, string email, RefreshOutcomeKind kind, string message)
+    {
+        RefreshOutcome outcome = harness.OutcomeFor(email)!;
+        outcome.Kind.ShouldBe(kind, email);
+        outcome.Message.ShouldBe(message, email);
+    }
+
+    private static async Task<string> StrandByLockedStoreAsync(RefreshHarness harness)
+    {
+        string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
+        harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
+        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+        return folder;
+    }
+
     [Fact]
     public async Task ParkedPairUnauthorizedRefreshesOnceThenRetriesOnce()
     {
@@ -29,7 +51,7 @@ public sealed class QuotaRefreshTests
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Failed(UsageReadFailureKind.Unauthorized));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -68,7 +90,7 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -128,8 +150,7 @@ public sealed class QuotaRefreshTests
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
-        harness.OutcomeFor("live@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.NeedsLogin);
-        harness.OutcomeFor("live@example.com")!.Message.ShouldBe(RefreshMessages.CliLoggedOut);
+        ShouldHaveOutcome(harness, "live@example.com", RefreshOutcomeKind.NeedsLogin, RefreshMessages.CliLoggedOut);
         harness.OutcomeFor("b@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
         harness.Usage.Calls.ShouldBe(1);
     }
@@ -163,9 +184,7 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(0);
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(RefreshMessages.PairChanged);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Skipped, RefreshMessages.PairChanged);
     }
 
     [Fact]
@@ -181,7 +200,7 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(0);
         harness.OutcomeFor("a@example.com")!.Message.ShouldBe(RefreshMessages.PairChanged);
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-somebody-else");
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-somebody-else");
     }
 
     [Fact]
@@ -194,9 +213,7 @@ public sealed class QuotaRefreshTests
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Tokens.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(RefreshMessages.LoginInProgress);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
     }
 
     [Fact]
@@ -205,7 +222,7 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -227,7 +244,7 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = new JsonException("'{' is an invalid start of a value");
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -245,7 +262,7 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.ThrowOnWriteWith = new InvalidOperationException("the store faulted in a way the retry loop does not name");
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -263,7 +280,7 @@ public sealed class QuotaRefreshTests
         using RefreshHarness harness = new();
         string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Store.RefuseWriteWith = "the parked pair is no longer the one being replaced";
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -277,10 +294,7 @@ public sealed class QuotaRefreshTests
     public async Task AStrandedFolderIsRestoredOnDemand()
     {
         using RefreshHarness harness = new();
-        string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
-        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+        string folder = await StrandByLockedStoreAsync(harness);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Stranded);
 
         harness.Store.ThrowOnWriteWith = null;
@@ -290,7 +304,7 @@ public sealed class QuotaRefreshTests
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-a2");
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.AccessTokens.Single().ShouldBe("access-a2");
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
@@ -300,10 +314,7 @@ public sealed class QuotaRefreshTests
     public async Task AStaleRecoveryFileIsMovedAside()
     {
         using RefreshHarness harness = new();
-        string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
-        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+        string folder = await StrandByLockedStoreAsync(harness);
 
         harness.Store.ThrowOnWriteWith = null;
         await harness.ParkAsync("a@example.com", "refresh-a3", harness.Valid, Token);
@@ -314,7 +325,7 @@ public sealed class QuotaRefreshTests
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(harness.AppData, "recovery", "stale")).Length.ShouldBe(1);
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a3");
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-a3");
         harness.State.RecoveryWarnings().ShouldContain(warning => warning.Contains("a@example.com", StringComparison.Ordinal));
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
     }
@@ -326,13 +337,11 @@ public sealed class QuotaRefreshTests
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         await File.WriteAllTextAsync(Path.Combine(harness.AppData, "recovery"), "not a directory", Token);
         harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Lost);
-        outcome.Message.ShouldBe(RefreshMessages.Lost);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Lost, RefreshMessages.Lost);
         string lost = harness.RefreshLog.Lines.Single(line => line.Contains("is lost", StringComparison.Ordinal));
         lost.ShouldContain(RefreshTokenFingerprint.FromRefreshToken("refresh-a").Sha256Hex[..12]);
         lost.ShouldContain(RefreshTokenFingerprint.FromRefreshToken("refresh-a2").Sha256Hex[..12]);
@@ -523,9 +532,7 @@ public sealed class QuotaRefreshTests
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("live@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(RefreshMessages.LiveIdentityBusy);
+        ShouldHaveOutcome(harness, "live@example.com", RefreshOutcomeKind.Skipped, RefreshMessages.LiveIdentityBusy);
         harness.RefreshLog.Lines.ShouldContain(line => line.Contains("live@example.com was not read", StringComparison.Ordinal));
     }
 
@@ -562,9 +569,7 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(0);
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(RefreshMessages.Paused);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Skipped, RefreshMessages.Paused);
     }
 
     [Fact]
@@ -583,9 +588,7 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(0);
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(RefreshMessages.Paused);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Skipped, RefreshMessages.Paused);
     }
 
     [Theory]
@@ -594,10 +597,7 @@ public sealed class QuotaRefreshTests
     public async Task ARestoreWaitsForTheGateAndALoginInFlight(bool loginInFlight)
     {
         using RefreshHarness harness = new();
-        string folder = await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        harness.Store.ThrowOnWriteWith = FaultyPairStore.Locked;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
-        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+        string folder = await StrandByLockedStoreAsync(harness);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Stranded);
         harness.Store.ThrowOnWriteWith = null;
         harness.Clock.Advance(TimeSpan.FromMinutes(2));
@@ -622,10 +622,8 @@ public sealed class QuotaRefreshTests
         }
 
         harness.Recovery.HasRecoveryFor(folder).ShouldBeTrue();
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.Skipped);
-        outcome.Message.ShouldBe(loginInFlight ? RefreshMessages.LoginInProgress : RefreshMessages.MutationInProgress);
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-a");
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.Skipped, loginInFlight ? RefreshMessages.LoginInProgress : RefreshMessages.MutationInProgress);
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.Calls.ShouldBe(0);
     }
@@ -637,16 +635,14 @@ public sealed class QuotaRefreshTests
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Failed(UsageReadFailureKind.Unauthorized));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Failed(UsageReadFailureKind.Unauthorized));
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.Calls.ShouldBe(2);
         harness.Usage.AccessTokens[1].ShouldBe("access-a2");
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.ReadFailed);
-        outcome.Message.ShouldBe(RefreshMessages.ReadFailedUnauthorized);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedUnauthorized);
     }
 
     [Fact]
@@ -660,11 +656,9 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.TokenRefreshFailed);
-        outcome.Message.ShouldBe(RefreshMessages.TokenRefreshFailed);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.TokenRefreshFailed, RefreshMessages.TokenRefreshFailed);
         harness.Recovery.HasRecoveryFor(folder).ShouldBeFalse();
-        (await RefreshHarness.ParkedOAuthAsync(folder, Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a");
+        (await RefreshHarness.ParkedRefreshTokenAsync(folder, Token)).ShouldBe("refresh-a");
     }
 
     [Fact]
@@ -678,11 +672,9 @@ public sealed class QuotaRefreshTests
 
         harness.Tokens.Calls.ShouldBe(1);
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.LoginDead);
-        outcome.Message.ShouldBe(RefreshMessages.LoginDead);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead);
         CredentialPair parked = (await harness.Store.ReadParkedAsync(folder, Token))!;
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), parked.Fingerprint, harness.Clock.GetUtcNow()).ShouldBeTrue();
+        IsLoginDead(harness, "a@example.com", parked.Fingerprint).ShouldBeTrue();
         harness.RefreshLog.Lines.ShouldContain(line => line.Contains("a@example.com", StringComparison.Ordinal) && line.Contains("is dead", StringComparison.Ordinal));
         harness.RefreshLog.Lines.ShouldAllBe(line => !line.Contains("refresh-a", StringComparison.Ordinal));
 
@@ -707,7 +699,7 @@ public sealed class QuotaRefreshTests
 
             bool last = pass == QuotaRefresh.BadRequestsBeforeDead;
             harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(last ? RefreshOutcomeKind.LoginDead : RefreshOutcomeKind.TokenRefreshFailed);
-            harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), parked.Fingerprint, harness.Clock.GetUtcNow()).ShouldBe(last);
+            IsLoginDead(harness, "a@example.com", parked.Fingerprint).ShouldBe(last);
             harness.State.IsLoginRejected(RefreshHarness.Email("a@example.com"), parked.Fingerprint).ShouldBeFalse();
             harness.RefreshLog.Lines.ShouldContain(line => line.Contains("(" + pass + " of 3 in a row", StringComparison.Ordinal));
         }
@@ -735,13 +727,13 @@ public sealed class QuotaRefreshTests
         harness.Tokens.Calls.ShouldBe(3);
 
         harness.Clock.Advance(TimeSpan.FromMinutes(10));
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), parked.Fingerprint, harness.Clock.GetUtcNow()).ShouldBeFalse();
+        IsLoginDead(harness, "a@example.com", parked.Fingerprint).ShouldBeFalse();
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.RefreshBadRequest));
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Tokens.Calls.ShouldBe(4);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.LoginDead);
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), parked.Fingerprint, harness.Clock.GetUtcNow()).ShouldBeTrue();
+        IsLoginDead(harness, "a@example.com", parked.Fingerprint).ShouldBeTrue();
     }
 
     [Fact]
@@ -761,9 +753,8 @@ public sealed class QuotaRefreshTests
         foreach ((string email, string token) in new[] { ("a@example.com", "refresh-a"), ("b@example.com", "refresh-b") })
         {
             RefreshTokenFingerprint pair = CredentialFiles.Pair(token).Fingerprint;
-            harness.OutcomeFor(email)!.Kind.ShouldBe(RefreshOutcomeKind.LoginDead);
-            harness.OutcomeFor(email)!.Message.ShouldBe(RefreshMessages.LoginPresumedDead);
-            harness.State.IsLoginDead(RefreshHarness.Email(email), pair, harness.Clock.GetUtcNow()).ShouldBeTrue();
+            ShouldHaveOutcome(harness, email, RefreshOutcomeKind.LoginDead, RefreshMessages.LoginPresumedDead);
+            IsLoginDead(harness, email, pair).ShouldBeTrue();
             harness.State.IsLoginDead(RefreshHarness.Email(email), pair, harness.Clock.GetUtcNow() + QuotaRefresh.BadRequestMarkLifetime).ShouldBeFalse();
             harness.State.IsLoginRejected(RefreshHarness.Email(email), pair).ShouldBeFalse();
         }
@@ -777,7 +768,7 @@ public sealed class QuotaRefreshTests
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Expired, Token);
         harness.Tokens.AnswerAt = _ => harness.Tokens.RefreshTokens[^1] == "refresh-a"
             ? ScriptedTokens.Failed(UsageReadFailureKind.RefreshBadRequest)
-            : ScriptedTokens.Rotated("b2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28));
+            : Rotated(harness, "b2");
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
@@ -793,7 +784,7 @@ public sealed class QuotaRefreshTests
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.RefreshBadRequest));
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.RefreshBadRequest));
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
         for (int pass = 0; pass < 3; pass++)
@@ -805,13 +796,12 @@ public sealed class QuotaRefreshTests
         harness.Tokens.Calls.ShouldBe(3);
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
         RefreshTokenFingerprint original = CredentialFiles.Pair("refresh-a").Fingerprint;
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), original, harness.Clock.GetUtcNow()).ShouldBeFalse();
+        IsLoginDead(harness, "a@example.com", original).ShouldBeFalse();
         harness.State.RecordRefreshBadRequest(RefreshHarness.Email("a@example.com"), original).ShouldBe(1);
     }
 
-    private static async Task<(RefreshHarness Harness, RefreshTokenFingerprint Marked)> PausedAsync()
+    private static async Task<RefreshTokenFingerprint> PauseLoginAsync(RefreshHarness harness)
     {
-        RefreshHarness harness = new();
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
         RefreshTokenFingerprint marked = CredentialFiles.Pair("refresh-a").Fingerprint;
         for (int run = 0; run < QuotaRefresh.BadRequestsBeforeDead; run++)
@@ -820,22 +810,22 @@ public sealed class QuotaRefreshTests
         }
 
         harness.State.RecordLoginDead(RefreshHarness.Email("a@example.com"), marked, harness.Clock.GetUtcNow() + QuotaRefresh.BadRequestMarkLifetime);
-        return (harness, marked);
+        return marked;
     }
 
     [Fact]
     public async Task ASwitchRetryOfAPausedLoginThatRotatesClearsTheMark()
     {
-        (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
-        using RefreshHarness owned = harness;
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("a2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        using RefreshHarness harness = new();
+        RefreshTokenFingerprint marked = await PauseLoginAsync(harness);
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "a2"));
 
         Result<Unit, SwitchRefusal> retried = await harness.Engine.RetryPausedLoginAsync(RefreshHarness.Email("a@example.com"), Token);
 
         retried.IsSuccess.ShouldBeTrue();
         harness.Tokens.Calls.ShouldBe(1);
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), marked, harness.Clock.GetUtcNow()).ShouldBeFalse();
-        (await RefreshHarness.ParkedOAuthAsync(harness.FolderFor("a@example.com"), Token))["refreshToken"]!.GetValue<string>().ShouldBe("refresh-a2");
+        IsLoginDead(harness, "a@example.com", marked).ShouldBeFalse();
+        (await RefreshHarness.ParkedRefreshTokenAsync(harness.FolderFor("a@example.com"), Token)).ShouldBe("refresh-a2");
         harness.OutcomeFor("a@example.com").ShouldBeNull();
         harness.State.InProgress.ShouldBeFalse();
     }
@@ -845,8 +835,8 @@ public sealed class QuotaRefreshTests
     [InlineData(UsageReadFailureKind.RefreshBadRequest, false)]
     public async Task ASwitchRetryTheEndpointRefusesAgainRefusesTheSwitch(UsageReadFailureKind kind, bool permanent)
     {
-        (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
-        using RefreshHarness owned = harness;
+        using RefreshHarness harness = new();
+        RefreshTokenFingerprint marked = await PauseLoginAsync(harness);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(kind));
         harness.Clock.Advance(TimeSpan.FromHours(1));
 
@@ -877,8 +867,8 @@ public sealed class QuotaRefreshTests
     [InlineData("live")]
     public async Task ASwitchRetrySendsNothingForAFolderAPassWouldNotRefresh(string why)
     {
-        (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
-        using RefreshHarness owned = harness;
+        using RefreshHarness harness = new();
+        RefreshTokenFingerprint marked = await PauseLoginAsync(harness);
         switch (why)
         {
             case "stranded":
@@ -896,14 +886,14 @@ public sealed class QuotaRefreshTests
 
         retried.IsSuccess.ShouldBeTrue();
         harness.Tokens.Calls.ShouldBe(0);
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), marked, harness.Clock.GetUtcNow()).ShouldBeTrue();
+        IsLoginDead(harness, "a@example.com", marked).ShouldBeTrue();
     }
 
     [Fact]
     public async Task ASwitchRetryTheBudgetRefusesSendsNothingAndRefusesTheSwitch()
     {
-        (RefreshHarness harness, RefreshTokenFingerprint marked) = await PausedAsync();
-        using RefreshHarness owned = harness;
+        using RefreshHarness harness = new();
+        RefreshTokenFingerprint marked = await PauseLoginAsync(harness);
         harness.Budget.TryReserve(RefreshHarness.Email("a@example.com")).ShouldBeTrue();
 
         Result<Unit, SwitchRefusal> retried = await harness.Engine.RetryPausedLoginAsync(RefreshHarness.Email("a@example.com"), Token);
@@ -911,7 +901,7 @@ public sealed class QuotaRefreshTests
         retried.Error.ShouldBe(SwitchRefusal.LoginRetryNotSent);
         SwitchRefusalView.Of(retried.Error).Message.ShouldContain("request budget");
         harness.Tokens.Calls.ShouldBe(0);
-        harness.State.IsLoginDead(RefreshHarness.Email("a@example.com"), marked, harness.Clock.GetUtcNow()).ShouldBeTrue();
+        IsLoginDead(harness, "a@example.com", marked).ShouldBeTrue();
         harness.State.InProgress.ShouldBeFalse();
     }
 
@@ -925,7 +915,7 @@ public sealed class QuotaRefreshTests
 
         harness.Clock.Advance(TimeSpan.FromMinutes(5));
         await harness.ParkAsync("a@example.com", "refresh-b", harness.Expired, Token);
-        harness.Tokens.Answers.Enqueue(ScriptedTokens.Rotated("b2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)));
+        harness.Tokens.Answers.Enqueue(Rotated(harness, "b2"));
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -943,9 +933,7 @@ public sealed class QuotaRefreshTests
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Usage.Calls.ShouldBe(1);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.ReadFailed);
-        outcome.Message.ShouldBe(RefreshMessages.ReadFailedMalformed);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedMalformed);
         harness.State.LatestFor(RefreshHarness.Email("a@example.com")).ShouldBeNull();
     }
 
@@ -960,9 +948,7 @@ public sealed class QuotaRefreshTests
 
         harness.Usage.Calls.ShouldBe(1);
         harness.Tokens.Calls.ShouldBe(0);
-        RefreshOutcome outcome = harness.OutcomeFor("a@example.com")!;
-        outcome.Kind.ShouldBe(RefreshOutcomeKind.ReadFailed);
-        outcome.Message.ShouldBe(RefreshMessages.ReadFailedTransport);
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport);
     }
 
     [Fact]
@@ -1002,9 +988,7 @@ public sealed class QuotaRefreshTests
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
         harness.Usage.Calls.ShouldBe(0);
-        RefreshOutcome refused = harness.OutcomeFor("a@example.com")!;
-        refused.Kind.ShouldBe(RefreshOutcomeKind.BudgetRefused);
-        refused.Message.ShouldBe("read 32 s ago");
+        ShouldHaveOutcome(harness, "a@example.com", RefreshOutcomeKind.BudgetRefused, "read 32 s ago");
     }
 
     [Fact]
@@ -1015,7 +999,7 @@ public sealed class QuotaRefreshTests
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Expired, Token);
         harness.Logins.OnAsk = folder =>
             harness.Store.ThrowOnWriteWith = folder.Contains("b@example.com", StringComparison.Ordinal) ? FaultyPairStore.Locked : null;
-        harness.Tokens.AnswerAt = call => ScriptedTokens.Rotated("rotated" + call, harness.Valid, harness.Clock.GetUtcNow().AddDays(28));
+        harness.Tokens.AnswerAt = call => Rotated(harness, "rotated" + call);
         harness.Usage.AnswerAt = _ => ScriptedUsage.Ok();
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
