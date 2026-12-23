@@ -22,7 +22,7 @@ jobs:
   check-delta:
     name: Check Commit Delta
     if: ${{ github.event_name == 'schedule' }}
-    runs-on: ubuntu-slim
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -46,7 +46,6 @@ jobs:
       contents: read
     uses: melodic-software/ci-workflows/.github/workflows/pr-run-checks-dotnet-mutation.yml@main
     with:
-      runner: ubuntu-24.04
       working-directory: tests/ClaudeCodeAccountRotation.Core.Tests
       solution: ../../ClaudeCodeAccountRotation.slnx
       project: ClaudeCodeAccountRotation.Core.csproj
