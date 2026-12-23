@@ -485,4 +485,134 @@ public sealed class ParkedFamilyHandoffHardeningTests
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
         Directory.Exists(stagingDir).ShouldBeFalse();
     }
+
+    [Theory]
+    [InlineData("payloadSha256", null, "pull response is missing required fields")]
+    [InlineData("payloadSha256", "00", "pulled credential SHA-256 verification failed")]
+    [InlineData("fingerprint", "00", "could not unseal pulled family: sealed payload authentication failed")]
+    public async Task ARefusedPullResponseSendsOneAbortAckCarryingTheFingerprintItWasGiven(string field, string? replacement, string expectedError)
+    {
+        await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
+        AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-refused");
+        JsonObject body = JsonNode.Parse((await PullFromDesktopAsync(mesh)).Payload.Span)!.AsObject();
+        body[field] = replacement;
+        AnswerPullsWith(mesh, body.ToJsonString());
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsFailure.ShouldBeTrue();
+        pulled.Error.ShouldBe(expectedError);
+        JsonObject ack = SingleAck(mesh);
+        ack["accepted"]!.GetValue<bool>().ShouldBeFalse();
+        ack["handoffId"]!.GetValue<string>().ShouldBe(body["handoffId"]!.GetValue<string>());
+        ack["fingerprint"]!.GetValue<string>().ShouldBe(body["fingerprint"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""{"handoffId":"../escape","sealedCredentials":"not-a-sealed-object"}""")]
+    public async Task APullResponseWithoutAUsableHandoffIdSendsNoAck(string payload)
+    {
+        await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
+        AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-no-id");
+        AnswerPullsWith(mesh, payload);
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsFailure.ShouldBeTrue();
+        mesh.SentRequests.ShouldNotContain(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+    }
+
+    [Fact]
+    public async Task APullOfALineageThisMachineAlreadyHoldsIsRefusedAndAborted()
+    {
+        await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
+        AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-held-twice");
+        _ = await mesh.Laptop.ParkedProfileAsync(BetaEmail, "refresh-beta-held-twice", Token);
+        mesh.SentRequests.Clear();
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsFailure.ShouldBeTrue();
+        pulled.Error.ShouldBe("this machine already holds a credential pair with that refresh-token lineage");
+        SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ABusyGateOnTheSourceRefusesThePullWith503()
+    {
+        await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
+        _ = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-source-busy");
+        using IDisposable held = await mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>().AcquireAsync(TimeSpan.Zero, Token);
+
+        PeerTransportResponse answer = await PullFromDesktopAsync(mesh);
+
+        answer.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
+        JsonNode.Parse(answer.Payload.Span)!.AsObject()["error"]!.GetValue<string>().ShouldBe("another credential mutation is in progress");
+    }
+
+    [Fact]
+    public async Task ABusyGateOnTheRequesterAbortsThePull()
+    {
+        await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
+        AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-requester-busy");
+        mesh.SentRequests.Clear();
+        using IDisposable held = await mesh.Laptop.Services.GetRequiredService<CredentialMutationGate>().AcquireAsync(TimeSpan.Zero, Token);
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsFailure.ShouldBeTrue();
+        pulled.Error.ShouldBe("another credential mutation is in progress");
+        SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    private static async Task<AccountEmail> ArrangeSpareBetaOnDesktopAsync(InProcessPeerMesh mesh, string refreshToken)
+    {
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, refreshToken, Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+        return beta;
+    }
+
+    private static async Task<PeerTransportResponse> PullFromDesktopAsync(InProcessPeerMesh mesh)
+    {
+        Result<PeerTransportResponse, string> pulled = await mesh.Laptop.Services.GetRequiredService<IPeerTransport>().SendAsync(
+            new PeerTransportRequest(
+                new TargetId(InProcessPeerMesh.DesktopId, SideName.Windows),
+                "POST /api/peer/v2/families/pull",
+                Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()),
+                mesh.Laptop.Clock.GetUtcNow()),
+            Token);
+        pulled.IsSuccess.ShouldBeTrue();
+        return pulled.Value;
+    }
+
+    private static void AnswerPullsWith(InProcessPeerMesh mesh, string payload)
+    {
+        mesh.SentRequests.Clear();
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull"
+            ? new PeerTransportResponse(StatusCodes.Status200OK, Encoding.UTF8.GetBytes(payload))
+            : null;
+    }
+
+    private static JsonObject SingleAck(InProcessPeerMesh mesh) =>
+        JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack").Payload)!.AsObject();
 }

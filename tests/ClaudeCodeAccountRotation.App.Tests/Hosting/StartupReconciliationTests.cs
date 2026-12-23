@@ -169,6 +169,22 @@ public sealed class StartupReconciliationTests
     }
 
     [Fact]
+    public async Task AHeldMutationGateDefersTheLegacyReserveCleanupAndTheStagingSweep()
+    {
+        using CredentialMutationGate gate = new();
+        await using AppFactory factory = new();
+        using IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(gate));
+
+        using HttpClient client = factory.CreateClient();
+        HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        health.IsSuccessStatusCode.ShouldBeTrue();
+        factory.Logs.Lines.ShouldContain(line => line.Contains("legacy travel-reserve cleanup did not run", StringComparison.Ordinal));
+        factory.Logs.Lines.ShouldContain(line => line.Contains("login staging sweep did not run", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AHeldMutationGateLeavesAStrandedPairWhereItIs()
     {
         using CredentialMutationGate gate = new();

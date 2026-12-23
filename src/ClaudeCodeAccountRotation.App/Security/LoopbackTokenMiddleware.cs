@@ -37,40 +37,18 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        if (IsOpen(context.Request))
+        if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
         {
-            if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
+            if (await AuthenticatePeerAsync(context))
             {
-                PeerRequestAuthenticator? peerAuthenticator = context.RequestServices.GetService<PeerRequestAuthenticator>();
-                if (peerAuthenticator is null)
-                {
-                    await WriteUnauthorizedAsync(context);
-                    return;
-                }
-
-                if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
-                {
-                    context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                    context.Response.Headers.CacheControl = "no-store";
-                    await context.Response.WriteAsJsonAsync(new { error = "peer request body exceeds maximum size" }, context.RequestAborted);
-                    return;
-                }
-
-                context.Request.EnableBuffering(
-                    bufferThreshold: PeerRequestAuthenticator.MaxBodyBytes,
-                    bufferLimit: PeerRequestAuthenticator.MaxBodyBytes + PeerRequestAuthenticator.BufferHeadroomBytes);
-
-                Result<AuthenticatedPeerContext, (int StatusCode, string Error)> peerIdentity =
-                    await peerAuthenticator.AuthenticateIdentityAsync(context, context.RequestAborted);
-                if (peerIdentity.IsFailure)
-                {
-                    context.Response.StatusCode = peerIdentity.Error.StatusCode;
-                    context.Response.Headers.CacheControl = "no-store";
-                    await context.Response.WriteAsJsonAsync(new { error = peerIdentity.Error.Error }, context.RequestAborted);
-                    return;
-                }
+                await next(context);
             }
 
+            return;
+        }
+
+        if (IsOpen(context.Request))
+        {
             await next(context);
             return;
         }
@@ -106,13 +84,47 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         await next(context);
     }
 
+    /// <summary>Whether the signed peer request may go on; a refusal has already been written to the response.</summary>
+    private static async Task<bool> AuthenticatePeerAsync(HttpContext context)
+    {
+        PeerRequestAuthenticator? peerAuthenticator = context.RequestServices.GetService<PeerRequestAuthenticator>();
+        if (peerAuthenticator is null)
+        {
+            await WriteUnauthorizedAsync(context);
+            return false;
+        }
+
+        if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            context.Response.Headers.CacheControl = "no-store";
+            await context.Response.WriteAsJsonAsync(new { error = "peer request body exceeds maximum size" }, context.RequestAborted);
+            return false;
+        }
+
+        context.Request.EnableBuffering(
+            bufferThreshold: PeerRequestAuthenticator.MaxBodyBytes,
+            bufferLimit: PeerRequestAuthenticator.MaxBodyBytes + PeerRequestAuthenticator.BufferHeadroomBytes);
+
+        Result<AuthenticatedPeerContext, (int StatusCode, string Error)> peerIdentity =
+            await peerAuthenticator.AuthenticateIdentityAsync(context, context.RequestAborted);
+        if (peerIdentity.IsFailure)
+        {
+            context.Response.StatusCode = peerIdentity.Error.StatusCode;
+            context.Response.Headers.CacheControl = "no-store";
+            await context.Response.WriteAsJsonAsync(new { error = peerIdentity.Error.Error }, context.RequestAborted);
+            return false;
+        }
+
+        return true;
+    }
+
     private static bool IsOpen(HttpRequest request) =>
-        request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal)
-        || (HttpMethods.IsGet(request.Method)
-            && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
-                    or "/modules/views.css" or "/modules/drawer.css" or "/modules/overlays.css"
-                    or "/modules/fleet-peers.css"
-                || request.Path.StartsWithSegments("/fonts", StringComparison.Ordinal)));
+        HttpMethods.IsGet(request.Method)
+        && (request.Path.Value is "/healthz" or "/app.js" or "/app.css" or "/favicon.svg"
+                or "/modules/views.css" or "/modules/drawer.css" or "/modules/overlays.css"
+                or "/modules/fleet-peers.css"
+            || request.Path.StartsWithSegments("/fonts", StringComparison.Ordinal));
 
     private static bool IsDocument(HttpRequest request) =>
         HttpMethods.IsGet(request.Method) && request.Path.Value == "/";
@@ -142,8 +154,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
 
     private static async Task WriteDocumentAsync(HttpContext context, InstanceLock instance, bool authorized, bool bearerPresented, bool cookiePresented)
     {
-        bool embed = authorized;
-        string? html = DocumentHtml(embed ? instance.Token : null);
+        string? html = DocumentHtml(authorized ? instance.Token : null);
         if (html is null)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
@@ -152,11 +163,11 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
             return;
         }
 
-        if (embed && bearerPresented)
+        if (authorized && bearerPresented)
         {
             SetCookie(context.Response, instance.Token);
         }
-        else if (!embed && cookiePresented)
+        else if (!authorized && cookiePresented)
         {
             ClearCookie(context.Response);
         }

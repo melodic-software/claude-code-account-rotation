@@ -126,7 +126,7 @@ internal sealed partial class RecoveryFiles
             return true;
         }
 
-        _ = await RestoreFileAsync(path, cancellationToken);
+        await RestoreFileAsync(path, cancellationToken);
         return !File.Exists(path);
     }
 
@@ -144,7 +144,7 @@ internal sealed partial class RecoveryFiles
 
         foreach (string path in Directory.EnumerateFiles(_directory, "*" + FileSuffix))
         {
-            _ = await RestoreFileAsync(path, cancellationToken);
+            await RestoreFileAsync(path, cancellationToken);
         }
     }
 
@@ -162,7 +162,7 @@ internal sealed partial class RecoveryFiles
     private static string FolderKeyFor(string recoveryFilePath) =>
         Path.GetFileName(recoveryFilePath)[..^FileSuffix.Length];
 
-    private async Task<bool> RestoreFileAsync(string path, CancellationToken cancellationToken)
+    private async Task RestoreFileAsync(string path, CancellationToken cancellationToken)
     {
         string folder = FolderKeyFor(path);
         try
@@ -171,14 +171,14 @@ internal sealed partial class RecoveryFiles
             {
                 MoveAside(path);
                 _state.WarnRecovery(folder, RefreshMessages.RestoreUnreadable);
-                return false;
+                return;
             }
 
             if (!string.Equals(FolderName(envelope.Folder), folder, _folderComparison))
             {
                 MoveAside(path);
                 _state.WarnRecovery(folder, RefreshMessages.RestoreMisfiled);
-                return false;
+                return;
             }
 
             AccountEmail? account = await AccountInAsync(envelope.Folder, cancellationToken);
@@ -186,14 +186,14 @@ internal sealed partial class RecoveryFiles
             if (current is null)
             {
                 _state.WarnRecovery(folder, Warning(account, RefreshMessages.RestoreNeedsLogin, RefreshMessages.RestoreKept));
-                return false;
+                return;
             }
 
             if (current.Fingerprint != envelope.Expected)
             {
                 MoveAside(path);
                 _state.WarnRecovery(folder, Warning(account, RefreshMessages.RestoreStale, RefreshMessages.RestoreUnreadable));
-                return false;
+                return;
             }
 
             Result<Unit, string> written = await _pairs.WriteParkedAsync(envelope.Folder, envelope.Pair, envelope.Expected, cancellationToken);
@@ -201,7 +201,7 @@ internal sealed partial class RecoveryFiles
             {
                 LogRestoreRefused(FolderName(envelope.Folder), written.Error);
                 _state.WarnRecovery(folder, Warning(account, RefreshMessages.RestoreRefused, RefreshMessages.RestoreKept));
-                return false;
+                return;
             }
 
             File.Delete(path);
@@ -214,28 +214,10 @@ internal sealed partial class RecoveryFiles
                 LogRestored(FolderName(envelope.Folder), envelope.Expected.Sha256Hex[..12], envelope.Pair.Fingerprint.Sha256Hex[..12]);
 #pragma warning restore CA1873
             }
-
-            return true;
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or JsonException)
         {
-            return KeptForLater(folder, exception);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            return KeptForLater(folder, exception);
-        }
-        catch (ArgumentException exception)
-        {
-            return KeptForLater(folder, exception);
-        }
-        catch (InvalidDataException exception)
-        {
-            return KeptForLater(folder, exception);
-        }
-        catch (JsonException exception)
-        {
-            return KeptForLater(folder, exception);
+            KeptForLater(folder, exception);
         }
     }
 
@@ -243,12 +225,11 @@ internal sealed partial class RecoveryFiles
     private static string Warning(AccountEmail? account, Func<AccountEmail, string> named, string anonymous) =>
         account is AccountEmail known ? named(known) : anonymous;
 
-    private bool KeptForLater(string folder, Exception exception)
+    private void KeptForLater(string folder, Exception exception)
     {
         LogRestoreFailed(folder, exception.GetType().Name);
         LogRestoreFailedDetail(folder, exception);
         _state.WarnRecovery(folder, RefreshMessages.RestoreKept);
-        return false;
     }
 
     private async Task<AccountEmail?> AccountInAsync(string folderPath, CancellationToken cancellationToken)

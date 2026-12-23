@@ -19,15 +19,13 @@ internal sealed class CredentialMutationGate : IDisposable
 {
     private readonly SemaphoreSlim _permit = new(1, 1);
 
-    public async Task<IDisposable> AcquireAsync(TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        if (!await _permit.WaitAsync(timeout, cancellationToken))
-        {
-            throw new TimeoutException("another credential mutation is in progress; try again in a moment");
-        }
+    public async Task<IDisposable> AcquireAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+        await TryAcquireAsync(timeout, cancellationToken)
+        ?? throw new TimeoutException("another credential mutation is in progress; try again in a moment");
 
-        return new Permit(_permit);
-    }
+    /// <summary>The permit, or null when another mutation held the gate for the whole <paramref name="timeout"/>.</summary>
+    public async Task<IDisposable?> TryAcquireAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+        await _permit.WaitAsync(timeout, cancellationToken) ? new Permit(_permit) : null;
 
     public void Dispose() => _permit.Dispose();
 

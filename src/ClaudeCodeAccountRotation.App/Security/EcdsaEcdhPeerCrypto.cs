@@ -54,31 +54,6 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         return _staticPinnedPeers!.TryGetValue(machine, out bundle);
     }
 
-    private IReadOnlyDictionary<MachineId, PeerPublicKeyBundle> CurrentPinnedPeers() =>
-        _registry is not null ? _registry.PinnedBundles() : _staticPinnedPeers!;
-
-    public bool TryFindMachineByKeyId(string keyId, out MachineId machine)
-    {
-        machine = default;
-        if (string.IsNullOrWhiteSpace(keyId))
-        {
-            return false;
-        }
-
-        byte[] candidate = Encoding.UTF8.GetBytes(keyId);
-        foreach ((MachineId id, PeerPublicKeyBundle bundle) in CurrentPinnedPeers())
-        {
-            byte[] expected = Encoding.UTF8.GetBytes(bundle.KeyId);
-            if (candidate.Length == expected.Length && CryptographicOperations.FixedTimeEquals(candidate, expected))
-            {
-                machine = id;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     public Result<PeerSignature, string> Sign(ReadOnlyMemory<byte> message)
     {
         byte[] signature = _localKeys.SignData(message.Span);

@@ -33,20 +33,11 @@ internal sealed class LoopbackHostMiddleware(RequestDelegate next)
     {
         string host = context.Request.Host.Host;
         MeshListenEndpoint? meshEndpoint = ParseMeshEndpoint(configuration);
-        bool isLoopbackHost = IsLoopbackHost(host);
-        bool arrivedOnMeshListener = ArrivedOnMeshOnlyListener(context, configuration, meshEndpoint);
+        bool isPeerOnMeshHost = context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal)
+            && meshEndpoint?.MatchesHost(host) == true;
 
-        if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
-        {
-            if (meshEndpoint is not null && meshEndpoint.MatchesHost(host))
-            {
-                return true;
-            }
-
-            return !arrivedOnMeshListener && isLoopbackHost;
-        }
-
-        return !arrivedOnMeshListener && isLoopbackHost;
+        return isPeerOnMeshHost
+            || (IsLoopbackHost(host) && !ArrivedOnMeshOnlyListener(context, configuration, meshEndpoint));
     }
 
     private static MeshListenEndpoint? ParseMeshEndpoint(ClaudeCodeAccountRotationConfiguration configuration)
