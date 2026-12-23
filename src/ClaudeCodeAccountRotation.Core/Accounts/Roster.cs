@@ -98,14 +98,7 @@ public sealed class Roster
         CiRoleAssignment? prior = before?.CiRoles.FirstOrDefault(assignment => assignment.Role.Equals(held.Role));
         bool tokenTaken = claim.HasToken && (claim.TokenSetOn, claim.TokenSetAt) != (prior?.TokenSetOn, prior?.TokenSetAt);
         bool keyTaken = claim.HasKey && (claim.KeySetOn, claim.KeySetAt) != (prior?.KeySetOn, prior?.KeySetAt);
-        CiRoleAssignment kept = held with
-        {
-            TokenSetOn = tokenTaken ? null : held.TokenSetOn,
-            TokenSetAt = tokenTaken ? null : held.TokenSetAt,
-            KeySetOn = keyTaken ? null : held.KeySetOn,
-            KeySetAt = keyTaken ? null : held.KeySetAt,
-        };
-        return kept.HasToken || kept.HasKey ? kept : null;
+        return held.WithoutHalves(tokenTaken, keyTaken);
     }
 
     public Roster Without(AccountEmail email) => new(_entries.Where(entry => entry.Email != email));

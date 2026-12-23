@@ -140,6 +140,13 @@ public sealed record AccountTombstone(
 
     public MachineId DeletedBy => Deleted.UpdatedBy;
 
+    internal AccountTombstone WithRoleHalvesWhere(Func<FieldStamp, bool> keep) =>
+        this with
+        {
+            DeletedCiRoleHalves = DeletedCiRoleHalves.RemoveRange(
+                DeletedCiRoleHalves.Where(half => !keep(half.Value)).Select(static half => half.Key)),
+        };
+
     public bool Equals(AccountTombstone? other) =>
         ReferenceEquals(this, other)
         || (other is not null
@@ -174,19 +181,9 @@ public sealed record RosterSyncMetadata(
             ImmutableDictionary.CreateBuilder<AccountEmail, AccountTombstone>();
         foreach ((AccountEmail email, AccountTombstone tombstone) in Tombstones)
         {
-            if (now - tombstone.DeletedAt <= TombstoneRetention)
+            if (IsRetained(tombstone.Deleted, now))
             {
-                ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder retainedHalves =
-                    ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
-                foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in tombstone.DeletedCiRoleHalves)
-                {
-                    if (now - halfStamp.UpdatedAt <= TombstoneRetention)
-                    {
-                        retainedHalves[key] = halfStamp;
-                    }
-                }
-
-                tombstones[email] = tombstone with { DeletedCiRoleHalves = retainedHalves.ToImmutable() };
+                tombstones[email] = tombstone.WithRoleHalvesWhere(stamp => IsRetained(stamp, now));
             }
         }
 
@@ -198,13 +195,13 @@ public sealed record RosterSyncMetadata(
                 ImmutableDictionary.CreateBuilder<CiRoleHalfKey, CiRoleHalfStamp>();
             foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in meta.CiRoleHalves)
             {
-                if (!halfStamp.IsDeleted || now - halfStamp.Stamp.UpdatedAt <= TombstoneRetention)
+                if (!halfStamp.IsDeleted || IsRetained(halfStamp.Stamp, now))
                 {
                     halves[key] = halfStamp;
                 }
             }
 
-            FieldStamp deletedBefore = !meta.DeletedBefore.IsZero && now - meta.DeletedBefore.UpdatedAt <= TombstoneRetention
+            FieldStamp deletedBefore = !meta.DeletedBefore.IsZero && IsRetained(meta.DeletedBefore, now)
                 ? meta.DeletedBefore
                 : FieldStamp.Zero;
 
@@ -217,6 +214,8 @@ public sealed record RosterSyncMetadata(
 
         return new RosterSyncMetadata(entries.ToImmutable(), tombstones.ToImmutable());
     }
+
+    internal static bool IsRetained(FieldStamp stamp, DateTimeOffset now) => now - stamp.UpdatedAt <= TombstoneRetention;
 
     public bool Equals(RosterSyncMetadata? other) =>
         ReferenceEquals(this, other)

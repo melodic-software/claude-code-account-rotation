@@ -48,12 +48,7 @@ public sealed record RemotePeerPolicy(
     public bool IsInboundSideAuthorized(SideName targetSide, Func<SideName, bool> isHostedLocally)
     {
         ArgumentNullException.ThrowIfNull(isHostedLocally);
-        if (InboundSides is not null)
-        {
-            return InboundSides.Contains(targetSide);
-        }
-
-        return Sides.Count > 0 && Sides.Contains(targetSide);
+        return (InboundSides ?? Sides).Contains(targetSide);
     }
 }
 

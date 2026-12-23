@@ -45,17 +45,14 @@ public static class RetiredRoles
 
     private static bool IsRetired(CiRole role, LaneCatalog catalog, Func<CiRole, bool> isExtra, HashSet<string> present)
     {
-        bool inCatalogOrganization = role.Scope == CiSecretScope.Organization
-            && string.Equals(role.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
-        bool namedByLiteralSecret = role.TokenSecretOverride is not null;
-        if (!inCatalogOrganization || namedByLiteralSecret || role.Prefix.Length == 0 || isExtra(role))
+        if (!catalog.Covers(role) || role.KeySecretName is not string keySecretName || isExtra(role))
         {
             return false;
         }
 
         bool listedByCatalog = catalog.Roles.Any(listedRole => string.Equals(listedRole.Prefix, role.Prefix, StringComparison.OrdinalIgnoreCase));
         bool tokenSecretRemains = present.Contains(role.TokenSecretName);
-        bool keySecretRemains = present.Contains(role.Prefix + "_" + CiRole.KeySuffix);
+        bool keySecretRemains = present.Contains(keySecretName);
         return !listedByCatalog && !tokenSecretRemains && !keySecretRemains;
     }
 }
