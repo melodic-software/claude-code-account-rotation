@@ -195,6 +195,20 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
+    public void OnlyTheRefreshWorkerReachesTheRefreshPassFromABackgroundService()
+    {
+        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
+        Type[] others = typeof(AppComposition).Assembly
+            .GetTypes()
+            .Where(static type => !type.IsAbstract && typeof(IHostedService).IsAssignableFrom(type) && type != typeof(QuotaRefreshWorker))
+            .ToArray();
+
+        others.ShouldNotBeEmpty();
+        others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient)], production))
+            .ShouldBeEmpty("a background service that can start a refresh pass would read usage or refresh a parked login on a timer");
+    }
+
+    [Fact]
     public void DependencyWalkFindsServiceReachedOnlyThroughIntermediatesAndInterfaces()
     {
         Assembly[] fixtures = [typeof(PostureContractTests).Assembly];
@@ -232,7 +246,7 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
-    public void UsageReadsRemainBoundedByDefaultBudgetAndScheduleInterval()
+    public void UsageReadsRemainBoundedByDefaultBudget()
     {
         TestClock clock = new(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
         RefreshBudget budget = new(clock);
@@ -247,8 +261,6 @@ public sealed partial class PostureContractTests
 
         clock.Advance(TimeSpan.FromSeconds(1));
         budget.TryReserve(account).ShouldBeTrue();
-
-        CiUsageSchedule.Interval.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMinutes(15));
     }
 
     [Fact]

@@ -272,7 +272,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
             services.Replace(ServiceDescriptor.Singleton<Func<TimeSpan, CancellationToken, Task>>(Waits.RecordAsync));
             services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(Desktop));
-            services.Replace(ServiceDescriptor.Singleton<UsageResetDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>(static (_, cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken)));
             services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(Cli));
             services.Replace(ServiceDescriptor.Singleton<ILiveUsageReader>(LiveUsage));

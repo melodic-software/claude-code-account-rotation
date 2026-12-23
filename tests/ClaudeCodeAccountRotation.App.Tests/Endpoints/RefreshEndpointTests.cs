@@ -444,7 +444,7 @@ public sealed class RefreshEndpointTests
         }
 
         await state.CurrentRun;
-        factory.Clock.Advance(CiUsageSchedule.Interval);
+        factory.Clock.Advance(TimeSpan.FromMinutes(15));
         (await client.PostAsync(CiRolesUri, content: null, TestContext.Current.CancellationToken)).Dispose();
         await state.CurrentRun;
 
@@ -566,38 +566,6 @@ public sealed class RefreshEndpointTests
         body["message"]!.GetValue<string>().ShouldBe("A refresh is already running");
         held.SetResult();
         await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
-    }
-
-    [Fact]
-    public async Task EveryFifteenMinutesTheScheduleStartsTheCiRolePass()
-    {
-        await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
-        TaskCompletionSource tick = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource ticked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        List<TimeSpan> intervals = [];
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ScheduleDelay>(async (interval, cancellationToken) =>
-        {
-            intervals.Add(interval);
-            if (intervals.Count == 1)
-            {
-                await tick.Task.WaitAsync(cancellationToken);
-                return;
-            }
-
-            ticked.TrySetResult();
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-        }));
-        await BackACiRoleAsync(factory);
-        Script(factory, Usage(weekly: 75));
-        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
-
-        tick.SetResult();
-        await ticked.Task.WaitAsync(TestContext.Current.CancellationToken);
-        await state.CurrentRun;
-
-        intervals.ShouldBe([TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15)]);
-        factory.Outbound.Requests.Single().Method.ShouldBe(HttpMethod.Get);
-        state.Alerts!.Alerts.Single().Account.Value.ShouldBe(ParkedEmail);
     }
 
     [Fact]

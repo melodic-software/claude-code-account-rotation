@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.12.0] - 2026-12-23
+
+### Removed
+
+- **Timed usage reads:** The leader no longer reads the usage of CI-role accounts every 15 minutes, or
+  of a roster account just after a usage window resets. Usage is read, and a parked login's tokens are
+  refreshed, only when someone asks: opening the page, Refresh, a switch, the rate-limit stop hook, or
+  `--read-ci-usage`. Usage alerts and their desktop notifications come only from those reads.
+
 ## [3.11.2] - 2026-12-23
 
 ### Fixed

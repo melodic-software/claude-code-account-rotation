@@ -34,15 +34,16 @@ the switch on its next request. The [glossary](GLOSSARY.md) explains easily misr
   (`cmdkey /delete:<target>` on Windows; on Linux, unlock the keyring first, since `secret-tool
   clear` removes only unlocked items).
 - The tool identifies itself honestly on every request it makes.
-- Every subscription switch and OAuth token rotation is a human click; no subscription credential
-  rotates on its own. [Usage alerts](#usage-alerts) never act: they only say that an account backing
+- Every subscription switch is a human click. A parked login's OAuth tokens are refreshed only
+  inside a usage read or switch that someone asked for, never on a timer.
+  [Usage alerts](#usage-alerts) never act: they only say that an account backing
   a CI role is near the end of a usage window. Their Move buttons move a role only
   when you click one. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
   applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `METERED_API_KEYS_ENABLED`
   organization variable: on a timer it moves exhausted accounts' keyed roles to a spare verified
   zero-billing, and turns that variable off and back on
-  ([rules](#opt-in-ci-api-key-auto-rotation)). Local CLI switches and OAuth tokens remain
-  human-click-only.
+  ([rules](#opt-in-ci-api-key-auto-rotation)). It never switches a local CLI login or refreshes an
+  OAuth token.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -50,8 +51,8 @@ the switch on its next request. The [glossary](GLOSSARY.md) explains easily misr
   The tool removes `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` from that child's environment,
   because with it set the binary answers with its last saved figures as if they were current
   ([#220](https://github.com/melodic-software/claude-code-account-rotation/issues/220)). Without
-  that flag the binary may also send its own telemetry and check for updates, on every live read,
-  the CI-role timer's included. An answer captured more than a minute before the run started, or
+  that flag the binary may also send its own telemetry and check for updates, on every live read.
+  An answer captured more than a minute before the run started, or
   carrying no capture time, is refused. A parked account is never handed to the binary: its
   folder holds the only copy of its refresh token, and only the tool refreshes it.
 - Every other read, and a live read the binary could not answer (no CLI, a CLI too old for the
@@ -59,10 +60,8 @@ the switch on its next request. The [glossary](GLOSSARY.md) explains easily misr
   with the reason), goes to the undocumented usage endpoint with the tool's own User-Agent, which
   no Anthropic statement allows or forbids. A binary that sent its own request and then failed
   makes that turn two requests. It reads when the dashboard is opened, Refresh is pressed, the
-  rate-limit stop hook fires, `--read-ci-usage` asks, every 15 minutes for the accounts that back
-  a CI role, and once for any roster account just after a usage window its last read was captured
-  in resets, at most once a minute per account. No other account is read on a timer. It reads
-  GitHub only through `gh api`, with gh's
+  rate-limit stop hook fires, or `--read-ci-usage` asks, at most once a minute per account. No
+  account is read on a timer. It reads GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Load lane catalog, Check roles, Generate CI
   token, Assign to role (or an alert's Move button), Assign roles' Apply, Push API key, or a
   kill switch's Stop or Start, or when the opt-in `apiKeyAutoRotation` described above runs a check.
@@ -188,9 +187,9 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Reads: every 15 minutes for CI-role accounts, and once per roster account after each usage window resets. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`CiUsageSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/CiUsageSchedule.cs), [`UsageResetSchedule.cs`](src/ClaudeCodeAccountRotation.App/Quota/UsageResetSchedule.cs), [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
-| Refreshes a parked token | Only during a read (requested, the CI-role accounts' 15-minute one, or a reset read): when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
-| Usage reads | Bounded: at most once a minute per account, on request or on the timers above. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
+| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
+| Refreshes a parked token | Only inside a read or switch that someone asked for. A read refreshes it when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read; a switch tries once more when earlier refreshes failed without a clear reason. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
+| Usage reads | Bounded: at most once a minute per account, only on request. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
 | Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
@@ -393,19 +392,15 @@ refresh is already running).
 ## Usage alerts
 
 An account that backs a CI role spends its windows on CI runs as well as on your sessions, often
-while nobody is watching its card. So the leader reads every such account's usage every 15
-minutes, in the same refresh pass the page starts and under the same once-a-minute budget and
-lockouts; an account the WSL side holds is read there. A tick that finds a pass running or a
-lockout standing is skipped. Separately, every roster account, with or without a role, is read
-once about a minute after a window its last figure was captured in resets, timed from the reset
-instants the reads hold, so an account a role is waiting to move to shows the new window without a
-manual refresh; a CI-role account gets that read too when a reset falls between two 15-minute
-reads. `claude-code-account-rotation --read-ci-usage` asks the running
-instance for the same read at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
-`POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. The
-instance answers when the pass ends, and the command prints one line per account backing a CI
-role: its index in `roster.json`'s `accounts`, its role prefixes, how its read went, and each
-window's percent and reset time (UTC), as its card shows them:
+while nobody is watching its card. The leader does not watch it either: usage is read only when
+someone asks, so an alert comes only from such a read, and a window that has reset shows no figure
+until the next one. `claude-code-account-rotation --read-ci-usage` asks the running instance to read
+every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
+`POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. It is
+the same refresh pass the page starts, under the same once-a-minute budget and lockouts; an account
+the WSL side holds is read there. The instance answers when the pass ends, and the command prints
+one line per account backing a CI role: its index in `roster.json`'s `accounts`, its role prefixes,
+how its read went, and each window's percent and reset time (UTC), as its card shows them:
 
 ```text
 #  Roles               Read  Usage
@@ -423,7 +418,7 @@ answers 202 at once.
 When one of those accounts reaches the warning threshold of its 5-hour window, its 7-day window,
 or a model's weekly window (such as Fable's), a line above the cards says so; from the critical
 threshold the line is red. The 5-hour window warns at 50% and is critical at 75%, since a busy CI
-account can climb about 22 points between two 15-minute reads; the 7-day and model windows warn
+account can climb about 22 points in 15 minutes; the 7-day and model windows warn
 at 70% and are critical at 90%. The thresholds are set in
 [`UsageAlerts.cs`](src/ClaudeCodeAccountRotation.Core/Quota/UsageAlerts.cs). Each threshold also
 raises one desktop notification per window: it names the account, the CI roles it backs, and the
@@ -449,7 +444,7 @@ account's inspector opens with its roles already ticked, which re-issues its tok
 off the account instead, open Generate CI token on the account that is to take it.
 
 The alerts are computed at the end of a full refresh pass (page open, Refresh) and of each
-CI-role pass. The 10-second poll only shows the last result and its time, and a card's own
+CI-role pass, which only `--read-ci-usage` starts. The 10-second poll only shows the last result and its time, and a card's own
 Refresh usage leaves the alerts as they were. They use the figures the cards show, so a window
 that has reset since it was read raises nothing. No alert switches an account, moves a role, or
 sends anything off this machine by itself; only a click on a Move button moves a role.
@@ -893,8 +888,8 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 - **Fail-closed zero-billing guard and order:** An account is eligible only when it is not paused,
   has a Console API key stored in the OS store, is not exhausted, has `costSettingsConfirmedOn`
   recorded (also stampable on `PUT /api/accounts/{email}/api-key` when `costSettings` are both off),
-  and has a usage read confirming `extraUsage.isEnabled == false`. Eligible accounts rank by soonest
-  upcoming credit reset (dated before undated), then fewest held keyed roles, then email.
+  and has a last usage read, however old, that says `extraUsage.isEnabled == false`.
+  Eligible accounts rank by soonest upcoming credit reset (dated before undated), then fewest held keyed roles, then email.
 - **Zero-pool disable and auto-re-enable:** When zero eligible spares remain and no keyed role still
   has an unexhausted holder, the leader sets `METERED_API_KEYS_ENABLED=false` (preserving visibility)
   and records that organization in `state/api-key-auto-rotation.json`. Once an exhausted account
