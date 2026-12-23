@@ -91,9 +91,9 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
     public async Task<PeerV2Protocol.PeerV2DashboardView> ReadDashboardAsync(CancellationToken cancellationToken)
     {
         MachineConfiguration machine = _runtimeConfig?.Machine ?? _configuration.Machine ?? MachineConfiguration.Default;
-        string machineLabel = _runtimeConfig is not null
-            ? _runtimeConfig.DashboardMachineLabel
-            : FleetRuntimeConfig.ResolveDisplayLabel(machine.Label);
+        string machineLabel = _runtimeConfig is null
+            ? FleetRuntimeConfig.ResolveDisplayLabel(machine.Label)
+            : _runtimeConfig.DashboardMachineLabel;
         List<PeerV2Protocol.PeerV2SideView> sides = [];
 
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
@@ -255,9 +255,9 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                     Account = body.Account,
                     CommitBudget = effectiveBudget,
                 };
-                Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = configuredChild is not null
-                    ? await ImportToChildSideAsync(configuredChild, envelope, cancellationToken)
-                    : await ImportToLocalSideAsync(envelope, cancellationToken);
+                Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = configuredChild is null
+                    ? await ImportToLocalSideAsync(envelope, cancellationToken)
+                    : await ImportToChildSideAsync(configuredChild, envelope, cancellationToken);
                 if (answer.IsSuccess)
                 {
                     timerToArm = GetActive()?.TimeoutTimer;
@@ -351,9 +351,9 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("commit arrived after commit budget elapsed; import aborted");
             }
 
-            return active.ChildPeer is not null
-                ? await CommitChildSideLockedAsync(active, cancellationToken)
-                : await CommitLocalSideLockedAsync(active, cancellationToken);
+            return active.ChildPeer is null
+                ? await CommitLocalSideLockedAsync(active, cancellationToken)
+                : await CommitChildSideLockedAsync(active, cancellationToken);
         }
         finally
         {

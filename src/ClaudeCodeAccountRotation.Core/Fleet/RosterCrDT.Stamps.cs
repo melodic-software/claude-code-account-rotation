@@ -288,7 +288,7 @@ public static partial class RosterCrDT
             return MaxStamp(localMeta.CreatedAt, remoteMeta.CreatedAt);
         }
 
-        return localEntry is not null ? localMeta.CreatedAt : remoteMeta.CreatedAt;
+        return localEntry is null ? remoteMeta.CreatedAt : localMeta.CreatedAt;
     }
 
     private static FieldStamp MaxStamp(FieldStamp left, FieldStamp right) =>

@@ -224,9 +224,9 @@ internal sealed partial class LaneHistoryFile : IDisposable
             ordered.Sort(static (left, right) =>
             {
                 int atCompare = left.Entry.At.CompareTo(right.Entry.At);
-                return atCompare != 0
-                    ? atCompare
-                    : string.CompareOrdinal(left.Key, right.Key);
+                return atCompare == 0
+                    ? string.CompareOrdinal(left.Key, right.Key)
+                    : atCompare;
             });
 
             List<LaneHistoryEntry> batch = [];

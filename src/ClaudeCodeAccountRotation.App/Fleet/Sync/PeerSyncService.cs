@@ -476,9 +476,9 @@ internal sealed partial class PeerSyncService : IDisposable
                     peer.Machine,
                     current => new PeerSyncCursor(
                         OutboundCursor: outboundBatch.NextCursor ?? current.OutboundCursor,
-                        OutboundAfterKey: outboundBatch.NextCursor is not null ? outboundBatch.NextAfterKey : current.OutboundAfterKey,
+                        OutboundAfterKey: outboundBatch.NextCursor is null ? current.OutboundAfterKey : outboundBatch.NextAfterKey,
                         InboundCursor: nextInboundCursor ?? current.InboundCursor,
-                        InboundAfterKey: nextInboundCursor is not null ? nextInboundAfterKey : current.InboundAfterKey),
+                        InboundAfterKey: nextInboundCursor is null ? current.InboundAfterKey : nextInboundAfterKey),
                     cancellationToken);
 
                 pages++;
@@ -771,15 +771,8 @@ internal sealed partial class PeerSyncService : IDisposable
                 Detail: "offline",
                 CanRelease: PeerSideTelemetry.ResolveCanRelease(side.Value, explicitCanRelease: null)))];
 
-        PeerTelemetrySnapshot offline = existing is not null
-            ? existing with
-            {
-                Label = peer.Label,
-                Online = false,
-                LastSyncError = sanitizedError,
-                Sides = offlineSides,
-            }
-            : new PeerTelemetrySnapshot(
+        PeerTelemetrySnapshot offline = existing is null
+            ? new PeerTelemetrySnapshot(
                 peer.Machine,
                 peer.Label,
                 Online: false,
@@ -791,7 +784,14 @@ internal sealed partial class PeerSyncService : IDisposable
                 LoggedInAccounts: [],
                 StoredSecretAccounts: [],
                 ApiKeyAutoRotation: null,
-                ParkedPullableAccounts: []);
+                ParkedPullableAccounts: [])
+            : existing with
+            {
+                Label = peer.Label,
+                Online = false,
+                LastSyncError = sanitizedError,
+                Sides = offlineSides,
+            };
 
         _ = await _telemetryCache.UpsertAsync(offline, cancellationToken);
     }

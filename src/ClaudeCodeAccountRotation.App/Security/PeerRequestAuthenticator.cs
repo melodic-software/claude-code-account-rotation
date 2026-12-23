@@ -296,9 +296,9 @@ internal sealed class PeerRequestAuthenticator
             authenticated = identity.Value;
         }
 
-        return !IsPermitted(authenticated.Peer.Policy.Scope, requiredCapability)
-            ? Fail(StatusCodes.Status403Forbidden, "peer scope " + authenticated.Peer.Policy.Scope + " does not permit " + requiredCapability)
-            : Result<AuthenticatedPeerContext, (int StatusCode, string Error)>.Success(authenticated);
+        return IsPermitted(authenticated.Peer.Policy.Scope, requiredCapability)
+            ? Result<AuthenticatedPeerContext, (int StatusCode, string Error)>.Success(authenticated)
+            : Fail(StatusCodes.Status403Forbidden, "peer scope " + authenticated.Peer.Policy.Scope + " does not permit " + requiredCapability);
     }
 
     public static bool IsPermitted(PeerScope scope, PeerCapability capability) => capability switch

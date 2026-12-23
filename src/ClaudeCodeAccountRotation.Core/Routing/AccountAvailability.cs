@@ -206,9 +206,9 @@ public static class AccountAvailability
         }
 
         int byInstant = CompareInstants(left.NextResetAt, right.NextResetAt);
-        return byInstant != 0
-            ? byInstant
-            : StringComparer.Ordinal.Compare(left.Email.Value, right.Email.Value);
+        return byInstant == 0
+            ? StringComparer.Ordinal.Compare(left.Email.Value, right.Email.Value)
+            : byInstant;
     }
 
     /// <summary>

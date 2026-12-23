@@ -232,9 +232,9 @@ internal sealed class FleetCiDelegationService(
             await syncService.SyncPeerBestEffortAsync(peerMachine, cancellationToken);
         }
 
-        return acceptedJobId is not null
-            ? Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed)
-            : BuildForwardedResult(statusCode, parsed);
+        return acceptedJobId is null
+            ? BuildForwardedResult(statusCode, parsed)
+            : Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
     }
 
     private List<RemotePeerConfiguration> FindOnlinePeersWithSecrets(

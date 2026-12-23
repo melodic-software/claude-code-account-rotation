@@ -336,9 +336,9 @@ internal static class DirectoryLinks
     {
         try
         {
-            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0
-                ? ComponentKind.Link
-                : ComponentKind.Plain;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0
+                ? ComponentKind.Plain
+                : ComponentKind.Link;
         }
         catch (UnauthorizedAccessException)
         {
