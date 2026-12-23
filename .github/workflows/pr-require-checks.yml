@@ -51,7 +51,7 @@ jobs:
     name: Check Repository
     needs: run-checks
     if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"repo-checks":"false"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - name: Check out
@@ -84,7 +84,6 @@ jobs:
       pull-requests: read
     uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@main
     with:
-      runner: ubuntu-24.04
       options-json: '{"managed-files-guard":true}'
       filters: |
         code:
@@ -124,7 +123,6 @@ jobs:
       contents: read
     uses: melodic-software/ci-workflows/.github/workflows/pr-audit-workflows.yml@main
     with:
-      runner: ubuntu-24.04
       paths: .
       fail-on-severity: low
 
@@ -136,7 +134,7 @@ jobs:
       - check-repository
       - run-checks
       - pr-audit-workflows
-    runs-on: ubuntu-slim
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
     timeout-minutes: 3
     permissions:
       contents: read
