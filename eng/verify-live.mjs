@@ -98,7 +98,24 @@ const VALUE_FLAG_HANDLERS = {
 };
 
 function collectVerifyFlags(args) {
-  const parsed = {
+  const given = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === "-h" || token === "--help") {
+      given.help = true;
+      continue;
+    }
+    if (token === "--json") {
+      given.json = true;
+      continue;
+    }
+    const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
+    if (!handler) throw new Error(`Unknown option: ${token}`);
+    i += 1;
+    const [key, val] = handler(args[i]);
+    given[key] = val;
+  }
+  return {
     explicitUrl: null,
     instanceFile: null,
     tokenEnv: null,
@@ -107,24 +124,8 @@ function collectVerifyFlags(args) {
     timeoutMs: DEFAULT_TIMEOUT_MS,
     json: false,
     help: false,
+    ...given,
   };
-  for (let i = 0; i < args.length; i += 1) {
-    const token = args[i];
-    if (token === "-h" || token === "--help") {
-      parsed.help = true;
-      continue;
-    }
-    if (token === "--json") {
-      parsed.json = true;
-      continue;
-    }
-    const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
-    if (!handler) throw new Error(`Unknown option: ${token}`);
-    i += 1;
-    const [key, val] = handler(args[i]);
-    parsed[key] = val;
-  }
-  return parsed;
 }
 
 export function parseVerifyArgs(argv, env = process.env) {
