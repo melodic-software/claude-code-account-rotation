@@ -8,6 +8,8 @@ internal sealed class InMemorySecretStore : ISecretStore
 {
     private readonly Dictionary<(SecretKind Kind, string Email), string> _items = [];
 
+    public string DisplayName { get; init; } = "the OS store";
+
     public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 

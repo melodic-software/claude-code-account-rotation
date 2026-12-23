@@ -24,6 +24,12 @@ public sealed partial class CiTokenRoleEndpointTests
     private static Task<HttpResponseMessage> PasteTokenAsync(HttpClient client, string token) =>
         client.PutAsJsonAsync(Account(Email, "/ci-token-value"), new { token }, TestContext.Current.CancellationToken);
 
+    private static async Task StoreTokenAsync(HttpClient client)
+    {
+        using HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken);
+        pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     private static Task<HttpResponseMessage> AssignRoleAsync(HttpClient client, object role, string halves) =>
         client.PostAsJsonAsync(Account(Email, "/assign"), Confirmed(new { role, halves }), TestContext.Current.CancellationToken);
 
@@ -55,10 +61,7 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, _) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         using HttpResponseMessage deleted = await client.DeleteAsync(Account(Email, "/ci-token-value"), TestContext.Current.CancellationToken);
 
@@ -122,10 +125,7 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         factory.Clock.Advance(TimeSpan.FromDays(10));
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "both");
@@ -160,10 +160,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN");
         await SeedAsync(factory, new RosterEntry(Parse(Previous)).ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "token");
 
@@ -186,7 +183,7 @@ public sealed partial class CiTokenRoleEndpointTests
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "both");
 
         assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await assigned.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoStoredToken");
+        (await RefusalAsync(assigned)).ShouldBe("NoStoredToken");
         factory.Secrets.Sets.ShouldBeEmpty();
         (await RosterAsync(factory)).Find(Parse(Email))!.CiRoles.ShouldBeEmpty();
     }
@@ -198,15 +195,12 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "PR_UNBLOCK", organization = "octo" }, "both");
 
         assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await assigned.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoConsoleKey");
+        (await RefusalAsync(assigned)).ShouldBe("NoConsoleKey");
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
@@ -222,7 +216,7 @@ public sealed partial class CiTokenRoleEndpointTests
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "AUTOMATIONS", organization = "octo" }, "key");
 
         assigned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await assigned.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoKeySecret");
+        (await RefusalAsync(assigned)).ShouldBe("NoKeySecret");
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
@@ -234,10 +228,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerCatalog(reader);
         AnswerAll(reader, "TYPO_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { prefix = "TYPO", organization = "octo" }, "token");
 
@@ -255,16 +246,13 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerCatalog(reader);
         AnswerAll(reader, secret, "FALLBACK_CLAUDE_API_KEY");
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         using HttpResponseMessage keyed = await AssignRoleAsync(client, new { tokenSecret = secret, organization = "octo" }, "both");
         using HttpResponseMessage assigned = await AssignRoleAsync(client, new { tokenSecret = secret, organization = "octo" }, "token");
 
         keyed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await keyed.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoKeySecret");
+        (await RefusalAsync(keyed)).ShouldBe("NoKeySecret");
         assigned.StatusCode.ShouldBe(HttpStatusCode.OK, await assigned.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         factory.Secrets.Sets.Select(static set => (set.Secret.Name, set.Value)).ShouldBe([(secret, _pastedToken)]);
         (await RosterAsync(factory)).Find(Parse(Email))!.CiRoles.Single().Role.TokenSecretName.ShouldBe(secret);
@@ -323,10 +311,7 @@ public sealed partial class CiTokenRoleEndpointTests
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         UnixFileMode mode = File.GetUnixFileMode(factory.AppData);
         factory.Secrets.SetErrorFor = _ =>
@@ -355,10 +340,7 @@ public sealed partial class CiTokenRoleEndpointTests
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN");
         await SeedAsync(factory, new RosterEntry(Parse(Previous)).ClaimingToken(_prUnblock, new DateOnly(2026, 6, 1), null));
         using HttpClient client = factory.CreateMutatingClient();
-        using (HttpResponseMessage pasted = await PasteTokenAsync(client, _pastedToken))
-        {
-            pasted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        }
+        await StoreTokenAsync(client);
 
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
         factory.Secrets.SetErrorForAsync = async _ =>

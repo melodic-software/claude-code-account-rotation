@@ -22,14 +22,26 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
             ["scope"] = "user:inference user:profile",
         }.ToJsonString();
 
+    private static async Task<Result<RefreshedTokens, UsageReadFailure>> RefreshAsync(RecordingHandler handler)
+    {
+        using HttpClient http = new(handler, disposeHandler: false);
+        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new TestClock(_now));
+        return await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+    }
+
+    private static HttpResponseMessage RateLimited(string retryAfter)
+    {
+        HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
+        limited.Headers.Add("Retry-After", retryAfter);
+        return limited;
+    }
+
     [Fact]
     public async Task AnOkResponseReturnsTheRotatedTokensWithBothExpiriesRecomputed()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, TokenBody()));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.IsSuccess.ShouldBeTrue();
         refreshed.Value.AccessToken.ShouldBe("access-new");
@@ -44,10 +56,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     public async Task TheRequestSaysWhoTheToolIsAndCarriesTheRefreshGrant()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, TokenBody()));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        await RefreshAsync(handler);
 
         HttpRequestMessage sent = handler.Requests.Single();
         sent.Method.ShouldBe(HttpMethod.Post);
@@ -66,10 +76,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     public async Task AResponseWithoutARotatedTokenKeepsTheOne()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, """{"access_token":"access-new","expires_in":28800}"""));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Value.RefreshToken.ShouldBe("refresh-old");
         refreshed.Value.LoginExpiresAt.ShouldBeNull();
@@ -78,13 +86,10 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task ARateLimitedResponseCarriesItsRetryAfterAndIsNotRetried()
     {
-        using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
-        limited.Headers.Add("Retry-After", "300");
+        using HttpResponseMessage limited = RateLimited("300");
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.RateLimited);
         refreshed.Error.RetryAfter.ShouldBe(TimeSpan.FromSeconds(300));
@@ -94,13 +99,10 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task AnAbsoluteRetryAfterDateBecomesAWait()
     {
-        using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
-        limited.Headers.Add("Retry-After", _now.AddSeconds(120).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        using HttpResponseMessage limited = RateLimited(_now.AddSeconds(120).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.RetryAfter.ShouldBe(TimeSpan.FromSeconds(120));
     }
@@ -108,13 +110,10 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task ARetryAfterDateAlreadyPastBecomesNoWaitAtAll()
     {
-        using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
-        limited.Headers.Add("Retry-After", _now.AddSeconds(-120).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        using HttpResponseMessage limited = RateLimited(_now.AddSeconds(-120).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.RetryAfter.ShouldBe(TimeSpan.Zero);
     }
@@ -122,13 +121,10 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     [Fact]
     public async Task ARetryAfterDateFarInTheFutureIsClampedToAnHour()
     {
-        using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
-        limited.Headers.Add("Retry-After", _now.AddDays(30).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        using HttpResponseMessage limited = RateLimited(_now.AddDays(30).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.RetryAfter.ShouldBe(TimeSpan.FromHours(1));
     }
@@ -139,10 +135,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
         using HttpResponseMessage redirect = new(HttpStatusCode.TemporaryRedirect);
         redirect.Headers.Location = new Uri("https://redirect.example/token");
         using RecordingHandler handler = new(redirect);
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.IsFailure.ShouldBeTrue();
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.Transport);
@@ -155,10 +149,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     public async Task ARefusedRefreshTokenIsARejectedLogin()
     {
         using RecordingHandler handler = new(new HttpResponseMessage(HttpStatusCode.Unauthorized));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.LoginRejected);
         refreshed.Error.Detail.ShouldBe("the token endpoint rejected the refresh token (401 unknown error)");
@@ -170,10 +162,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
         using RecordingHandler handler = new(RecordingHandler.Json(
             HttpStatusCode.BadRequest,
             """{"error":"invalid_grant","error_description":"Refresh token refresh-old not found"}"""));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.LoginRejected);
         refreshed.Error.Detail.ShouldBe("the token endpoint rejected the refresh token (400 invalid_grant)");
@@ -186,10 +176,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
         using RecordingHandler handler = new(RecordingHandler.Json(
             HttpStatusCode.BadRequest,
             """{"type":"error","error":{"type":"invalid_grant","message":"Refresh token refresh-old not found"}}"""));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.LoginRejected);
         refreshed.Error.Detail.ShouldBe("the token endpoint rejected the refresh token (400 invalid_grant)");
@@ -205,10 +193,8 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     public async Task ABadRequestThatIsNotInvalidGrantIsItsOwnKindNamingOnlyTheCode(string body, string detail)
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.BadRequest, body));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.RefreshBadRequest);
         refreshed.Error.Detail.ShouldBe(detail);
@@ -218,16 +204,9 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     public async Task AResponseWithoutAnAccessTokenIsAMalformedBodyFailure()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, """{"expires_in":28800}"""));
-        using HttpClient http = new(handler);
-        ClaudeOAuthTokenRefreshClient client = new(http, UserAgent, new FixedClock(_now));
 
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await client.RefreshAsync("refresh-old", TestContext.Current.CancellationToken);
+        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
 
         refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.MalformedBody);
-    }
-
-    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }
