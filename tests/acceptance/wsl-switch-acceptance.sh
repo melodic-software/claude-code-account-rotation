@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2310
 set -euo pipefail
+shopt -s inherit_errexit
 
 leader_publish=""
 follower_publish=""
@@ -623,7 +624,7 @@ expect "the follower logs carry no auth login" "0" \
 say "the single-holder sweep"
 sweep="$(wsl_run "bash '$holder_script_wsl' --root '$store_wsl' --root '$win_root_wsl/live' --root '$win_root_wsl/appdata' --root '$wsl_live' --root '$wsl_appdata'" || true)"
 printf '%s\n' "$sweep"
-if printf '%s' "$sweep" | grep -q "duplicates=0"; then
+if grep -q "duplicates=0" <<<"$sweep"; then
   say "ok: duplicates=0 over the temp roots"
 else
   fail "the sweep did not print duplicates=0"
