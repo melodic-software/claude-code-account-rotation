@@ -45,8 +45,8 @@ jobs:
       - name: Install the Claude Code CLI for the pseudo-terminal contract test
         shell: bash
         run: |
-          npm ci --prefix eng/claude-cli
-          echo "$GITHUB_WORKSPACE/eng/claude-cli/node_modules/.bin" >> "$GITHUB_PATH"
+          npm install --prefix "$RUNNER_TEMP/claude-cli" @anthropic-ai/claude-code@latest
+          echo "$RUNNER_TEMP/claude-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Test
         run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
         env:
