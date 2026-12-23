@@ -33,8 +33,8 @@ still runs inside the distro, where they are all readable.
 
 The follower build is self-contained because the distro's runtime need not match the SDK the leader
 was built with; the framework-dependent `linux-x64` leg is what `eng/smoke-linux-publish.sh` and CI
-cover. Both binaries must be published from the same commit: the leader refuses a side whose
-reported version is not its own.
+cover. Both binaries must be published from the same commit: the leader restarts a side on
+another version, and refuses one whose wire protocol it does not support.
 
 Two environment variables drive the injections, both read only from the environment and never from
 the configuration file: `CCAR_FAIL_AFTER_STEP` names one `ImportStep` or `WslSwitchStep` and kills
@@ -79,24 +79,24 @@ session. `jq -r .oauthAccount.emailAddress ~/.claude.json` still prints the inco
 `bash tests/acceptance/check-live-identity.sh` prints `billed_email=<incoming account>`. It makes one
 honest-User-Agent read of the OAuth profile with the live access token and prints nothing else.
 
-## Usage cards and Refresh all
+## Usage readings and Refresh
 
-Run after installing a build that carries the usage cards, with every account logged in.
+Run after installing a build, with every account logged in.
 
-1. Open the dashboard and click `Refresh all`. The line under the header reads
-   `refreshing all accounts...` while the pass runs and then `last pass: ...` with the counts.
-2. Every card the rate window allowed shows three rows, the 5-hour window, the 7-day window, and the
-   scoped one, each with a percentage and its reset time, and one `as of <time> via refresh` line
-   naming where the figures came from and when they were taken. A card the window refused reads
-   `rate limited, retry in N s` and is first in line for the next pass; a card nothing has read shows
-   `unknown` on every row rather than zero. Wait out the lockout and click `Refresh all` again for
-   the cards the first pass did not reach.
-3. Pick one card and compare it against that account's `Settings > Usage` on claude.ai, signed in as
-   that account. Record which account, both readings, and the card's capture time: a difference is
+1. Open the dashboard and click `Refresh` in the navigation. The line under the page's name there
+   reads `Refreshing all accounts...` while the pass runs and then `Last pass: ...` with the counts.
+2. Select a row to open that account's inspector. Every account the rate window allowed shows the
+   5-hour window, the 7-day window, and the scoped one, each with a percentage and its reset time,
+   and a `Usage read` line, `as of <time>, <age> via refresh`, naming where the figures came from
+   and when they were taken. An account the window refused reads `rate limited, retry in N s` and is
+   first in line for the next pass; one nothing has read shows `unknown` rather than zero. Wait out
+   the lockout and click `Refresh` again for the accounts the first pass did not reach.
+3. Pick one account and compare it against its `Settings > Usage` on claude.ai, signed in as
+   that account. Record which account, both readings, and the capture time: a difference is
    only a finding once it is larger than what the capture time explains.
 4. `bash tests/acceptance/check-single-holder.sh ~/.claude-profiles ~/.claude` prints `duplicates=0`
    and `recovery=0`. A non-zero `recovery` names each stranded file: restart the tool, or click that
-   account's own `Refresh`, and run the check again.
+   account's own `Refresh usage`, and run the check again.
 
 ## Log
 
