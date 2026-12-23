@@ -39,52 +39,53 @@ internal static class ConfigurationFile
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(resolved);
         }
 
+        Result<ClaudeCodeAccountRotationConfiguration, string> Refused(string problem) =>
+            Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + problem);
+
         JsonObject raw;
         try
         {
             var node = JsonNode.Parse(await SharedFileReader.ReadAllBytesAsync(fullPath, cancellationToken), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             if (node is not JsonObject parsed)
             {
-                return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " is not a JSON object");
+                return Refused(" is not a JSON object");
             }
 
             raw = parsed;
         }
         catch (JsonException exception)
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " could not be parsed: " + exception.Message);
+            return Refused(" could not be parsed: " + exception.Message);
         }
 
-        if (raw["laneRepositories"] is JsonNode lanes
-            && (lanes is not JsonArray entries || entries.Any(static entry => entry?.GetValueKind() != JsonValueKind.String)))
+        if (raw["laneRepositories"] is JsonNode lanes && !IsStringArray(lanes))
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has laneRepositories that is not an array of owner/name strings");
+            return Refused(" has laneRepositories that is not an array of owner/name strings");
         }
 
-        if (raw["extraTokenSecrets"] is JsonNode extras
-            && (extras is not JsonArray names || names.Any(static name => name?.GetValueKind() != JsonValueKind.String)))
+        if (raw["extraTokenSecrets"] is JsonNode extras && !IsStringArray(extras))
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has extraTokenSecrets that is not an array of secret names");
+            return Refused(" has extraTokenSecrets that is not an array of secret names");
         }
 
         if (raw["laneCatalog"] is JsonNode catalog && LaneCatalog(catalog) is null)
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has laneCatalog that is not an object with repository and path strings (and an optional ref string)");
+            return Refused(" has laneCatalog that is not an object with repository and path strings (and an optional ref string)");
         }
 
         if (raw["apiKeyAutoRotation"] is JsonNode autoRotation && ApiKeyAutoRotation(autoRotation) is null)
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
+            return Refused(" has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
         }
 
         if (raw["admittedSubscriptionTiers"] is JsonNode subscriptionTiers && !IsStringArray(subscriptionTiers))
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedSubscriptionTiers that is not an array of strings");
+            return Refused(" has admittedSubscriptionTiers that is not an array of strings");
         }
 
         if (raw["admittedRateLimitTiers"] is JsonNode rateLimitTiers && !IsStringArray(rateLimitTiers))
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has admittedRateLimitTiers that is not an array of strings");
+            return Refused(" has admittedRateLimitTiers that is not an array of strings");
         }
 
         if (raw.TryGetPropertyValue("travelReserve", out JsonNode? topLevelReserve) && topLevelReserve is not null)
@@ -95,13 +96,13 @@ internal static class ConfigurationFile
         Result<Core.Fleet.MachineConfiguration?, string> machine = FleetConfigurationParser.ParseMachine(raw, onNotice);
         if (machine.IsFailure)
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has invalid machine: " + machine.Error);
+            return Refused(" has invalid machine: " + machine.Error);
         }
 
         Result<List<Core.Fleet.RemotePeerConfiguration>?, string> remotePeers = FleetConfigurationParser.ParseRemotePeers(raw);
         if (remotePeers.IsFailure)
         {
-            return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("the configuration file " + fullPath + " has invalid remotePeers: " + remotePeers.Error);
+            return Refused(" has invalid remotePeers: " + remotePeers.Error);
         }
 
         return Result<ClaudeCodeAccountRotationConfiguration, string>.Success(Merge(defaults, raw) with
@@ -144,11 +145,11 @@ internal static class ConfigurationFile
         ["mailbox"] = configuration.Mailbox,
         ["peers"] = PeersToJson(configuration.Peers),
         ["remoteControlTask"] = configuration.RemoteControlTask,
-        ["laneRepositories"] = configuration.LaneRepositories is null ? null : new JsonArray([.. configuration.LaneRepositories.Select(static repository => (JsonNode)repository)]),
+        ["laneRepositories"] = StringArrayToJson(configuration.LaneRepositories),
         ["laneCatalog"] = configuration.LaneCatalog is LaneCatalogSource source
             ? new JsonObject { ["repository"] = source.Repository, ["path"] = source.Path, ["ref"] = source.Ref }
             : null,
-        ["extraTokenSecrets"] = configuration.ExtraTokenSecrets is null ? null : new JsonArray([.. configuration.ExtraTokenSecrets.Select(static name => (JsonNode)name)]),
+        ["extraTokenSecrets"] = StringArrayToJson(configuration.ExtraTokenSecrets),
         ["apiKeyAutoRotation"] = configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
             ? new JsonObject
             {
@@ -228,9 +229,7 @@ internal static class ConfigurationFile
             raw.ContainsKey("remoteControlTask") ? Text(raw, "remoteControlTask") : defaults.RemoteControlTask,
             LaneRepositories(raw) ?? defaults.LaneRepositories,
             raw["laneCatalog"] is JsonNode catalog ? LaneCatalog(catalog) : defaults.LaneCatalog,
-            raw["extraTokenSecrets"] is JsonArray extras
-                ? [.. extras.Select(static name => name!.GetValue<string>().Trim()).Where(static name => name.Length > 0)]
-                : defaults.ExtraTokenSecrets,
+            TrimmedStringList(raw, "extraTokenSecrets") ?? defaults.ExtraTokenSecrets,
             raw["apiKeyAutoRotation"] is JsonNode autoRotation ? ApiKeyAutoRotation(autoRotation) : defaults.ApiKeyAutoRotation,
             RawStringList(raw, "admittedSubscriptionTiers") ?? defaults.AdmittedSubscriptionTiers,
             RawStringList(raw, "admittedRateLimitTiers") ?? defaults.AdmittedRateLimitTiers);
@@ -242,6 +241,11 @@ internal static class ConfigurationFile
     private static List<string>? RawStringList(JsonObject raw, string key) =>
         raw[key] is JsonArray entries
             ? [.. entries.Select(static entry => entry!.GetValue<string>())]
+            : null;
+
+    private static List<string>? TrimmedStringList(JsonObject raw, string key) =>
+        raw[key] is JsonArray entries
+            ? [.. entries.Select(static entry => entry!.GetValue<string>().Trim()).Where(static text => text.Length > 0)]
             : null;
 
     private static JsonArray? StringArrayToJson(IReadOnlyList<string>? values) =>
@@ -306,10 +310,7 @@ internal static class ConfigurationFile
     /// skipped. The load has already refused any shape but an array of
     /// strings; the validator holds each entry to GitHub's repository rule.
     /// </summary>
-    private static List<string>? LaneRepositories(JsonObject raw) =>
-        raw["laneRepositories"] is JsonArray entries
-            ? [.. entries.Select(static entry => entry!.GetValue<string>().Trim()).Where(static text => text.Length > 0)]
-            : null;
+    private static List<string>? LaneRepositories(JsonObject raw) => TrimmedStringList(raw, "laneRepositories");
 
     /// <summary>
     /// <c>peers[]</c>: the other sides of this machine. An entry missing

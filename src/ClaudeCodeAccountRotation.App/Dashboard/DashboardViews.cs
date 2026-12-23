@@ -666,4 +666,8 @@ internal sealed class DashboardState
 }
 
 /// <summary>The outgoing account's last known reset times, kept only to disown them.</summary>
-internal sealed record PreSwitchWindows(DateTimeOffset? FiveHourResetsAt, DateTimeOffset? SevenDayResetsAt);
+internal sealed record PreSwitchWindows(DateTimeOffset? FiveHourResetsAt, DateTimeOffset? SevenDayResetsAt)
+{
+    public bool StillCarriedBy(StatuslineSnapshot snapshot) =>
+        FiveHourResetsAt == snapshot.FiveHourResetsAt && SevenDayResetsAt == snapshot.SevenDayResetsAt;
+}

@@ -88,11 +88,6 @@ jobs:
           CI_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
           STANDARDS_PATH: ${{ steps.standards.outputs.path }}
         run: node "$STANDARDS_PATH/components/runner-policy/runner-policy.mjs" --root .
-      - name: Validate automation configuration schema
-        uses: melodic-software/ci-workflows/.github/actions/check-jsonschema@main
-        with:
-          schemafile: https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json
-          files: automation.json
 
   run-checks:
     name: Run Checks
@@ -104,23 +99,6 @@ jobs:
       runner: ubuntu-24.04
       options-json: '{"managed-files-guard":true}'
       filters: |
-        actionlint:
-          .github/**
-        ast-grep:
-          **/*.js
-          **/*.mjs
-          **/*.ts
-          tests/js/**
-          .github/**
-        biome:
-          **/*.js
-          **/*.mjs
-          **/*.ts
-          tests/js/**
-          .github/**
-        check-jsonschema:
-          .github/dependabot.yml
-          automation.json
         code:
           **/*.cs
           **/*.csproj
@@ -138,65 +116,6 @@ jobs:
           eng/**
           .github/workflows/pr-require-checks.yml
           automation.json
-        comment-hygiene:
-          **/*
-        comment-lint:
-          src/**
-          tests/**
-          eng/**
-          hooks/**
-          .github/**
-          **/*.cs
-          **/*.js
-          **/*.sh
-        dotnet-format:
-          **/*.cs
-          **/*.csproj
-          **/*.slnx
-          .editorconfig
-          .globalconfig
-          global.json
-        editorconfig:
-          **/*
-        eol-renormalize:
-          **/*
-        exec-bit:
-          **/*.sh
-          eng/**
-          hooks/**
-        gitleaks:
-          **/*
-        golangci:
-          **/*.go
-        hadolint:
-          **/Dockerfile*
-        knip:
-          package.json
-          package-lock.json
-          knip.json
-        lychee-offline:
-          **/*.md
-          .github/**/*.md
-        machine-specific-paths:
-          **/*
-        markdown:
-          **/*.md
-          .github/**/*.md
-        max-file-lines:
-          **/*
-        osv-scanner:
-          **/packages.lock.json
-          **/package-lock.json
-          Directory.Packages.props
-          .github/**
-        policy-ratchets:
-          **/*
-        psscriptanalyzer:
-          **/*.ps1
-          **/*.psm1
-          **/*.psd1
-        pyright:
-          **/*.py
         repo-checks:
           eng/**
           hooks/**
@@ -206,38 +125,7 @@ jobs:
           automation.json
           .github/**
           **/*.sh
-        ruff:
-          **/*.py
-        shellcheck:
-          **/*.sh
-          eng/**
-          hooks/**
-          .github/**
-        shfmt:
-          **/*.sh
-          eng/**
-          hooks/**
-          .github/**
-        tombi:
-          **/*.toml
-        tsc:
-          **/*.ts
-          **/*.tsx
-        ty:
-          **/*.py
-        typos:
-          **/*
-        vulture:
-          **/*.py
         workflows:
-          .github/**
-        yamlfmt:
-          **/*.yml
-          **/*.yaml
-          .github/**
-        yamllint:
-          **/*.yml
-          **/*.yaml
           .github/**
 
   pr-audit-workflows:

@@ -76,7 +76,7 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
     public bool? IsKeyed(CiRole role)
     {
         ArgumentNullException.ThrowIfNull(role);
-        if (role.Scope != CiSecretScope.Organization || !string.Equals(role.Owner, Organization, StringComparison.OrdinalIgnoreCase))
+        if (!Covers(role))
         {
             return null;
         }
@@ -89,6 +89,11 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         return Roles.Any(named => named.Keyed && string.Equals(named.Prefix, role.Prefix, StringComparison.OrdinalIgnoreCase))
             || Roles.SelectMany(static named => named.Lanes).Any(lane => lane.CurrentSecrets.Contains(key, StringComparer.OrdinalIgnoreCase));
     }
+
+    /// <summary>Whether <paramref name="role"/> is an organization role of the catalog's organization.</summary>
+    internal bool Covers(CiRole role) =>
+        role.Scope == CiSecretScope.Organization
+        && string.Equals(role.Owner, Organization, StringComparison.OrdinalIgnoreCase);
 
     public static Result<LaneCatalog, string> Parse(string json)
     {
@@ -152,40 +157,40 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
     {
         if (node is not JsonObject item)
         {
-            return Result<LaneCatalogRole, string>.Failure("has a role that is not an object");
+            return RoleFailure("has a role that is not an object");
         }
 
         string? prefix = Text(item, "secretPrefix");
         if (prefix is null || prefix.Length == 0)
         {
-            return Result<LaneCatalogRole, string>.Failure("has a role with no secretPrefix");
+            return RoleFailure("has a role with no secretPrefix");
         }
 
         Result<CiRole, string> parsed = CiRole.Parse(prefix, null, null, organization);
         if (parsed.IsFailure)
         {
-            return Result<LaneCatalogRole, string>.Failure("has the prefix " + prefix + ": " + parsed.Error);
+            return RoleFailure("has the prefix " + prefix + ": " + parsed.Error);
         }
 
         CiRole role = parsed.Value;
         if (!string.Equals(Text(item, "tokenSecret"), role.TokenSecretName, StringComparison.OrdinalIgnoreCase))
         {
-            return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " a tokenSecret other than " + role.TokenSecretName);
+            return RoleFailure("gives " + prefix + " a tokenSecret other than " + role.TokenSecretName);
         }
 
         if (!string.Equals(Text(item, "keySecret"), role.KeySecretName, StringComparison.OrdinalIgnoreCase))
         {
-            return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " a keySecret other than " + role.KeySecretName);
+            return RoleFailure("gives " + prefix + " a keySecret other than " + role.KeySecretName);
         }
 
         if (item["keyed"] is not JsonValue keyedValue || !keyedValue.TryGetValue(out bool keyed))
         {
-            return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " a keyed that is not true or false");
+            return RoleFailure("gives " + prefix + " a keyed that is not true or false");
         }
 
         if (item["lanes"] is JsonNode laneList && laneList is not JsonArray)
         {
-            return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " lanes that are not a list");
+            return RoleFailure("gives " + prefix + " lanes that are not a list");
         }
 
         List<LaneCatalogLane> lanes = [];
@@ -193,21 +198,21 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         {
             if (laneNode is not JsonObject lane)
             {
-                return Result<LaneCatalogRole, string>.Failure("gives " + prefix + " a lane that is not an object");
+                return RoleFailure("gives " + prefix + " a lane that is not an object");
             }
 
             if (lane["currentSecrets"] is JsonNode secretList && secretList is not JsonArray)
             {
-                return Result<LaneCatalogRole, string>.Failure("gives a lane of " + prefix + " currentSecrets that are not a list");
+                return RoleFailure("gives a lane of " + prefix + " currentSecrets that are not a list");
             }
 
             List<string> secrets = [];
             foreach (JsonNode? secret in lane["currentSecrets"] as JsonArray ?? [])
             {
-                string? name = secret is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+                string? name = JsonText.Read(secret);
                 if (name is null || CiTokenSecret.Parse(name, null, organization).IsFailure)
                 {
-                    return Result<LaneCatalogRole, string>.Failure("gives a lane of " + prefix + " a current secret that is not a secret name");
+                    return RoleFailure("gives a lane of " + prefix + " a current secret that is not a secret name");
                 }
 
                 secrets.Add(name);
@@ -219,8 +224,9 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         return Result<LaneCatalogRole, string>.Success(new LaneCatalogRole(Text(item, "id") ?? prefix.ToLowerInvariant(), role.Prefix, keyed, Text(item, "category") ?? string.Empty, lanes));
     }
 
-    private static string? Text(JsonObject node, string key) =>
-        node[key] is JsonValue value && value.TryGetValue(out string? text) ? text.Trim() : null;
+    private static string? Text(JsonObject node, string key) => JsonText.Read(node[key])?.Trim();
+
+    private static Result<LaneCatalogRole, string> RoleFailure(string why) => Result<LaneCatalogRole, string>.Failure(why);
 
     private static Result<LaneCatalog, string> Failure(string why) => Result<LaneCatalog, string>.Failure("the lane catalog " + why);
 }

@@ -48,23 +48,7 @@ public static partial class RosterCrDT
                 continue;
             }
 
-            if (tombstone.DeletedCiRoleHalves.IsEmpty)
-            {
-                retained[email] = tombstone;
-                continue;
-            }
-
-            ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder retainedHalves =
-                ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
-            foreach ((CiRoleHalfKey key, FieldStamp halfStamp) in tombstone.DeletedCiRoleHalves)
-            {
-                if (!IsFutureStamp(halfStamp, maxAllowed))
-                {
-                    retainedHalves[key] = halfStamp;
-                }
-            }
-
-            retained[email] = tombstone with { DeletedCiRoleHalves = retainedHalves.ToImmutable() };
+            retained[email] = tombstone.WithRoleHalvesWhere(stamp => !IsFutureStamp(stamp, maxAllowed));
         }
 
         return retained.ToImmutable();
@@ -85,68 +69,20 @@ public static partial class RosterCrDT
             ? FieldStamp.Zero
             : remoteMeta.DeletedBefore;
 
-        FieldStamp aliasStamp = remoteMeta.Alias;
-        string? alias = remoteEntry.Alias;
-        if (IsFutureStamp(aliasStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.Alias;
-            alias = null;
-            aliasStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp pausedStamp = remoteMeta.Paused;
-        bool paused = remoteEntry.Paused;
-        if (IsFutureStamp(pausedStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.Paused;
-            paused = false;
-            pausedStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp notesStamp = remoteMeta.Notes;
-        string? notes = remoteEntry.Notes;
-        if (IsFutureStamp(notesStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.Notes;
-            notes = null;
-            notesStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp ciTokenStamp = remoteMeta.CiTokenGeneratedOn;
-        DateOnly? ciTokenGeneratedOn = remoteEntry.CiTokenGeneratedOn;
-        if (IsFutureStamp(ciTokenStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.CiTokenGeneratedOn;
-            ciTokenGeneratedOn = null;
-            ciTokenStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp costStamp = remoteMeta.CostSettingsConfirmedOn;
-        DateOnly? costConfirmed = remoteEntry.CostSettingsConfirmedOn;
-        if (IsFutureStamp(costStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.CostSettingsConfirmedOn;
-            costConfirmed = null;
-            costStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp resetDayStamp = remoteMeta.ApiCreditResetDay;
-        int? resetDay = remoteEntry.ApiCreditResetDay;
-        if (IsFutureStamp(resetDayStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.ApiCreditResetDay;
-            resetDay = null;
-            resetDayStamp = FieldStamp.Zero;
-        }
-
-        FieldStamp exhaustedStamp = remoteMeta.ApiCreditExhaustedAt;
-        DateTimeOffset? exhaustedAt = remoteEntry.ApiCreditExhaustedAt;
-        if (IsFutureStamp(exhaustedStamp, maxAllowed))
-        {
-            rejected |= RejectedRemoteFields.ApiCreditExhaustedAt;
-            exhaustedAt = null;
-            exhaustedStamp = FieldStamp.Zero;
-        }
+        (string? alias, FieldStamp aliasStamp) =
+            Screen(remoteEntry.Alias, remoteMeta.Alias, RejectedRemoteFields.Alias, maxAllowed, ref rejected);
+        (bool paused, FieldStamp pausedStamp) =
+            Screen(remoteEntry.Paused, remoteMeta.Paused, RejectedRemoteFields.Paused, maxAllowed, ref rejected);
+        (string? notes, FieldStamp notesStamp) =
+            Screen(remoteEntry.Notes, remoteMeta.Notes, RejectedRemoteFields.Notes, maxAllowed, ref rejected);
+        (DateOnly? ciTokenGeneratedOn, FieldStamp ciTokenStamp) =
+            Screen(remoteEntry.CiTokenGeneratedOn, remoteMeta.CiTokenGeneratedOn, RejectedRemoteFields.CiTokenGeneratedOn, maxAllowed, ref rejected);
+        (DateOnly? costConfirmed, FieldStamp costStamp) =
+            Screen(remoteEntry.CostSettingsConfirmedOn, remoteMeta.CostSettingsConfirmedOn, RejectedRemoteFields.CostSettingsConfirmedOn, maxAllowed, ref rejected);
+        (int? resetDay, FieldStamp resetDayStamp) =
+            Screen(remoteEntry.ApiCreditResetDay, remoteMeta.ApiCreditResetDay, RejectedRemoteFields.ApiCreditResetDay, maxAllowed, ref rejected);
+        (DateTimeOffset? exhaustedAt, FieldStamp exhaustedStamp) =
+            Screen(remoteEntry.ApiCreditExhaustedAt, remoteMeta.ApiCreditExhaustedAt, RejectedRemoteFields.ApiCreditExhaustedAt, maxAllowed, ref rejected);
 
         HashSet<CiRoleHalfKey>? rejectedHalves = null;
         ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Builder retainedHalfStamps =
@@ -178,16 +114,9 @@ public static partial class RosterCrDT
                     strippedTokenHalf = true;
                 }
 
-                CiRoleAssignment filtered = assignment with
+                if (assignment.WithoutHalves(dropToken, dropKey) is CiRoleAssignment kept)
                 {
-                    TokenSetOn = dropToken ? null : assignment.TokenSetOn,
-                    TokenSetAt = dropToken ? null : assignment.TokenSetAt,
-                    KeySetOn = dropKey ? null : assignment.KeySetOn,
-                    KeySetAt = dropKey ? null : assignment.KeySetAt,
-                };
-                if (filtered.HasToken || filtered.HasKey)
-                {
-                    keptRoles.Add(filtered);
+                    keptRoles.Add(kept);
                 }
             }
 
@@ -225,6 +154,22 @@ public static partial class RosterCrDT
         };
 
         return (sanitizedEntry, sanitizedMeta, rejected);
+    }
+
+    private static (T? Value, FieldStamp Stamp) Screen<T>(
+        T? value,
+        FieldStamp stamp,
+        RejectedRemoteFields field,
+        DateTimeOffset maxAllowed,
+        ref RejectedRemoteFields rejected)
+    {
+        if (!IsFutureStamp(stamp, maxAllowed))
+        {
+            return (value, stamp);
+        }
+
+        rejected |= field;
+        return (default, FieldStamp.Zero);
     }
 
     private static (string? Value, FieldStamp Stamp) MergeString(
@@ -279,11 +224,12 @@ public static partial class RosterCrDT
         return (localValue || remoteValue, localStamp);
     }
 
-    private static (DateOnly? Value, FieldStamp Stamp) MergeDateOnly(
-        DateOnly? localValue,
+    private static (T? Value, FieldStamp Stamp) MergeNullable<T>(
+        T? localValue,
         FieldStamp localStamp,
-        DateOnly? remoteValue,
+        T? remoteValue,
         FieldStamp remoteStamp)
+        where T : struct, IComparable<T>
     {
         int compare = remoteStamp.CompareTo(localStamp);
         if (compare > 0)
@@ -296,81 +242,17 @@ public static partial class RosterCrDT
             return (localValue, localStamp);
         }
 
-        if (localValue is not DateOnly lv)
+        if (localValue is not T lv)
         {
             return (remoteValue, remoteStamp);
         }
 
-        if (remoteValue is not DateOnly rv)
+        if (remoteValue is not T rv)
         {
             return (localValue, localStamp);
         }
 
-        return rv > lv
-            ? (remoteValue, remoteStamp)
-            : (localValue, localStamp);
-    }
-
-    private static (int? Value, FieldStamp Stamp) MergeInt(
-        int? localValue,
-        FieldStamp localStamp,
-        int? remoteValue,
-        FieldStamp remoteStamp)
-    {
-        int compare = remoteStamp.CompareTo(localStamp);
-        if (compare > 0)
-        {
-            return (remoteValue, remoteStamp);
-        }
-
-        if (compare < 0)
-        {
-            return (localValue, localStamp);
-        }
-
-        if (localValue is not int lv)
-        {
-            return (remoteValue, remoteStamp);
-        }
-
-        if (remoteValue is not int rv)
-        {
-            return (localValue, localStamp);
-        }
-
-        return rv > lv
-            ? (remoteValue, remoteStamp)
-            : (localValue, localStamp);
-    }
-
-    private static (DateTimeOffset? Value, FieldStamp Stamp) MergeInstant(
-        DateTimeOffset? localValue,
-        FieldStamp localStamp,
-        DateTimeOffset? remoteValue,
-        FieldStamp remoteStamp)
-    {
-        int compare = remoteStamp.CompareTo(localStamp);
-        if (compare > 0)
-        {
-            return (remoteValue, remoteStamp);
-        }
-
-        if (compare < 0)
-        {
-            return (localValue, localStamp);
-        }
-
-        if (localValue is not DateTimeOffset lv)
-        {
-            return (remoteValue, remoteStamp);
-        }
-
-        if (remoteValue is not DateTimeOffset rv)
-        {
-            return (localValue, localStamp);
-        }
-
-        return rv > lv
+        return rv.CompareTo(lv) > 0
             ? (remoteValue, remoteStamp)
             : (localValue, localStamp);
     }
@@ -382,12 +264,12 @@ public static partial class RosterCrDT
         DateTimeOffset now)
     {
         FieldStamp effective = tombstone?.Deleted ?? FieldStamp.Zero;
-        if (!localDeletedBefore.IsZero && now - localDeletedBefore.UpdatedAt <= RosterSyncMetadata.TombstoneRetention)
+        if (!localDeletedBefore.IsZero && RosterSyncMetadata.IsRetained(localDeletedBefore, now))
         {
             effective = MaxStamp(effective, localDeletedBefore);
         }
 
-        if (!remoteDeletedBefore.IsZero && now - remoteDeletedBefore.UpdatedAt <= RosterSyncMetadata.TombstoneRetention)
+        if (!remoteDeletedBefore.IsZero && RosterSyncMetadata.IsRetained(remoteDeletedBefore, now))
         {
             effective = MaxStamp(effective, remoteDeletedBefore);
         }
@@ -411,4 +293,18 @@ public static partial class RosterCrDT
 
     private static FieldStamp MaxStamp(FieldStamp left, FieldStamp right) =>
         right > left ? right : left;
+
+    private static void KeepNewest(
+        ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder target,
+        CiRoleHalfKey key,
+        FieldStamp stamp)
+    {
+        if (!target.TryGetValue(key, out FieldStamp existing) || stamp > existing)
+        {
+            target[key] = stamp;
+        }
+    }
+
+    private static FieldStamp LiveStamp(ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> stamps, CiRoleHalfKey key) =>
+        stamps.TryGetValue(key, out CiRoleHalfStamp halfStamp) && !halfStamp.IsDeleted ? halfStamp.Stamp : FieldStamp.Zero;
 }

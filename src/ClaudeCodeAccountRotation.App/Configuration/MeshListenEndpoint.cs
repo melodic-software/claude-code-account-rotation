@@ -175,7 +175,7 @@ internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int P
         if (meshEndpoint.Address is null
             && string.Equals(meshEndpoint.Host, "localhost", StringComparison.OrdinalIgnoreCase))
         {
-            if (port == 0 || meshEndpoint.Port != port)
+            if (!meshEndpoint.SharesLoopbackPort(port))
             {
                 kestrel.ListenLocalhost(meshEndpoint.Port, listenOptions => listenOptions.UseHttps(meshCertificate));
             }
@@ -195,41 +195,36 @@ internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int P
         Func<string, IPAddress[]>? resolveHost = null)
     {
         ArgumentNullException.ThrowIfNull(meshEndpoint);
+        IEnumerable<IPAddress> addresses = BindAddresses(meshEndpoint, resolveHost);
+        if (meshEndpoint.SharesLoopbackPort(loopbackPort))
+        {
+            addresses = addresses.Where(static address => !IPAddress.IsLoopback(address));
+        }
+
+        return [.. addresses.Select(address => new IPEndPoint(address, meshEndpoint.Port))];
+    }
+
+    private bool SharesLoopbackPort(int loopbackPort) => loopbackPort != 0 && Port == loopbackPort;
+
+    private static IPAddress[] BindAddresses(MeshListenEndpoint meshEndpoint, Func<string, IPAddress[]>? resolveHost)
+    {
         if (meshEndpoint.Address is IPAddress ip)
         {
-            return IPAddress.IsLoopback(ip) && loopbackPort != 0 && meshEndpoint.Port == loopbackPort
-                ? []
-                : [new IPEndPoint(ip, meshEndpoint.Port)];
+            return [ip];
         }
 
         if (string.Equals(meshEndpoint.Host, "localhost", StringComparison.OrdinalIgnoreCase))
         {
-            return loopbackPort != 0 && meshEndpoint.Port == loopbackPort
-                ? []
-                : [new IPEndPoint(IPAddress.Loopback, meshEndpoint.Port)];
+            return [IPAddress.Loopback];
         }
 
         IPAddress[] resolved = [.. (resolveHost ?? Dns.GetHostAddresses)(meshEndpoint.Host)
             .Where(static address => !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any))
             .Distinct()];
-        if (resolved.Length == 0)
-        {
-            throw new InvalidOperationException(
+        return resolved.Length > 0
+            ? resolved
+            : throw new InvalidOperationException(
                 "machine.meshListenAddress '" + meshEndpoint.Host + "' did not resolve to any bindable non-wildcard IP address");
-        }
-
-        List<IPEndPoint> endpoints = [];
-        foreach (IPAddress address in resolved)
-        {
-            if (IPAddress.IsLoopback(address) && loopbackPort != 0 && meshEndpoint.Port == loopbackPort)
-            {
-                continue;
-            }
-
-            endpoints.Add(new IPEndPoint(address, meshEndpoint.Port));
-        }
-
-        return endpoints;
     }
 
     private static string UnwrapBrackets(string host) =>

@@ -52,6 +52,18 @@ public sealed class MachineIdTests
         result.Error.ShouldContain(expectedReasonFragment);
     }
 
+    [Theory]
+    [InlineData("a/b", "a machine id must not contain a path separator")]
+    [InlineData("a\\b", "a machine id must not contain a path separator")]
+    [InlineData("a.b", "a machine id must not contain a dot")]
+    [InlineData("a b", "a machine id must not contain whitespace")]
+    [InlineData("a\u0001b", "a machine id must not contain a control character")]
+    [InlineData("aB", "a machine id holds only lowercase ASCII letters, digits, hyphens, and underscores")]
+    [InlineData("com\u00b9", "a machine id holds only lowercase ASCII letters, digits, hyphens, and underscores")]
+    [InlineData("com1", "a machine id must not be a reserved device name")]
+    public void ParseNamesTheExactReasonForEachRefusal(string value, string expected) =>
+        MachineId.Parse(value).Error.ShouldBe(expected);
+
     [Fact]
     public void ParseRefusesValuesLongerThanMaximumLength()
     {
