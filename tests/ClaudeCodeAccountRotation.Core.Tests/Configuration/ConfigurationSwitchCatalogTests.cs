@@ -10,7 +10,7 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 public sealed class ConfigurationSwitchCatalogTests
 {
     [Fact]
-    public void EmbeddedCatalogLoadsAllTenCanonicalSwitches()
+    public void EmbeddedCatalogLoadsAllCanonicalSwitches()
     {
         ConfigurationSwitchCatalog catalog = ConfigurationSwitchCatalog.Default;
 
@@ -18,13 +18,10 @@ public sealed class ConfigurationSwitchCatalogTests
             "AUTOMATION_LANES_ENABLED",
             "AUTOMATION_LANES_REPO_ENABLED",
             "METERED_API_KEYS_ENABLED",
-            "LOCAL_CODEX_RUNNER_ENABLED",
-            "LOCAL_GEMINI_RUNNER_ENABLED",
             "PR_REVIEW_DISABLED",
             "SECURITY_REVIEW_DISABLED",
             "ANTHROPIC_PROVIDER_DISABLED",
             "OPENAI_PROVIDER_DISABLED",
-            "GOOGLE_PROVIDER_DISABLED",
         ]);
     }
 
@@ -116,8 +113,7 @@ public sealed class ConfigurationSwitchCatalogTests
     [InlineData("METERED_API_KEYS_ENABLED", " true", false)]
     [InlineData("METERED_API_KEYS_ENABLED", "false", false)]
     [InlineData("METERED_API_KEYS_ENABLED", null, false)]
-    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", "true", true)]
-    [InlineData("LOCAL_CODEX_RUNNER_ENABLED", null, false)]
+    [InlineData("AUTOMATION_LANES_REPO_ENABLED", null, false)]
     [InlineData("PR_REVIEW_DISABLED", "true", false)]
     [InlineData("PR_REVIEW_DISABLED", "false", true)]
     [InlineData("PR_REVIEW_DISABLED", "True", true)]

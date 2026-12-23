@@ -2160,7 +2160,7 @@ test("canonical switches render with clear polarity and read-only labels", () =>
       kind: "circuit-breaker",
     },
     {
-      name: "LOCAL_CODEX_RUNNER_ENABLED",
+      name: "AUTOMATION_LANES_REPO_ENABLED",
       scope: "repository",
       owner: "octo/lanes",
       exists: true,
@@ -2169,7 +2169,7 @@ test("canonical switches render with clear polarity and read-only labels", () =>
       writable: false,
       error: null,
       toggleValue: null,
-      kind: "capability-opt-in",
+      kind: "safety-brake",
     },
   ];
   const rows = killSwitchRows({ killSwitches: canonicalSwitches });
@@ -2188,7 +2188,7 @@ test("canonical switches render with clear polarity and read-only labels", () =>
   });
   assert.strictEqual(
     rows[4].text,
-    "LOCAL_CODEX_RUNNER_ENABLED in octo/lanes · running (true) · read-only",
+    "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only",
   );
   assert.strictEqual(rows[4].toggle, null);
 });
