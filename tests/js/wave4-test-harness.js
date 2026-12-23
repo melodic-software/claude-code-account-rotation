@@ -97,7 +97,7 @@ function matchesSimpleSelector(node, selector) {
   return false;
 }
 
-function createFakeDom() {
+function createFakeDom({ withDialog = false, matches = matchesSimpleSelector } = {}) {
   let activeElement = null;
   const elementsById = {};
   const docListeners = {};
@@ -126,6 +126,17 @@ function createFakeDom() {
         toggle: () => {},
         contains: () => false,
       };
+      if (withDialog && tagName === "DIALOG") {
+        this.returnValue = "";
+        this.showModal = () => {
+          this.open = true;
+        };
+        this.close = (val) => {
+          this.open = false;
+          this.returnValue = val ?? "";
+          this.dispatch("close", {});
+        };
+      }
     }
     get id() {
       return this._id;
@@ -235,10 +246,10 @@ function createFakeDom() {
       }
     }
     querySelector(selector) {
-      return this.findAll((node) => matchesSimpleSelector(node, selector))[0] || null;
+      return this.findAll((node) => matches(node, selector))[0] || null;
     }
     querySelectorAll(selector) {
-      return this.findAll((node) => matchesSimpleSelector(node, selector));
+      return this.findAll((node) => matches(node, selector));
     }
     focus() {
       activeElement = this;
