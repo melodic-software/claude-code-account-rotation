@@ -19,9 +19,10 @@ internal sealed record SessionFamilySlotDetail(
     SlotSnapshot? Snapshot,
     SlotState EffectiveState,
     SideName? HeldBy,
-    bool Returning = false)
+    bool Returning = false,
+    MachineId? HeldByMachine = null)
 {
-    public SessionFamilySlot ToCoreSlot() => new(Id, EffectiveState, HeldBy, Returning);
+    public SessionFamilySlot ToCoreSlot() => new(Id, EffectiveState, HeldBy, Returning, HeldByMachine);
 }
 
 /// <summary>
@@ -236,7 +237,12 @@ internal sealed class SessionFamilyStore
             bool hasCredentials = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
             SlotSnapshot? snapshot = await slots.ReadAsync(email, slotPath, hasCredentials, live, cancellationToken, familyId);
             (SlotState state, SideName? heldBy, bool returning) = ResolveEffectiveState(email, familyId, hasCredentials, live, snapshot);
-            results.Add(new SessionFamilySlotDetail(familyId, slotPath, hasCredentials, snapshot, state, heldBy, returning));
+            MachineId? heldByMachine = snapshot?.Record is HolderRecord record
+                && state is SlotState.HeldElsewhere or SlotState.InTransit
+                && !SlotStateRule.IsLocalMachine(record, slots.LocalMachine)
+                ? record.Machine
+                : null;
+            results.Add(new SessionFamilySlotDetail(familyId, slotPath, hasCredentials, snapshot, state, heldBy, returning, heldByMachine));
         }
 
         return results;

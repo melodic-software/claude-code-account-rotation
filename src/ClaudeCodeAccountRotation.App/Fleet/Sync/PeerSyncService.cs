@@ -34,7 +34,12 @@ internal sealed record PeerLocalTelemetrySources(
     SwitchOptions SwitchOptions,
     ApiKeyAutoRotationStateFile AutoRotationState,
     RecoveryFiles Recovery,
-    ILoginSessionRunner Logins);
+    ILoginSessionRunner Logins)
+{
+    public CredentialMutationGate? Gate { get; init; }
+
+    public RemoteSwitchJournal? RemoteJournal { get; init; }
+}
 
 /// <summary>Result of handling an incoming <c>POST /api/peer/v2/sync</c> request.</summary>
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);
@@ -540,6 +545,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 if (PeerSyncJson.TelemetryFromJson(obj, peer.Machine, peer.Label, now, existing?.LastSyncedAt) is PeerTelemetrySnapshot parsed)
                 {
                     _ = await _telemetryCache.UpsertAsync(parsed, cancellationToken);
+                    await ReconcileRemoteHoldersAsync(parsed, cancellationToken);
                 }
             }
         }
@@ -717,6 +723,7 @@ internal sealed partial class PeerSyncService : IDisposable
             && PeerSyncJson.TelemetryFromJson(telemetryObj, peer.Machine, peer.Label, now, syncedAt: now) is PeerTelemetrySnapshot snapshot)
         {
             _ = await _telemetryCache.UpsertAsync(snapshot, cancellationToken);
+            await ReconcileRemoteHoldersAsync(snapshot, cancellationToken);
         }
     }
 

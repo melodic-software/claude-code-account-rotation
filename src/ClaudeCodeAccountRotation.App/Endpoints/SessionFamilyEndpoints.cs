@@ -209,13 +209,15 @@ internal static class SessionFamilyEndpoints
             labels.Add(SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName));
         }
 
-        foreach (SideName heldSide in familySlots
+        foreach (SessionFamilySlotDetail slot in familySlots
             .Where(static slot => slot.EffectiveState == SlotState.HeldElsewhere && slot.HeldBy is not null)
-            .Select(static slot => slot.HeldBy!.Value)
-            .Distinct()
-            .OrderBy(static side => side.Value, StringComparer.Ordinal))
+            .OrderBy(static slot => slot.HeldByMachine?.Value ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(static slot => slot.HeldBy!.Value.Value, StringComparer.Ordinal))
         {
-            string label = SessionFamilyStore.HolderDisplayLabel(heldSide);
+            string sideLabel = SessionFamilyStore.HolderDisplayLabel(slot.HeldBy!.Value);
+            string label = slot.HeldByMachine is { } remoteMachine
+                ? remoteMachine.Value + " \u00B7 " + sideLabel
+                : sideLabel;
             if (!labels.Contains(label, StringComparer.OrdinalIgnoreCase))
             {
                 labels.Add(label);

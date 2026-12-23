@@ -97,7 +97,11 @@ internal static partial class AppComposition
             provider.GetRequiredService<SwitchOptions>(),
             provider.GetRequiredService<ApiKeyAutoRotationStateFile>(),
             provider.GetRequiredService<RecoveryFiles>(),
-            provider.GetRequiredService<ILoginSessionRunner>()));
+            provider.GetRequiredService<ILoginSessionRunner>())
+        {
+            Gate = provider.GetRequiredService<CredentialMutationGate>(),
+            RemoteJournal = provider.GetRequiredService<RemoteSwitchJournal>(),
+        });
         services.AddSingleton<PeerSyncService>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();

@@ -285,7 +285,7 @@ internal sealed class PeerV2ImportReceiptStore
         return Core.Result<PeerV2ImportReceipt?, string>.Success(null);
     }
 
-    private async Task<Core.Result<List<PeerV2ImportReceipt>, string>> ReadAllAsync(CancellationToken cancellationToken)
+    internal async Task<Core.Result<List<PeerV2ImportReceipt>, string>> ReadAllAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_path))
         {

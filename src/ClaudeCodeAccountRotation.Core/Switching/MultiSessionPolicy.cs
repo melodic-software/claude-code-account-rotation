@@ -109,7 +109,7 @@ public static class MultiSessionPolicy
         ArgumentNullException.ThrowIfNull(slots);
         SessionFamilySummary summary = Summarize(slots);
 
-        if (summary.ActiveHolders.Contains(targetSide))
+        if (summary.Families.Any(slot => slot.HeldByMachine is null && ResolveActiveSide(slot) == targetSide))
         {
             return Decide(MultiSessionAssignmentKind.AlreadyActiveOnTarget);
         }
@@ -125,7 +125,7 @@ public static class MultiSessionPolicy
             return Decide(MultiSessionAssignmentKind.BlockedInTransit);
         }
 
-        return Decide(summary.ActiveHolders.Count > 0
+        return Decide(summary.ActiveHolders.Count > 0 || summary.Families.Any(static slot => slot.State is SlotState.HeldHere or SlotState.HeldElsewhere)
             ? MultiSessionAssignmentKind.NeedsAdditionalSession
             : MultiSessionAssignmentKind.NoCredentials);
 

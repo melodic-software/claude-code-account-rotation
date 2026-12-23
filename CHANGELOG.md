@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.2] - 2026-12-23
+
+### Fixed
+
+- **Peer-v2 import local slot & holder tracking (`SideLiveAccountAmbiguous`):** Records a free
+  local session-family slot (`default` or `sessions/sN`), `holder.json`, `profile.json`, and
+  `live-owner.json` `sessionFamily` when a remote peer imports credentials onto this machine's
+  local or child (WSL) side, releases stale local outgoing holders on commit, preserves
+  `IncomingAccount` on child-side commits, and backfills untracked active peer-v2 receipt holders
+  on startup so switching both sides away from a peer-pushed account no longer deadlocks with
+  `SideLiveAccountAmbiguous`.
+- **Stale remote-machine `holder.json` reconciliation:** Drops stale remote-machine `holder.json`
+  records (and prunes now-empty idle secondary slot directories) during peer sync and probes once
+  fresh online telemetry confirms the remote side moved to another account, while preserving
+  holders whenever the remote side is offline, still live on the account, or has an open remote
+  switch journal.
+- **Remote vs local side collision in multi-session assignment:** Preserves `HeldByMachine` on
+  `SessionFamilySlot` so a remote machine holding `windows` or `wsl` no longer collides with the
+  local machine's `SideName` to produce a false `AlreadyOnTarget` refusal, and labels remote
+  holders with their machine prefix.
+- **Fleet pull availability for held-away accounts:** Allows the dashboard and local switch
+  endpoint to pull a spare parked family from an online peer even when another local or remote
+  side already holds a session family for that account.
+
 ## [3.11.1] - 2026-12-21
 
 ### Fixed

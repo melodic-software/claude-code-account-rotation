@@ -70,6 +70,7 @@ internal sealed partial class StartupReconciliation(
         {
             Result<string, string> pendingPatch = await coordinators.PeerImportHandler.RecoverPendingPatchAsync(cancellationToken);
             LogPeerPendingPatchReconciled(pendingPatch.IsSuccess ? pendingPatch.Value : pendingPatch.Error);
+            _ = await coordinators.PeerImportHandler.ReconcileUntrackedReceiptHoldersAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is TimeoutException or IOException or JsonException)
         {
