@@ -60,11 +60,7 @@ public sealed class AdminKeyEndpointTests
             + ",\"expires_at\":" + (key.ExpiresAt is null ? "null" : "\"" + key.ExpiresAt + "\"") + "}"))
         + "],\"has_more\":false,\"first_id\":null,\"last_id\":null}";
 
-    /// <summary>
-    /// One scripted Admin API answer. The adapter that dequeues the response
-    /// disposes it; CA2000 cannot see that hand-off across the queue.
-    /// </summary>
-#pragma warning disable CA2000 // Dispose objects before losing scope
+#pragma warning disable CA2000 // The adapter that dequeues the response disposes it.
     private static void Script(AppFactory factory, HttpStatusCode status, string body) =>
         factory.Outbound.Enqueue(RecordingHandler.Json(status, body));
 #pragma warning restore CA2000

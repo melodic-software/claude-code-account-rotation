@@ -153,9 +153,7 @@ internal sealed partial class DashboardAssembler(
         {
             _ = await executor.RepairStaleIdentityAsync(cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             if (!CliLogoutMonitor.IsTokenAbsence(exception))
             {
@@ -610,9 +608,7 @@ internal sealed partial class DashboardAssembler(
             ForgetUnreadable(profile.FolderPath);
             return pair;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             WarnUnreadableOnce(profile.FolderPath, exception.Message, live: false);
             return null;
@@ -639,9 +635,7 @@ internal sealed partial class DashboardAssembler(
         {
             return (null, false);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             WarnUnreadableOnce(options.LiveConfigDirectory, exception.Message, live: true);
             return (null, true);

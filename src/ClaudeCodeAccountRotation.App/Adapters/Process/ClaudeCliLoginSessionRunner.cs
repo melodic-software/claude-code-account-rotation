@@ -392,12 +392,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 RecordPumpFault(session, fault);
             }
         }
-#pragma warning disable CA1031 // Do not catch general exception types
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            RecordPumpFault(session, exception);
-        }
         finally
         {
             session.Started.TrySetResult();
@@ -453,7 +447,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             await step();
             return null;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The pump steps after a failed one must still run; the caller logs the returned fault.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -502,7 +496,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         {
             outcome = (LoginSessionState.Failed, UnjudgedMessage, false, false);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The login session must reach an end state whatever breaks here; the failure is logged below.
         catch (Exception exception)
 #pragma warning restore CA1031
         {

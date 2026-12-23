@@ -85,6 +85,34 @@ public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
         stored.Find(previous)!.CiRoles.ShouldBe([new CiRoleAssignment(reviews, new DateOnly(2026, 1, 1))]);
     }
 
+    [Fact]
+    public async Task ARosterThatCannotBeUpdatedAfterTheSecretIsSetSettlesTheSessionAndIsLogged()
+    {
+        AccountEmail email = AccountEmail.Parse("ci@example.com").Value;
+        await _roster.UpdateAsync(roster => roster.With(new RosterEntry(email)), TestContext.Current.CancellationToken);
+        RecordingLogger<ClaudeCliSetupTokenRunner> logger = new();
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, new UtcClock(_now), logger, TimeSpan.FromSeconds(10));
+        CiTokenSecret secret = CiTokenSecret.Parse("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
+
+        LoginSession started = (await runner.StartAsync(new CiTokenRequest(email, secret, OrgSecretVisibility.All, []), TestContext.Current.CancellationToken)).Value;
+        ReplaceTheRosterFileWithADirectory();
+        await runner.SubmitCodeAsync(started.Id, "code#state", TestContext.Current.CancellationToken);
+        await runner.FinishedAsync(started.Id);
+
+        LoginSession settled = runner.Status(started.Id)!;
+        settled.State.ShouldBe(LoginSessionState.Completed);
+        settled.Message!.ShouldContain("the roster could not be updated");
+        logger.Warnings.ShouldContain(line => line.Contains("the roster could not be updated", StringComparison.Ordinal));
+        logger.Lines.ShouldNotContain(line => line.Contains(SetupTokenScript.Token, StringComparison.Ordinal));
+    }
+
+    private void ReplaceTheRosterFileWithADirectory()
+    {
+        string path = Path.Combine(_appData, RosterFile.FileName);
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+    }
+
     /// <summary>A fixed clock whose local zone is UTC, so the day it reads is the same on every machine.</summary>
     private sealed class UtcClock(DateTimeOffset now) : TimeProvider
     {
