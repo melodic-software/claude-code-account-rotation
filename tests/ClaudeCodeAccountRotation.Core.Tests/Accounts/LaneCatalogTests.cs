@@ -146,7 +146,7 @@ public sealed class LaneCatalogTests
     [InlineData("run-agent-stage.yml", true)]
     [InlineData("melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", true)]
     [InlineData("upstream-apply-changelog.yml", false)]
-    [InlineData("melodic-software/claude-code-plugins/.github/workflows/measure-skill-edit.yml@main", false)]
+    [InlineData("melodic-software/claude-code-plugins/.github/workflows/on-claude-code-release.yml@main", false)]
     public void Wave1CapabilityWorkflowsAreRecognizedCleanly(
         string workflow,
         bool expectedCanonical)

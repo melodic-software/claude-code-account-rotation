@@ -63,6 +63,17 @@ public sealed class SwitchPlannerTests
         };
     }
 
+    private static SwitchPlanningInput NothingToPark()
+    {
+        SwitchPlanningInput input = Baseline();
+        return input with
+        {
+            Live = input.Live with { HasCredentials = false, Fingerprint = null },
+            LiveCredentials = null,
+            LiveFingerprintOwner = null,
+        };
+    }
+
     [Fact]
     public void RefusesWhenTheManagedPolicyCouldNotBeRead()
     {
@@ -86,15 +97,7 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void ALiveDirectoryWithoutCredentialsYieldsNothingToPark()
     {
-        SwitchPlanningInput input = Baseline();
-        input = input with
-        {
-            Live = input.Live with { HasCredentials = false, Fingerprint = null },
-            LiveCredentials = null,
-            LiveFingerprintOwner = null,
-        };
-
-        SwitchPlan plan = SwitchPlanner.Plan(input).Value;
+        SwitchPlan plan = SwitchPlanner.Plan(NothingToPark()).Value;
 
         plan.Outgoing.ShouldBeNull();
         plan.OutgoingFolderPath.ShouldBeNull();
@@ -262,14 +265,8 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void AnOutgoingAccountInAMailboxDoesNotRefuseASwitchWithNothingToPark()
     {
-        SwitchPlanningInput input = Baseline();
-        input = input with
-        {
-            Live = input.Live with { Account = null, HasCredentials = false, Fingerprint = null },
-            LiveCredentials = null,
-            LiveFingerprintOwner = null,
-            OutgoingSlotInTransit = true,
-        };
+        SwitchPlanningInput input = NothingToPark();
+        input = input with { Live = input.Live with { Account = null }, OutgoingSlotInTransit = true };
 
         SwitchPlanner.Plan(input).IsSuccess.ShouldBeTrue();
     }
@@ -283,16 +280,7 @@ public sealed class SwitchPlannerTests
     [Fact]
     public void AnOutgoingSlotHoldingAPairDoesNotRefuseASwitchWithNothingToPark()
     {
-        SwitchPlanningInput input = Baseline();
-        input = input with
-        {
-            Live = input.Live with { HasCredentials = false, Fingerprint = null },
-            LiveCredentials = null,
-            LiveFingerprintOwner = null,
-            OutgoingSlotHoldsPair = true,
-        };
-
-        SwitchPlanner.Plan(input).IsSuccess.ShouldBeTrue();
+        SwitchPlanner.Plan(NothingToPark() with { OutgoingSlotHoldsPair = true }).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]

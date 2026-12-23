@@ -5,14 +5,14 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Identity;
 
 public sealed class CredentialPairTests
 {
-    private static JsonObject FileShape(long expiresAt = 1_800_000_000_000, long? refreshTokenExpiresAt = 1_802_000_000_000) =>
+    private static JsonObject FileShape(long? refreshTokenExpiresAt = 1_802_000_000_000) =>
         new()
         {
             ["claudeAiOauth"] = new JsonObject
             {
                 ["accessToken"] = "access-abc",
                 ["refreshToken"] = "abc",
-                ["expiresAt"] = expiresAt,
+                ["expiresAt"] = 1_800_000_000_000,
                 ["refreshTokenExpiresAt"] = refreshTokenExpiresAt,
                 ["scopes"] = new JsonArray("user:inference", "user:profile"),
                 ["subscriptionType"] = "max",

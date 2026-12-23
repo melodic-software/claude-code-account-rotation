@@ -551,19 +551,16 @@ function readCard(minutesOld, session, weekly) {
 }
 
 test("every as-of line says how old its figure is", () => {
-  const line = asOf(new Date(NOW - 7 * 60000).toISOString(), "refresh", NOW);
+  const line = asOf(minutesAgo(7), "refresh", NOW);
   assert.match(line, /^as of .+, 7 min ago via refresh$/);
 });
 
 test("a figure older than half an hour says it may be out of date", () => {
   assert.match(
-    asOf(new Date(NOW - 31 * 60000).toISOString(), "snapshot", NOW),
+    asOf(minutesAgo(31), "snapshot", NOW),
     /, 31 min ago via snapshot; may be out of date$/,
   );
-  assert.doesNotMatch(
-    asOf(new Date(NOW - 29 * 60000).toISOString(), "snapshot", NOW),
-    /out of date/,
-  );
+  assert.doesNotMatch(asOf(minutesAgo(29), "snapshot", NOW), /out of date/);
 });
 
 test("a card never reads Usable now on a stale figure", () => {
@@ -580,7 +577,7 @@ test("a card never reads Usable now on a stale figure", () => {
 
 test("the oldest figure behind the standing dates the card, a row from another source by its own time", () => {
   const account = readCard(5, 10, 20);
-  account.usage.limits[1].capturedAt = new Date(NOW - 50 * 60000).toISOString();
+  account.usage.limits[1].capturedAt = minutesAgo(50);
   assert.strictEqual(usageAge(account, NOW), 50 * 60);
   account.usage.limits[1].windowReset = true;
   assert.strictEqual(usageAge(account, NOW), 50 * 60);

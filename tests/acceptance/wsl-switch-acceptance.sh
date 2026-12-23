@@ -293,24 +293,21 @@ start_leader() {
   }
 }
 
-wsl_switch() {
+wsl_side_post() {
   local code
   code="$(curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 180 -X POST -H "$header" \
-    "$leader_url/api/sides/wsl/accounts/$1/switch" 2>/dev/null || echo "000")"
+    "$leader_url/api/sides/wsl/$1" 2>/dev/null || echo "000")"
   printf '%s' "${code: -3}"
 }
+
+wsl_switch() { wsl_side_post "accounts/$1/switch"; }
 
 windows_switch() {
   curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 120 -X POST -H "$header" \
     "$leader_url/api/accounts/$1/switch" 2>/dev/null || echo "000"
 }
 
-wsl_release() {
-  local code
-  code="$(curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 180 -X POST -H "$header" \
-    "$leader_url/api/sides/wsl/release" 2>/dev/null || echo "000")"
-  printf '%s' "${code: -3}"
-}
+wsl_release() { wsl_side_post "release"; }
 
 side_online() {
   curl_with_token "$(leader_token)" -fsS --max-time 5 "$leader_url/api/sides/wsl" 2>/dev/null |
@@ -385,7 +382,7 @@ check_row() {
     say "  ok: $label resolved forward; $incoming is live on the follower"
   elif [[ "$after" == "$victim" ]]; then
     expect "  $label unwound and $incoming is parked again" "present" \
-      "$([[ -f "$store_here/$incoming/.credentials.json" ]] && echo present || echo absent)"
+      "$(present_or_absent "$store_here/$incoming/.credentials.json")"
   else
     fail "$label left the follower holding '$after', which is neither side of the hand-off"
   fi
@@ -410,6 +407,32 @@ check_release_row() {
   fi
 }
 
+crash_row() {
+  local who="$1" timing="$2" phase="$3" victim incoming
+  victim="$(follower_live_account)"
+  if ! incoming="$(next_parked "$victim")"; then
+    fail "no parked account left for $timing"
+    return 1
+  fi
+
+  "stop_$who"
+  "start_$who" "$timing" || {
+    fail "the $who would not start for $timing"
+    return 0
+  }
+  say "  $timing: the switch answered $(wsl_switch "$incoming") with the $who killed $phase"
+  "stop_$who"
+  "start_$who" || {
+    fail "the $who would not restart after $timing"
+    return 0
+  }
+  if settle 90; then
+    check_row "$timing" "$victim" "$incoming"
+  else
+    fail "$timing did not settle: a journal or the mailbox still holds something"
+  fi
+}
+
 leader_log=""
 say "distro=$distro store=$store_here follower-live=$wsl_live"
 start_follower || exit 1
@@ -431,8 +454,8 @@ start_leader "" "1" || exit 1
 expect "a corrupted export is refused with 409" "409" "$(wsl_switch "$target")"
 expect "the follower's live pair is unchanged" "$before_wsl" "$(follower_live_account)"
 expect "the Windows live pair is unchanged" "$before_win_live" "$(fingerprint_of "$win_live_here/.credentials.json")"
-expect "the refused target is back in its slot" "present" "$([[ -f "$store_here/$target/.credentials.json" ]] && echo present || echo absent)"
-expect "the refused target has no holder record" "absent" "$([[ -f "$store_here/$target/holder.json" ]] && echo present || echo absent)"
+expect "the refused target is back in its slot" "present" "$(present_or_absent "$store_here/$target/.credentials.json")"
+expect "the refused target has no holder record" "absent" "$(present_or_absent "$store_here/$target/holder.json")"
 expect "the mailbox is empty after the gate refused" "0" "$(mailbox_file_count)"
 if grep -q "export gate refused" "$leader_log" 2>/dev/null; then
   say "ok: the leader logged the gate refusal"
@@ -445,56 +468,14 @@ start_leader || exit 1
 say "the follower crash rows"
 for step in Planned Staged Exported Swapped Released Patched; do
   for timing in "$step" "$step:before-journal"; do
-    victim="$(follower_live_account)"
-    if ! incoming="$(next_parked "$victim")"; then
-      fail "no parked account left for $timing"
-      break
-    fi
-
-    stop_follower
-    start_follower "$timing" || {
-      fail "the follower would not start for $timing"
-      continue
-    }
-    say "  $timing: the switch answered $(wsl_switch "$incoming") with the follower killed mid-import"
-    stop_follower
-    start_follower || {
-      fail "the follower would not restart after $timing"
-      continue
-    }
-    if settle 90; then
-      check_row "$timing" "$victim" "$incoming"
-    else
-      fail "$timing did not settle: a journal or the mailbox still holds something"
-    fi
+    crash_row follower "$timing" mid-import || break
   done
 done
 
 say "the leader crash rows"
 for step in Claimed ExportVerified Imported Parked; do
   for timing in "$step" "$step:before-journal"; do
-    victim="$(follower_live_account)"
-    if ! incoming="$(next_parked "$victim")"; then
-      fail "no parked account left for $timing"
-      break
-    fi
-
-    stop_leader
-    start_leader "$timing" || {
-      fail "the leader would not start for $timing"
-      continue
-    }
-    say "  $timing: the switch answered $(wsl_switch "$incoming") with the leader killed mid-hand-off"
-    stop_leader
-    start_leader || {
-      fail "the leader would not restart after $timing"
-      continue
-    }
-    if settle 90; then
-      check_row "$timing" "$victim" "$incoming"
-    else
-      fail "$timing did not settle: a journal or the mailbox still holds something"
-    fi
+    crash_row leader "$timing" mid-hand-off || break
   done
 done
 
