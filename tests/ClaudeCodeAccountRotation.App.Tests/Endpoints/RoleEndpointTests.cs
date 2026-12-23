@@ -39,19 +39,6 @@ public sealed class RoleEndpointTests
             roster => roster.With(new RosterEntry(AccountEmail.Parse(HolderEmail).Value).WithCiRoles(roles)),
             TestContext.Current.CancellationToken);
 
-    /// <summary>A page in the documented shape of "List organization secrets": https://docs.github.com/en/rest/actions/secrets#list-organization-secrets.</summary>
-    private static JsonObject Page(int total, params (string Name, string UpdatedAt)[] secrets) => new JsonObject
-    {
-        ["total_count"] = total,
-        ["secrets"] = new JsonArray([.. secrets.Select(static secret => (JsonNode)new JsonObject
-        {
-            ["name"] = secret.Name,
-            ["created_at"] = "2026-01-01T00:00:00Z",
-            ["updated_at"] = secret.UpdatedAt,
-            ["visibility"] = "all",
-        })]),
-    };
-
     [Fact]
     public async Task TheDashboardNeverStartsGh()
     {
@@ -119,7 +106,7 @@ public sealed class RoleEndpointTests
             new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"),
             new DateOnly(2026, 10, 1),
             new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero)));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(
             3,
             ("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T09:10:00Z"),
             ("INTAKE_CLAUDE_CODE_OAUTH_TOKEN", "2026-09-01T00:00:00Z"),
@@ -149,9 +136,7 @@ public sealed class RoleEndpointTests
     {
         (AppFactory factory, SpyReader reader) = await StartAsync(TestContext.Current.CancellationToken);
         await using AppFactory _ = factory;
-        JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-        await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), TestContext.Current.CancellationToken);
+        factory.EditConfiguration(static configuration => configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
         using HttpClient client = factory.CreateMutatingClient();
         CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
         CiRole maintenance = new("MAINTENANCE", CiSecretScope.Organization, "octo");
@@ -161,15 +146,10 @@ public sealed class RoleEndpointTests
               { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
                 "keyed": true, "category": "review", "lanes": [] } ] }
             """;
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(catalog)),
-        }));
+        reader.Answers.Enqueue(SpyReader.RepositoryFile(catalog));
         using HttpResponseMessage loaded = await client.PostAsync(new Uri("/api/lane-catalog/refresh", UriKind.Relative), null, TestContext.Current.CancellationToken);
         loaded.StatusCode.ShouldBe(HttpStatusCode.OK, await loaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(1, ("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))));
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(1, ("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))));
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(_check, new { }, TestContext.Current.CancellationToken);
 
@@ -189,7 +169,7 @@ public sealed class RoleEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
         await HoldAsync(factory, new CiRoleAssignment(reviews, new DateOnly(2026, 10, 1), new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero), new DateOnly(2026, 10, 1), null));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(
             3,
             ("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T09:00:30Z"),
             ("ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", "2026-09-01T00:00:00Z"),
@@ -216,7 +196,7 @@ public sealed class RoleEndpointTests
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await HoldAsync(factory);
-        JsonObject listing = Page(
+        JsonObject listing = SpyReader.SecretsPage(
             3,
             ("REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T12:00:00Z"),
             ("ISSUE_LANE_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T12:00:00Z"),
@@ -277,7 +257,7 @@ public sealed class RoleEndpointTests
             factory,
             new CiRoleAssignment(new CiRole("AUTOMATIONS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1), null, new DateOnly(2026, 10, 1), setAt),
             new CiRoleAssignment(new CiRole("ISSUE_LANE", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 1), setAt));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(
             3,
             ("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T12:00:00Z"),
             ("AUTOMATIONS_CLAUDE_API_KEY", "2026-10-01T08:00:00Z"),
@@ -299,14 +279,14 @@ public sealed class RoleEndpointTests
 
     /// <summary>A full page of 100 secrets named with <paramref name="stem"/>, under a stated total.</summary>
     private static JsonObject FullPage(int total, string stem) =>
-        Page(total, [.. Enumerable.Range(0, 100).Select(index => (stem + index + "_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))]);
+        SpyReader.SecretsPage(total, [.. Enumerable.Range(0, 100).Select(index => (stem + index + "_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))]);
 
     [Fact]
     public async Task ATooLowTotalStopsTheListingOnlyAtAShortPage()
     {
         SpyReader reader = new();
         reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(FullPage(1, "A")));
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(1, ("B_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))));
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(1, ("B_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))));
 
         Result<OrganizationSecrets, GhApiFailure> listed = await reader.ListOrganizationSecretsAsync("octo", TestContext.Current.CancellationToken);
 
@@ -338,26 +318,10 @@ public sealed class RoleEndpointTests
     public async Task ASecretWithAnUnreadableTimeIsKeptWithNone()
     {
         SpyReader reader = new();
-        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(Page(1, ("A_CLAUDE_CODE_OAUTH_TOKEN", "not a time"))));
+        reader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Success(SpyReader.SecretsPage(1, ("A_CLAUDE_CODE_OAUTH_TOKEN", "not a time"))));
 
         Result<OrganizationSecrets, GhApiFailure> listed = await reader.ListOrganizationSecretsAsync("octo", TestContext.Current.CancellationToken);
 
         listed.Value.Secrets.ShouldBe([new ListedSecret("A_CLAUDE_CODE_OAUTH_TOKEN", null)]);
-    }
-
-    /// <summary>Records every path it is asked for and answers from a queue; an empty queue fails the read.</summary>
-    private sealed class SpyReader : IGhApiReader
-    {
-        public List<string> Paths { get; } = [];
-
-        public Queue<Result<JsonNode, GhApiFailure>> Answers { get; } = new();
-
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
-        {
-            Paths.Add(path);
-            return Task.FromResult(Answers.TryDequeue(out Result<JsonNode, GhApiFailure> answer)
-                ? answer
-                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("no answer scripted", RateLimited: false)));
-        }
     }
 }
