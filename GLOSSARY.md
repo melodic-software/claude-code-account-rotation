@@ -22,6 +22,6 @@ Avoid: lane
 
 One independent sign-in of an account: its current access and refresh tokens, and every pair that a token refresh replaces them with. An account can have several, and each is in one place at a time.
 
-Also called: session family (in the code)
+Also called: session family
 
 Avoid: lineage, session login
