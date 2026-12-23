@@ -204,7 +204,7 @@ public sealed partial class PostureContractTests
             .ToArray();
 
         others.ShouldNotBeEmpty();
-        others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient)], production))
+        others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient), typeof(IUsageEndpointClient), typeof(ILiveUsageReader)], production))
             .ShouldBeEmpty("a background service that can start a refresh pass would read usage or refresh a parked login on a timer");
     }
 

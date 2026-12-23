@@ -392,9 +392,9 @@ refresh is already running).
 ## Usage alerts
 
 An account that backs a CI role spends its windows on CI runs as well as on your sessions, often
-while nobody is watching its card. The leader does not watch it either: usage is read only when
-someone asks, so an alert comes only from such a read, and a window that has reset shows no figure
-until the next one. `claude-code-account-rotation --read-ci-usage` asks the running instance to read
+while nobody is watching its card. The leader does not watch it either: no timer reads usage, so an
+alert comes only from a read that someone starts, and a window that has reset shows no figure
+until the next read. `claude-code-account-rotation --read-ci-usage` asks the running instance to read
 every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
 `POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. It is
 the same refresh pass the page starts, under the same once-a-minute budget and lockouts; an account

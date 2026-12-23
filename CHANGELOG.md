@@ -9,9 +9,10 @@ All notable changes to this project are documented in this file. The format foll
 ### Removed
 
 - **Timed usage reads:** The leader no longer reads the usage of CI-role accounts every 15 minutes, or
-  of a roster account just after a usage window resets. Usage is read, and a parked login's tokens are
-  refreshed, only when someone asks: opening the page, Refresh, a switch, the rate-limit stop hook, or
-  `--read-ci-usage`. Usage alerts and their desktop notifications come only from those reads.
+  of a roster account just after a usage window resets. Usage is read when the page opens, on Refresh,
+  for `--read-ci-usage`, and, for the live account, when the rate-limit stop hook fires. A parked
+  login's tokens are refreshed only inside a read or switch that someone asked for. Usage alerts and
+  their desktop notifications come only from reads that someone starts.
 
 ## [3.11.2] - 2026-12-23
 
