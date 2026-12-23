@@ -24,7 +24,7 @@ internal static class SharedFileReader
         {
             using MemoryStream buffer = new(stream.CanSeek && stream.Length <= int.MaxValue ? (int)stream.Length : 0);
             await stream.CopyToAsync(buffer, cancellationToken);
-            return buffer.ToArray();
+            return buffer.Length == buffer.Capacity ? buffer.GetBuffer() : buffer.ToArray();
         }
     }
 }

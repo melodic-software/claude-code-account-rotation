@@ -375,12 +375,9 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
             throw new InvalidOperationException("Refusing to move " + sourcePath + ": " + destinationPath + " already holds a credential pair, and a second holder is never created.");
         }
 
-        if (!SameVolume.OnOneVolume(sourcePath, destinationPath, _deviceId))
-        {
-            throw new InvalidOperationException("Refusing to move " + sourcePath + " to " + destinationPath + ": the paths are on different volumes and a move must be a rename, never a copy.");
-        }
-
-        int renamed = SameVolume.MoveByRename(sourcePath, destinationPath, _rename);
+        int renamed = SameVolume.OnOneVolume(sourcePath, destinationPath, _deviceId)
+            ? SameVolume.MoveByRename(sourcePath, destinationPath, _rename)
+            : SameVolume.CrossDeviceError;
         if (renamed == SameVolume.CrossDeviceError)
         {
             throw new InvalidOperationException("Refusing to move " + sourcePath + " to " + destinationPath + ": the paths are on different volumes and a move must be a rename, never a copy.");

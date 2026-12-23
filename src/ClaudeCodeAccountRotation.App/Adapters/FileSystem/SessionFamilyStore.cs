@@ -76,16 +76,20 @@ internal sealed class SessionFamilyStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(slotPath);
-        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilesRoot));
-        string fullSlot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(slotPath));
-        string relative = Path.GetRelativePath(fullRoot, fullSlot);
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) || relative == ".")
-        {
-            return fullSlot;
-        }
+        string[] segments = SegmentsUnder(profilesRoot, slotPath);
+        return segments.Length == 0
+            ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(slotPath))
+            : Path.Combine(Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilesRoot)), segments[0]);
+    }
 
-        string[] segments = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length >= 1 ? Path.Combine(fullRoot, segments[0]) : fullSlot;
+    private static string[] SegmentsUnder(string profilesRoot, string slotPath)
+    {
+        string relative = Path.GetRelativePath(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilesRoot)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(slotPath)));
+        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) || relative == "."
+            ? []
+            : relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
     }
 
     /// <summary>Derives the <see cref="SessionFamilyId"/> from a validated slot path.</summary>
@@ -96,15 +100,7 @@ internal sealed class SessionFamilyStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(slotPath);
-        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profilesRoot));
-        string fullSlot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(slotPath));
-        string relative = Path.GetRelativePath(fullRoot, fullSlot);
-        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) || relative == ".")
-        {
-            return SessionFamilyId.Default;
-        }
-
-        string[] segments = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        string[] segments = SegmentsUnder(profilesRoot, slotPath);
         if (segments.Length == 3
             && string.Equals(segments[1], SessionsDirectoryName, StringComparison.Ordinal)
             && SessionFamilyId.Parse(segments[2]) is { IsSuccess: true } parsed)
@@ -253,23 +249,33 @@ internal sealed class SessionFamilyStore
     /// <paramref name="side"/> (matching <paramref name="fingerprint"/> first,
     /// then any empty slot whose <c>holder.json</c> names <paramref name="side"/>).
     /// </summary>
-    public static async Task<string?> FindHeldSlotForSideAsync(
+    public static Task<string?> FindHeldSlotForSideAsync(
         string accountFolder,
         SideName side,
         RefreshTokenFingerprint? fingerprint,
         CancellationToken cancellationToken,
-        MachineId? localMachine = null)
+        MachineId? localMachine = null) =>
+        FindSlotForSideAsync(
+            accountFolder,
+            side,
+            fingerprint,
+            localMachine,
+            async slotPath => File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
+                ? null
+                : await HolderRecordFile.ReadAsync(slotPath, cancellationToken));
+
+    private static async Task<string?> FindSlotForSideAsync(
+        string accountFolder,
+        SideName side,
+        RefreshTokenFingerprint? fingerprint,
+        MachineId? localMachine,
+        Func<string, Task<HolderRecord?>> readRecord)
     {
         string? sideOnlyMatch = null;
         foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
         {
             string slotPath = SlotPathFor(accountFolder, familyId);
-            if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName)))
-            {
-                continue;
-            }
-
-            HolderRecord? record = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+            HolderRecord? record = await readRecord(slotPath);
             if (!SlotStateRule.IsHeldBy(record, side, localMachine))
             {
                 continue;
@@ -303,25 +309,12 @@ internal sealed class SessionFamilyStore
             return held;
         }
 
-        string? sideOnlyMatch = null;
-        foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
-        {
-            string slotPath = SlotPathFor(accountFolder, familyId);
-            HolderRecord? superseded = await SupersededFamilyFile.ReadAsync(slotPath, cancellationToken);
-            if (!SlotStateRule.IsHeldBy(superseded, side, localMachine))
-            {
-                continue;
-            }
-
-            if (fingerprint is RefreshTokenFingerprint expected && superseded.Fingerprint == expected)
-            {
-                return slotPath;
-            }
-
-            sideOnlyMatch ??= slotPath;
-        }
-
-        return sideOnlyMatch;
+        return await FindSlotForSideAsync(
+            accountFolder,
+            side,
+            fingerprint,
+            localMachine,
+            slotPath => SupersededFamilyFile.ReadAsync(slotPath, cancellationToken));
     }
 
     /// <summary>
@@ -486,14 +479,9 @@ internal sealed class SessionFamilyStore
             return Result<string, string>.Failure("Session family " + familyId.Value + " already holds a credential pair.");
         }
 
-        if (File.Exists(HolderRecordFile.PathIn(validated.Value)))
+        if (InUseReason(validated.Value, familyId) is string inUse)
         {
-            return Result<string, string>.Failure("Session family " + familyId.Value + " is currently held by a target.");
-        }
-
-        if (HasTransitFile(validated.Value))
-        {
-            return Result<string, string>.Failure("Session family " + familyId.Value + " has a credential hand-off in transit.");
+            return Result<string, string>.Failure(inUse);
         }
 
         Directory.CreateDirectory(validated.Value);
@@ -520,14 +508,9 @@ internal sealed class SessionFamilyStore
             return Result<Unit, string>.Failure("No session family " + familyId.Value + " exists.");
         }
 
-        if (File.Exists(HolderRecordFile.PathIn(validated.Value)))
+        if (InUseReason(validated.Value, familyId) is string inUse)
         {
-            return Result<Unit, string>.Failure("Session family " + familyId.Value + " is currently held by a target.");
-        }
-
-        if (HasTransitFile(validated.Value))
-        {
-            return Result<Unit, string>.Failure("Session family " + familyId.Value + " has a credential hand-off in transit.");
+            return Result<Unit, string>.Failure(inUse);
         }
 
         Directory.Delete(validated.Value, recursive: true);
@@ -668,6 +651,18 @@ internal sealed class SessionFamilyStore
         {
             return null;
         }
+    }
+
+    private string? InUseReason(string slotPath, SessionFamilyId familyId)
+    {
+        if (File.Exists(HolderRecordFile.PathIn(slotPath)))
+        {
+            return "Session family " + familyId.Value + " is currently held by a target.";
+        }
+
+        return HasTransitFile(slotPath)
+            ? "Session family " + familyId.Value + " has a credential hand-off in transit."
+            : null;
     }
 
     private static async Task<Result<string, string>> MoveCredentialFileAsync(
