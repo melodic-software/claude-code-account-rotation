@@ -32,7 +32,9 @@ internal sealed record PeerLocalTelemetrySources(
     SharedStoreSlots Slots,
     PeerRegistry LocalPeers,
     SwitchOptions SwitchOptions,
-    ApiKeyAutoRotationStateFile AutoRotationState);
+    ApiKeyAutoRotationStateFile AutoRotationState,
+    RecoveryFiles Recovery,
+    ILoginSessionRunner Logins);
 
 /// <summary>Result of handling an incoming <c>POST /api/peer/v2/sync</c> request.</summary>
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);
@@ -201,6 +203,7 @@ internal sealed partial class PeerSyncService : IDisposable
             candidateEmails.Add(entry.Email);
         }
 
+        SessionFamilySelector.SelectionContext context = new(_localSources.Pairs, _localSources.Recovery, _localSources.Logins, _quota, now);
         foreach (AccountEmail email in candidateEmails)
         {
             string accountFolder = _localSources.Profiles.FolderPathFor(email);
@@ -234,7 +237,7 @@ internal sealed partial class PeerSyncService : IDisposable
                     if (pair is not null
                         && livePair?.Fingerprint != pair.Fingerprint
                         && !childLiveFingerprints.Contains(pair.Fingerprint)
-                        && !_quota.IsLoginDead(email, pair.Fingerprint, now))
+                        && await SessionFamilySelector.IsUsableParkedAsync(email, slot.SlotPath, context, cancellationToken))
                     {
                         parkedPullable.Add(email.Value);
                     }

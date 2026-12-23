@@ -912,10 +912,16 @@ public sealed class RemotePeerSwitchRecoveryTests
             Pairs = new FileSystemCredentialPairStore(live, profiles, remote.Clock);
             Profiles = new ProfileFolderStore(profiles, NullLogger<ProfileFolderStore>.Instance);
             Journal = new RemoteSwitchJournal(appData);
+            QuotaState quota = new();
             Coordinator = new RemotePeerSwitch(
                 transport,
                 crypto,
-                new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, options),
+                new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, options)
+                {
+                    Logins = new NoLoginsRunning(),
+                    Recovery = new RecoveryFiles(options, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance),
+                    Quota = quota,
+                },
                 remote.Clock);
         }
 

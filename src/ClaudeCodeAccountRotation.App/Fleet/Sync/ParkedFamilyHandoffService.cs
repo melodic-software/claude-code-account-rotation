@@ -54,6 +54,8 @@ internal sealed partial class ParkedFamilyHandoffService
     private readonly ICredentialPairStore _pairs;
     private readonly SharedStoreSlots _slots;
     private readonly QuotaState _quota;
+    private readonly RecoveryFiles _recovery;
+    private readonly ILoginSessionRunner _logins;
     private readonly CredentialMutationGate _gate;
     private readonly SwitchOptions _options;
     private readonly PeerRegistry _localPeers;
@@ -77,6 +79,8 @@ internal sealed partial class ParkedFamilyHandoffService
         ICredentialPairStore pairs,
         SharedStoreSlots slots,
         QuotaState quota,
+        RecoveryFiles recovery,
+        ILoginSessionRunner logins,
         CredentialMutationGate gate,
         SwitchOptions options,
         PeerRegistry localPeers,
@@ -95,6 +99,8 @@ internal sealed partial class ParkedFamilyHandoffService
         ArgumentNullException.ThrowIfNull(pairs);
         ArgumentNullException.ThrowIfNull(slots);
         ArgumentNullException.ThrowIfNull(quota);
+        ArgumentNullException.ThrowIfNull(recovery);
+        ArgumentNullException.ThrowIfNull(logins);
         ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(localPeers);
@@ -112,6 +118,8 @@ internal sealed partial class ParkedFamilyHandoffService
         _pairs = pairs;
         _slots = slots;
         _quota = quota;
+        _recovery = recovery;
+        _logins = logins;
         _gate = gate;
         _options = options;
         _localPeers = localPeers;
@@ -835,6 +843,7 @@ internal sealed partial class ParkedFamilyHandoffService
             _slots,
             cancellationToken);
 
+        SessionFamilySelector.SelectionContext context = new(_pairs, _recovery, _logins, _quota, now);
         foreach (SessionFamilySlotDetail slot in slots.OrderBy(static s => s.Id.IsDefault ? 1 : 0).ThenBy(static s => s.Id.Value, StringComparer.Ordinal))
         {
             if (slot.EffectiveState != SlotState.Parked
@@ -855,7 +864,7 @@ internal sealed partial class ParkedFamilyHandoffService
             if (pair is null
                 || livePair?.Fingerprint == pair.Fingerprint
                 || childLiveFingerprints.Contains(pair.Fingerprint)
-                || _quota.IsLoginDead(email, pair.Fingerprint, now))
+                || !await SessionFamilySelector.IsUsableParkedAsync(email, slot.SlotPath, context, cancellationToken))
             {
                 continue;
             }

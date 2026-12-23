@@ -464,6 +464,8 @@ public sealed class ParkedFamilyHandoffTests
             mesh.Desktop.Services.GetRequiredService<ICredentialPairStore>(),
             mesh.Desktop.Services.GetRequiredService<SharedStoreSlots>(),
             mesh.Desktop.Services.GetRequiredService<QuotaState>(),
+            mesh.Desktop.Services.GetRequiredService<RecoveryFiles>(),
+            mesh.Desktop.Services.GetRequiredService<ILoginSessionRunner>(),
             mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>(),
             mesh.Desktop.Services.GetRequiredService<SwitchOptions>(),
             mesh.Desktop.Services.GetRequiredService<PeerRegistry>(),

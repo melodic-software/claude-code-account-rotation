@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -199,10 +200,16 @@ public sealed class PeerV2SecurityRegressionTests
             FileSystemCredentialPairStore pairs = new(live, profiles, laptop.Clock);
             ProfileFolderStore profileStore = new(profiles, NullLogger<ProfileFolderStore>.Instance);
             RemoteSwitchJournal journal = new(appData);
+            QuotaState quota = new();
             using RemotePeerSwitch coordinator = new(
                 tampering,
                 crypto,
-                new RemotePeerSwitchStorage(pairs, profileStore, journal, gate, options),
+                new RemotePeerSwitchStorage(pairs, profileStore, journal, gate, options)
+                {
+                    Logins = new NoLoginsRunning(),
+                    Recovery = new RecoveryFiles(options, pairs, profileStore, quota, NullLogger<RecoveryFiles>.Instance),
+                    Quota = quota,
+                },
                 laptop.Clock);
 
             string incomingFolder = profileStore.FolderPathFor(new AccountEmail(Incoming));

@@ -4,6 +4,7 @@ using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -887,10 +888,16 @@ public sealed class RemotePeerSwitchTests
             Profiles = new ProfileFolderStore(profiles, NullLogger<ProfileFolderStore>.Instance);
             Journal = new RemoteSwitchJournal(appData);
             ActiveLogin = new ActiveLoginStub();
+            QuotaState quota = new();
             Coordinator = new RemotePeerSwitch(
                 transport,
                 crypto,
-                new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, Options) { Logins = ActiveLogin },
+                new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, Options)
+                {
+                    Logins = ActiveLogin,
+                    Recovery = new RecoveryFiles(Options, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance),
+                    Quota = quota,
+                },
                 remote.Clock);
         }
 
