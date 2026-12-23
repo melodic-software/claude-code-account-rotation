@@ -221,6 +221,15 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         return folder;
     }
 
+    public async Task<string> HeldProfileAsync(string email, HolderRecord holder, CancellationToken cancellationToken)
+    {
+        string folder = Path.Combine(ProfilesRoot, email);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email).ToJsonString(), cancellationToken);
+        await HolderRecordFile.WriteAsync(folder, holder, cancellationToken);
+        return folder;
+    }
+
     public HttpClient CreateMutatingClient()
     {
         HttpClient client = CreateClient();

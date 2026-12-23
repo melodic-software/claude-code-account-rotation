@@ -55,10 +55,7 @@ public sealed class CliLoginOnTheOtherSideTests
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-c", Token);
         await factory.WriteStateFileAsync("c@example.com", Token);
         factory.Cli.Email = "c@example.com";
-        string handed = Path.Combine(factory.ProfilesRoot, Handed);
-        Directory.CreateDirectory(handed);
-        await File.WriteAllTextAsync(Path.Combine(handed, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(Handed).ToJsonString(), Token);
-        await HolderRecordFile.WriteAsync(handed, new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, factory.Clock.GetUtcNow()), Token);
+        await factory.HeldProfileAsync(Handed, new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, factory.Clock.GetUtcNow()), Token);
         await factory.ParkedProfileAsync(LoggedIn, "refresh-b", Token);
         await factory.ParkedProfileAsync(Spare, "refresh-d", Token);
 

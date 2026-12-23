@@ -3,8 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
-using ClaudeCodeAccountRotation.Core;
-using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,15 +30,16 @@ public sealed class AdminKeyEndpointTests
 
     private static Uri CheckRoute => Route(Parked, "/api-key/check");
 
-    private static async Task<(AppFactory Factory, FakeSecretStore Store)> RosteredAsync(CancellationToken cancellationToken)
+    private static async Task<AppFactory> RosteredAsync(InMemorySecretStore store, CancellationToken cancellationToken)
     {
-        AppFactory factory = new();
-        FakeSecretStore store = new();
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+        AppFactory factory = new()
+        {
+            Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store)),
+        };
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Parked }, cancellationToken);
         added.StatusCode.ShouldBe(HttpStatusCode.OK);
-        return (factory, store);
+        return factory;
     }
 
     /// <summary>Both keys stored through their routes, as the page stores them.</summary>
@@ -83,8 +83,8 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task PuttingAnAdminKeyStoresItAndRecordsTheDayWithoutReturningIt()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        InMemorySecretStore store = new();
+        await using AppFactory factory = await RosteredAsync(store, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PutAsJsonAsync(AdminKeyRoute, new { key = PlantedAdminKey + "\n" }, TestContext.Current.CancellationToken);
@@ -103,8 +103,8 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task DeletingTheAdminKeyRemovesItAndClearsItsDayAndLeavesTheConsoleKey()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        InMemorySecretStore store = new();
+        await using AppFactory factory = await RosteredAsync(store, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
 
@@ -121,8 +121,8 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task ARecordedAdminKeyTheStoreCannotDeleteHoldsUpTheAccountsRemoval()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        InMemorySecretStore store = new();
+        await using AppFactory factory = await RosteredAsync(store, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage put = await client.PutAsJsonAsync(AdminKeyRoute, new { key = PlantedAdminKey }, TestContext.Current.CancellationToken))
         {
@@ -144,8 +144,7 @@ public sealed class AdminKeyEndpointTests
     [InlineData("expired", "expired")]
     public async Task TheCheckFindsTheStoredKeyByItsHintAndShowsItsStatus(string status, string flag)
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
         Script(factory, HttpStatusCode.OK, Listing(("active", "sk-ant-" + "api03-Zz9...q0Q0", null), (status, MatchingHint, null)));
@@ -163,8 +162,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task AnActiveKeyNearItsExpiryIsFlaggedExpiresSoon()
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
         Script(factory, HttpStatusCode.OK, Listing(("active", MatchingHint, "2026-09-17T12:00:00Z")));
@@ -179,8 +177,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task ANullHintIsCannotTell()
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
         Script(factory, HttpStatusCode.OK, Listing(("archived", null, null)));
@@ -199,8 +196,7 @@ public sealed class AdminKeyEndpointTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task A401Or403ShowsTheAdminApiIsUnavailableForThisAccount(HttpStatusCode status)
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
         Script(factory, status, """{"type":"error","error":{"type":"permission_error","message":"denied"}}""");
@@ -216,8 +212,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task WithNoAdminKeyStoredTheCheckIsRefusedAndCallsNothing()
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         using (HttpResponseMessage put = await client.PutAsJsonAsync(Route(Parked, "/api-key"), new { key = ConsoleKey }, TestContext.Current.CancellationToken))
         {
@@ -234,8 +229,8 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task LoadingTheDashboardCallsTheAdminApiNever()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        InMemorySecretStore store = new();
+        await using AppFactory factory = await RosteredAsync(store, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await StoreBothAsync(client);
         int readsBefore = store.Reads;
@@ -250,8 +245,7 @@ public sealed class AdminKeyEndpointTests
     [Fact]
     public async Task TheAdminKeyIsSentAsXApiKeyAndNeverReachesAResponseLogLineOrFile()
     {
-        (AppFactory factory, _) = await RosteredAsync(TestContext.Current.CancellationToken);
-        await using AppFactory owned = factory;
+        await using AppFactory factory = await RosteredAsync(new(), TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         List<string> seen = await StoreBothAsync(client);
         Script(factory, HttpStatusCode.OK, Listing(("active", MatchingHint, null)));
@@ -310,41 +304,5 @@ public sealed class AdminKeyEndpointTests
         put.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         delete.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         check.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-    }
-
-    /// <summary>The OS store as a dictionary, counting reads, with a cause a test can make deletes fail with.</summary>
-    private sealed class FakeSecretStore : ISecretStore
-    {
-        public Dictionary<(SecretKind Kind, string Email), string> Items { get; } = [];
-
-        public string? DeleteError { get; set; }
-
-        public int Reads { get; private set; }
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            Items[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            Reads++;
-            return Task.FromResult(Result<string?, string>.Success(Items.GetValueOrDefault((kind, email.Value))));
-        }
-
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            if (DeleteError is string error)
-            {
-                return Task.FromResult(Result<Unit, string>.Failure(error));
-            }
-
-            Items.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
     }
 }
