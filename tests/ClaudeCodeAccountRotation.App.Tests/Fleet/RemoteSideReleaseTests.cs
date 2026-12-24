@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -14,8 +12,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
@@ -31,29 +27,14 @@ public sealed class RemoteSideReleaseTests
     {
         await using FollowerAppFactory laptopWsl = new();
         SideEndpointTests.PeerLink link = new();
-        AppFactory laptopFactory = new(sharedStore: true, profilesRoot: laptopWsl.Roots.Store, peerStorePath: laptopWsl.Roots.Store);
-        using HttpClient toWsl = laptopWsl.CreateDefaultClient(link);
-
-        await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
-                new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toWsl), null, laptopWsl.Roots.Store)]))),
-            laptopFactory: laptopFactory);
+        await using var mesh = InProcessPeerMesh.Create(laptopFactory: SideEndpointTests.LeaderOver(laptopWsl, link));
 
         RefreshTokenFingerprint heldFingerprint = await laptopWsl.Roots.WriteLiveAsync(HeldEmail, "refresh-wsl-held", Token);
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-laptop-live", Token);
         await mesh.Laptop.WriteStateFileAsync(LiveEmail, Token);
-        string slotPath = Path.Combine(laptopWsl.Roots.Store, HeldEmail);
-        Directory.CreateDirectory(slotPath);
-        await File.WriteAllTextAsync(
-            Path.Combine(slotPath, ProfileFolderStore.ProfileFileName),
-            AppFactory.AccountJson(HeldEmail).ToJsonString(),
-            Token);
-        await HolderRecordFile.WriteAsync(
-            slotPath,
-            new HolderRecord(SideName.Wsl, heldFingerprint, mesh.Laptop.Clock.GetUtcNow()),
-            Token);
+        string slotPath = await mesh.Laptop.HeldProfileAsync(HeldEmail, new HolderRecord(SideName.Wsl, heldFingerprint, mesh.Laptop.Clock.GetUtcNow()), Token);
 
-        await StopPeerSyncWorkerAsync(mesh.Laptop);
+        await InProcessPeerMesh.StopPeerWorkersAsync(mesh.Laptop);
         PeerSyncTrigger laptopTrigger = mesh.Laptop.Services.GetRequiredService<PeerSyncTrigger>();
         _ = laptopTrigger.DrainPending();
 
@@ -85,59 +66,39 @@ public sealed class RemoteSideReleaseTests
     public async Task PeerV2RemoteReleaseRefusesNativeSideUnauthorizedSideUnknownChildAndPausedSync()
     {
         await using var mesh = InProcessPeerMesh.Create();
-        IPeerTransport desktopTransport = mesh.Desktop.Services.GetRequiredService<IPeerTransport>();
-        TargetId laptopTarget = new(InProcessPeerMesh.LaptopId, InProcessPeerMesh.LocalSide);
 
         byte[] missingSidePayload = Encoding.UTF8.GetBytes("{}");
-        Result<PeerTransportResponse, string> missingSideResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", missingSidePayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        missingSideResponse.IsSuccess.ShouldBeTrue();
-        missingSideResponse.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        PeerTransportResponse missingSideResponse = await SendReleaseAsync(mesh, missingSidePayload);
+        missingSideResponse.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
 
         byte[] nativePayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = PeerV2ImportHandler.LocalSideName.Value }.ToJsonString());
-        Result<PeerTransportResponse, string> nativeResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", nativePayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        nativeResponse.IsSuccess.ShouldBeTrue();
-        nativeResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
-        JsonObject nativeBody = JsonNode.Parse(nativeResponse.Value.Payload.Span)!.AsObject();
+        PeerTransportResponse nativeResponse = await SendReleaseAsync(mesh, nativePayload);
+        nativeResponse.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
+        JsonObject nativeBody = JsonNode.Parse(nativeResponse.Payload.Span)!.AsObject();
         nativeBody["refusal"]!.GetValue<string>().ShouldBe("ReleaseUnsupported");
 
         byte[] unauthorizedPayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = "ubuntu" }.ToJsonString());
-        Result<PeerTransportResponse, string> unauthorizedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unauthorizedPayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        unauthorizedResponse.IsSuccess.ShouldBeTrue();
-        unauthorizedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        PeerTransportResponse unauthorizedResponse = await SendReleaseAsync(mesh, unauthorizedPayload);
+        unauthorizedResponse.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
 
         byte[] unknownChildPayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = SideName.Wsl.Value }.ToJsonString());
-        Result<PeerTransportResponse, string> unknownChildResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        unknownChildResponse.IsSuccess.ShouldBeTrue();
-        unknownChildResponse.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        PeerTransportResponse unknownChildResponse = await SendReleaseAsync(mesh, unknownChildPayload);
+        unknownChildResponse.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
         (await laptopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = true }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        Result<PeerTransportResponse, string> pausedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        pausedResponse.IsSuccess.ShouldBeTrue();
-        pausedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
+        PeerTransportResponse pausedResponse = await SendReleaseAsync(mesh, unknownChildPayload);
+        pausedResponse.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
 
         (await laptopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = false }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
         (await laptopClient.PatchAsJsonAsync("/api/fleet/peers/desktop-01", new { paused = true }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        Result<PeerTransportResponse, string> peerPausedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
-            Token);
-        peerPausedResponse.IsSuccess.ShouldBeTrue();
-        peerPausedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
+        PeerTransportResponse peerPausedResponse = await SendReleaseAsync(mesh, unknownChildPayload);
+        peerPausedResponse.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
     }
 
     [Fact]
@@ -145,35 +106,17 @@ public sealed class RemoteSideReleaseTests
     {
         await using FollowerAppFactory laptopWsl = new();
         SideEndpointTests.PeerLink link = new();
-        AppFactory laptopFactory = new(sharedStore: true, profilesRoot: laptopWsl.Roots.Store, peerStorePath: laptopWsl.Roots.Store);
-        using HttpClient toWsl = laptopWsl.CreateDefaultClient(link);
-
-        await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
-                new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toWsl), null, laptopWsl.Roots.Store)]))),
-            laptopFactory: laptopFactory);
+        await using var mesh = InProcessPeerMesh.Create(laptopFactory: SideEndpointTests.LeaderOver(laptopWsl, link));
 
         RefreshTokenFingerprint heldFingerprint = await laptopWsl.Roots.WriteLiveAsync(HeldEmail, "refresh-wsl-happy", Token);
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-laptop-live", Token);
         await mesh.Laptop.WriteStateFileAsync(LiveEmail, Token);
-        string slotPath = Path.Combine(laptopWsl.Roots.Store, HeldEmail);
-        Directory.CreateDirectory(slotPath);
-        await File.WriteAllTextAsync(
-            Path.Combine(slotPath, ProfileFolderStore.ProfileFileName),
-            AppFactory.AccountJson(HeldEmail).ToJsonString(),
-            Token);
-        await HolderRecordFile.WriteAsync(
-            slotPath,
-            new HolderRecord(SideName.Wsl, heldFingerprint, mesh.Laptop.Clock.GetUtcNow()),
-            Token);
+        _ = await mesh.Laptop.HeldProfileAsync(HeldEmail, new HolderRecord(SideName.Wsl, heldFingerprint, mesh.Laptop.Clock.GetUtcNow()), Token);
 
         using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
         mesh.SentRequests.Clear();
 
-        using HttpResponseMessage ok = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage ok = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
 
         ok.StatusCode.ShouldBe(HttpStatusCode.OK);
         JsonObject okBody = (await ok.Content.ReadFromJsonAsync<JsonObject>(Token))!;
@@ -188,25 +131,16 @@ public sealed class RemoteSideReleaseTests
         synced.ShouldNotBeNull();
         synced.Sides.Single(static s => s.Side == "wsl").LiveAccount.ShouldBeNull();
 
-        using HttpResponseMessage unknownPeer = await desktopClient.PostAsync(
-            new Uri("/api/machines/unknown-99/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage unknownPeer = await PostReleaseAsync(desktopClient, "unknown-99", "wsl");
         unknownPeer.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-        using HttpResponseMessage unconfiguredSide = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/ubuntu/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage unconfiguredSide = await PostReleaseAsync(desktopClient, "laptop-01", "ubuntu");
         unconfiguredSide.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-release"
             ? new PeerTransportResponse(StatusCodes.Status404NotFound, """{"error":"not found"}"""u8.ToArray())
             : null;
-        using HttpResponseMessage legacyPeer = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage legacyPeer = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
         legacyPeer.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject legacyBody = (await legacyPeer.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         legacyBody["refusal"]!.GetValue<string>().ShouldBe("ReleaseUnsupported");
@@ -215,18 +149,12 @@ public sealed class RemoteSideReleaseTests
         mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-release"
             ? new PeerTransportResponse(StatusCodes.Status500InternalServerError, """{"error":"internal error"}"""u8.ToArray())
             : null;
-        using HttpResponseMessage upstream500 = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage upstream500 = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
         upstream500.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
 
         mesh.InterceptOperation = null;
         mesh.Disconnected = true;
-        using HttpResponseMessage offline = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage offline = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
         offline.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject offlineBody = (await offline.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         offlineBody["refusal"]!.GetValue<string>().ShouldBe("SideOffline");
@@ -241,10 +169,7 @@ public sealed class RemoteSideReleaseTests
         using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
         mesh.SentRequests.Clear();
 
-        using HttpResponseMessage refused = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage refused = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
 
         refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
@@ -262,10 +187,7 @@ public sealed class RemoteSideReleaseTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
         mesh.SentRequests.Clear();
 
-        using HttpResponseMessage machinePaused = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage machinePaused = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
         machinePaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject machinePausedBody = (await machinePaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         machinePausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
@@ -277,10 +199,7 @@ public sealed class RemoteSideReleaseTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
         mesh.SentRequests.Clear();
 
-        using HttpResponseMessage peerPaused = await desktopClient.PostAsync(
-            new Uri("/api/machines/laptop-01/sides/wsl/release", UriKind.Relative),
-            content: null,
-            Token);
+        using HttpResponseMessage peerPaused = await PostReleaseAsync(desktopClient, "laptop-01", "wsl");
         peerPaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject peerPausedBody = (await peerPaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         peerPausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
@@ -297,15 +216,9 @@ public sealed class RemoteSideReleaseTests
         RefreshTokenFingerprint held = await follower.Roots.WriteLiveAsync(HeldEmail, "refresh-local-release", Token);
         await CredentialFiles.WriteAsync(leader.LiveDirectory, "refresh-live-owner", Token);
         await leader.WriteStateFileAsync(LiveEmail, Token);
-        string slot = Path.Combine(follower.Roots.Store, HeldEmail);
-        Directory.CreateDirectory(slot);
-        await File.WriteAllTextAsync(
-            Path.Combine(slot, ProfileFolderStore.ProfileFileName),
-            AppFactory.AccountJson(HeldEmail).ToJsonString(),
-            Token);
-        await HolderRecordFile.WriteAsync(slot, new HolderRecord(SideName.Wsl, held, leader.Clock.GetUtcNow()), Token);
+        _ = await leader.HeldProfileAsync(HeldEmail, new HolderRecord(SideName.Wsl, held, leader.Clock.GetUtcNow()), Token);
 
-        await StopPeerSyncWorkerAsync(leader);
+        await InProcessPeerMesh.StopPeerWorkersAsync(leader);
         PeerSyncTrigger trigger = leader.Services.GetRequiredService<PeerSyncTrigger>();
         _ = trigger.DrainPending();
 
@@ -316,14 +229,19 @@ public sealed class RemoteSideReleaseTests
         trigger.TryConsume().ShouldBeTrue();
     }
 
-    private static async Task StopPeerSyncWorkerAsync(AppFactory factory)
+    private static async Task<PeerTransportResponse> SendReleaseAsync(InProcessPeerMesh mesh, byte[] payload)
     {
-        foreach (IHostedService service in factory.Services.GetServices<IHostedService>())
-        {
-            if (service is PeerSyncWorker worker)
-            {
-                await worker.StopAsync(CancellationToken.None);
-            }
-        }
+        Result<PeerTransportResponse, string> response = await mesh.Desktop.Services.GetRequiredService<IPeerTransport>().SendAsync(
+            new PeerTransportRequest(
+                new TargetId(InProcessPeerMesh.LaptopId, InProcessPeerMesh.LocalSide),
+                "POST /api/peer/remote-release",
+                payload,
+                mesh.Desktop.Clock.GetUtcNow()),
+            Token);
+        response.IsSuccess.ShouldBeTrue();
+        return response.Value;
     }
+
+    private static Task<HttpResponseMessage> PostReleaseAsync(HttpClient client, string machine, string side) =>
+        client.PostAsync(new Uri($"/api/machines/{machine}/sides/{side}/release", UriKind.Relative), content: null, Token);
 }
