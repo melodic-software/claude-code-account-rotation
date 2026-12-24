@@ -1,9 +1,9 @@
-using System.Text;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -47,26 +47,9 @@ public sealed class PeerV2SlotTrackingTests
         harness.Side.OutgoingEmail = Previous;
         harness.Side.OutgoingRefreshToken = "refresh-prev-wsl";
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        await using ImportSide laptop = new(harness, withWslPeer: true);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([new Peer(harness.Side, null, harness.Store)]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
-
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-win");
+        await ImportAndCommitAsync(laptop, Outgoing, RemoteLocalSide, "refresh-music-win");
 
         string musicDefault = harness.FolderFor(Outgoing);
         HolderRecord? winHolder = await HolderRecordFile.ReadAsync(musicDefault, Token);
@@ -74,7 +57,7 @@ public sealed class PeerV2SlotTrackingTests
         winHolder.Side.ShouldBe(SideName.Windows);
         winHolder.SessionFamily.ShouldBeNull();
 
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, SideName.Wsl, "refresh-music-wsl");
+        await ImportAndCommitAsync(laptop, Outgoing, SideName.Wsl, "refresh-music-wsl");
 
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Previous), Token)).ShouldBeNull();
         string musicS2 = Path.Combine(musicDefault, SessionFamilyStore.SessionsDirectoryName, "s2");
@@ -95,12 +78,12 @@ public sealed class PeerV2SlotTrackingTests
             pairs,
             new AccountFiles(
                 profiles,
-                stateFile,
+                laptop.StateFile,
                 slots,
                 new RecoveryFiles(harness.Options, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
             new SwitchGuards(harness.Gate, logins, policy, harness.Quota, harness.Options, harness.Clock),
             new SwitchJournal(harness.AppData),
-            new StubAuthStatus(Incoming),
+            new CannedIdentity { Email = Incoming },
             NullLogger<LiveDirectorySwitch>.Instance);
         Result<SwitchOutcome, SwitchRefusal> winSwitched = await localSwitch.SwitchToAsync(new AccountEmail(Incoming), Token);
         winSwitched.IsSuccess.ShouldBeTrue(winSwitched.IsFailure ? winSwitched.Error.ToString() : null);
@@ -126,26 +109,9 @@ public sealed class PeerV2SlotTrackingTests
         await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
         RefreshTokenFingerprint parkedDefault = await harness.ParkedSlotAsync(Outgoing, "refresh-music-parked", Token);
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        await using ImportSide laptop = new(harness);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
-
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-remote");
+        await ImportAndCommitAsync(laptop, Outgoing, RemoteLocalSide, "refresh-music-remote");
 
         (await CredentialFiles.FingerprintAsync(harness.FolderFor(Outgoing), Token)).ShouldBe(parkedDefault);
         string musicS2 = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName, "s2");
@@ -155,7 +121,7 @@ public sealed class PeerV2SlotTrackingTests
         s2Holder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
 
         LiveOwner? owner = await new LiveOwnerRecord(harness.AppData, harness.Clock, NullLogger.Instance)
-            .ResolveAsync(CredentialFiles.Pair("refresh-music-remote").Fingerprint, await stateFile.ReadAccountBlockAsync(Token), Token);
+            .ResolveAsync(CredentialFiles.Pair("refresh-music-remote").Fingerprint, await laptop.StateFile.ReadAccountBlockAsync(Token), Token);
         owner.ShouldNotBeNull();
         owner.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
     }
@@ -182,24 +148,9 @@ public sealed class PeerV2SlotTrackingTests
                 harness.Clock.GetUtcNow().AddHours(-12)),
             Token);
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([new Peer(harness.Side, null, harness.Store)]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
+        await using ImportSide laptop = new(harness, withWslPeer: true);
 
-        int healed = await handler.ReconcileUntrackedReceiptHoldersAsync(Token);
+        int healed = await laptop.Handler.ReconcileUntrackedReceiptHoldersAsync(Token);
 
         healed.ShouldBe(1);
         (await CredentialFiles.FingerprintAsync(harness.FolderFor(Outgoing), Token)).ShouldBe(parkedDefault);
@@ -219,29 +170,10 @@ public sealed class PeerV2SlotTrackingTests
         _ = await harness.ParkedSlotAsync(Outgoing, "refresh-music-parked", Token);
         string reservedS2 = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName, "s2");
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        ScriptedLogins pendingLogins = new() { Busy = { Path.GetFullPath(reservedS2) } };
+        await using ImportSide laptop = new(harness, logins: pendingLogins);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers)
-            {
-                Logins = new StubRunningLogins(reservedS2),
-            },
-            config,
-            harness.Clock);
-
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-remote");
+        await ImportAndCommitAsync(laptop, Outgoing, RemoteLocalSide, "refresh-music-remote");
 
         Directory.Exists(reservedS2).ShouldBeFalse();
         string musicS3 = Path.Combine(harness.FolderFor(Outgoing), SessionFamilyStore.SessionsDirectoryName, "s3");
@@ -270,26 +202,9 @@ public sealed class PeerV2SlotTrackingTests
             await CredentialFiles.WriteAsync(secondary, "refresh-s" + index, Token);
         }
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        await using ImportSide laptop = new(harness);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
-
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-ninth");
+        await ImportAndCommitAsync(laptop, Outgoing, RemoteLocalSide, "refresh-music-ninth");
 
         HolderRecord? preserved = await HolderRecordFile.ReadAsync(musicDefault, Token);
         preserved.ShouldNotBeNull();
@@ -306,42 +221,16 @@ public sealed class PeerV2SlotTrackingTests
         Directory.CreateDirectory(outside);
         Directory.CreateSymbolicLink(harness.FolderFor(Outgoing), outside);
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        await using ImportSide laptop = new(harness);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
-
-        byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape("refresh-music-link").ToJsonString());
-        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-music-link").Fingerprint;
-        byte[] aad = PeerV2Protocol.ImportAad(Outgoing, RemoteLocalSide.Value, incomingFp.Sha256Hex);
-        PeerV2Protocol.PeerV2ImportRequestBody body = new()
-        {
-            Email = Outgoing,
-            TargetSide = RemoteLocalSide.Value,
-            Fingerprint = incomingFp.Sha256Hex,
-            Account = AppFactory.AccountJson(Outgoing),
-            SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-        };
-
-        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(_desktopMachine, body, Token);
+        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await laptop.Handler.ImportAsync(
+            _desktopMachine,
+            SealedImports.Body(laptop.DesktopCrypto, _laptopMachine, Outgoing, RemoteLocalSide, "refresh-music-link"),
+            Token);
 
         imported.IsFailure.ShouldBeTrue();
         (await CredentialFiles.FingerprintAsync(harness.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-prev").Fingerprint);
-        (await stateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Previous);
+        (await laptop.StateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Previous);
         File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
     }
 
@@ -358,26 +247,9 @@ public sealed class PeerV2SlotTrackingTests
         Directory.CreateDirectory(sessionsRoot);
         Directory.CreateSymbolicLink(Path.Combine(sessionsRoot, "s2"), outside);
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+        await using ImportSide laptop = new(harness);
 
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
-
-        await ImportAndCommitAsync(handler, desktopCrypto, Outgoing, RemoteLocalSide, "refresh-music-remote");
+        await ImportAndCommitAsync(laptop, Outgoing, RemoteLocalSide, "refresh-music-remote");
 
         File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
         string musicS3 = Path.Combine(sessionsRoot, "s3");
@@ -416,80 +288,73 @@ public sealed class PeerV2SlotTrackingTests
             },
             Token);
 
-        using var desktopKeys = PeerKeyMaterial.Generate();
-        using var laptopKeys = PeerKeyMaterial.Generate();
-        EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
-        {
-            SharedStore = true,
-            ProfilesRoot = harness.Store,
-            Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
-        };
-        ClaudeStateFile stateFile = new(harness.StateFilePath);
-        using PeerRegistry localPeers = new([]);
-        await using PeerV2ImportHandler handler = new(
-            laptopCrypto,
-            new PeerV2ImportStorage(harness.Options, stateFile, harness.Gate, localPeers),
-            config,
-            harness.Clock);
+        await using ImportSide laptop = new(harness);
 
-        Result<string, string> recovered = await handler.RecoverPendingPatchAsync(Token);
+        Result<string, string> recovered = await laptop.Handler.RecoverPendingPatchAsync(Token);
 
         recovered.IsSuccess.ShouldBeTrue(recovered.IsFailure ? recovered.Error : null);
         patchStore.Exists.ShouldBeFalse();
-        (await stateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+        (await laptop.StateFile.ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
         File.Exists(HolderRecordFile.PathIn(outside)).ShouldBeFalse();
     }
 
     private static async Task ImportAndCommitAsync(
-        PeerV2ImportHandler handler,
-        EcdsaEcdhPeerCrypto desktopCrypto,
+        ImportSide laptop,
         string email,
         SideName targetSide,
         string refreshToken)
     {
-        byte[] incomingBytes = Encoding.UTF8.GetBytes(CredentialFiles.Shape(refreshToken).ToJsonString());
-        RefreshTokenFingerprint incomingFp = CredentialFiles.Pair(refreshToken).Fingerprint;
-        byte[] aad = PeerV2Protocol.ImportAad(email, targetSide.Value, incomingFp.Sha256Hex);
-        PeerV2Protocol.PeerV2ImportRequestBody body = new()
-        {
-            Email = email,
-            TargetSide = targetSide.Value,
-            Fingerprint = incomingFp.Sha256Hex,
-            Account = AppFactory.AccountJson(email),
-            SealedCredentials = PeerV2Protocol.ToWire(desktopCrypto.Seal(incomingBytes, _laptopMachine, aad).Value),
-        };
-
-        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(_desktopMachine, body, Token);
+        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await laptop.Handler.ImportAsync(
+            _desktopMachine,
+            SealedImports.Body(laptop.DesktopCrypto, _laptopMachine, email, targetSide, refreshToken),
+            Token);
         imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
 
-        Result<PeerV2Protocol.PeerV2CommitResultView, string> committed = await handler.CommitAsync(
+        Result<PeerV2Protocol.PeerV2CommitResultView, string> committed = await laptop.Handler.CommitAsync(
             _desktopMachine,
             new PeerV2Protocol.PeerV2CommitBody { Email = email, TargetSide = targetSide.Value },
             Token);
         committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
     }
 
-    private sealed class StubAuthStatus(string email) : IClaudeCliAuthStatus
+    private sealed class ImportSide : IAsyncDisposable
     {
-        public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(LoggedIn: true, Email: email, AuthMethod: "oauth", OrganizationName: null, SubscriptionType: "max", ProjectsDirectory: null)));
-    }
+        private readonly PeerKeyMaterial _desktopKeys = PeerKeyMaterial.Generate();
+        private readonly PeerKeyMaterial _laptopKeys = PeerKeyMaterial.Generate();
+        private readonly PeerRegistry _localPeers;
 
-    private sealed class StubRunningLogins(string reservedFolder) : ILoginSessionRunner
-    {
-        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+        public ImportSide(WslSwitchHarness harness, bool withWslPeer = false, ILoginSessionRunner? logins = null)
+        {
+            DesktopCrypto = new(_desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = _laptopKeys.PublicBundle });
+            EcdsaEcdhPeerCrypto laptopCrypto = new(_laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = _desktopKeys.PublicBundle });
 
-        public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(harness.Root, harness.AppData, harness.LiveDirectory) with
+            {
+                SharedStore = true,
+                ProfilesRoot = harness.Store,
+                Machine = new MachineConfiguration(_laptopMachine, "Laptop", MachineRole.Peer),
+            };
+            StateFile = new(harness.StateFilePath);
+            _localPeers = new(withWslPeer ? [new Peer(harness.Side, null, harness.Store)] : []);
+            Handler = new(
+                laptopCrypto,
+                new PeerV2ImportStorage(harness.Options, StateFile, harness.Gate, _localPeers) { Logins = logins },
+                config,
+                harness.Clock);
+        }
 
-        public LoginSession? Status(LoginSessionId id) => null;
+        public PeerV2ImportHandler Handler { get; }
 
-        public bool IsRunningAgainst(string folderPath) =>
-            string.Equals(
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath)),
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(reservedFolder)),
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        public EcdsaEcdhPeerCrypto DesktopCrypto { get; }
+
+        public ClaudeStateFile StateFile { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Handler.DisposeAsync();
+            _localPeers.Dispose();
+            _laptopKeys.Dispose();
+            _desktopKeys.Dispose();
+        }
     }
 }

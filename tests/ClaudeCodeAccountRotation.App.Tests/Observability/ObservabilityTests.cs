@@ -124,15 +124,9 @@ public sealed class ObservabilityTests
             environment: static _ => null);
         disabled.IsEnabled.ShouldBeFalse();
 
-        List<(Uri Uri, string Body)> posted = [];
-        using var handler = new StubOtlpHandler((uri, body) => posted.Add((uri, body)));
-        using var enabled = new OtlpJsonExporter(
-            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-            NullLogger<OtlpJsonExporter>.Instance,
-            environment: static _ => null,
-            clientFactory: () => new HttpClient(handler, disposeHandler: false));
-        enabled.IsEnabled.ShouldBeTrue();
-        enabled.StartListeners();
+        using var otlp = new OtlpCapture();
+        otlp.Exporter.IsEnabled.ShouldBeTrue();
+        otlp.Exporter.StartListeners();
 
         using var telemetry = new AppTelemetry();
         using (Activity? span = telemetry.StartActivity("ci.test_export"))
@@ -144,11 +138,11 @@ public sealed class ObservabilityTests
         }
 
         telemetry.RecordCiRotation("smart_rotate", "REVIEWS");
-        await enabled.FlushOnceAsync(TestContext.Current.CancellationToken);
+        await otlp.Exporter.FlushOnceAsync(TestContext.Current.CancellationToken);
 
-        posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
-        posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/metrics", StringComparison.Ordinal));
-        foreach ((_, string body) in posted)
+        otlp.Posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
+        otlp.Posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/metrics", StringComparison.Ordinal));
+        foreach ((_, string body) in otlp.Posted)
         {
             body.ShouldNotContain("must-not-export");
             body.ShouldNotContain("session=secret");
@@ -164,15 +158,8 @@ public sealed class ObservabilityTests
         {
             DateTimeOffset firstMeasuredAt = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
             var clock = new TestClock(firstMeasuredAt);
-            List<(Uri Uri, string Body)> posted = [];
-            using var handler = new StubOtlpHandler((uri, body) => posted.Add((uri, body)));
-            using var exporter = new OtlpJsonExporter(
-                new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-                NullLogger<OtlpJsonExporter>.Instance,
-                environment: static _ => null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false),
-                clock: clock);
-            exporter.StartListeners();
+            using var otlp = new OtlpCapture(clock: clock);
+            otlp.Exporter.StartListeners();
 
             var quota = new QuotaState();
             AccountEmail email = AccountEmail.Parse("otlp@example.com").Value;
@@ -194,9 +181,9 @@ public sealed class ObservabilityTests
             telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 2);
             telemetry.RecordSwitch("local", succeeded: true, elapsedMs: 80.0);
 
-            await exporter.FlushOnceAsync(TestContext.Current.CancellationToken);
+            await otlp.Exporter.FlushOnceAsync(TestContext.Current.CancellationToken);
 
-            (Uri _, string metricsBody) = posted.Single(item => item.Uri.AbsolutePath.EndsWith("/v1/metrics", StringComparison.Ordinal));
+            string metricsBody = otlp.Body("/v1/metrics");
             JsonArray metrics = JsonNode.Parse(metricsBody)!["resourceMetrics"]![0]!["scopeMetrics"]![0]!["metrics"]!.AsArray();
 
             JsonObject counterMetric = metrics.Select(static n => n!.AsObject())
@@ -380,14 +367,4 @@ public sealed class ObservabilityTests
 
     private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
         new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
-
-    private sealed class StubOtlpHandler(Action<Uri, string> onPost) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            onPost(request.RequestUri!, body);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
 }
