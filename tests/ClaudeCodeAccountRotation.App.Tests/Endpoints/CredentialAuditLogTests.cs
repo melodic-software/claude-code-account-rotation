@@ -282,6 +282,6 @@ public sealed class CredentialAuditLogTests
             "yyyy-MM-ddTHH:mm:ss.fffZ",
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
-        (DateTimeOffset.UtcNow - parsed).Duration().ShouldBeLessThan(TimeSpan.FromSeconds(5));
+        (TimeProvider.System.GetUtcNow() - parsed).Duration().ShouldBeLessThan(TimeSpan.FromSeconds(5));
     }
 }

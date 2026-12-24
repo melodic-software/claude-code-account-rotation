@@ -155,7 +155,7 @@ public sealed class SideEndpointTests
             Path.Combine(slot, ProfileFolderStore.ProfileFileName),
             new JsonObject { ["accountUuid"] = "uuid", ["emailAddress"] = Outgoing }.ToJsonString(),
             Token);
-        await HolderRecordFile.WriteAsync(slot, new HolderRecord(SideName.Wsl, held, DateTimeOffset.UtcNow), Token);
+        await HolderRecordFile.WriteAsync(slot, new HolderRecord(SideName.Wsl, held, TimeProvider.System.GetUtcNow()), Token);
         using HttpClient client = leader.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PostAsync(_release, content: null, Token);

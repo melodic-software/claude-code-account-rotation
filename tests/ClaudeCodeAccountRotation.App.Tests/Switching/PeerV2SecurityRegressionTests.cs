@@ -624,14 +624,14 @@ public sealed class PeerV2SecurityRegressionTests
             PeerV2ImportReceiptStore store = new(root);
             RefreshTokenFingerprint peerAFp = CredentialFiles.Pair("refresh-offline-peer-a").Fingerprint;
             await store.RecordAsync(
-                new PeerV2ImportReceipt(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, null, null, null, DateTimeOffset.UtcNow),
+                new PeerV2ImportReceipt(_peerA, new AccountEmail(Incoming), RemoteLocalSide, peerAFp, null, null, null, TimeProvider.System.GetUtcNow()),
                 Token);
 
             for (int index = 0; index < 80; index++)
             {
                 RefreshTokenFingerprint fp = CredentialFiles.Pair("refresh-peer-b-" + index).Fingerprint;
                 await store.RecordAsync(
-                    new PeerV2ImportReceipt(_peerB, new AccountEmail(Outgoing), RemoteLocalSide, fp, null, null, null, DateTimeOffset.UtcNow),
+                    new PeerV2ImportReceipt(_peerB, new AccountEmail(Outgoing), RemoteLocalSide, fp, null, null, null, TimeProvider.System.GetUtcNow()),
                     Token);
             }
 

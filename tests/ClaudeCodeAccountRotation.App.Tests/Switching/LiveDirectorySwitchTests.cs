@@ -94,7 +94,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await journal.WriteAsync(new SwitchJournalEntry(
             Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
             Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
-            step, DateTimeOffset.UtcNow), Token);
+            step, TimeProvider.System.GetUtcNow()), Token);
         return journal;
     }
 
@@ -883,7 +883,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         {
             ["fingerprint"] = CredentialFiles.Pair("refresh-b").Fingerprint.Sha256Hex,
             ["email"] = "b@example.com",
-            ["at"] = DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            ["at"] = TimeProvider.System.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         };
         await File.WriteAllTextAsync(LiveOwnerPath, record.ToJsonString(), Token);
 
@@ -916,7 +916,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-c", Token);
         JsonObject fresh = AccountJson("c@example.com");
-        fresh["profileFetchedAt"] = DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds();
+        fresh["profileFetchedAt"] = TimeProvider.System.GetUtcNow().AddMinutes(1).ToUnixTimeMilliseconds();
         JsonObject state = new() { ["numStartups"] = 9, ["oauthAccount"] = fresh };
         await File.WriteAllTextAsync(_stateFilePath, state.ToJsonString(), Token);
 

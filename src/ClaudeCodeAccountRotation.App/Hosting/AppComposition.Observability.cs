@@ -91,7 +91,8 @@ internal static partial class AppComposition
             hashWebhookEmailsResolver: () => configuration.EffectiveObservability.HashAccountEmailsInMetrics));
         services.AddHostedService(provider => new OtlpJsonExporter(
             configuration.EffectiveObservability,
-            provider.GetRequiredService<ILogger<OtlpJsonExporter>>()));
+            provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
+            clock: provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton(provider => new CiLaneAttributionStore(
             configuration.AppDataDirectory,
             provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));
