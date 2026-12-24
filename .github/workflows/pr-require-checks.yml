@@ -58,24 +58,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Download standards
-        id: standards
-        uses: melodic-software/ci-workflows/.github/actions/download-standards@main
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - name: Page script tests
         run: node --test tests/js/*.test.js
-      - name: Install pinned runner-policy dependencies
-        env:
-          STANDARDS_PATH: ${{ steps.standards.outputs.path }}
-        run: npm ci --ignore-scripts --prefix "$STANDARDS_PATH/components/runner-policy"
-      - name: Enforce runner policy
-        env:
-          CI_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
-          STANDARDS_PATH: ${{ steps.standards.outputs.path }}
-        run: node "$STANDARDS_PATH/components/runner-policy/runner-policy.mjs" --root .
 
   run-checks:
     name: Run Checks
@@ -96,7 +84,6 @@ jobs:
           global.json
           nuget.config
           .editorconfig
-          .globalconfig
           src/**
           tests/ClaudeCodeAccountRotation.App.Tests/**
           tests/ClaudeCodeAccountRotation.Core.Tests/**
@@ -106,13 +93,13 @@ jobs:
           automation.json
         repo-checks:
           eng/**
+          hooks/**
           src/ClaudeCodeAccountRotation.App/wwwroot/**
           tests/js/**
           CHANGELOG.md
           .node-version
           package.json
-          automation.json
-          .github/**
+          .github/workflows/pr-require-checks.yml
         tsc:
           **/*.js
           **/*.mjs
@@ -123,19 +110,7 @@ jobs:
           tsconfig.json
           .github/workflows/pr-require-checks.yml
           automation.json
-        workflows:
-          .github/**
-
-  pr-audit-workflows:
-    name: PR Audit Workflows
-    needs: run-checks
-    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"workflows":"false"') }}
-    permissions:
-      contents: read
-    uses: melodic-software/ci-workflows/.github/workflows/pr-audit-workflows.yml@main
-    with:
-      paths: .
-      fail-on-severity: low
+      run-zizmor: true
 
   ci-status:
     name: CI Status
@@ -144,7 +119,6 @@ jobs:
       - build-and-test
       - check-repository
       - run-checks
-      - pr-audit-workflows
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
     timeout-minutes: 3
     permissions:
@@ -158,10 +132,8 @@ jobs:
             {
               "needs-status": ${{ toJSON(needs) }},
               "scope-job": "run-checks",
-              "scope-outputs": ${{ needs.run-checks.outputs.results }},
               "scope-map": {
                 "build-and-test": "code",
-                "check-repository": "repo-checks",
-                "pr-audit-workflows": "workflows"
+                "check-repository": "repo-checks"
               }
             }

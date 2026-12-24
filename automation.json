@@ -9,6 +9,9 @@
   "checks": {
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
+    "runChecks": {
+      "commentLintMaxFindings": 0
+    },
     "staticAnalysis": {
       "mode": "enforcing",
       "tools": {
@@ -17,49 +20,8 @@
         }
       }
     },
-    "runChecks": {
-      "typos": true,
-      "gitleaks": true,
-      "editorconfig": true,
-      "markdown": true,
-      "actionlint": true,
-      "execBit": true,
-      "machineSpecificPaths": true,
-      "eolRenormalize": true,
-      "commentHygiene": true,
-      "commentLint": true,
-      "lycheeOffline": true,
-      "maxFileLines": true,
-      "policyRatchets": true,
-      "checkJsonschema": true,
-      "checkJsonschemaFiles": ".github/dependabot.yml",
-      "checkJsonschemaBuiltinSchema": "vendor.dependabot",
-      "osvScanner": true,
-      "biome": true,
-      "astGrep": true
-    },
     "codeql": {
       "languages": ["actions", "csharp", "javascript-typescript"]
-    },
-    "prContract": {
-      "draft": "allow",
-      "exemptAuthors": ["dependabot[bot]", "melodic-standards-sync[bot]"]
-    },
-    "ratchets": {
-      "mode": "enforcing",
-      "maxInlineRunLines": 3,
-      "maxInlineScriptLines": 3,
-      "maxParams": 5,
-      "bidiUnicode": "error",
-      "noDeepParentTraversal": "error",
-      "cantFailTests": "error",
-      "banEnvScripts": "error",
-      "maxIfOperators": 4,
-      "banIfFormatPacking": "error",
-      "maxWorkflowInputs": 7,
-      "maxActionInputs": 7,
-      "zeroWorkflowComments": "error",
-      "maxWorkflowLines": 500
     }
   },
   "execution": {

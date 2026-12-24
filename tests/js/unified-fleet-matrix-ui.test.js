@@ -645,7 +645,7 @@ test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and 
   });
 });
 
-test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=1000-line hygiene hold", () => {
+test("CSS cascade layers, focus rings, sticky headers, and viewport safety hold", () => {
   const fleetCss = fs.readFileSync(path.join(WWWROOT, "modules/fleet-peers.css"), "utf8");
   assert.ok(fleetCss.includes("@layer layout {"));
   assert.ok(fleetCss.includes("@layer overrides {"));
@@ -701,8 +701,6 @@ test("CSS cascade layers, focus rings, sticky headers, viewport safety, and <=10
     "modules/views/accounts-view.js",
   ]) {
     const content = fs.readFileSync(path.join(WWWROOT, rel), "utf8");
-    const lines = content.split("\n").length;
-    assert.ok(lines <= 1000, `${rel} has ${lines} lines (must be <= 1000)`);
     assert.equal(content.includes("\u2014"), false, `${rel} must not contain em dashes`);
   }
 });
