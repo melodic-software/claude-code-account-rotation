@@ -1,33 +1,67 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const {
-  WWWROOT,
   NOW,
   makeAccount,
-  createFakeDom,
   makeStubApi,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
 } = require("./wave4-test-harness.js");
 
-const loadMod = (rel) => import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
+const withDom = (fn) =>
+  withFakeDom({ window: { localStorage: null, matchMedia: () => ({ matches: false }) } }, fn);
 
-async function withDom(fn) {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = {
-    localStorage: null,
-    matchMedia: () => ({ matches: false }),
-  };
-  try {
-    return await fn(fakeDocument);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+const findButton = (root, text) =>
+  root.findAll((n) => n.tagName === "BUTTON" && n.textContent === text)[0];
+
+const makeIntakeCatalog = () => ({
+  configured: true,
+  roles: [
+    {
+      prefix: "INTAKE",
+      organization: "octo",
+      tokenSecret: "INTAKE_CLAUDE_CODE_OAUTH_TOKEN",
+      keySecret: "INTAKE_CLAUDE_API_KEY",
+      keyed: true,
+    },
+  ],
+});
+
+const makeOldCredential = () => ({
+  path: "quarantine/one.json",
+  area: "quarantine",
+  ageSeconds: 120,
+  sizeBytes: 64,
+});
+
+async function openScannedAccounts(api) {
+  const { createAccountsView } = await loadMod("views/accounts-view.js");
+  const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+  const view = createAccountsView();
+  const render = () =>
+    view.render({
+      dashboard: makeSampleDashboard([makeAccount("a@example.com")]),
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      policy: {},
+      api,
+      onStateChange: () => {},
+      onInspect: () => {},
+      onAddAccount: () => {},
+      onRerender: () => {},
+    });
+  findButton(render(), "Scan files").dispatch("click");
+  await new Promise((r) => setImmediate(r));
+  return render();
+}
+
+function selectFirstOldCredential(dom) {
+  const box = dom
+    .findAll((n) => n.className === "cleanup-row")[0]
+    .findAll((n) => n.type === "checkbox")[0];
+  box.checked = true;
+  box.dispatch("change");
 }
 
 test("assign-view persists billing-safety checkboxes across rerenders, disables Clear edits at 0 edits, and shows zero-match empty state", async () => {
@@ -49,18 +83,7 @@ test("assign-view persists billing-safety checkboxes across rerenders, disables 
     });
     const dashboard = {
       ...makeSampleDashboard([acct]),
-      laneCatalog: {
-        configured: true,
-        roles: [
-          {
-            prefix: "INTAKE",
-            organization: "octo",
-            tokenSecret: "INTAKE_CLAUDE_CODE_OAUTH_TOKEN",
-            keySecret: "INTAKE_CLAUDE_API_KEY",
-            keyed: true,
-          },
-        ],
-      },
+      laneCatalog: makeIntakeCatalog(),
     };
     const view = createAssignView();
     const render = () =>
@@ -75,9 +98,7 @@ test("assign-view persists billing-safety checkboxes across rerenders, disables 
       });
 
     let dom = render();
-    const clearBtn0 = dom.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Clear edits",
-    )[0];
+    const clearBtn0 = findButton(dom, "Clear edits");
     assert.equal(clearBtn0.disabled, true);
     assert.equal(clearBtn0.title, "No unsaved edits");
 
@@ -111,7 +132,7 @@ test("assign-view persists billing-safety checkboxes across rerenders, disables 
     search.dispatch("input");
     dom = render();
     assert.match(dom.collectText(), /No roles match the active filter\./);
-    assert.ok(dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Reset filters")[0]);
+    assert.ok(findButton(dom, "Reset filters"));
   });
 });
 
@@ -147,16 +168,12 @@ test("fleet-view deduplicates Usage Alerts with Burn queue link, preserves draft
       });
 
     let dom = render();
-    const reviewBtn = dom.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Review in Burn queue",
-    )[0];
+    const reviewBtn = findButton(dom, "Review in Burn queue");
     assert.ok(reviewBtn, "Fleet shows compact Usage Alerts link instead of full duplicate card");
     reviewBtn.dispatch("click");
     assert.deepEqual(switchedTo, { tab: "burn" });
 
-    assert.ok(
-      dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Inspect status JSON")[0],
-    );
+    assert.ok(findButton(dom, "Inspect status JSON"));
 
     const labelInput = dom.querySelector('[data-focus-key="fleet-machine-label"]');
     labelInput.value = "Unsaved Draft";
@@ -181,19 +198,10 @@ test("fleet-view deduplicates Usage Alerts with Burn queue link, preserves draft
 
 test("accounts-view disables Delete selected at 0, uses singular Delete file CTA, and adds Clear filter on history empty state", async () => {
   await withDom(async () => {
-    const { createAccountsView } = await loadMod("views/accounts-view.js");
-    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
     const confirms = [];
     const toasts = [];
     const api = makeStubApi({
-      fetchOldCredentials: async () => [
-        {
-          path: "quarantine/one.json",
-          area: "quarantine",
-          ageSeconds: 120,
-          sizeBytes: 64,
-        },
-      ],
+      fetchOldCredentials: async () => [makeOldCredential()],
       confirm: async (opts) => {
         confirms.push(opts);
         return true;
@@ -208,26 +216,7 @@ test("accounts-view disables Delete selected at 0, uses singular Delete file CTA
         return res;
       },
     });
-    const view = createAccountsView();
-    const render = () =>
-      view.render({
-        dashboard: makeSampleDashboard([makeAccount("a@example.com")]),
-        sides: [],
-        state: { ...DEFAULT_VIEW_V2 },
-        policy: {},
-        api,
-        onStateChange: () => {},
-        onInspect: () => {},
-        onAddAccount: () => {},
-        onRerender: () => {},
-      });
-
-    let dom = render();
-    dom
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Scan files")[0]
-      .dispatch("click");
-    await new Promise((r) => setImmediate(r));
-    dom = render();
+    const dom = await openScannedAccounts(api);
 
     const delBtn = dom.findAll(
       (n) => n.tagName === "BUTTON" && n.collectText().includes("Delete selected"),
@@ -235,11 +224,7 @@ test("accounts-view disables Delete selected at 0, uses singular Delete file CTA
     assert.equal(delBtn.disabled, true);
     assert.equal(delBtn.title, "Select files to delete");
 
-    const box = dom
-      .findAll((n) => n.className === "cleanup-row")[0]
-      .findAll((n) => n.type === "checkbox")[0];
-    box.checked = true;
-    box.dispatch("change");
+    selectFirstOldCredential(dom);
     assert.equal(delBtn.disabled, false);
 
     delBtn.dispatch("click");
@@ -326,8 +311,6 @@ test("ledger-grid sets aria-colspan, omits aria-controls when collapsed, hides s
 
 test("accounts-view Delete selected sends POST /api/old-credentials/delete once without nested runAction double-lock", async () => {
   await withDom(async () => {
-    const { createAccountsView } = await loadMod("views/accounts-view.js");
-    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
     const inFlight = new Set();
     const sent = [];
     const toasts = [];
@@ -347,14 +330,7 @@ test("accounts-view Delete selected sends POST /api/old-credentials/delete once 
       }
     };
     const api = makeStubApi({
-      fetchOldCredentials: async () => [
-        {
-          path: "quarantine/one.json",
-          area: "quarantine",
-          ageSeconds: 120,
-          sizeBytes: 64,
-        },
-      ],
+      fetchOldCredentials: async () => [makeOldCredential()],
       confirm: async () => true,
       showToast: (text, kind) => toasts.push({ text, kind }),
       isActionInFlight: (key) => inFlight.has(key),
@@ -366,32 +342,9 @@ test("accounts-view Delete selected sends POST /api/old-credentials/delete once 
         }),
     });
 
-    const view = createAccountsView();
-    const render = () =>
-      view.render({
-        dashboard: makeSampleDashboard([makeAccount("a@example.com")]),
-        sides: [],
-        state: { ...DEFAULT_VIEW_V2 },
-        policy: {},
-        api,
-        onStateChange: () => {},
-        onInspect: () => {},
-        onAddAccount: () => {},
-        onRerender: () => {},
-      });
+    const dom = await openScannedAccounts(api);
 
-    let dom = render();
-    dom
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Scan files")[0]
-      .dispatch("click");
-    await new Promise((r) => setImmediate(r));
-    dom = render();
-
-    const box = dom
-      .findAll((n) => n.className === "cleanup-row")[0]
-      .findAll((n) => n.type === "checkbox")[0];
-    box.checked = true;
-    box.dispatch("change");
+    selectFirstOldCredential(dom);
 
     const delBtn = dom.findAll(
       (n) => n.tagName === "BUTTON" && n.collectText().includes("Delete selected"),
@@ -585,14 +538,10 @@ test("fleet-view formats local times via format.js, locks loading diagnostics bu
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
 
-    const retryBtn = currentDom.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Retry",
-    )[0];
+    const retryBtn = findButton(currentDom, "Retry");
     assert.ok(retryBtn);
     retryBtn.dispatch("click");
-    const retryingBtn = currentDom.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Retrying...",
-    )[0];
+    const retryingBtn = findButton(currentDom, "Retrying...");
     assert.ok(retryingBtn, "foreground reloadConfig must immediately render Retrying...");
     assert.equal(retryingBtn.disabled, true);
     resolveConfig({
@@ -784,18 +733,7 @@ test("drawer-secrets API key panel attaches aria-invalid only for missing-key er
     });
     const dashboard = {
       ...makeSampleDashboard([acct]),
-      laneCatalog: {
-        configured: true,
-        roles: [
-          {
-            prefix: "INTAKE",
-            organization: "octo",
-            tokenSecret: "INTAKE_CLAUDE_CODE_OAUTH_TOKEN",
-            keySecret: "INTAKE_CLAUDE_API_KEY",
-            keyed: true,
-          },
-        ],
-      },
+      laneCatalog: makeIntakeCatalog(),
     };
     const panel = buildApiKeyPanel({
       account: acct,
