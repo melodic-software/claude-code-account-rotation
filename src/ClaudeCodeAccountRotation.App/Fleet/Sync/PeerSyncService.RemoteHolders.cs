@@ -15,11 +15,9 @@ internal sealed partial class PeerSyncService
         MachineId machine,
         CancellationToken cancellationToken)
     {
-        RemoteSwitchJournal remoteJournal = _localSources.RemoteJournal
-            ?? new RemoteSwitchJournal(_localSources.SwitchOptions.AppDataDirectory);
         try
         {
-            return await HasOpenRemoteSwitchForAsync(remoteJournal, machine, cancellationToken)
+            return await HasOpenRemoteSwitchForAsync(machine, cancellationToken)
                 ? null
                 : _clock.GetUtcNow();
         }
@@ -46,22 +44,18 @@ internal sealed partial class PeerSyncService
             return;
         }
 
-        RemoteSwitchJournal remoteJournal = _localSources.RemoteJournal
-            ?? new RemoteSwitchJournal(_localSources.SwitchOptions.AppDataDirectory);
-        if (await HasOpenRemoteSwitchForAsync(remoteJournal, snapshot.MachineId, cancellationToken))
+        if (await HasOpenRemoteSwitchForAsync(snapshot.MachineId, cancellationToken))
         {
             return;
         }
 
-        using IDisposable? permit = _localSources.Gate is null
-            ? null
-            : await _localSources.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
-        if (_localSources.Gate is not null && permit is null)
+        using IDisposable? permit = await _localSources.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        if (permit is null)
         {
             return;
         }
 
-        if (await HasOpenRemoteSwitchForAsync(remoteJournal, snapshot.MachineId, cancellationToken))
+        if (await HasOpenRemoteSwitchForAsync(snapshot.MachineId, cancellationToken))
         {
             return;
         }
@@ -69,11 +63,10 @@ internal sealed partial class PeerSyncService
         await DropStaleRemoteHoldersLockedAsync(profilesRoot, snapshot, observedNotBefore, cancellationToken);
     }
 
-    private static async Task<bool> HasOpenRemoteSwitchForAsync(
-        RemoteSwitchJournal journal,
+    private async Task<bool> HasOpenRemoteSwitchForAsync(
         MachineId machine,
         CancellationToken cancellationToken) =>
-        await journal.ReadOpenAsync(cancellationToken) is RemoteSwitchJournalEntry open
+        await _localSources.RemoteJournal.ReadOpenAsync(cancellationToken) is RemoteSwitchJournalEntry open
         && open.Target.Machine == machine;
 
     private async Task DropStaleRemoteHoldersLockedAsync(

@@ -408,15 +408,14 @@ internal sealed partial class CiFailoverCoordinator(
     {
         List<string> rolePrefixes = [.. targets.Select(static target => target.Role.Prefix)];
         bool writesToken = targets.Any(context.MayWriteToken);
-        bool wantsKey = targets.Any(context.MayWriteKey);
-        if (wantsKey && context.Keying.KeyHalfRefusal is string keyHalfRefusal)
+        HashSet<CiRole> keyRoles = [.. targets.Where(context.MayWriteKey).Select(static target => target.Role)];
+        if (keyRoles.Count > 0 && context.Keying.KeyHalfRefusal is string keyHalfRefusal)
         {
             return Result<RotationPlan, SmartRotateResult>.Failure(
                 Refuse(context.Request, "CatalogUnreadable", keyHalfRefusal, skippedRoles: rolePrefixes));
         }
 
-        HashSet<CiRole> keyRoles = [.. targets.Where(context.MayWriteKey).Select(static target => target.Role)];
-        if (wantsKey && context.IsAutoFailover)
+        if (keyRoles.Count > 0 && context.IsAutoFailover)
         {
             (HashSet<string> runningOrgs, bool rateLimited, string? error) =
                 await CheckAutoFailoverCostGatesAsync(keyRoles, cancellationToken);
@@ -748,27 +747,21 @@ internal sealed partial class CiFailoverCoordinator(
 
         private void ClearAccountLocked(string account)
         {
-            foreach (LatchKey key in _emittedLatches.Keys.Where(k => string.Equals(k.Account, account, StringComparison.OrdinalIgnoreCase)).ToList())
-            {
-                _ = _emittedLatches.Remove(key);
-            }
-
-            foreach (LatchKey key in _rotationAttempts.Keys.Where(k => string.Equals(k.Account, account, StringComparison.OrdinalIgnoreCase)).ToList())
-            {
-                _ = _rotationAttempts.Remove(key);
-            }
+            RemoveWhere(_emittedLatches, pair => string.Equals(pair.Key.Account, account, StringComparison.OrdinalIgnoreCase));
+            RemoveWhere(_rotationAttempts, pair => string.Equals(pair.Key.Account, account, StringComparison.OrdinalIgnoreCase));
         }
 
         private void PruneExpiredLocked(DateTimeOffset now)
         {
-            foreach (LatchKey key in _emittedLatches.Where(pair => pair.Value.ResetsAt is DateTimeOffset r && r < now).Select(static pair => pair.Key).ToList())
-            {
-                _ = _emittedLatches.Remove(key);
-            }
+            RemoveWhere(_emittedLatches, pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now);
+            RemoveWhere(_rotationAttempts, pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now);
+        }
 
-            foreach (LatchKey key in _rotationAttempts.Where(pair => pair.Value.ResetsAt is DateTimeOffset r && r < now).Select(static pair => pair.Key).ToList())
+        private static void RemoveWhere<TValue>(Dictionary<LatchKey, TValue> latches, Func<KeyValuePair<LatchKey, TValue>, bool> matches)
+        {
+            foreach (LatchKey key in latches.Where(matches).Select(static pair => pair.Key).ToList())
             {
-                _ = _rotationAttempts.Remove(key);
+                _ = latches.Remove(key);
             }
         }
     }

@@ -31,9 +31,9 @@ internal sealed record PeerLocalTelemetrySources(
     RecoveryFiles Recovery,
     ILoginSessionRunner Logins)
 {
-    public CredentialMutationGate? Gate { get; init; }
+    public required CredentialMutationGate Gate { get; init; }
 
-    public RemoteSwitchJournal? RemoteJournal { get; init; }
+    public required RemoteSwitchJournal RemoteJournal { get; init; }
 }
 
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);

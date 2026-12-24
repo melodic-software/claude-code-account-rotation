@@ -403,6 +403,9 @@ internal sealed class DashboardState
 
 internal sealed record PreSwitchWindows(DateTimeOffset? FiveHourResetsAt, DateTimeOffset? SevenDayResetsAt)
 {
+    public static PreSwitchWindows? From(StatuslineSnapshot? before) =>
+        before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
+
     public bool StillCarriedBy(StatuslineSnapshot snapshot) =>
         FiveHourResetsAt == snapshot.FiveHourResetsAt && SevenDayResetsAt == snapshot.SevenDayResetsAt;
 }
