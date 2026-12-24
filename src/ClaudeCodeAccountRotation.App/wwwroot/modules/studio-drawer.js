@@ -63,7 +63,9 @@ export function syncActionButtons(activeActions) {
   if (typeof document.querySelectorAll !== "function") {
     return;
   }
-  for (const btn of document.querySelectorAll("[data-action-key]")) {
+  /** @type {NodeListOf<HTMLButtonElement>} */
+  const actionButtons = document.querySelectorAll("[data-action-key]");
+  for (const btn of actionButtons) {
     const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
     if (!key) {
       continue;
@@ -204,7 +206,7 @@ function resolveSaveFlags(saved, sendUi) {
 export function createStudioDrawer(host, options = {}) {
   const { onStateChange, onPolicyChange, onSaveServer, api } = options;
   let openState = false;
-  let policy = { ...DEFAULT_AUTOMATION_POLICY };
+  let policy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
   let uiDirty = false;
   const dirtyPolicyKeys = new Set();
   let lastState = null;

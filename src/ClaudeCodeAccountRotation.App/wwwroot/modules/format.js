@@ -275,6 +275,7 @@ export function stale(capturedAt, from) {
 export function asOf(capturedAt, source, from) {
   const taken = new Date(capturedAt);
   const sameDay = taken.toDateString() === new Date(from).toDateString();
+  /** @type {Intl.DateTimeFormatOptions} */
   const time = { hour: "numeric", minute: "2-digit" };
   const stamp = sameDay
     ? taken.toLocaleTimeString([], time)

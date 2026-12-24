@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node"],
+    "paths": {
+      "/modules/*": ["./src/ClaudeCodeAccountRotation.App/wwwroot/modules/*"]
+    },
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false
+  },
+  "include": ["src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js", "eng/verify-live.mjs"]
+}
