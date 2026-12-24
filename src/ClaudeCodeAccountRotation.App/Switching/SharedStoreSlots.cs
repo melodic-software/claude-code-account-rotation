@@ -86,38 +86,27 @@ internal sealed partial class SharedStoreSlots
             return;
         }
 
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                return;
-            }
-
-            bool holdsPair = File.Exists(Path.Combine(folderPath, FileSystemCredentialPairStore.FileName));
-            if (await ReadAsync(account, folderPath, holdsPair, live, cancellationToken) is not { StaleRecord: true } current
-                || current.Record != observed.Record)
-            {
-                return;
-            }
-
-            await HolderRecordFile.DeleteAsync(folderPath, cancellationToken);
-            if (holdsPair)
-            {
-                LogRecordDroppedForPair(account.Value);
-            }
-            else
-            {
-                LogRecordDroppedForFingerprint(account.Value);
-            }
+            return;
         }
-        finally
+
+        bool holdsPair = File.Exists(Path.Combine(folderPath, FileSystemCredentialPairStore.FileName));
+        if (await ReadAsync(account, folderPath, holdsPair, live, cancellationToken) is not { StaleRecord: true } current
+            || current.Record != observed.Record)
         {
-            permit?.Dispose();
+            return;
+        }
+
+        await HolderRecordFile.DeleteAsync(folderPath, cancellationToken);
+        if (holdsPair)
+        {
+            LogRecordDroppedForPair(account.Value);
+        }
+        else
+        {
+            LogRecordDroppedForFingerprint(account.Value);
         }
     }
 
@@ -175,32 +164,21 @@ internal sealed partial class SharedStoreSlots
             return;
         }
 
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await _gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        if (permit is null)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                return;
-            }
-
-            bool holdsPair = File.Exists(Path.Combine(folderPath, FileSystemCredentialPairStore.FileName));
-            if (await ReadSupersededAsync(account, folderPath, holdsPair, live, cancellationToken) is not { Stale: true } current
-                || current.Record != observed.Record)
-            {
-                return;
-            }
-
-            await SupersededFamilyFile.DeleteAsync(folderPath, cancellationToken);
-            LogSupersededDropped(account.Value);
+            return;
         }
-        finally
+
+        bool holdsPair = File.Exists(Path.Combine(folderPath, FileSystemCredentialPairStore.FileName));
+        if (await ReadSupersededAsync(account, folderPath, holdsPair, live, cancellationToken) is not { Stale: true } current
+            || current.Record != observed.Record)
         {
-            permit?.Dispose();
+            return;
         }
+
+        await SupersededFamilyFile.DeleteAsync(folderPath, cancellationToken);
+        LogSupersededDropped(account.Value);
     }
 
     public Task ReleaseAsync(string folderPath, CancellationToken cancellationToken) =>

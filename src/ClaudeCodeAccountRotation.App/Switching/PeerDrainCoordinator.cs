@@ -70,11 +70,8 @@ internal sealed class PeerDrainCoordinator : IDisposable
             IDisposable? permit = null;
             try
             {
-                try
-                {
-                    permit = await _gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-                }
-                catch (TimeoutException)
+                permit = await _gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+                if (permit is null)
                 {
                     return new PeerDrainPrepareResult(false, null, "another credential change is in progress");
                 }

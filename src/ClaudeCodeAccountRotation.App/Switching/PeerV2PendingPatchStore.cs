@@ -1,7 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -107,18 +105,11 @@ internal sealed record PeerV2ImportReceipt(
 internal sealed class PeerV2ImportReceiptStore
 {
     private const int MaxReceiptsPerCaller = 16;
-    private static readonly JsonSerializerOptions _serializerOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
-    private readonly string _path;
+    private readonly JournalFile _file;
 
-    public PeerV2ImportReceiptStore(string appDataDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
-        _path = Path.Combine(Path.GetFullPath(appDataDirectory), "state", "peer-v2-import-receipts.json");
-    }
+    public PeerV2ImportReceiptStore(string appDataDirectory) =>
+        _file = new JournalFile(appDataDirectory, "peer-v2-import-receipts.json");
 
     public async Task RecordAsync(PeerV2ImportReceipt receipt, CancellationToken cancellationToken)
     {
@@ -149,7 +140,7 @@ internal sealed class PeerV2ImportReceiptStore
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(_path))
+        if (!_file.Exists)
         {
             return Core.Result<Core.Unit, string>.Success(Core.Unit.Value);
         }
@@ -206,26 +197,19 @@ internal sealed class PeerV2ImportReceiptStore
         && receipt.Side == side
         && receipt.IncomingFingerprint == fingerprint;
 
-    private Task SaveAsync(List<PeerV2ImportReceipt> receipts, CancellationToken cancellationToken)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
-            new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] },
-            _serializerOptions);
-        return AtomicBytesFile.WriteAsync(_path, bytes, cancellationToken);
-    }
+    private Task SaveAsync(List<PeerV2ImportReceipt> receipts, CancellationToken cancellationToken) =>
+        _file.WriteAsync(new ReceiptListDocument { Receipts = [.. receipts.Select(ReceiptDocument.From)] }, cancellationToken);
 
     internal async Task<Core.Result<List<PeerV2ImportReceipt>, string>> ReadAllAsync(CancellationToken cancellationToken)
     {
-        if (!File.Exists(_path))
+        if (!_file.Exists)
         {
             return Core.Result<List<PeerV2ImportReceipt>, string>.Success([]);
         }
 
         try
         {
-            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
-            ReceiptListDocument? doc = JsonSerializer.Deserialize<ReceiptListDocument>(bytes, _serializerOptions);
+            ReceiptListDocument? doc = await _file.ReadAsync<ReceiptListDocument>(cancellationToken);
             if (doc?.Receipts is null)
             {
                 return Core.Result<List<PeerV2ImportReceipt>, string>.Failure("peer-v2 import receipt file is malformed");
