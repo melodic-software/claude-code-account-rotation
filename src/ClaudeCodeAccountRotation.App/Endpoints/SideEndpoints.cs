@@ -328,7 +328,7 @@ internal static class SideEndpoints
         }.ToJsonString());
 
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/remote-switch", payload, clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/remote-switch", payload, clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {
@@ -441,7 +441,7 @@ internal static class SideEndpoints
         }.ToJsonString());
 
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/remote-release", payload, clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/remote-release", payload, clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {

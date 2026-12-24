@@ -75,7 +75,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
     {
         TargetId target = new(machine, SideName.Windows);
         Result<PeerV2Protocol.PeerV2DashboardView, string> response =
-            await SendJsonAsync<PeerV2Protocol.PeerV2DashboardView>(target, "GET /api/peer/v2/dashboard", body: null, cancellationToken);
+            await SendJsonAsync<PeerV2Protocol.PeerV2DashboardView>(target, "GET /api/peer/dashboard", body: null, cancellationToken);
         if (response.IsFailure)
         {
             return Result<RemoteMachineStatus, string>.Failure(response.Error);
@@ -362,7 +362,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         };
 
         Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answered =
-            await SendJsonAsync<PeerV2Protocol.PeerV2ImportAnswerView>(entry.Target, "POST /api/peer/v2/import", requestBody, cancellationToken);
+            await SendJsonAsync<PeerV2Protocol.PeerV2ImportAnswerView>(entry.Target, "POST /api/peer/import", requestBody, cancellationToken);
         if (answered.IsFailure)
         {
             return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
@@ -474,7 +474,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             TargetSide = entry.Target.Side.Value,
         };
         Result<PeerV2Protocol.PeerV2CommitResultView, string> committed =
-            await SendJsonAsync<PeerV2Protocol.PeerV2CommitResultView>(entry.Target, "POST /api/peer/v2/import/commit", commitBody, cancellationToken);
+            await SendJsonAsync<PeerV2Protocol.PeerV2CommitResultView>(entry.Target, "POST /api/peer/import/commit", commitBody, cancellationToken);
         if (committed.IsFailure)
         {
             return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);

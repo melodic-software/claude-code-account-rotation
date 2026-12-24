@@ -189,13 +189,13 @@ public sealed class PeerTelemetryCacheTests : IDisposable
         DirectMeshHttpsTransport transport = new(callerCrypto, http, callerRegistry, peerServer.Clock);
 
         Result<PeerTransportResponse, string> fleetDash = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_desktop, SideName.Windows), "GET /api/peer/v2/fleet-dashboard", ReadOnlyMemory<byte>.Empty, peerServer.Clock.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(_desktop, SideName.Windows), "GET /api/peer/fleet-dashboard", ReadOnlyMemory<byte>.Empty, peerServer.Clock.GetUtcNow()),
             Token);
         fleetDash.IsSuccess.ShouldBeTrue();
         fleetDash.Value.StatusCode.ShouldBe(200);
 
         Result<PeerTransportResponse, string> rolesCheck = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_desktop, SideName.Windows), "POST /api/peer/v2/roles/check", "{}"u8.ToArray(), peerServer.Clock.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(_desktop, SideName.Windows), "POST /api/peer/roles/check", "{}"u8.ToArray(), peerServer.Clock.GetUtcNow()),
             Token);
         rolesCheck.IsSuccess.ShouldBeTrue();
         rolesCheck.Value.StatusCode.ShouldBe(400);

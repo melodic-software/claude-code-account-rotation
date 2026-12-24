@@ -35,7 +35,7 @@ public sealed class PeerRequestAuthTests
         DirectMeshHttpsTransport transport = CreateTransport(callerKeys, serverKeys, http, server.Clock);
 
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_serverMachine, SideName.Windows), "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(_serverMachine, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()),
             Token);
 
         response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
@@ -56,15 +56,16 @@ public sealed class PeerRequestAuthTests
         await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.FullOperator);
         using HttpClient client = server.CreateAnonymousClient();
 
-        using HttpResponseMessage unsignedResponse = await client.GetAsync(new Uri("/api/peer/v2/dashboard", UriKind.Relative), Token);
+        using HttpResponseMessage unsignedResponse = await client.GetAsync(new Uri("/api/peer/dashboard", UriKind.Relative), Token);
         unsignedResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-        using HttpRequestMessage badSig = new(HttpMethod.Get, new Uri("/api/peer/v2/dashboard", UriKind.Relative));
+        using HttpRequestMessage badSig = new(HttpMethod.Get, new Uri("/api/peer/dashboard", UriKind.Relative));
         badSig.Headers.Add(PeerAuthHeaders.PeerKey, callerKeys.PublicBundle.KeyId);
         badSig.Headers.Add(PeerAuthHeaders.Timestamp, server.Clock.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
         badSig.Headers.Add(PeerAuthHeaders.Nonce, "nonce-bad-sig");
         badSig.Headers.Add(PeerAuthHeaders.Target, _serverMachine.Value);
         badSig.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(new byte[64]));
+        badSig.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
         using HttpResponseMessage badSigResponse = await client.SendAsync(badSig, Token);
         badSigResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -77,7 +78,7 @@ public sealed class PeerRequestAuthTests
         await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.FullOperator);
         using HttpClient client = server.CreateAnonymousClient();
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/peer/v2/nonexistent-route", UriKind.Relative), Token);
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/peer/nonexistent-route", UriKind.Relative), Token);
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
@@ -91,8 +92,8 @@ public sealed class PeerRequestAuthTests
         EcdsaEcdhPeerCrypto callerCrypto = new(callerKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_serverMachine] = serverKeys.PublicBundle });
 
         long ts = server.Clock.GetUtcNow().ToUnixTimeSeconds();
-        using HttpRequestMessage first = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "fixed-nonce-1");
-        using HttpRequestMessage replay = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "fixed-nonce-1");
+        using HttpRequestMessage first = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "fixed-nonce-1");
+        using HttpRequestMessage replay = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "fixed-nonce-1");
 
         (await client.SendAsync(first, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await client.SendAsync(replay, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -110,7 +111,7 @@ public sealed class PeerRequestAuthTests
         EcdsaEcdhPeerCrypto callerCrypto = new(callerKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_serverMachine] = serverKeys.PublicBundle });
 
         long ts = server.Clock.GetUtcNow().ToUnixTimeSeconds() + offsetSeconds;
-        using HttpRequestMessage request = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "skew-nonce-" + offsetSeconds);
+        using HttpRequestMessage request = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "skew-nonce-" + offsetSeconds);
 
         (await client.SendAsync(request, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -123,12 +124,13 @@ public sealed class PeerRequestAuthTests
         await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.SingleSlotLeased);
         using HttpClient client = server.CreateAnonymousClient();
 
-        using HttpRequestMessage request = new(HttpMethod.Get, new Uri("/api/peer/v2/dashboard", UriKind.Relative));
+        using HttpRequestMessage request = new(HttpMethod.Get, new Uri("/api/peer/dashboard", UriKind.Relative));
         request.Headers.Add(PeerAuthHeaders.PeerKey, callerKeys.PublicBundle.KeyId);
         request.Headers.Add(PeerAuthHeaders.Timestamp, "999999999999999");
         request.Headers.Add(PeerAuthHeaders.Nonce, "huge-ts-nonce");
         request.Headers.Add(PeerAuthHeaders.Target, _serverMachine.Value);
         request.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(new byte[64]));
+        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
 
         using HttpResponseMessage response = await client.SendAsync(request, Token);
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -143,7 +145,7 @@ public sealed class PeerRequestAuthTests
         using HttpClient client = server.CreateAnonymousClient();
 
         byte[] oversized = new byte[PeerRequestAuthenticator.MaxBodyBytes + 1024];
-        using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/peer/v2/import", UriKind.Relative))
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/peer/import", UriKind.Relative))
         {
             Content = new ByteArrayContent(oversized),
         };
@@ -152,6 +154,7 @@ public sealed class PeerRequestAuthTests
         request.Headers.Add(PeerAuthHeaders.Nonce, "oversized-nonce");
         request.Headers.Add(PeerAuthHeaders.Target, _serverMachine.Value);
         request.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(new byte[64]));
+        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
 
         using HttpResponseMessage response = await client.SendAsync(request, Token);
         response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
@@ -167,13 +170,13 @@ public sealed class PeerRequestAuthTests
         DirectMeshHttpsTransport transport = CreateTransport(callerKeys, serverKeys, http, server.Clock);
         TargetId target = new(_serverMachine, SideName.Windows);
 
-        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(200);
-        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/v2/roster", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/roster", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/drain/prepare", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/drain/prepare", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
     }
 
@@ -187,15 +190,15 @@ public sealed class PeerRequestAuthTests
         DirectMeshHttpsTransport transport = CreateTransport(callerKeys, serverKeys, http, server.Clock);
         TargetId target = new(_serverMachine, SideName.Windows);
 
-        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(200);
-        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/v2/roster", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "GET /api/peer/roster", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(200);
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/import", "{}"u8.ToArray(), server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/import", "{}"u8.ToArray(), server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/drain/prepare", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/drain/prepare", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
     }
 
@@ -209,7 +212,7 @@ public sealed class PeerRequestAuthTests
         DirectMeshHttpsTransport transport = CreateTransport(callerKeys, serverKeys, http, server.Clock);
         TargetId target = new(_serverMachine, SideName.Windows);
 
-        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
+        (await transport.SendAsync(new PeerTransportRequest(target, "POST /api/peer/ci-secrets/check", ReadOnlyMemory<byte>.Empty, server.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(200);
     }
 
@@ -251,20 +254,77 @@ public sealed class PeerRequestAuthTests
         });
 
         long ts = targetTwo.Clock.GetUtcNow().ToUnixTimeSeconds();
-        using HttpRequestMessage signedForOne = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "aud-nonce-1", laptopOne.Value);
+        using HttpRequestMessage signedForOne = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "aud-nonce-1", laptopOne.Value);
         (await client.SendAsync(signedForOne, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-        using HttpRequestMessage rewrittenHeader = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "aud-nonce-2", laptopOne.Value);
+        using HttpRequestMessage rewrittenHeader = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "aud-nonce-2", laptopOne.Value);
         rewrittenHeader.Headers.Remove(PeerAuthHeaders.Target);
         rewrittenHeader.Headers.Add(PeerAuthHeaders.Target, laptopTwo.Value);
         (await client.SendAsync(rewrittenHeader, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-        using HttpRequestMessage missingTarget = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "aud-nonce-3", laptopTwo.Value);
+        using HttpRequestMessage missingTarget = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "aud-nonce-3", laptopTwo.Value);
         missingTarget.Headers.Remove(PeerAuthHeaders.Target);
         (await client.SendAsync(missingTarget, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-        using HttpRequestMessage signedForTwo = BuildSignedGet("/api/peer/v2/dashboard", callerCrypto, ts, "aud-nonce-4", laptopTwo.Value);
+        using HttpRequestMessage signedForTwo = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "aud-nonce-4", laptopTwo.Value);
         (await client.SendAsync(signedForTwo, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task MissingProtocolVersionHeaderReturns426AndMalformedReturns400()
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.SingleSlotLeased);
+        using HttpClient client = server.CreateAnonymousClient();
+        EcdsaEcdhPeerCrypto callerCrypto = new(callerKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_serverMachine] = serverKeys.PublicBundle });
+        long ts = server.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+        using HttpRequestMessage missingVersion = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "ver-missing");
+        missingVersion.Headers.Remove(PeerAuthHeaders.ProtocolVersionHeader);
+        using HttpResponseMessage missingResponse = await client.SendAsync(missingVersion, Token);
+        missingResponse.StatusCode.ShouldBe(HttpStatusCode.UpgradeRequired);
+        JsonObject missingBody = JsonNode.Parse(await missingResponse.Content.ReadAsStringAsync(Token))!.AsObject();
+        missingBody["error"]!.GetValue<string>().ShouldContain(PeerAuthHeaders.ProtocolVersionHeader);
+
+        string[] malformedValues = ["abc", "0", "-1", "+2"];
+        for (int index = 0; index < malformedValues.Length; index++)
+        {
+            using HttpRequestMessage malformed = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "ver-malformed-" + index);
+            malformed.Headers.Remove(PeerAuthHeaders.ProtocolVersionHeader);
+            malformed.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, malformedValues[index]);
+            using HttpResponseMessage malformedResponse = await client.SendAsync(malformed, Token);
+            malformedResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        using HttpRequestMessage duplicate = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "ver-dup");
+        duplicate.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
+        using HttpResponseMessage duplicateResponse = await client.SendAsync(duplicate, Token);
+        duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("3")]
+    [InlineData("99")]
+    public async Task UnsupportedProtocolVersionHeaderReturns426(string unsupportedVersion)
+    {
+        using var serverKeys = PeerKeyMaterial.Generate();
+        using var callerKeys = PeerKeyMaterial.Generate();
+        await using AppFactory server = CreatePeerServer(serverKeys, callerKeys, PeerScope.SingleSlotLeased);
+        using HttpClient client = server.CreateAnonymousClient();
+        EcdsaEcdhPeerCrypto callerCrypto = new(callerKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_serverMachine] = serverKeys.PublicBundle });
+        long ts = server.Clock.GetUtcNow().ToUnixTimeSeconds();
+
+        using HttpRequestMessage request = BuildSignedGet("/api/peer/dashboard", callerCrypto, ts, "ver-unsupported-" + unsupportedVersion);
+        request.Headers.Remove(PeerAuthHeaders.ProtocolVersionHeader);
+        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, unsupportedVersion);
+
+        using HttpResponseMessage response = await client.SendAsync(request, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.UpgradeRequired);
+        JsonObject body = JsonNode.Parse(await response.Content.ReadAsStringAsync(Token))!.AsObject();
+        body["error"]!.GetValue<string>().ShouldContain("v" + unsupportedVersion);
+        body["error"]!.GetValue<string>().ShouldContain(ProtocolVersion.Current.ToString());
     }
 
     [Fact]
@@ -375,6 +435,7 @@ public sealed class PeerRequestAuthTests
         request.Headers.Add(PeerAuthHeaders.Nonce, nonce);
         request.Headers.Add(PeerAuthHeaders.Target, target);
         request.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signature.Signature.Span));
+        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
         return request;
     }
 
@@ -382,13 +443,14 @@ public sealed class PeerRequestAuthTests
     {
         DefaultHttpContext context = new();
         context.Request.Method = HttpMethods.Post;
-        context.Request.Path = "/api/peer/v2/import";
+        context.Request.Path = "/api/peer/import";
         context.Request.Body = body;
         context.Request.Headers[PeerAuthHeaders.PeerKey] = keyId;
         context.Request.Headers[PeerAuthHeaders.Timestamp] = timestamp.ToString(CultureInfo.InvariantCulture);
         context.Request.Headers[PeerAuthHeaders.Nonce] = nonce;
         context.Request.Headers[PeerAuthHeaders.Target] = _serverMachine.Value;
         context.Request.Headers[PeerAuthHeaders.Signature] = Convert.ToBase64String(new byte[64]);
+        context.Request.Headers[PeerAuthHeaders.ProtocolVersionHeader] = ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture);
         return context;
     }
 

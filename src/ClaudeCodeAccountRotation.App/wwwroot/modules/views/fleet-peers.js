@@ -107,7 +107,10 @@ function updatePairPreview(rawText, previewBox, submitBtn, bundleInput) {
   const { machine, label, baseUrl, pinnedPublicKey } = parsed.bundle;
   previewBox.appendChild(el("strong", null, `${label} (${machine})`));
   previewBox.appendChild(el("span", "mono", baseUrl));
-  previewBox.appendChild(el("span", "mono muted", `Key: ${pinnedPublicKey.slice(0, 32)}...`));
+  const PINNED_KEY_PREVIEW_LEN = 32;
+  previewBox.appendChild(
+    el("span", "mono muted", `Key: ${pinnedPublicKey.slice(0, PINNED_KEY_PREVIEW_LEN)}...`),
+  );
   submitBtn.disabled = false;
   return parsed.bundle;
 }
@@ -132,8 +135,9 @@ export function openPairMachineDialog(options) {
     ),
   );
 
+  const BUNDLE_TEXTAREA_ROWS = 5;
   const bundleInput = el("textarea", "mono");
-  bundleInput.rows = 5;
+  bundleInput.rows = BUNDLE_TEXTAREA_ROWS;
   bundleInput.placeholder =
     '{"machine":"laptop-01","label":"Laptop","baseUrl":"https://peer-a.example.test:48215","pinnedPublicKey":"v1:..."}';
   bundleInput.setAttribute("aria-label", "Pairing bundle JSON");
@@ -465,6 +469,12 @@ function peerStatusText(peer, at) {
   return seen ? `Offline \u00b7 last seen ${seen}` : "Offline \u00b7 not synced yet";
 }
 
+const RANK_PEER_IDLE = 1;
+const RANK_PARKED_IDLE = 2;
+const RANK_OTHER_IDLE = 3;
+const RANK_LIVE_WITH_SESSION = 4;
+const RANK_LIVE_ONLY = 5;
+
 function scoreRemoteCandidate(account, ctx) {
   if (ctx.preferredEmail && account.email === ctx.preferredEmail) {
     return 0;
@@ -473,9 +483,9 @@ function scoreRemoteCandidate(account, ctx) {
   const onPeer = isLoggedInOnPeer(account, ctx.peerId, ctx.peerLabel);
   const hasParked = Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
   if (liveAnywhere) {
-    return hasParked || onPeer ? 4 : 5;
+    return hasParked || onPeer ? RANK_LIVE_WITH_SESSION : RANK_LIVE_ONLY;
   }
-  return onPeer ? 1 : hasParked ? 2 : 3;
+  return onPeer ? RANK_PEER_IDLE : hasParked ? RANK_PARKED_IDLE : RANK_OTHER_IDLE;
 }
 
 function rankRemoteCandidates(candidates, preferredEmail, peer, dashboard, sides) {

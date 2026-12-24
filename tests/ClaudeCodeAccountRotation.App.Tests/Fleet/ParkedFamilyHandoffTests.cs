@@ -216,7 +216,7 @@ public sealed class ParkedFamilyHandoffTests
         bool dropAck = true;
         mesh.DropOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && dropAck)
+            if (op == "POST /api/peer/families/pull/ack" && dropAck)
             {
                 dropAck = false;
                 return true;
@@ -261,7 +261,7 @@ public sealed class ParkedFamilyHandoffTests
         Core.Result<Core.Ports.PeerTransportResponse, string> pullResp = await laptopTransport.SendAsync(
             new Core.Ports.PeerTransportRequest(
                 target,
-                "POST /api/peer/v2/families/pull",
+                "POST /api/peer/families/pull",
                 System.Text.Encoding.UTF8.GetBytes("""{"email":"beta@example.com"}"""),
                 mesh.Laptop.Clock.GetUtcNow()),
             Token);
@@ -292,7 +292,7 @@ public sealed class ParkedFamilyHandoffTests
         Core.Result<ParkedFamilyPullResult, string> pausedPeerPull =
             await pausedPeerMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
         pausedPeerPull.IsFailure.ShouldBeTrue();
-        pausedPeerMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/families/pull");
+        pausedPeerMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull");
 
         await using var syncPausedMesh = InProcessPeerMesh.Create();
         _ = await syncPausedMesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-sync-paused", Token);
@@ -320,7 +320,7 @@ public sealed class ParkedFamilyHandoffTests
             await syncPausedMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
         syncPausedPull.IsFailure.ShouldBeTrue();
         syncPausedPull.Error.ShouldContain("paused", Case.Insensitive);
-        syncPausedMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/families/pull");
+        syncPausedMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull");
     }
 
     [Fact]
@@ -391,7 +391,7 @@ public sealed class ParkedFamilyHandoffTests
         bool dropAck = true;
         mesh.DropOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && dropAck)
+            if (op == "POST /api/peer/families/pull/ack" && dropAck)
             {
                 dropAck = false;
                 return true;
@@ -503,7 +503,7 @@ public sealed class ParkedFamilyHandoffTests
         var releaseAck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         mesh.BeforeOperationAsync = async (_, op, ct) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack")
+            if (op == "POST /api/peer/families/pull/ack")
             {
                 ackPaused.TrySetResult();
                 await releaseAck.Task.WaitAsync(ct);
@@ -551,7 +551,7 @@ public sealed class ParkedFamilyHandoffTests
         bool failInlineAck = true;
         mesh.InterceptOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && failInlineAck)
+            if (op == "POST /api/peer/families/pull/ack" && failInlineAck)
             {
                 failInlineAck = false;
                 return new PeerTransportResponse(StatusCodes.Status503ServiceUnavailable, """{"error":"transient"}"""u8.ToArray());
@@ -602,7 +602,7 @@ public sealed class ParkedFamilyHandoffTests
         bool dropAck = true;
         mesh.DropOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && dropAck)
+            if (op == "POST /api/peer/families/pull/ack" && dropAck)
             {
                 dropAck = false;
                 return true;
@@ -621,7 +621,7 @@ public sealed class ParkedFamilyHandoffTests
         (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
         replayed.ShouldBe(1);
 
-        (Core.Fleet.MachineId From, Core.Fleet.MachineId To, string Operation, byte[] Payload) ackReq = mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+        (Core.Fleet.MachineId From, Core.Fleet.MachineId To, string Operation, byte[] Payload) ackReq = mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/families/pull/ack");
         var ackBody = JsonNode.Parse(ackReq.Payload) as JsonObject;
         ackBody!["accepted"]!.GetValue<bool>().ShouldBeFalse();
 
@@ -656,7 +656,7 @@ public sealed class ParkedFamilyHandoffTests
         bool dropFirstAck = true;
         mesh.DropOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && dropFirstAck)
+            if (op == "POST /api/peer/families/pull/ack" && dropFirstAck)
             {
                 dropFirstAck = false;
                 return true;
@@ -668,8 +668,8 @@ public sealed class ParkedFamilyHandoffTests
         ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
         (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
 
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
-            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal rejection"}"""u8.ToArray())
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
+            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal rejection","handoffRefusal":true}"""u8.ToArray())
             : null;
 
         (_, int replayed) = await laptopHandoff.ReconcileAsync(Token);
@@ -708,8 +708,8 @@ public sealed class ParkedFamilyHandoffTests
         (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
-            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal inline rejection"}"""u8.ToArray())
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
+            ? new PeerTransportResponse(terminalStatus, """{"error":"terminal inline rejection","handoffRefusal":true}"""u8.ToArray())
             : null;
 
         ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
@@ -807,7 +807,7 @@ public sealed class ParkedFamilyHandoffTests
         List<IDisposable> heldPermits = [];
         mesh.BeforeOperationAsync = async (_, op, ct) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && heldPermits.Count == 0)
+            if (op == "POST /api/peer/families/pull/ack" && heldPermits.Count == 0)
             {
                 heldPermits.Add(await mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>()
                     .AcquireAsync(TimeSpan.FromSeconds(5), ct));
@@ -888,7 +888,7 @@ public sealed class ParkedFamilyHandoffTests
             Token);
 
         mesh.AdvanceClocks(TimeSpan.FromHours(25));
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
             ? new PeerTransportResponse(StatusCodes.Status409Conflict, """{"error":"handoff expired and was reclaimed","reclaimed":true}"""u8.ToArray())
             : null;
 

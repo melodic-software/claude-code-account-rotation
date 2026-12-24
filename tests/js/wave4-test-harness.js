@@ -3,6 +3,13 @@ const path = require("node:path");
 
 const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
 const NOW = Date.parse("2026-12-20T12:00:00Z");
+const MS_PER_MINUTE = 60000;
+const MS_PER_HOUR = 3600000;
+const USAGE_CAPTURE_AGE_MINUTES = 5;
+const SESSION_RESET_HOURS = 3;
+const WEEKLY_RESET_HOURS = 36;
+const WARNING_ALERT_THRESHOLD_PERCENT = 80;
+const CRITICAL_ALERT_THRESHOLD_PERCENT = 90;
 
 function makeAccount(email, overrides = {}) {
   return {
@@ -23,7 +30,7 @@ function makeAccount(email, overrides = {}) {
     },
     usage: {
       source: "refresh",
-      capturedAt: new Date(NOW - 5 * 60000).toISOString(),
+      capturedAt: new Date(NOW - USAGE_CAPTURE_AGE_MINUTES * MS_PER_MINUTE).toISOString(),
       limits: [
         {
           kind: "session",
@@ -31,7 +38,7 @@ function makeAccount(email, overrides = {}) {
           percent: 10,
           known: true,
           windowReset: false,
-          resetsAt: new Date(NOW + 3 * 3600000).toISOString(),
+          resetsAt: new Date(NOW + SESSION_RESET_HOURS * MS_PER_HOUR).toISOString(),
         },
         {
           kind: "weekly_all",
@@ -39,7 +46,7 @@ function makeAccount(email, overrides = {}) {
           percent: 25,
           known: true,
           windowReset: false,
-          resetsAt: new Date(NOW + 36 * 3600000).toISOString(),
+          resetsAt: new Date(NOW + WEEKLY_RESET_HOURS * MS_PER_HOUR).toISOString(),
         },
       ],
     },
@@ -408,7 +415,7 @@ function makeSampleDashboard(accounts) {
     setup: null,
     banner: null,
     refresh: { inProgress: false, summary: "All up to date" },
-    alertThresholds: [80, 90],
+    alertThresholds: [WARNING_ALERT_THRESHOLD_PERCENT, CRITICAL_ALERT_THRESHOLD_PERCENT],
     laneCatalog: {
       configured: true,
       organization: "octo",

@@ -258,8 +258,8 @@ public sealed class FleetManagementEndpointsTests
         JsonObject? switchedJson = await tokenFree.Content.ReadFromJsonAsync<JsonObject>(Token);
         switchedJson!["now"]!.GetValue<string>().ShouldBe(BetaEmail);
 
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/remote-switch");
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/import");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/remote-switch");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/import");
 
         const string gammaEmail = "gamma@example.com";
         await mesh.Desktop.ParkedProfileAsync(gammaEmail, "refresh-gamma-desk", Token);
@@ -271,8 +271,8 @@ public sealed class FleetManagementEndpointsTests
             Token);
 
         fallback.StatusCode.ShouldBe(HttpStatusCode.OK);
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/remote-switch");
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/import");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/remote-switch");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/import");
 
         CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
             Path.Combine(mesh.Laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);
@@ -292,7 +292,7 @@ public sealed class FleetManagementEndpointsTests
         builder.WebHost.ConfigureKestrel(kestrel =>
             kestrel.Listen(IPAddress.Loopback, 0, listenOptions => listenOptions.UseHttps(serverCert)));
         await using WebApplication app = builder.Build();
-        app.MapGet("/api/peer/v2/telemetry", static () => Results.Json(new { appVersion = "1.0.0-test" }));
+        app.MapGet("/api/peer/telemetry", static () => Results.Json(new { appVersion = "1.0.0-test" }));
         await app.StartAsync(Token);
         try
         {
@@ -326,7 +326,7 @@ public sealed class FleetManagementEndpointsTests
             probeBeforeRename.Value.Timeout.ShouldBe(Timeout.InfiniteTimeSpan);
 
             Core.Result<PeerTransportResponse, string> ok = await transport.SendAsync(
-                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),
+                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, now),
                 Token);
             ok.IsSuccess.ShouldBeTrue(ok.IsFailure ? ok.Error : null);
             ok.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -346,7 +346,7 @@ public sealed class FleetManagementEndpointsTests
             ReferenceEquals(probeBeforeRename.Value, probeAfterKeyRotate.Value).ShouldBeFalse();
 
             Core.Result<PeerTransportResponse, string> rejected = await transport.SendAsync(
-                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, now),
+                new PeerTransportRequest(new TargetId(peerId, SideName.Windows), "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, now),
                 Token);
             rejected.IsFailure.ShouldBeTrue();
         }
@@ -376,13 +376,13 @@ public sealed class FleetManagementEndpointsTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         Core.Result<PeerTransportResponse, string> pausedTelemetry = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         pausedTelemetry.IsSuccess.ShouldBeTrue();
         pausedTelemetry.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
 
         Core.Result<PeerTransportResponse, string> pausedSwitch = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         pausedSwitch.IsSuccess.ShouldBeTrue();
         pausedSwitch.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -395,13 +395,13 @@ public sealed class FleetManagementEndpointsTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         Core.Result<PeerTransportResponse, string> callerPausedTelemetry = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         callerPausedTelemetry.IsSuccess.ShouldBeTrue();
         callerPausedTelemetry.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
 
         Core.Result<PeerTransportResponse, string> callerPausedSwitch = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         callerPausedSwitch.IsSuccess.ShouldBeTrue();
         callerPausedSwitch.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -410,13 +410,13 @@ public sealed class FleetManagementEndpointsTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         Core.Result<PeerTransportResponse, string> resumedTelemetry = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         resumedTelemetry.IsSuccess.ShouldBeTrue();
         resumedTelemetry.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
 
         Core.Result<PeerTransportResponse, string> resumedSwitch = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-switch", switchPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         resumedSwitch.IsSuccess.ShouldBeTrue();
         resumedSwitch.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -437,7 +437,7 @@ public sealed class FleetManagementEndpointsTests
         foreach (byte[] raw2xxPayload in new[] { Array.Empty<byte>(), "not-json-body"u8.ToArray() })
         {
             mesh.SentRequests.Clear();
-            mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-switch"
+            mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-switch"
                 ? new PeerTransportResponse(StatusCodes.Status200OK, raw2xxPayload)
                 : null;
 
@@ -448,8 +448,8 @@ public sealed class FleetManagementEndpointsTests
             okResp.StatusCode.ShouldBe(HttpStatusCode.OK);
             JsonObject? okJson = await okResp.Content.ReadFromJsonAsync<JsonObject>(Token);
             okJson!["now"]!.GetValue<string>().ShouldBe(BetaEmail);
-            mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/remote-switch");
-            mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/import");
+            mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/remote-switch");
+            mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/import");
         }
 
         foreach ((int status, byte[] payload) in new (int, byte[])[]
@@ -461,7 +461,7 @@ public sealed class FleetManagementEndpointsTests
         })
         {
             mesh.SentRequests.Clear();
-            mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-switch"
+            mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-switch"
                 ? new PeerTransportResponse(status, payload)
                 : null;
 
@@ -472,11 +472,11 @@ public sealed class FleetManagementEndpointsTests
             failResp.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
             JsonObject? failJson = await failResp.Content.ReadFromJsonAsync<JsonObject>(Token);
             failJson!["refusal"]!.GetValue<string>().ShouldBe("SideOffline");
-            mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/import");
+            mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/import");
         }
 
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-switch"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-switch"
             ? new PeerTransportResponse(
                 StatusCodes.Status409Conflict,
                 """{"refusal":"MutationInProgress","message":"busy","needsCredentials":false}"""u8.ToArray())
@@ -486,10 +486,10 @@ public sealed class FleetManagementEndpointsTests
             new { email = BetaEmail },
             Token);
         nonCredConflict.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/import");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/import");
 
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-switch"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-switch"
             ? new PeerTransportResponse(
                 StatusCodes.Status409Conflict,
                 """{"refusal":"TargetHasNoCredentials","message":"missing locally","needsCredentials":true}"""u8.ToArray())
@@ -501,10 +501,10 @@ public sealed class FleetManagementEndpointsTests
             new { email = BetaEmail },
             Token);
         needsCredFallback.StatusCode.ShouldBe(HttpStatusCode.OK);
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/import");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/import");
 
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-switch"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-switch"
             ? new PeerTransportResponse(StatusCodes.Status404NotFound, """{"error":"legacy peer"}"""u8.ToArray())
             : null;
         mesh.Laptop.Cli.Email = AlphaEmail;
@@ -514,6 +514,6 @@ public sealed class FleetManagementEndpointsTests
             new { email = AlphaEmail },
             Token);
         legacyFallback.StatusCode.ShouldBe(HttpStatusCode.OK);
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/import");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/import");
     }
 }

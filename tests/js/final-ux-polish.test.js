@@ -530,9 +530,10 @@ test("app.js propagates refresh(true) force flag and shows inline 401 token erro
     const tokenInput = doc.getElementById("instance-token-input");
     tokenInput.value = "wrong-token";
     tokenForm.dispatch("submit", { preventDefault: () => {} });
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((r) => setImmediate(r));
-    }
+    await Array.from({ length: 6 }).reduce(
+      (chain) => chain.then(() => new Promise((r) => setImmediate(r))),
+      Promise.resolve(),
+    );
     const errEl = doc.getElementById("instance-token-error");
     assert.equal(errEl.hidden, false);
     assert.match(errEl.textContent, /instance\.url/);

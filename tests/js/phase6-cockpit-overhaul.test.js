@@ -209,9 +209,10 @@ function bootAppHarness(fetchHandler, options = {}) {
   return {
     state,
     async ready() {
-      for (let i = 0; i < 12; i += 1) {
-        await new Promise((r) => setImmediate(r));
-      }
+      await Array.from({ length: 12 }).reduce(
+        (chain) => chain.then(() => new Promise((r) => setImmediate(r))),
+        Promise.resolve(),
+      );
       booted = true;
       state.toasts.length = 0;
       state.confirms.length = 0;

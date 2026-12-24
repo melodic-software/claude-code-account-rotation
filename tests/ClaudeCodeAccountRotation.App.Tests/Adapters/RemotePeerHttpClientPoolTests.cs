@@ -111,7 +111,7 @@ public sealed class RemotePeerHttpClientPoolTests
             TimeProvider.System);
 
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
             Token);
         response.IsFailure.ShouldBeTrue();
         response.Error.ShouldContain("no remote peer configured", Case.Insensitive);
@@ -139,7 +139,7 @@ public sealed class RemotePeerHttpClientPoolTests
         poolResult.Error.ShouldContain("disposed", Case.Insensitive);
 
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
             Token);
         response.IsFailure.ShouldBeTrue();
         response.Error.ShouldContain("disposed", Case.Insensitive);

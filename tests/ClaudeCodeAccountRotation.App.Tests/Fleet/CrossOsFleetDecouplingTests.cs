@@ -390,7 +390,7 @@ public sealed class CrossOsFleetDecouplingTests
         Result<PeerTransportResponse, string> forbiddenResp = await desktopTransport.SendAsync(
             new PeerTransportRequest(
                 new TargetId(InProcessPeerMesh.LaptopId, PeerV2ImportHandler.LocalSideName),
-                "POST /api/peer/v2/remote-switch",
+                "POST /api/peer/remote-switch",
                 forbiddenSwitchPayload,
                 mesh.Desktop.Clock.GetUtcNow()),
             Token);

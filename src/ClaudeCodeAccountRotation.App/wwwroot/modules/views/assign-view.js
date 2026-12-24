@@ -8,7 +8,7 @@ import {
   el,
   labeled,
 } from "../dom.js";
-import { pluralize, uniqueName } from "../domain.js";
+import { PERCENT_MAX, pluralize, uniqueName } from "../domain.js";
 import { icon } from "../icons.js";
 import {
   applyState,
@@ -218,7 +218,8 @@ function buildAssignHeader(options) {
 function buildAttributionRow(item) {
   const laneName = item.role || item.lane || "CI lane";
   const rawPct = Number(item.pctShare ?? item.percentShare ?? item.deltaPercent ?? 0);
-  const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+  const HIGH_SHARE_PERCENT = 50;
+  const pct = Math.max(0, Math.min(PERCENT_MAX, Math.round(rawPct)));
   const runs = Number(item.runs7d ?? item.runs ?? 0);
   const row = el("div", "ci-attr-row");
   const rowHead = el("div", "ci-attr-head");
@@ -229,7 +230,7 @@ function buildAttributionRow(item) {
   row.appendChild(rowHead);
 
   const track = el("div", "bar");
-  const fill = el("i", pct >= 50 ? "high" : "ok");
+  const fill = el("i", pct >= HIGH_SHARE_PERCENT ? "high" : "ok");
   fill.style.width = `${pct}%`;
   if (pct > 0) {
     fill.dataset.nonzero = "";
@@ -554,7 +555,8 @@ export function createAssignView() {
       const tbody = el("tbody");
       const groupRow = el("tr", "assign-group");
       const groupHead = el("th", null, group.title);
-      groupHead.colSpan = 4;
+      const ASSIGN_TABLE_COLSPAN = 4;
+      groupHead.colSpan = ASSIGN_TABLE_COLSPAN;
       groupHead.scope = "rowgroup";
       groupHead.appendChild(el("span", "assign-count", String(visibleIndexes.length)));
       groupRow.appendChild(groupHead);

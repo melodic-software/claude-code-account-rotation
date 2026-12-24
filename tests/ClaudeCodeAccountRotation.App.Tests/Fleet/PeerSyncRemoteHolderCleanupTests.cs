@@ -169,7 +169,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         bool clearedDuringSync = false;
         mesh.InterceptOperation = (_, op) =>
         {
-            if (op == "POST /api/peer/v2/sync" && !clearedDuringSync)
+            if (op == "POST /api/peer/sync" && !clearedDuringSync)
             {
                 clearedDuringSync = true;
                 File.Delete(journalPath);
@@ -227,7 +227,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         DateTimeOffset? completionTime = null;
         mesh.BeforeOperationAsync = (_, op, _) =>
         {
-            if (op == "POST /api/peer/v2/import/commit")
+            if (op == "POST /api/peer/import/commit")
             {
                 mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
                 completionTime = mesh.Desktop.Clock.GetUtcNow();

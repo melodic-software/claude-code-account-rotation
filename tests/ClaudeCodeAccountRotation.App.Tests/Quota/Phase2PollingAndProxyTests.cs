@@ -102,7 +102,7 @@ public sealed class Phase2PollingAndProxyTests
         QuotaRefresh desktopRefresh = mesh.Desktop.Services.GetRequiredService<QuotaRefresh>();
         await desktopRefresh.RunAsync(RefreshRequest.One(AccountEmail.Parse(heldEmail).Value), Token);
 
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/refresh");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/refresh");
         QuotaState desktopState = mesh.Desktop.Services.GetRequiredService<QuotaState>();
         RefreshOutcome? outcome = desktopState.OutcomeFor(AccountEmail.Parse(heldEmail).Value);
         outcome.ShouldNotBeNull();
@@ -131,7 +131,7 @@ public sealed class Phase2PollingAndProxyTests
         JsonNode json = JsonNode.Parse(body)!;
         json["started"]!.GetValue<bool>().ShouldBeTrue();
         json["finished"]!.GetValue<bool>().ShouldBeTrue();
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/refresh");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/refresh");
     }
 
     [Fact]
@@ -238,16 +238,16 @@ public sealed class Phase2PollingAndProxyTests
         RemotePeerHttpClientPool.DefaultOperationTimeout.ShouldBe(TimeSpan.FromSeconds(30));
         RemotePeerHttpClientPool.LongMutationTimeout.ShouldBe(TimeSpan.FromSeconds(90));
 
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/sync").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/telemetry").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/dashboard").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/sync").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/telemetry").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/dashboard").ShouldBe(PeerClientTimeoutProfile.SyncProbe);
 
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/remote-switch").ShouldBe(PeerClientTimeoutProfile.LongMutation);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/assign").ShouldBe(PeerClientTimeoutProfile.LongMutation);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/refresh").ShouldBe(PeerClientTimeoutProfile.LongMutation);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/accounts/a%40example.com/refresh").ShouldBe(PeerClientTimeoutProfile.LongMutation);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/accounts/a%40example.com/assign").ShouldBe(PeerClientTimeoutProfile.LongMutation);
-        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/v2/roster").ShouldBe(PeerClientTimeoutProfile.Standard);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/remote-switch").ShouldBe(PeerClientTimeoutProfile.LongMutation);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/assign").ShouldBe(PeerClientTimeoutProfile.LongMutation);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/refresh").ShouldBe(PeerClientTimeoutProfile.LongMutation);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/accounts/a%40example.com/refresh").ShouldBe(PeerClientTimeoutProfile.LongMutation);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/accounts/a%40example.com/assign").ShouldBe(PeerClientTimeoutProfile.LongMutation);
+        DirectMeshHttpsTransport.TimeoutProfileFor("/api/peer/roster").ShouldBe(PeerClientTimeoutProfile.Standard);
 
         using var keys = PeerKeyMaterial.Generate();
         MachineId id = MachineId.Parse("peer-90s").Value;
