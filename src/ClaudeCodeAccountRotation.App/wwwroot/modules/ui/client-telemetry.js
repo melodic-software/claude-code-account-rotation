@@ -304,15 +304,11 @@ export function createClientTelemetry(options = {}) {
     }
     const keepalive = Boolean(flushOptions.keepalive);
     const sentBytes = sendSingleChunk(keepalive);
-    if (!sentBytes) {
-      return false;
-    }
-    if (keepalive) {
+    if (sentBytes && keepalive) {
       flushKeepaliveRemainder(sentBytes);
-    } else if (queue.length) {
-      armTimer();
     }
-    return true;
+    armTimer();
+    return sentBytes > 0;
   }
 
   function handleWindowError(event) {

@@ -52,9 +52,20 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         cliContext.Request.Headers[AssignEndpoints.McpClientHeaderName] = "cli";
         await middleware.InvokeAsync(cliContext);
 
+        foreach ((string path, string userAgent) in new[] { ("/api/from-library", "Apache-HttpClient/5.3"), ("/api/from-cli", "claude-cli/2.0") })
+        {
+            var agentContext = new DefaultHttpContext();
+            agentContext.Request.Method = HttpMethods.Post;
+            agentContext.Request.Path = path;
+            agentContext.Request.Headers.UserAgent = userAgent;
+            await middleware.InvokeAsync(agentContext);
+        }
+
         IReadOnlyList<OperatorActionEntry> entries = actionRing.Snapshot(limit: 10);
         entries.ShouldContain(static e => e.Path == "/api/ci/smart-rotate" && e.Actor == "mcp");
         entries.ShouldContain(static e => e.Path == "/api/refresh" && e.Actor == "cli");
+        entries.ShouldContain(static e => e.Path == "/api/from-library" && e.Actor == "auto");
+        entries.ShouldContain(static e => e.Path == "/api/from-cli" && e.Actor == "cli");
     }
 
     [Fact]

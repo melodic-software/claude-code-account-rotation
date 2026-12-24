@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -276,6 +277,11 @@ public sealed class FleetManagementEndpointsTests
         CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
             Path.Combine(mesh.Laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);
         laptopLive!.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-gamma-desk").Fingerprint);
+
+        mesh.Laptop.Services.GetRequiredService<AppEventBus>().Recent()
+            .Where(static evt => evt.Type == AppEventTypes.AccountSwitched)
+            .Select(static evt => evt.Payload["previousAccount"]!.GetValue<string>() + " -> " + evt.Payload["account"]!.GetValue<string>())
+            .ShouldBe([AlphaEmail + " -> " + BetaEmail, BetaEmail + " -> " + gammaEmail]);
     }
 
     [Fact]

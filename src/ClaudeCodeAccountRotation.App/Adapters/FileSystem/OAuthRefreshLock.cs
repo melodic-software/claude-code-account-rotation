@@ -58,7 +58,7 @@ internal sealed partial class OAuthRefreshLock
         {
             if (TryCreateExclusively(_lockDirectory))
             {
-                Stamp();
+                TryStamp(_lockDirectory, _timeProvider);
                 return Result<IAsyncDisposable, string>.Success(new Held(_lockDirectory, _timeProvider, _heartbeatInterval));
             }
 
@@ -78,11 +78,11 @@ internal sealed partial class OAuthRefreshLock
         }
     }
 
-    private void Stamp()
+    private static void TryStamp(string lockDirectory, TimeProvider timeProvider)
     {
         try
         {
-            Directory.SetLastWriteTimeUtc(_lockDirectory, _timeProvider.GetUtcNow().UtcDateTime);
+            Directory.SetLastWriteTimeUtc(lockDirectory, timeProvider.GetUtcNow().UtcDateTime);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -109,11 +109,7 @@ internal sealed partial class OAuthRefreshLock
             Directory.Delete(_lockDirectory);
             return true;
         }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return false;
         }
@@ -200,23 +196,9 @@ internal sealed partial class OAuthRefreshLock
         private void Beat(object? state)
         {
             _ = state;
-            if (Volatile.Read(ref _released) != 0 || !Directory.Exists(_lockDirectory))
+            if (Directory.Exists(_lockDirectory) && Volatile.Read(ref _released) == 0)
             {
-                return;
-            }
-
-            try
-            {
-                if (Volatile.Read(ref _released) != 0)
-                {
-                    return;
-                }
-
-                Directory.SetLastWriteTimeUtc(_lockDirectory, _timeProvider.GetUtcNow().UtcDateTime);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                _ = exception;
+                TryStamp(_lockDirectory, _timeProvider);
             }
         }
 

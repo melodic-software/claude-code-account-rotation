@@ -97,30 +97,54 @@ function makeDash(accounts, peers = [], overrides = {}) {
   };
 }
 
+function makeStoredWindow(saved) {
+  return {
+    localStorage: {
+      getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+      setItem: (k, v) => saved.set(k, v),
+    },
+    location: { hash: "", pathname: "/", search: "" },
+    history: { replaceState: () => {} },
+    addEventListener: () => {},
+  };
+}
+
+function mountShell(doc) {
+  const addDiv = (parent, id) => {
+    const div = doc.createElement("div");
+    div.setAttribute("id", id);
+    return parent.appendChild(div);
+  };
+  const shell = addDiv(doc.body, "app-shell");
+  for (const id of ["primary-nav", "view-root", "banner", "view-status", "bottom-tabs"]) {
+    addDiv(shell, id);
+  }
+  addDiv(doc.body, "inspector-host").hidden = true;
+}
+
 test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without fabricating sides", async () => {
   await withFakeDom(async () => {
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const acct = makeAccount("alpha@example.com", { isLive: true });
     const api = { isBusy: () => false };
 
-    const single = renderFleetStrip({
-      dashboard: makeDash([acct], []),
-      sides: [],
-      state: { showRemotePeersInRail: true, showPaceTick: false },
-      api,
-      onInspect: () => {},
-    });
+    const strip = (dashboard, sides = []) =>
+      renderFleetStrip({
+        dashboard,
+        sides,
+        state: { showRemotePeersInRail: true, showPaceTick: false },
+        api,
+        onInspect: () => {},
+      });
+
+    const single = strip(makeDash([acct], []));
     assert.equal(single.dataset.layout, "grid");
     assert.equal(single.dataset.laneCount, "1");
     assert.equal(single.findAll((n) => n.className.includes("lane-machine-group")).length, 0);
 
-    const grouped = renderFleetStrip({
-      dashboard: makeDash([acct], [makePeer(1), makePeer(2), makePeer(3), makePeer(4)]),
-      sides: [{ side: "wsl-ubuntu", online: true, liveAccount: null }],
-      state: { showRemotePeersInRail: true, showPaceTick: false },
-      api,
-      onInspect: () => {},
-    });
+    const grouped = strip(makeDash([acct], [makePeer(1), makePeer(2), makePeer(3), makePeer(4)]), [
+      { side: "wsl-ubuntu", online: true, liveAccount: null },
+    ]);
     assert.equal(grouped.dataset.layout, "carousel");
     assert.equal(grouped.dataset.laneCount, "10");
     assert.equal(grouped.dataset.machineCount, "5");
@@ -141,13 +165,7 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
     prevBtn.click();
     assert.equal(track.scrolledBy[1].left, -280);
 
-    const unsynced = renderFleetStrip({
-      dashboard: makeDash([acct], [makePeer(9, [], { online: false })]),
-      sides: [],
-      state: { showRemotePeersInRail: true, showPaceTick: false },
-      api,
-      onInspect: () => {},
-    });
+    const unsynced = strip(makeDash([acct], [makePeer(9, [], { online: false })]));
     assert.equal(unsynced.dataset.laneCount, "1");
     assert.equal(unsynced.dataset.chipCount, "2");
     const emptyChip = unsynced.findAll((n) => n.dataset.emptyPeer === "true")[0];
@@ -176,16 +194,18 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
       adopt: (email) => calls.push(["adopt", email]),
     };
 
-    const singleDash = makeDash([needsSignIn, offRosterLive], []);
-    const grid1 = renderLedgerGrid({
-      items: singleDash.accounts.map((account) => ({ account, hidden: false })),
-      dashboard: singleDash,
-      sides: [],
-      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
-      api,
-      onStateChange: () => {},
-      onInspect: () => {},
-    });
+    const grid = (dashboard, sides = []) =>
+      renderLedgerGrid({
+        items: dashboard.accounts.map((account) => ({ account, hidden: false })),
+        dashboard,
+        sides,
+        state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
+        api,
+        onStateChange: () => {},
+        onInspect: () => {},
+      });
+
+    const grid1 = grid(makeDash([needsSignIn, offRosterLive], []));
     assert.equal(grid1.dataset.matrixScroll, undefined);
     assert.equal(grid1.findAll((n) => n.className === "ledger-scroll-hint").length, 0);
     assert.equal(grid1.findAll((n) => n.getAttribute("data-lanes") === "1").length, 3);
@@ -207,44 +227,23 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
       ["adopt", "adopt@example.com"],
     ]);
 
-    const wideDash = makeDash([needsSignIn], [makePeer(1), makePeer(2), makePeer(3)]);
-    const gridWide = renderLedgerGrid({
-      items: [{ account: needsSignIn, hidden: false }],
-      dashboard: wideDash,
-      sides: [],
-      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
-      api,
-      onStateChange: () => {},
-      onInspect: () => {},
-    });
+    const gridWide = grid(makeDash([needsSignIn], [makePeer(1), makePeer(2), makePeer(3)]));
     assert.equal(gridWide.dataset.matrixScroll, "true");
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-hint").length, 1);
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-wrap").length, 1);
 
-    const twoMachineFourLane = renderLedgerGrid({
-      items: [{ account: needsSignIn, hidden: false }],
-      dashboard: makeDash([needsSignIn], [makePeer(1, ["windows", "wsl"])]),
-      sides: [{ side: "wsl", online: true, liveAccount: null }],
-      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
-      api,
-      onStateChange: () => {},
-      onInspect: () => {},
-    });
+    const twoMachineFourLane = grid(makeDash([needsSignIn], [makePeer(1, ["windows", "wsl"])]), [
+      { side: "wsl", online: true, liveAccount: null },
+    ]);
     assert.equal(twoMachineFourLane.dataset.matrixScroll, undefined);
     assert.equal(twoMachineFourLane.getAttribute("data-seg-cols"), "4");
 
-    const fourSingleLaneMachines = renderLedgerGrid({
-      items: [{ account: needsSignIn, hidden: false }],
-      dashboard: makeDash(
+    const fourSingleLaneMachines = grid(
+      makeDash(
         [needsSignIn],
         [makePeer(1, ["linux"]), makePeer(2, ["macos"]), makePeer(3, ["windows"])],
       ),
-      sides: [],
-      state: { page: 1, pageSize: "all", sort: "burn", group: false, showRoles: false },
-      api,
-      onStateChange: () => {},
-      onInspect: () => {},
-    });
+    );
     assert.equal(fourSingleLaneMachines.dataset.matrixScroll, "true");
 
     const manySidesDash = makeDash([needsSignIn], [makePeer(1, [], { online: false })]);
@@ -358,28 +357,9 @@ test("filters hide redundant This machine chip, upgrade to select at 4+ peers, p
 
     const prevWin = globalThis.window;
     const saved = new Map([["ccar.view.v2", JSON.stringify({ machineFilter: "unpaired-peer" })]]);
-    globalThis.window = {
-      localStorage: {
-        getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-        setItem: (k, v) => saved.set(k, v),
-      },
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      addEventListener: () => {},
-    };
+    globalThis.window = makeStoredWindow(saved);
     try {
-      const shell = doc.createElement("div");
-      shell.setAttribute("id", "app-shell");
-      for (const id of ["primary-nav", "view-root", "banner", "view-status", "bottom-tabs"]) {
-        const child = doc.createElement("div");
-        child.setAttribute("id", id);
-        shell.appendChild(child);
-      }
-      const insp = doc.createElement("div");
-      insp.setAttribute("id", "inspector-host");
-      insp.hidden = true;
-      doc.body.appendChild(shell);
-      doc.body.appendChild(insp);
+      mountShell(doc);
 
       startApp({
         api: { isBusy: () => false, setHooks: () => {} },
@@ -675,28 +655,9 @@ test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard m
         JSON.stringify({ machineFilter: "peer-1", selectedMachine: "all", page: 2 }),
       ],
     ]);
-    globalThis.window = {
-      localStorage: {
-        getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-        setItem: (k, v) => saved.set(k, v),
-      },
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      addEventListener: () => {},
-    };
+    globalThis.window = makeStoredWindow(saved);
     try {
-      const shell = doc.createElement("div");
-      shell.setAttribute("id", "app-shell");
-      for (const id of ["primary-nav", "view-root", "banner", "view-status", "bottom-tabs"]) {
-        const child = doc.createElement("div");
-        child.setAttribute("id", id);
-        shell.appendChild(child);
-      }
-      const insp = doc.createElement("div");
-      insp.setAttribute("id", "inspector-host");
-      insp.hidden = true;
-      doc.body.appendChild(shell);
-      doc.body.appendChild(insp);
+      mountShell(doc);
 
       const resizeListeners = [];
       globalThis.window.addEventListener = (name, fn) => {

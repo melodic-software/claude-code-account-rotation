@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -224,6 +225,7 @@ internal static partial class PeerV2Endpoints
     private static async Task<IResult> CommitImportAsync(
         HttpContext http,
         PeerV2ImportHandler handler,
+        AppEventBus eventBus,
         CancellationToken cancellationToken)
     {
         PeerV2Protocol.PeerV2CommitBody? body =
@@ -242,6 +244,18 @@ internal static partial class PeerV2Endpoints
 
         Result<PeerV2Protocol.PeerV2CommitResultView, string> committed =
             await handler.CommitAsync(caller.Peer.Machine, body, cancellationToken);
+        if (committed is { IsSuccess: true, Value: { AlreadyImported: false } imported })
+        {
+            if (targetSide == PeerV2ImportHandler.LocalSideName)
+            {
+                SwitchEndpoints.PublishLocalSwitch(eventBus, body.Email!, imported.Outgoing);
+            }
+            else
+            {
+                SideEndpoints.PublishSideSwitch(eventBus, targetSide, body.Email!, imported.Outgoing);
+            }
+        }
+
         return committed.Match(
             static done => Results.Ok(done),
             static error => ImportFailure(error, StatusCodes.Status409Conflict));
