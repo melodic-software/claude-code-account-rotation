@@ -86,6 +86,7 @@ test("ccar.view.v2 validates all fields, rejects unknown values, and drops forei
       showRoles: false,
       showPaceTick: false,
       assignGuard: false,
+      keyboardShortcuts: true,
       group: false,
       tab: "assign",
     },

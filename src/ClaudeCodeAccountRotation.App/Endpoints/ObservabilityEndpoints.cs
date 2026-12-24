@@ -65,12 +65,28 @@ internal static class ObservabilityEndpoints
     private static IResult HandleRecentLogs(
         int? limit,
         string? level,
+        string? minLevel,
         string? traceId,
         string? category,
         RollingJsonLogProvider logProvider)
     {
+        if (!RollingJsonLogProvider.TryNormalizeFilterLevel(level, out string? normalizedLevel))
+        {
+            return Results.BadRequest(new { error = "unrecognized level '" + level + "'; expected trace, debug, info, warning, error, or critical" });
+        }
+
+        if (!RollingJsonLogProvider.TryNormalizeFilterLevel(minLevel, out string? normalizedMinLevel))
+        {
+            return Results.BadRequest(new { error = "unrecognized minLevel '" + minLevel + "'; expected trace, debug, info, warning, error, or critical" });
+        }
+
         int requestedLimit = limit ?? DefaultLogsLimit;
-        IReadOnlyList<JsonObject> entries = logProvider.ReadRecentEntries(requestedLimit, level, traceId, category);
+        IReadOnlyList<JsonObject> entries = logProvider.ReadRecentEntries(
+            requestedLimit,
+            normalizedLevel,
+            traceId,
+            category,
+            normalizedMinLevel);
         return Results.Ok(new
         {
             count = entries.Count,
@@ -150,7 +166,7 @@ internal static class ObservabilityEndpoints
         });
     }
 
-    private static async Task<(byte[]? Bytes, bool TooLarge)> ReadBoundedBodyAsync(
+    internal static async Task<(byte[]? Bytes, bool TooLarge)> ReadBoundedBodyAsync(
         Stream stream,
         int maxBytes,
         CancellationToken cancellationToken)

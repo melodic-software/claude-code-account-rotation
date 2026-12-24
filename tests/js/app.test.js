@@ -418,7 +418,7 @@ test("windows that reset since an old read do not make the card current: it is n
   );
   assert.deepStrictEqual(sentence(account, NOW), {
     kind: "warn",
-    text: "Was usable; read 6 d ago, may be out of date",
+    text: "Was usable; read 6 d ago, may be out of date; refresh to update",
   });
 });
 
@@ -591,11 +591,11 @@ test("a card never reads Usable now on a stale figure", () => {
   assert.deepStrictEqual(sentence(readCard(5, 10, 20), NOW), { kind: "ok", text: "Usable now" });
   assert.deepStrictEqual(sentence(readCard(45, 10, 20), NOW), {
     kind: "warn",
-    text: "Was usable; read 45 min ago, may be out of date",
+    text: "Was usable; read 45 min ago, may be out of date; refresh to update",
   });
   assert.match(
     sentence(readCard(45, 80, 20), NOW).text,
-    /^Near the .+; read 45 min ago, may be out of date$/,
+    /^Near the .+; read 45 min ago, may be out of date; refresh to update$/,
   );
 });
 
@@ -960,7 +960,7 @@ test("a keepStoredKey toast names the key left when there is one and never says 
     { text: "a@x removed. The stored key k was left.", kind: "warn" },
   );
   assert.deepStrictEqual(keptKeyToast("a@x removed", { ok: false, body: { message: "locked" } }), {
-    text: "Refused: locked",
+    text: "locked",
     kind: "error",
   });
 });
@@ -1023,7 +1023,7 @@ test("the Check API key toast shows each status, a near expiry, a key it cannot 
         message: "Admin API unavailable for this account (403).",
       },
     }),
-    { text: "Refused: Admin API unavailable for this account (403).", kind: "error" },
+    { text: "Admin API unavailable for this account (403).", kind: "error" },
   );
 });
 
@@ -1077,10 +1077,10 @@ test("roleCheckLines names each role, its holder and its verdicts, and marks a c
     [
       [
         "crit",
-        "automations in org octo · token+key · a@example.com · token: changed outside the tool · key: ok",
+        "automations in org octo · token+key · a@example.com · token: changed outside the tool · key: OK",
       ],
       ["warn", "issue_lane in org octo · token · no holder · token: unclaimed"],
-      ["ok", "legacy (review lanes) in org octo · token · b@example.com · token: ok"],
+      ["ok", "legacy (review lanes) in org octo · token · b@example.com · token: OK"],
       ["crit", "org gone could not be read: GitHub answered HTTP 404"],
     ],
   );
@@ -1341,7 +1341,7 @@ test("a role whose other half another account holds reads split and names both a
   assert.strictEqual(holder.kind, "warn");
   assert.match(
     holder.title,
-    /split: token from b@example\.com, key from a@example\.com; Push API key re-sends the key\./,
+    /split: token from b@example\.com, key from a@example\.com; API key and roles re-sends the key\./,
   );
   const [previous] = ciRoleBadges(accounts[1].roster, at, accounts, "a@example.com");
   assert.strictEqual(previous.text, "automations · key · split");
@@ -1414,7 +1414,7 @@ test("after a key is stored, the panel names the store and the push targets the 
       },
       false,
     ),
-    "Stored in Credential Manager on this machine. Push API key sends it to AUTOMATIONS_CLAUDE_API_KEY in org octo, LANE_CLAUDE_API_KEY in octo/lane-one.",
+    "Stored in Credential Manager on this machine. API key and roles sends it to AUTOMATIONS_CLAUDE_API_KEY in org octo, LANE_CLAUDE_API_KEY in octo/lane-one.",
   );
   assert.strictEqual(
     keyStoredWords({ storedIn: "the Secret Service", pushesTo: [] }, false),
@@ -1605,7 +1605,7 @@ test("catalogNotice says when a configured catalog is unread or unreadable, and 
       error: "no lane catalog at lane-funding.json in octo/lanes",
       roles: [],
     }),
-    "The lane catalog could not be read (no lane catalog at lane-funding.json in octo/lanes), so Generate CI token and Push API key are refused until it is.",
+    "The lane catalog could not be read (no lane catalog at lane-funding.json in octo/lanes), so Generate CI token and API key and roles are refused until it is.",
   );
 });
 
@@ -1953,11 +1953,11 @@ test("each lane repository shows its switch, read-only and with no toggle", () =
   assert.strictEqual(rows.length, 3);
   assert.strictEqual(
     rows[1].text,
-    "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only",
+    "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · Running (true) · read-only",
   );
   assert.strictEqual(
     rows[2].text,
-    "AUTOMATION_LANES_REPO_ENABLED in octo/other · not set, or not visible to this sign-in · read-only",
+    "AUTOMATION_LANES_REPO_ENABLED in octo/other · Not set (not set) · read-only",
   );
   assert.strictEqual(rows[2].kind, "warn");
   assert.strictEqual(rows[1].toggle, null);
@@ -1973,9 +1973,9 @@ test("a repository value other than true or false shows as a warning with the va
   assert.deepStrictEqual(
     rows.map((row) => row.text),
     [
-      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · unexpected value () · read-only",
-      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · unexpected value (True) · read-only",
-      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · unexpected value (1) · read-only",
+      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · Unexpected value () · read-only",
+      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · Unexpected value (True) · read-only",
+      "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · Unexpected value (1) · read-only",
     ],
   );
   assert.deepStrictEqual(
@@ -1986,9 +1986,9 @@ test("a repository value other than true or false shows as a warning with the va
 
 test("each writable organization switch sends its polarity-aware toggleValue on Stop and Start", () => {
   const [runningLanes] = killSwitchRows({ killSwitches: [LANES] });
-  assert.strictEqual(runningLanes.text, "AUTOMATION_LANES_ENABLED in org octo · running (true)");
-  assert.strictEqual(runningLanes.toggle.label, "Stop");
-  assert.match(runningLanes.toggle.question, /to false on GitHub/);
+  assert.strictEqual(runningLanes.text, "AUTOMATION_LANES_ENABLED in org octo · Running (true)");
+  assert.strictEqual(runningLanes.toggle.label, "Pause Automation lanes");
+  assert.match(runningLanes.toggle.question, /AUTOMATION_LANES_ENABLED=false in octo/);
   assert.deepStrictEqual(runningLanes.toggle.body, {
     org: "octo",
     name: "AUTOMATION_LANES_ENABLED",
@@ -2000,9 +2000,9 @@ test("each writable organization switch sends its polarity-aware toggleValue on 
       Object.assign({}, LANES, { value: "false", state: "stopped", toggleValue: "true" }),
     ],
   });
-  assert.strictEqual(stoppedLanes.text, "AUTOMATION_LANES_ENABLED in org octo · stopped (false)");
-  assert.strictEqual(stoppedLanes.toggle.label, "Start");
-  assert.match(stoppedLanes.toggle.question, /to true on GitHub/);
+  assert.strictEqual(stoppedLanes.text, "AUTOMATION_LANES_ENABLED in org octo · Stopped (false)");
+  assert.strictEqual(stoppedLanes.toggle.label, "Resume Automation lanes");
+  assert.match(stoppedLanes.toggle.question, /AUTOMATION_LANES_ENABLED=true in octo/);
   assert.deepStrictEqual(stoppedLanes.toggle.body, {
     org: "octo",
     name: "AUTOMATION_LANES_ENABLED",
@@ -2019,7 +2019,7 @@ test("each writable organization switch sends its polarity-aware toggleValue on 
       }),
     ],
   });
-  assert.strictEqual(runningReview.toggle.label, "Stop");
+  assert.strictEqual(runningReview.toggle.label, "Pause PR review");
   assert.deepStrictEqual(runningReview.toggle.body, {
     org: "octo",
     name: "PR_REVIEW_DISABLED",
@@ -2036,7 +2036,7 @@ test("each writable organization switch sends its polarity-aware toggleValue on 
       }),
     ],
   });
-  assert.strictEqual(stoppedReview.toggle.label, "Start");
+  assert.strictEqual(stoppedReview.toggle.label, "Resume PR review");
   assert.deepStrictEqual(stoppedReview.toggle.body, {
     org: "octo",
     name: "PR_REVIEW_DISABLED",
@@ -2063,18 +2063,18 @@ test("an organization switch with an unexpected value warns and offers only Stop
   });
   assert.strictEqual(
     rows[0].text,
-    "METERED_API_KEYS_ENABLED in org octo · unexpected value (True)",
+    "METERED_API_KEYS_ENABLED in org octo · Unexpected value (True)",
   );
-  assert.strictEqual(rows[1].text, "PR_REVIEW_DISABLED in org octo · unexpected value ()");
+  assert.strictEqual(rows[1].text, "PR_REVIEW_DISABLED in org octo · Unexpected value ()");
   assert.deepStrictEqual(
     rows.map((row) => row.kind),
     ["warn", "warn"],
   );
   assert.deepStrictEqual(
     rows.map((row) => row.toggle.label),
-    ["Stop", "Stop"],
+    ["Pause Metered API keys", "Pause PR review"],
   );
-  assert.match(rows[0].toggle.question, /^Stop /);
+  assert.match(rows[0].toggle.question, /^Sets org variable METERED_API_KEYS_ENABLED=false /);
   assert.deepStrictEqual(
     rows.map((row) => row.toggle.body.value),
     ["false", "true"],
@@ -2196,12 +2196,12 @@ test("canonical switches render with clear polarity and read-only labels", () =>
   const rows = killSwitchRows({ killSwitches: canonicalSwitches });
   assert.strictEqual(rows.length, 5);
   assert.strictEqual(rows[0].kind, "ok");
-  assert.strictEqual(rows[0].toggle.label, "Stop");
+  assert.strictEqual(rows[0].toggle.label, "Pause Automation lanes");
   assert.strictEqual(rows[1].kind, "warn");
-  assert.strictEqual(rows[1].text, "METERED_API_KEYS_ENABLED in org octo · stopped (not set)");
+  assert.strictEqual(rows[1].text, "METERED_API_KEYS_ENABLED in org octo · Stopped (not set)");
   assert.strictEqual(rows[1].toggle, null);
   assert.strictEqual(rows[2].kind, "ok");
-  assert.strictEqual(rows[2].text, "PR_REVIEW_DISABLED in org octo · running (not set)");
+  assert.strictEqual(rows[2].text, "PR_REVIEW_DISABLED in org octo · Running (not set)");
   assert.deepStrictEqual(rows[3].toggle.body, {
     org: "octo",
     name: "ANTHROPIC_PROVIDER_DISABLED",
@@ -2209,7 +2209,7 @@ test("canonical switches render with clear polarity and read-only labels", () =>
   });
   assert.strictEqual(
     rows[4].text,
-    "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · running (true) · read-only",
+    "AUTOMATION_LANES_REPO_ENABLED in octo/lanes · Running (true) · read-only",
   );
   assert.strictEqual(rows[4].toggle, null);
 });
@@ -3416,7 +3416,7 @@ test("a row keeps its warnings on its face and leaves neutral facts to Detailed"
   );
   const stale = card("stale@x", read, 10, 10, 45);
   assert.deepStrictEqual(rowNotices(stale, dashboard, NOW, [stale]), [
-    "read 45 min ago, may be out of date",
+    "read 45 min ago, may be out of date; refresh to update",
   ]);
   stale.usage.source = "refresh";
   assert.match(
@@ -3668,15 +3668,15 @@ test("the ledger's status says the state in a few words, no reset and no age, an
   );
   assert.deepStrictEqual(rowStatus(blocked("p@x", 10, { loginPaused: true }), NOW), {
     kind: "warn",
-    text: "Login paused",
+    text: "Sign-in paused",
   });
   assert.deepStrictEqual(
     rowStatus(blocked("x@x", 10, { loginExpiresAt: new Date(NOW - 1000).toISOString() }), NOW),
-    { kind: "crit", text: "Login expired" },
+    { kind: "crit", text: "Sign-in expired" },
   );
   assert.deepStrictEqual(
     rowStatus(card("s@x", { hasCredentials: true, refresh: { state: "read" } }, 10, 10, 45), NOW),
-    { kind: "warn", text: "May be out of date" },
+    { kind: "warn", text: "May be out of date; refresh to update" },
   );
   assert.deepStrictEqual(rowStatus(blocked("ok@x", 10), NOW), { kind: "ok", text: "" });
 });

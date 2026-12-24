@@ -4,6 +4,7 @@ import {
   hasRemoteHolder,
   loginOffered,
   normalizeKey,
+  pluralize,
   sameEmail,
   sideLabel,
   uniqueName,
@@ -17,6 +18,7 @@ import {
 } from "./fleet-domain.js";
 import { buildDrawerFleetLanes } from "./matrix-cells.js";
 import { refused, toastResult } from "./roles.js";
+import { buildSharedProfileExplainer } from "./ui/explainer.js";
 
 const BROWSER_CHOICES = ["", "chrome", "edge", "brave"];
 const OTHER_PROFILE = "other";
@@ -121,14 +123,21 @@ export function buildAccountRosterFields(options) {
   labeled(container, "Browser", browser);
 
   const profile = el("select");
+  profile.id = "roster-profile-select";
   populateProfileSelect(profile, catalog, usageMap);
+  const profileField = el("div", "field");
+  const profileLabel = el("label", null, "Browser profile");
+  profileLabel.htmlFor = "roster-profile-select";
+  profileLabel.setAttribute("for", "roster-profile-select");
+  profileField.appendChild(profileLabel);
   const profilePicker = el("div", "profile-picker-row");
   profilePicker.appendChild(profile);
   const reloadBtn = el("button", "btn quiet sm", "Reload profiles");
   reloadBtn.type = "button";
   reloadBtn.dataset.actionKey = "refresh-browser-profiles";
   profilePicker.appendChild(reloadBtn);
-  labeled(container, "Browser profile", profilePicker);
+  profileField.appendChild(profilePicker);
+  container.appendChild(profileField);
 
   const typed = el("input");
   typed.type = "text";
@@ -139,7 +148,10 @@ export function buildAccountRosterFields(options) {
   ackBox.type = "checkbox";
   ackBox.checked = Boolean(values.acknowledgeSharedBrowserProfile);
   ackBox.dataset.testid = "ack-shared-profile";
-  labeled(container, "Acknowledge shared browser profile", ackBox);
+  const ackRow = el("div", "say-with-explainer");
+  labeled(ackRow, "Acknowledge shared browser profile", ackBox);
+  ackRow.appendChild(buildSharedProfileExplainer());
+  container.appendChild(ackRow);
 
   function applyProfileSelection(targetBrowser, targetDir) {
     const mapped = targetDir ? indexOfCatalogProfile(catalog, targetBrowser || "", targetDir) : -1;
@@ -176,6 +188,9 @@ export function buildAccountRosterFields(options) {
   });
 
   reloadBtn.addEventListener("click", () => {
+    if (reloadBtn.disabled) {
+      return;
+    }
     const current = selectedProfile();
     const currentDir = current
       ? current.directory
@@ -185,17 +200,22 @@ export function buildAccountRosterFields(options) {
     const currentBrowser = current ? current.browser : browser.value;
     reloadBtn.disabled = true;
     reloadBtn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    reloadBtn.replaceChildren(spin, el("span", null, "Reloading..."));
     void fetchUpdatedProfiles(api)
       .then((nextCatalog) => {
         if (nextCatalog) {
           catalog = nextCatalog.slice();
           populateProfileSelect(profile, catalog, usageMap);
           applyProfileSelection(currentBrowser, currentDir);
+          api?.showToast?.(`Reloaded ${pluralize(catalog.length, "browser profile")}.`, "ok");
         }
       })
       .finally(() => {
         reloadBtn.disabled = false;
         reloadBtn.removeAttribute("aria-busy");
+        reloadBtn.replaceChildren(document.createTextNode("Reload profiles"));
       });
   });
 
@@ -227,6 +247,11 @@ export function buildAccountRosterFields(options) {
     },
     reset() {
       handPicked = false;
+      alias.value = values.alias || "";
+      browser.value = values.browser || "";
+      typed.value = "";
+      ackBox.checked = Boolean(values.acknowledgeSharedBrowserProfile);
+      applyProfileSelection(values.browser, values.browserProfileDirectory);
       sync();
     },
   };
@@ -316,11 +341,12 @@ function toggleApiCreditExhausted(account, api) {
     "PATCH",
     { apiCreditExhausted: next },
     (result) => toastResult(api, result, `${verb}${account.email}`),
+    `api-credit:${account.email}`,
   );
 }
 
 function lockedActionButton(options) {
-  const { label, className, actionKey, api, onClick, disabled = false } = options;
+  const { label, className, actionKey, api, onClick, disabled = false, title } = options;
   const inFlight =
     typeof api?.isActionInFlight === "function"
       ? Boolean(actionKey && api.isActionInFlight(actionKey))
@@ -329,6 +355,12 @@ function lockedActionButton(options) {
   btn.type = "button";
   if (actionKey) {
     btn.dataset.actionKey = actionKey;
+  }
+  if (disabled) {
+    btn.setAttribute("data-base-disabled", "true");
+  }
+  if (title) {
+    btn.title = title;
   }
   btn.disabled = Boolean(disabled || inFlight);
   if (inFlight) {
@@ -436,6 +468,7 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
       api,
       onClick: () => api.refreshAccount(account.email),
       disabled: refreshLocked,
+      title: refreshLocked ? "Usage refresh is in progress or cooling down" : undefined,
     }),
   );
   if (!roster && account.isLive) {
@@ -490,16 +523,18 @@ export function buildCiSecretsSection(account, api, openSubpanel) {
   );
   if (roster.consoleApiKeySetOn) {
     ciBtns.appendChild(
-      actionButton(
-        roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
-        "btn secondary sm",
-        () => toggleApiCreditExhausted(account, api),
-      ),
+      lockedActionButton({
+        label: roster.apiCreditExhausted ? "Clear API credit stop" : "Mark API credit spent",
+        className: "btn secondary sm",
+        actionKey: `api-credit:${account.email}`,
+        api,
+        onClick: () => toggleApiCreditExhausted(account, api),
+      }),
     );
   }
   if (roster.adminKeySetOn) {
     ciBtns.appendChild(
-      actionButton("Replace Admin key", "btn secondary sm", () => openSubpanel("admin-key")),
+      actionButton("Replace admin key", "btn secondary sm", () => openSubpanel("admin-key")),
     );
     if (roster.consoleApiKeySetOn) {
       ciBtns.appendChild(
@@ -545,7 +580,7 @@ export function buildDangerZoneSection(account, api) {
   if (roster?.adminKeySetOn) {
     dangerBtns.push(
       lockedActionButton({
-        label: "Delete Admin key",
+        label: "Delete admin key",
         className: "btn danger sm",
         actionKey: `clear-key:${account.email}:admin`,
         api,
@@ -586,8 +621,12 @@ function restoreOffRosterAccount(account, api) {
   if (account.isLive || typeof api.mutate !== "function") {
     return api.adopt(account.email);
   }
-  return api.mutate("/api/accounts", "POST", { email: account.email }, (res) =>
-    toastResult(api, res, `${account.email} is back on the roster`),
+  return api.mutate(
+    "/api/accounts",
+    "POST",
+    { email: account.email },
+    (res) => toastResult(api, res, `${account.email} is back on the roster`),
+    `restore-roster:${account.email}`,
   );
 }
 
@@ -622,21 +661,35 @@ function buildOffRosterBox(account, api) {
     ),
   );
   const acts = el("div", "off-roster-actions");
-  const addBackBtn = actionButton("Add back to roster", "btn primary sm", () => {
-    void restoreOffRosterAccount(account, api);
+  const legacyBusy = typeof api?.isActionInFlight === "function" ? false : Boolean(api?.isBusy?.());
+  const addBackBtn = lockedActionButton({
+    label: "Add back to roster",
+    className: "btn primary sm",
+    actionKey: account.isLive ? `adopt:${account.email}` : `restore-roster:${account.email}`,
+    api,
+    disabled: legacyBusy,
+    onClick: () => {
+      void restoreOffRosterAccount(account, api);
+    },
   });
-  addBackBtn.disabled = api.isBusy();
   acts.appendChild(addBackBtn);
 
-  const removeBtn = actionButton("Remove local credentials", "btn danger sm", () => {
-    void api.removeAccount(account.email);
+  const removeBlocked = Boolean(account.isLive || account.heldAway);
+  const removeBtn = lockedActionButton({
+    label: "Remove local credentials",
+    className: "btn danger sm",
+    actionKey: `remove-account:${account.email}`,
+    api,
+    disabled: removeBlocked || legacyBusy,
+    title: account.isLive
+      ? "Switch this machine to another account before removing local credentials"
+      : account.heldAway
+        ? "Release this account from the other side before removing local credentials"
+        : undefined,
+    onClick: () => {
+      void api.removeAccount(account.email);
+    },
   });
-  removeBtn.disabled = Boolean(account.isLive || account.heldAway) || api.isBusy();
-  if (account.isLive) {
-    removeBtn.title = "Switch this machine to another account before removing local credentials";
-  } else if (account.heldAway) {
-    removeBtn.title = "Release this account from the other side before removing local credentials";
-  }
   acts.appendChild(removeBtn);
   notice.appendChild(acts);
   return notice;

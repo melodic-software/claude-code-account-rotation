@@ -1,5 +1,25 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DEFAULT_ICON_SIZE = 16;
+const ICON_SIZE_SM = 12;
+const ICON_SIZE_MD = 14;
+const ICON_SIZE_LG = 16;
+
+function snapIconSize(raw) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    return DEFAULT_ICON_SIZE;
+  }
+  if (value <= ICON_SIZE_SM) {
+    return ICON_SIZE_SM;
+  }
+  if (value <= ICON_SIZE_MD) {
+    return ICON_SIZE_MD;
+  }
+  if (value <= ICON_SIZE_LG) {
+    return ICON_SIZE_LG;
+  }
+  return Math.round(value);
+}
 
 const PATHS = {
   flame: [
@@ -50,6 +70,7 @@ const PATHS = {
   ],
   chevronRight: ["M6 3.5 10.5 8 6 12.5"],
   chevronLeft: ["M10 3.5 5.5 8 10 12.5"],
+  arrowDownLeft: ["M12.5 3.5 3.5 12.5", "M11 12.5H3.5V5"],
   check: ["M3.2 8.4 6.5 11.6 12.8 4.6"],
   alertTriangle: ["M8 2.4 1.9 13h12.2L8 2.4Z", "M8 6.4v3", "M8 11.3h.01"],
   alertCircle: ["M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12Z", "M8 5.2v3.3", "M8 10.8h.01"],
@@ -72,7 +93,7 @@ const PATHS = {
 export function icon(name, options = {}) {
   const paths = PATHS[name] || PATHS.info;
   const svg = document.createElementNS(SVG_NS, "svg");
-  const size = options.size || DEFAULT_ICON_SIZE;
+  const size = snapIconSize(options.size);
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
   svg.setAttribute("viewBox", "0 0 16 16");
@@ -81,6 +102,7 @@ export function icon(name, options = {}) {
   svg.setAttribute("stroke-width", "1.5");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("vector-effect", "non-scaling-stroke");
   svg.setAttribute("class", options.className ? `icon ${options.className}` : "icon");
   if (options.label) {
     svg.setAttribute("role", "img");
@@ -96,6 +118,7 @@ export function icon(name, options = {}) {
   for (const d of paths) {
     const path = document.createElementNS(SVG_NS, "path");
     path.setAttribute("d", d);
+    path.setAttribute("vector-effect", "non-scaling-stroke");
     svg.appendChild(path);
   }
   return svg;

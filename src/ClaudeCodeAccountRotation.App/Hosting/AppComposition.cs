@@ -183,12 +183,12 @@ internal static partial class AppComposition
 
         if (created)
         {
-            await Console.Out.WriteLineAsync("Created configuration at " + fullConfigPath, cancellationToken);
+            await Console.Error.WriteLineAsync("Created configuration at " + fullConfigPath, cancellationToken);
         }
 
         foreach (string notice in configNotices)
         {
-            await Console.Out.WriteLineAsync(notice, cancellationToken);
+            await Console.Error.WriteLineAsync(notice, cancellationToken);
         }
 
         ClaudeCodeAccountRotationConfiguration configuration = arguments.Port is int port && port != 0

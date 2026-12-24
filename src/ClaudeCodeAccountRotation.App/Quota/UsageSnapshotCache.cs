@@ -58,30 +58,76 @@ internal sealed partial class UsageSnapshotCache : IDisposable
     public async Task<UsageSnapshot> MergeAsync(UsageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        IReadOnlyList<UsageSnapshot> merged = await MergeBatchAsync([snapshot], cancellationToken);
+        return merged.Count > 0 ? merged[0] : snapshot;
+    }
+
+    public async Task<IReadOnlyList<UsageSnapshot>> MergeBatchAsync(
+        IReadOnlyList<UsageSnapshot> snapshots,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+        if (snapshots.Count == 0)
+        {
+            return [];
+        }
+
         await _mutex.WaitAsync(cancellationToken);
         try
         {
             JsonObject entries = await ReadForMergeAsync(cancellationToken) ?? [];
-            UsageBucketState merged =
-                entries[snapshot.Account.Value] is JsonObject existing
-                && ReadPersistedEntry(snapshot.Account, existing) is UsageBucketState held
+            List<UsageSnapshot> mergedSnapshots = new(snapshots.Count);
+            bool anyChanged = false;
+
+            foreach (UsageSnapshot snapshot in snapshots)
+            {
+                UsageBucketState? held = entries[snapshot.Account.Value] is JsonObject existing
+                    ? ReadPersistedEntry(snapshot.Account, existing)
+                    : null;
+                UsageSnapshot? priorSnapshot = held?.Current;
+                UsageBucketState merged = held is not null
                     ? held.Merge(snapshot)
                     : UsageBucketState.From(snapshot);
 
-            entries[snapshot.Account.Value] = Entry(merged.Current, merged);
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            await AtomicJsonFile.WriteAsync(_path, entries, cancellationToken);
-            return merged.Current;
+                if (SnapshotDiffers(priorSnapshot, merged.Current))
+                {
+                    entries[snapshot.Account.Value] = Entry(merged.Current, merged);
+                    anyChanged = true;
+                }
+
+                mergedSnapshots.Add(merged.Current);
+            }
+
+            if (anyChanged)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                await AtomicJsonFile.WriteAsync(_path, entries, cancellationToken);
+            }
+
+            return mergedSnapshots;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            LogMergeFailed(snapshot.Account.Value, exception.GetType().Name, exception.Message);
-            return snapshot;
+            LogMergeFailed(snapshots[0].Account.Value, exception.GetType().Name, exception.Message);
+            return snapshots;
         }
         finally
         {
             _mutex.Release();
         }
+    }
+
+    private static bool SnapshotDiffers(UsageSnapshot? prior, UsageSnapshot current)
+    {
+        if (prior is null)
+        {
+            return true;
+        }
+
+        bool metadataChanged = current.CapturedAt > prior.CapturedAt
+            || current.Source != prior.Source
+            || current.ExtraUsage != prior.ExtraUsage;
+        return metadataChanged || !prior.Limits.SequenceEqual(current.Limits);
     }
 
     public async Task<IReadOnlyList<UsageSnapshot>> LoadAsync(CancellationToken cancellationToken)

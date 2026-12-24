@@ -527,7 +527,7 @@ test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair 
       ),
     );
 
-    const removeBtn = dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Remove")[0];
+    const removeBtn = dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Unpair")[0];
     removeBtn.click();
     await flush();
     assert.ok(calls.some((c) => c.url === "/api/fleet/peers/desktop-01" && c.method === "DELETE"));
@@ -671,7 +671,7 @@ test("boot.js renders nav sync status pill, loads fleet-peers.css, and tracks pe
     const startShell = await loadStartShell();
     const { primaryNav: nav, viewRoot } = startShell(doc, { api, dashboard });
 
-    assert.ok(doc.head.querySelector('link[href="/modules/fleet-peers.css"]'));
+    assert.equal(doc.head.querySelector('link[href="/modules/fleet-peers.css"]'), null);
     const syncPill = nav.findAll((n) => n.className.includes("nav-sync-pill"))[0];
     assert.ok(syncPill);
     assert.match(syncPill.collectText(), /Desktop offline · local mode/);

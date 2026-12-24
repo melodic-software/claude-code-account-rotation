@@ -368,7 +368,9 @@ function usageSentence(account, at, staleThresholdMinutes) {
   const age = usageAge(account, at);
   const staleLimit = staleThresholdSeconds(staleThresholdMinutes);
   const outOfDate =
-    age !== null && age > staleLimit ? `; read ${span(age)} ago, may be out of date` : "";
+    age !== null && age > staleLimit
+      ? `; read ${span(age)} ago, may be out of date; refresh to update`
+      : "";
   const near = nearestLimit(account.usage.limits);
   if (near) {
     const reset = resetLine(near, at);
@@ -394,13 +396,13 @@ export function sentence(account, at, dashboard, staleThresholdMinutes) {
   }
   const chip = stateChip(account, at, dashboard);
   if (chip === "login expired") {
-    return { kind: "crit", text: "Login expired" };
+    return { kind: "crit", text: "Sign-in expired" };
   }
   if (chip === "error") {
     return { kind: "crit", text: account.refresh.message || "Refresh failed" };
   }
   if (chip === "needs login") {
-    return { kind: "warn", text: "Needs login" };
+    return { kind: "warn", text: "Needs sign-in" };
   }
   return standingSentence(account, chip, at) || usageSentence(account, at, staleThresholdMinutes);
 }
@@ -429,13 +431,13 @@ export function rowStatus(account, at, dashboard, staleThresholdMinutes) {
   }
   const age = usageAge(account, at);
   if (age !== null && age > staleThresholdSeconds(staleThresholdMinutes)) {
-    return { kind: "warn", text: "May be out of date" };
+    return { kind: "warn", text: "May be out of date; refresh to update" };
   }
   if (say.kind !== "ok") {
     return say;
   }
   if (chip === "login paused") {
-    return { kind: "warn", text: "Login paused" };
+    return { kind: "warn", text: "Sign-in paused" };
   }
   return { kind: "ok", text: "" };
 }

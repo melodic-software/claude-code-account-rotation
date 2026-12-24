@@ -31,6 +31,7 @@ internal static partial class RosterEndpoints
         mutations.MapPost("/accounts", AddAccountAsync);
 
         routes.MapGet("/api/lane-history", static async (
+            HttpContext http,
             string? since,
             int? limit,
             string? cursor,
@@ -52,7 +53,16 @@ internal static partial class RosterEndpoints
             if (limit is null && cursor is null && string.IsNullOrWhiteSpace(order))
             {
                 IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
-                return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
+                bool truncated = entries.Count > MaxLaneHistoryPageLimit;
+                IEnumerable<LaneHistoryEntry> bounded = truncated
+                    ? entries.TakeLast(MaxLaneHistoryPageLimit)
+                    : entries;
+                if (truncated)
+                {
+                    http.Response.Headers["X-Truncated"] = "true";
+                }
+
+                return Results.Ok(new JsonArray([.. bounded.Select(static entry => (JsonNode)entry.ToJson())]));
             }
 
             return await ReadPagedLaneHistoryAsync(from, limit, cursor, order, rosterFile, cancellationToken);

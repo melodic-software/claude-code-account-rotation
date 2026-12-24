@@ -6,6 +6,10 @@ background usage-polling timers or switch local Claude Code logins on their own.
 
 ## CLI subcommands
 
+All CLI subcommands exit `0` on success, `1` on runtime/HTTP failure (writing error details to
+`stderr` rather than `stdout`), and `2` on unknown options or invalid flags. Configuration creation
+and migration notices also go to `stderr` so `stdout` stays clean for `jq` and stdio JSON-RPC.
+
 - `claude-code-account-rotation status [--machine <id>] [--json]` — reads `GET /api/status`
   (optionally proxying on demand to a paired peer via `?machine=<id>`) and prints fleet health,
   active sides, alerts, burn-now candidates, stale accounts, and recent errors.
@@ -19,9 +23,19 @@ background usage-polling timers or switch local Claude Code logins on their own.
   `GET /api/diagnostics` (optionally proxying on demand to a paired peer via `?machine=<id>`) from
   the in-memory structured ring buffer.
 - `claude-code-account-rotation mcp [--config <path>]` — runs an embedded stdio JSON-RPC 2.0 MCP
-  server exposing `get_status` (supports optional `machine` and `ifNoneMatch` for `304`),
-  `get_diagnostics` (supports optional `machine` and `limit`),
-  `get_burn_plan`, `refresh_account`, and `smart_rotate_ci`.
+  server exposing:
+  - Read-only tools (annotated `readOnlyHint: true`, `destructiveHint: false`):
+    - `get_status` (optional `machine`, `ifNoneMatch` for `304`)
+    - `get_diagnostics` (optional `machine`, `limit`)
+    - `get_burn_plan`
+    - `get_recent_actions` (optional `limit`, `traceId`)
+    - `get_traces` (optional `limit`, `traceId`)
+    - `get_recent_logs` (optional `limit`, exact `level`, threshold `minLevel`, `traceId`, `category`)
+    - `get_recent_events` (optional `limit`)
+    - `get_ui_snapshot`
+  - Action tools:
+    - `refresh_account` (optional `email`, `machine`, `wait`)
+    - `smart_rotate_ci` (`dryRun: true` by default; `destructiveHint: true`, `readOnlyHint: false`)
 
 ## HTTP endpoints
 
@@ -37,10 +51,26 @@ guard):
 - `GET /api/diagnostics` (optional `?machine=<id>&limit=<n>`) — recent structured diagnostic
   entries from `DiagnosticsRingBuffer`; proxies on demand to `GET /api/peer/diagnostics` when
   `machine` names a paired peer.
+- `GET /api/actions` (optional `?limit=<n>&traceId=<id>`) — recent operator mutations and failures
+  across UI, CLI, MCP, peer, and automation from `OperatorActionRing` (routine successful
+  `/api/peer/sync` and `/api/telemetry/ui` calls are excluded; failures and aborts are recorded).
+- `GET /api/traces` (optional `?limit=<n>&traceId=<id>`) — recent in-process OpenTelemetry spans
+  captured by `LocalSpanRingBuffer` (one enriched HTTP server span per request following OTel HTTP
+  server semantic conventions).
+- `GET /api/logs/recent` (optional `?limit=<n>&level=<lvl>&minLevel=<lvl>&traceId=<id>&category=<substr>`) —
+  recent structured JSONL entries from the rolling log store. `level` performs an exact match while
+  `minLevel` filters by severity threshold (`trace < debug < info < warning < error < critical`);
+  unrecognized level values return `400 Bad Request`.
+- `GET /api/events/recent` (optional `?limit=<n>`) — recent events from the in-memory SSE event
+  bus ring buffer.
+- `GET /api/ui/state` — latest sanitized browser UI telemetry snapshot (active view, open overlays,
+  rendered alerts, recent toasts, JS errors, and user actions).
+- `POST /api/telemetry/ui` — accepts a single allowlisted UI telemetry event or batch of up to 50
+  events (same-origin guard required, 16 KiB payload cap).
 - `GET /api/events` — Server-Sent Events stream of `burn_now`, `ci_threshold_hit`, `ci_exhausted`,
   `refresh_failed`, `peer_offline`, `ci_rotated`, `account_switched`, and `stop_failure` events.
 - `POST /api/events/stop-failure` — records a local Claude Code `StopFailure` hook notification and
-  publishes an event.
+  publishes an event (16 KiB payload cap).
 - `POST /api/refresh?wait=true`, `POST /api/accounts/{email}/refresh?wait=true`,
   `POST /api/machines/{machine}/refresh` — bounded on-demand usage refresh passes locally or via
   paired-peer proxy.

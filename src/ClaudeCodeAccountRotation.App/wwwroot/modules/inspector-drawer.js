@@ -1,11 +1,17 @@
 import {
   actionButton,
   appendFact,
+  captureFocusState,
+  captureScrollState,
   confirmAction,
   el,
   labeled,
   profileCardLabel,
   restoreFocus,
+  restoreFocusState,
+  restoreScrollState,
+  syncAppShellInert,
+  trapDrawerTab,
   wrappableEmail,
 } from "./dom.js";
 import {
@@ -61,49 +67,12 @@ import {
 } from "./roles.js";
 import { buildSharedProfileExplainer } from "./ui/explainer.js";
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
-
-function isVisibleFocusable(node) {
-  if (!node || node.hidden || node.disabled) {
-    return false;
+function capitalizeFirst(text) {
+  const raw = String(text || "");
+  if (!raw) {
+    return raw;
   }
-  let cur = node.parentNode;
-  while (cur) {
-    if (cur.hidden) {
-      return false;
-    }
-    if (cur.tagName === "DETAILS" && !cur.open) {
-      const isDirectSummary = node.tagName === "SUMMARY" && node.parentNode === cur;
-      if (!isDirectSummary) {
-        return false;
-      }
-    }
-    cur = cur.parentNode;
-  }
-  return true;
-}
-
-function trapDrawerTab(event, panelNode) {
-  if (typeof panelNode.querySelectorAll !== "function") {
-    return;
-  }
-  const focusables = Array.from(panelNode.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
-    isVisibleFocusable,
-  );
-  if (!focusables.length) {
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const activeIdx = focusables.indexOf(document.activeElement);
-  if (event.shiftKey && activeIdx <= 0) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && (activeIdx === -1 || activeIdx === focusables.length - 1)) {
-    event.preventDefault();
-    first.focus();
-  }
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function buildCiRolesCheckboxes(form, ciRoles) {
@@ -133,7 +102,22 @@ function buildCiRolesCheckboxes(form, ciRoles) {
 
 function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   const form = el("form", "roster-form edit-form");
-  const markDirty = () => onDirty?.(true);
+  let dirty = false;
+  let dirtyBadge = null;
+  let resetBtn = null;
+
+  function setDirty(nextDirty) {
+    dirty = Boolean(nextDirty);
+    if (dirtyBadge) {
+      dirtyBadge.hidden = !dirty;
+    }
+    if (resetBtn) {
+      resetBtn.disabled = !dirty;
+    }
+    onDirty?.(dirty);
+  }
+
+  const markDirty = () => setDirty(true);
   form.addEventListener("input", markDirty);
   form.addEventListener("change", markDirty);
 
@@ -240,6 +224,34 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   save.type = "submit";
   actions.appendChild(save);
 
+  resetBtn = actionButton("Reset", "btn quiet sm", () => {
+    fields.reset();
+    notes.value = account.roster?.notes || "";
+    ciToken.value = account.roster?.ciTokenGeneratedOn || "";
+    resetDay.value = account.roster?.apiCreditResetDay
+      ? String(account.roster.apiCreditResetDay)
+      : "";
+    resetDayError.hidden = true;
+    resetDayError.textContent = "";
+    resetDay.removeAttribute("aria-invalid");
+    resetDay.removeAttribute("aria-describedby");
+    for (const box of ciKeep) {
+      box.checked = true;
+    }
+    for (const offer of offerBoxes) {
+      offer.box.checked = false;
+    }
+    ciSecretName.value = "";
+    ciSecretWhere.value = "";
+    setDirty(false);
+  });
+  resetBtn.disabled = true;
+  actions.appendChild(resetBtn);
+
+  dirtyBadge = el("span", "badge warn", "Unsaved changes");
+  dirtyBadge.hidden = true;
+  actions.appendChild(dirtyBadge);
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = fields.read();
@@ -274,6 +286,10 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
       body.ciTokenSecrets = secrets;
     }
     save.disabled = true;
+    save.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    save.replaceChildren(spin, el("span", null, "Saving..."));
     try {
       await api.mutate(
         `/api/accounts/${encodeURIComponent(account.email)}`,
@@ -282,13 +298,15 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
         (res) => {
           toastResult(api, res, `${account.email} updated`);
           if (res.ok) {
-            onDirty?.(false);
+            setDirty(false);
             onSaved?.();
           }
         },
       );
     } finally {
       save.disabled = false;
+      save.removeAttribute("aria-busy");
+      save.replaceChildren(document.createTextNode("Save changes"));
     }
   });
 
@@ -301,8 +319,8 @@ function appendUsageLimitRows(list, limits, at) {
       continue;
     }
     const reset = resetLine(limit, at);
-    const val = `${reading(limit)}${reset ? ` (${reset})` : ""}`;
-    const dd = appendFact(list, limit.label, unbroken(val));
+    const rawVal = `${reading(limit)}${reset ? ` (${reset})` : ""}`;
+    const dd = appendFact(list, limit.label, unbroken(capitalizeFirst(rawVal)));
     if (limit.resetsAt) {
       dd.title = resetTitle(limit.resetsAt);
     }
@@ -316,18 +334,24 @@ function appendAccountMetaRows({ list, account, dashboard, at, profiles, policy 
   if (account.usage.source) {
     const staleMinutes = policy?.staleThresholdMinutes;
     const parts = asOfParts(account.usage.capturedAt, account.usage.source, at, staleMinutes);
-    const fresh = `${parts.prefix}${parts.ageText}${parts.suffix}`;
+    const prefix = capitalizeFirst(parts.prefix);
+    const fresh = `${prefix}${parts.ageText}${parts.suffix}`;
     const tone = stale(account.usage.capturedAt, at, staleMinutes) ? "stale" : "";
     const dd = appendFact(list, "Usage read", unbroken(fresh), tone);
     if (account.usage.capturedAt) {
       dd.dataset.liveAgo = account.usage.capturedAt;
-      dd.dataset.liveAgoPrefix = parts.prefix;
+      dd.dataset.liveAgoPrefix = prefix;
       dd.dataset.liveAgoSuffix = parts.suffix;
     }
   }
   const login = loginLine(account, at);
   if (login) {
-    const dd = appendFact(list, "Login", unbroken(login), loginSoon(account, at) ? "warn" : "");
+    const dd = appendFact(
+      list,
+      "Login",
+      unbroken(capitalizeFirst(login)),
+      loginSoon(account, at) ? "warn" : "",
+    );
     if (account.loginExpiresAt) {
       dd.title = new Date(account.loginExpiresAt).toLocaleString();
     }
@@ -412,6 +436,7 @@ function buildActiveSubpanel(options) {
     onCloseSubpanel,
     onRerender,
     onSwitchToAdmin,
+    signal,
   } = options;
   const { account, dashboard, api } = ctx;
   if (subpanel === "login" && loginSession?.email === account.email) {
@@ -426,6 +451,7 @@ function buildActiveSubpanel(options) {
       onSessionStarted,
       onClose: onCloseSubpanel,
       onRerender,
+      signal,
     });
   }
   if (subpanel === "store-ci") {
@@ -495,14 +521,34 @@ export function createInspectorDrawer(host) {
   let panelNode = null;
   let backdropNode = null;
   let openerEl = null;
+  let openerLocator = null;
+  let subpanelController = null;
+  const lifecycle = typeof AbortController === "function" ? new AbortController() : null;
+
+  function abortSubpanelWork() {
+    subpanelController?.abort();
+    subpanelController = null;
+  }
 
   function restoreOpenerFocus() {
     const target = openerEl;
+    const locator = openerLocator;
     openerEl = null;
+    openerLocator = null;
+    if (target && (target.isConnected ?? true)) {
+      restoreFocus(target);
+      return;
+    }
+    const viewRoot = document.getElementById?.("view-root") || document.body;
+    if (locator && viewRoot) {
+      restoreFocusState(viewRoot, locator);
+      return;
+    }
     restoreFocus(target);
   }
 
   function clearDrawerState() {
+    abortSubpanelWork();
     currentSubpanel = null;
     activeLoginSession = null;
     activeCiGenSession = null;
@@ -568,7 +614,7 @@ export function createInspectorDrawer(host) {
   }
 
   function hasUnsavedState() {
-    return Boolean(editDirty || activeLoginSession || activeCiGenSession);
+    return Boolean(editDirty || currentSubpanel || activeLoginSession || activeCiGenSession);
   }
 
   function updateContext(ctx) {
@@ -594,7 +640,7 @@ export function createInspectorDrawer(host) {
     const titles = el("div", "drawer-titles");
     const nameRow = el("div", "drawer-name-row");
 
-    function showName() {
+    function showName(focusRename = false) {
       nameRow.replaceChildren();
       const h2 = el("h2", "drawer-title", uniqueName(account, accounts || [account]));
       h2.id = "drawer-title";
@@ -607,6 +653,9 @@ export function createInspectorDrawer(host) {
         renameBtn.appendChild(el("span", null, "Rename"));
         renameBtn.addEventListener("click", () => beginRename());
         nameRow.appendChild(renameBtn);
+        if (focusRename) {
+          restoreFocus(renameBtn);
+        }
       }
     }
 
@@ -630,7 +679,7 @@ export function createInspectorDrawer(host) {
         const alias = input.value.trim() || null;
         const current = account.roster?.alias || null;
         if (!save || alias === current) {
-          showName();
+          showName(true);
           return;
         }
         input.blur?.();
@@ -638,7 +687,7 @@ export function createInspectorDrawer(host) {
           `/api/accounts/${encodeURIComponent(account.email)}`,
           "PATCH",
           { alias },
-          (res) => applyRenameResult(account, alias, showName, api, res),
+          (res) => applyRenameResult(account, alias, () => showName(true), api, res),
         );
       }
 
@@ -662,12 +711,6 @@ export function createInspectorDrawer(host) {
           finish(true);
         }
       });
-      input.addEventListener("blur", (event) => {
-        if (event.relatedTarget && controls.contains?.(event.relatedTarget)) {
-          return;
-        }
-        finish(true);
-      });
     }
 
     showName();
@@ -685,15 +728,20 @@ export function createInspectorDrawer(host) {
     const at = new Date(dashboard.capturedAt).getTime();
     const body = el("div", "drawer-body");
 
+    if (currentSubpanel && !subpanelController && typeof AbortController === "function") {
+      subpanelController = new AbortController();
+    }
     const subpanelNode = buildActiveSubpanel({
       subpanel: currentSubpanel,
       loginSession: activeLoginSession,
       ciGenSession: activeCiGenSession,
       ctx,
+      signal: subpanelController?.signal,
       onSessionStarted: (session) => {
         activeCiGenSession = { email: account.email, session };
       },
       onCloseSubpanel: () => {
+        abortSubpanelWork();
         if (currentSubpanel === "login") {
           activeLoginSession = null;
         }
@@ -702,9 +750,12 @@ export function createInspectorDrawer(host) {
         }
         currentSubpanel = null;
         rerenderCurrent();
+        const closeButton = panelNode?.querySelector?.("button[aria-label]");
+        restoreFocus(closeButton || panelNode);
       },
       onRerender: rerenderCurrent,
       onSwitchToAdmin: () => {
+        abortSubpanelWork();
         currentSubpanel = "admin-key";
         rerenderCurrent();
       },
@@ -754,6 +805,7 @@ export function createInspectorDrawer(host) {
     if (targetKey === lastRenderedKey) {
       return true;
     }
+    abortSubpanelWork();
     currentSubpanel = null;
     editDirty = false;
     if (activeLoginSession?.email !== email) {
@@ -766,11 +818,13 @@ export function createInspectorDrawer(host) {
     return false;
   }
 
-  function ensureShell() {
+  function ensureShell(email) {
     if (panelNode && backdropNode && host.contains(panelNode)) {
       return false;
     }
     openerEl = document.activeElement;
+    const viewRoot = document.getElementById?.("view-root") || document.body;
+    openerLocator = captureFocusState(viewRoot) || (email ? { email, isAccountOpen: true } : null);
     panelNode = el("aside", "drawer-panel");
     panelNode.setAttribute("role", "dialog");
     panelNode.setAttribute("aria-modal", "true");
@@ -792,6 +846,7 @@ export function createInspectorDrawer(host) {
     clearDrawerState();
     host.hidden = true;
     host.replaceChildren();
+    syncAppShellInert();
   }
 
   function resolveDrawerContent(ctx) {
@@ -830,6 +885,22 @@ export function createInspectorDrawer(host) {
     (laneBtn || closeButton || panelNode).focus?.({ preventScroll: true });
   }
 
+  function applyDrawerPostRender(content, ctx, state) {
+    if (state.savedScrollTop > 0) {
+      content.body.scrollTop = state.savedScrollTop;
+    }
+    if (state.savedNestedScroll) {
+      restoreScrollState(panelNode, state.savedNestedScroll);
+    }
+    host.hidden = false;
+    syncAppShellInert();
+    if (state.freshlyOpened) {
+      focusDrawerOnOpen(content, ctx);
+    } else if (state.savedFocus) {
+      restoreFocusState(panelNode, state.savedFocus);
+    }
+  }
+
   function render(ctx) {
     lastCtx = ctx;
     const { mode, email } = ctx;
@@ -843,23 +914,19 @@ export function createInspectorDrawer(host) {
       closeNow();
       return;
     }
-
-    const freshlyOpened = ensureShell();
+    const freshlyOpened = ensureShell(email);
     const prevBody = panelNode.querySelector?.(".drawer-body");
-    const savedScrollTop = sameTarget && prevBody ? prevBody.scrollTop || 0 : 0;
-
+    const postState = {
+      freshlyOpened,
+      savedScrollTop: sameTarget && prevBody ? prevBody.scrollTop || 0 : 0,
+      savedNestedScroll: sameTarget ? captureScrollState(panelNode) : null,
+      savedFocus: sameTarget ? captureFocusState(panelNode) : null,
+    };
     panelNode.replaceChildren(el("div", "sheet-handle"), content.head, content.body);
-    if (savedScrollTop > 0) {
-      content.body.scrollTop = savedScrollTop;
-    }
-    host.hidden = false;
-
-    if (freshlyOpened) {
-      focusDrawerOnOpen(content, ctx);
-    }
+    applyDrawerPostRender(content, ctx, postState);
   }
 
-  document.addEventListener("keydown", (event) => {
+  function handleKeyDown(event) {
     if (host.hidden || !panelNode || document.querySelector?.("dialog[open]")) {
       return;
     }
@@ -871,15 +938,28 @@ export function createInspectorDrawer(host) {
       return;
     }
     if (event.key === "Tab") {
-      trapDrawerTab(event, panelNode);
+      trapDrawerTab(panelNode, event);
     }
-  });
+  }
+
+  const keyOptions = lifecycle ? { signal: lifecycle.signal } : undefined;
+  document.addEventListener("keydown", handleKeyDown, keyOptions);
+
+  function destroy() {
+    if (lifecycle) {
+      lifecycle.abort();
+    } else {
+      document.removeEventListener?.("keydown", handleKeyDown);
+    }
+    resetDrawerState();
+  }
 
   return {
     render,
     updateContext,
     openLoginSession,
     close: requestClose,
+    destroy,
     confirmDiscardIfNeeded,
     hasActiveSubpanel,
     hasUnsavedState,

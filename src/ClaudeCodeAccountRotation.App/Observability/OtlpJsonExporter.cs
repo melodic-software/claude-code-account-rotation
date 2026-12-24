@@ -16,7 +16,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 {
     public const string EnvironmentVariableName = "CCAR_OTLP_ENDPOINT";
 
-    private const int MaxBufferedSpans = 256;
+    private const int MaxBufferedSpans = 1024;
     private const int MaxBufferedMetrics = 512;
     private const int MaxBufferedLogs = 512;
     private const int AggregationTemporalityCumulative = 2;
@@ -198,8 +198,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         _activityListener = new ActivityListener
         {
-            ShouldListenTo = static source => string.Equals(source.Name, AppTelemetry.SourceName, StringComparison.Ordinal),
+            ShouldListenTo = static source =>
+                string.Equals(source.Name, AppTelemetry.SourceName, StringComparison.Ordinal)
+                || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = EnqueueSpan,
         };
         ActivitySource.AddActivityListener(_activityListener);

@@ -206,13 +206,47 @@ export function confirmAction(options) {
 }
 
 const MAX_TOASTS = 4;
+const toastDismissMap = new WeakMap();
+const ASSERTIVE_LIVE_ID = "ccar-live-assertive";
+
+function announceAssertive(text) {
+  if (typeof document === "undefined" || !document.body || !text) {
+    return;
+  }
+  let region = document.getElementById?.(ASSERTIVE_LIVE_ID);
+  if (!region) {
+    region = el("p", "visually-hidden");
+    region.id = ASSERTIVE_LIVE_ID;
+    region.setAttribute("role", "alert");
+    region.setAttribute("aria-live", "assertive");
+    region.setAttribute("aria-atomic", "true");
+    document.body.appendChild(region);
+  }
+  region.textContent = "";
+  queueMicrotask(() => {
+    region.textContent = text;
+  });
+}
+
+function evictExcessToasts(host) {
+  while (host.children.length > MAX_TOASTS) {
+    const oldest = host.firstChild || host.children[0];
+    const evict = oldest ? toastDismissMap.get(oldest) : null;
+    if (evict) {
+      evict();
+    } else {
+      oldest?.remove?.();
+    }
+  }
+}
 
 export function pushToast(host, text, kind, options) {
   if (!host) {
     return;
   }
+  host.hidden = false;
   const item = el("div", `toast-item${kind ? ` ${kind}` : ""}`);
-  item.setAttribute("role", kind === "error" ? "alert" : "status");
+  item.setAttribute("role", "status");
   item.appendChild(el("span", "toast-text", text));
 
   const actions = el("div", "toast-actions");
@@ -227,16 +261,16 @@ export function pushToast(host, text, kind, options) {
     }
     dismissed = true;
     clearTimeout(timer);
+    toastDismissMap.delete(item);
     item.remove();
-    if (!host.children.length) {
-      host.hidden = true;
-    }
   }
 
   function armTimer() {
     clearTimeout(timer);
     timer = setTimeout(dismiss, duration);
   }
+
+  toastDismissMap.set(item, dismiss);
 
   if (options?.actionLabel && typeof options?.onAction === "function") {
     const actionBtn = actionButton(options.actionLabel, "toast-action-btn", () => {
@@ -257,13 +291,13 @@ export function pushToast(host, text, kind, options) {
   item.addEventListener("focusout", armTimer);
 
   host.appendChild(item);
-  while (host.children.length > MAX_TOASTS) {
-    host.firstChild?.remove();
-  }
+  evictExcessToasts(host);
   if (typeof Element === "undefined" || !(host instanceof Element)) {
     host.textContent = text;
   }
-  host.hidden = false;
+  if (kind === "error") {
+    announceAssertive(text);
+  }
   armTimer();
 }
 
@@ -405,6 +439,8 @@ export function checkLimitStops(options) {
   const ask = (notice) =>
     new Promise((resolve) => {
       const box = el("div", "limit-stops");
+      box.setAttribute("role", "alert");
+      box.tabIndex = -1;
       for (const line of notice) {
         box.appendChild(el("p", `say ${line.kind}`, line.text));
       }
@@ -413,13 +449,15 @@ export function checkLimitStops(options) {
         resolve(answer);
       };
       const actions = el("div", "form-actions");
-      actions.appendChild(actionButton("Move anyway", "btn primary sm", () => close(true)));
+      const proceedBtn = actionButton("Move anyway", "btn primary sm", () => close(true));
+      actions.appendChild(proceedBtn);
       actions.appendChild(actionButton("Cancel", "btn quiet sm", () => close(false)));
       box.appendChild(actions);
       host.insertBefore(box, anchor || null);
       if (box.scrollIntoView) {
         box.scrollIntoView({ block: "nearest" });
       }
+      restoreFocus(proceedBtn);
     });
   return limitStopGate(sources, accounts, ask).then((proceed) => {
     if (proceed) {
@@ -506,17 +544,207 @@ export function syncMatrixScrollHints(container) {
   }
 }
 
+const DRAWER_FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+function isStyleHidden(node) {
+  if (typeof globalThis.getComputedStyle !== "function") {
+    return false;
+  }
+  try {
+    const style = globalThis.getComputedStyle(node);
+    return style?.display === "none" || style?.visibility === "hidden";
+  } catch {
+    return false;
+  }
+}
+
+function hasHiddenAncestor(node) {
+  let cur = node.parentNode;
+  while (cur) {
+    if (cur.hidden || cur.inert) {
+      return true;
+    }
+    if (cur.tagName === "DETAILS" && !cur.open) {
+      const isDirectSummary = node.tagName === "SUMMARY" && node.parentNode === cur;
+      if (!isDirectSummary) {
+        return true;
+      }
+    }
+    cur = cur.parentNode;
+  }
+  return false;
+}
+
+function isVisibleFocusable(node) {
+  if (!node || node.hidden || node.disabled || node.inert) {
+    return false;
+  }
+  if (typeof node.closest === "function" && node.closest("[inert]")) {
+    return false;
+  }
+  return !isStyleHidden(node) && !hasHiddenAncestor(node);
+}
+
+export function trapDrawerTab(panel, event) {
+  if (!panel || !event || event.key !== "Tab" || typeof panel.querySelectorAll !== "function") {
+    return;
+  }
+  const focusables = Array.from(panel.querySelectorAll(DRAWER_FOCUSABLE_SELECTOR)).filter(
+    isVisibleFocusable,
+  );
+  if (!focusables.length) {
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const activeIdx = focusables.indexOf(document.activeElement);
+  if (event.shiftKey && activeIdx <= 0) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (activeIdx === -1 || activeIdx === focusables.length - 1)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+export function syncAppShellInert() {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const shell = document.getElementById?.("app-shell");
+  if (!shell) {
+    return;
+  }
+  const inspector = document.getElementById?.("inspector-host");
+  const studio = document.getElementById?.("studio-drawer");
+  const inspectorOpen = Boolean(inspector && !inspector.hidden);
+  const studioOpen = Boolean(
+    studio &&
+      String(studio.className || "")
+        .split(/\s+/)
+        .includes("open") &&
+      !studio.inert,
+  );
+  shell.inert = inspectorOpen || studioOpen;
+}
+
+function closestEmailRow(node) {
+  let cur = node;
+  while (cur && typeof cur === "object") {
+    const email =
+      cur.dataset?.email ||
+      cur.getAttribute?.("data-email") ||
+      cur.dataset?.accountKey ||
+      cur.getAttribute?.("data-account-key");
+    if (email) {
+      return { email: String(email), row: cur };
+    }
+    cur = cur.parentNode;
+  }
+  return null;
+}
+
+function captureFocusLocator(activeEl) {
+  const focusKey = activeEl.getAttribute?.("data-focus-key") || activeEl.dataset?.focusKey;
+  if (focusKey) {
+    return { focusKey: String(focusKey) };
+  }
+  const actionKey = activeEl.getAttribute?.("data-action-key") || activeEl.dataset?.actionKey;
+  if (actionKey) {
+    return { actionKey: String(actionKey) };
+  }
+  const tab = activeEl.getAttribute?.("data-tab") || activeEl.dataset?.tab;
+  if (tab) {
+    return { tab: String(tab) };
+  }
+  if (activeEl.id) {
+    return { id: String(activeEl.id) };
+  }
+  const emailHost = closestEmailRow(activeEl);
+  if (emailHost) {
+    const role = activeEl.getAttribute?.("role") || "";
+    const ariaLabel = activeEl.getAttribute?.("aria-label") || "";
+    const tag = String(activeEl.tagName || "").toUpperCase();
+    const isAccountOpen = String(activeEl.className || "").includes("account-open-btn");
+    return { email: emailHost.email, role, ariaLabel, tag, isAccountOpen };
+  }
+  return null;
+}
+
+function findAttrMatch(container, attrName, dataKey, value) {
+  const nodes = container.querySelectorAll?.(`[${attrName}]`) || [];
+  for (const node of nodes) {
+    const found = node.getAttribute?.(attrName) || node.dataset?.[dataKey];
+    if (found === value) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function findEmailControlMatch(container, saved) {
+  const row =
+    findAttrMatch(container, "data-email", "email", saved.email) ||
+    findAttrMatch(container, "data-account-key", "accountKey", saved.email);
+  if (!row) {
+    return null;
+  }
+  if (saved.isAccountOpen) {
+    const openBtn = row.querySelector?.(".account-open-btn");
+    if (openBtn) {
+      return openBtn;
+    }
+  }
+  const candidates = Array.from(row.querySelectorAll?.("button, a, input, select, summary") || []);
+  return (
+    candidates.find((node) => {
+      if (saved.ariaLabel && node.getAttribute?.("aria-label") === saved.ariaLabel) {
+        return true;
+      }
+      if (saved.role && node.getAttribute?.("role") === saved.role) {
+        return true;
+      }
+      return Boolean(saved.tag && String(node.tagName || "").toUpperCase() === saved.tag);
+    }) ||
+    row.querySelector?.(".account-open-btn") ||
+    null
+  );
+}
+
+function resolveFocusTarget(container, saved) {
+  if (saved.focusKey) {
+    return (
+      container.querySelector?.(`[data-focus-key="${saved.focusKey}"]`) ||
+      findAttrMatch(container, "data-focus-key", "focusKey", saved.focusKey)
+    );
+  }
+  if (saved.actionKey) {
+    return findAttrMatch(container, "data-action-key", "actionKey", saved.actionKey);
+  }
+  if (saved.tab) {
+    return findAttrMatch(container, "data-tab", "tab", saved.tab);
+  }
+  if (saved.id) {
+    return container.querySelector?.(`#${saved.id}`) || document.getElementById?.(saved.id);
+  }
+  if (saved.email) {
+    return findEmailControlMatch(container, saved);
+  }
+  return null;
+}
+
 export function captureFocusState(container) {
   const activeEl = document.activeElement;
   if (!activeEl || !container?.contains?.(activeEl)) {
     return null;
   }
-  const focusKey = activeEl.getAttribute?.("data-focus-key");
-  if (!focusKey) {
+  const locator = captureFocusLocator(activeEl);
+  if (!locator) {
     return null;
   }
   return {
-    focusKey,
+    ...locator,
     selectionStart: "selectionStart" in activeEl ? activeEl.selectionStart : null,
     selectionEnd: "selectionEnd" in activeEl ? activeEl.selectionEnd : null,
     selectionDirection: ("selectionDirection" in activeEl && activeEl.selectionDirection) || "none",
@@ -527,11 +755,11 @@ export function restoreFocusState(container, saved) {
   if (!saved || !container || typeof container.querySelector !== "function") {
     return;
   }
-  const target = container.querySelector(`[data-focus-key="${saved.focusKey}"]`);
-  if (!target) {
+  const target = resolveFocusTarget(container, saved);
+  if (!target || typeof target.focus !== "function") {
     return;
   }
-  target.focus({ preventScroll: true });
+  restoreFocus(target);
   if (
     typeof target.setSelectionRange === "function" &&
     saved.selectionStart !== null &&
@@ -634,8 +862,12 @@ export function refreshLiveAgoNodes(root = document, now = Date.now()) {
 const VERTICAL_SIDEBAR_MIN_HEIGHT = 180;
 
 export function observeStickyNavHeight(navHost) {
+  const setStickyVar = (shell, value) => {
+    shell?.style?.setProperty?.("--sticky-nav-h", value);
+    document.documentElement?.style?.setProperty?.("--sticky-nav-h", value);
+  };
   const sync = () => {
-    if (!navHost || !document.documentElement?.style?.setProperty) {
+    if (!navHost) {
       return;
     }
     const shell = navHost.closest?.("#app-shell") || document.getElementById?.("app-shell");
@@ -646,11 +878,11 @@ export function observeStickyNavHeight(navHost) {
       shell?.dataset?.shell === "sidebar" &&
       (height > VERTICAL_SIDEBAR_MIN_HEIGHT || (width > 0 && height > width));
     if (isVerticalSidebar) {
-      document.documentElement.style.setProperty("--sticky-nav-h", "0px");
+      setStickyVar(shell, "0px");
       return;
     }
     if (height > 0) {
-      document.documentElement.style.setProperty("--sticky-nav-h", `${height}px`);
+      setStickyVar(shell, `${height}px`);
     }
   };
   let resizeObserver = null;

@@ -1,3 +1,4 @@
+import { pluralize } from "./format.js";
 import { apiKeyCheckToast, keptKeyToast, refused } from "./roles.js";
 
 const HTTP_UNAUTHORIZED = 401;
@@ -40,12 +41,12 @@ function buildSmartRotateMessage(s) {
   if (s.message) {
     return s.message;
   }
-  const target = s.targetAccount ? ` -> ${s.targetAccount}` : "";
+  const target = s.targetAccount ? ` \u2192 ${s.targetAccount}` : "";
   if (s.dryRun) {
-    return `Dry run: would rotate ${s.rotated} role(s)${target}.`;
+    return `Dry run: would rotate ${pluralize(s.rotated, "role")}${target}.`;
   }
-  const roleCount = s.rotated ? ` (${s.rotated} roles)` : "";
-  const requeuePart = s.requeued ? `, requeued ${s.requeued} runs` : "";
+  const roleCount = s.rotated ? ` (${pluralize(s.rotated, "role")})` : "";
+  const requeuePart = s.requeued ? `, requeued ${pluralize(s.requeued, "run")}` : "";
   return `Smart rotate CI complete${roleCount}${target}${requeuePart}.`;
 }
 
@@ -165,8 +166,9 @@ function safePut(api, path, body) {
 
 async function clearApiKeyImpl(api, email, admin) {
   const path = admin ? "/admin-key" : "/api-key";
-  const title = admin ? "Admin key" : "Console API key";
-  const label = admin ? "Admin key" : "API key";
+  const title = admin ? "admin key" : "Console API key";
+  const label = admin ? "admin key" : "API key";
+  const sentLabel = admin ? "Admin key" : "API key";
   const ok = await api.confirm({
     title: `Delete ${title}?`,
     body: `Delete ${email}'s ${title} from this machine's OS store?`,
@@ -194,12 +196,12 @@ async function clearApiKeyImpl(api, email, admin) {
             "DELETE",
             null,
           );
-          const msg = keptKeyToast(`${label} forgotten here for ${email}`, forced);
+          const msg = keptKeyToast(`${sentLabel} forgotten here for ${email}`, forced);
           api.showToast?.(msg.text, msg.kind);
           return null;
         }
       }
-      toastResult(api, res, `${label} deleted for ${email}`);
+      toastResult(api, res, `${sentLabel} deleted for ${email}`);
       return null;
     },
     `clear-key:${email}:${admin ? "admin" : "api"}`,
@@ -228,7 +230,7 @@ async function clearCiTokenValueImpl(api, email) {
 async function removeSessionFamilyImpl(api, email, id) {
   const ok = await api.confirm({
     title: `Remove token family ${id}?`,
-    body: `Remove idle token family ${id} for ${email}?`,
+    body: `Remove idle token family ${id} for ${email}? You will need to sign in again to add another concurrent session.`,
     confirmLabel: "Remove token family",
     tone: "danger",
   });
@@ -320,34 +322,49 @@ function describeSettingsFailure(item) {
   return `${item.label} (${detail})`;
 }
 
+function callSucceeded(call, allowNotFound) {
+  if (!call) {
+    return false;
+  }
+  return Boolean(call.res?.ok || (allowNotFound && call.res?.status === HTTP_NOT_FOUND));
+}
+
 function reportSettingsSaveOutcome(api, calls) {
   if (!calls.length) {
     api.showToast?.("Saved locally (server settings endpoint not enabled yet).", "ok");
-    return true;
+    return { uiSaved: true, policySaved: true };
   }
+  const uiCall = calls.find((item) => item.label === "theme");
+  const policyCall = calls.find((item) => item.label === "policy");
   const okCalls = calls.filter((item) => item.res?.ok);
   const failedCalls = calls.filter((item) => !item.res?.ok);
   if (!failedCalls.length) {
     const savedWhat = okCalls.length === 2 ? "theme and policy" : okCalls[0].label;
     api.showToast?.(`Saved ${savedWhat} settings to config.json.`, "ok");
-    return true;
+    return { uiSaved: Boolean(uiCall), policySaved: Boolean(policyCall) };
   }
   if (failedCalls.every((item) => item.res?.status === HTTP_NOT_FOUND)) {
     api.showToast?.("Saved locally (server settings endpoint not enabled yet).", "ok");
-    return true;
+    return {
+      uiSaved: callSucceeded(uiCall, true),
+      policySaved: callSucceeded(policyCall, true),
+    };
   }
   if (okCalls.length > 0) {
     api.showToast?.(
       `Saved ${okCalls.map((item) => item.label).join(" and ")}, but failed to save ${failedCalls.map(describeSettingsFailure).join(", ")}.`,
       "warn",
     );
-    return failedCalls.every((item) => item.label !== "policy");
+    return {
+      uiSaved: callSucceeded(uiCall, false),
+      policySaved: callSucceeded(policyCall, false),
+    };
   }
   api.showToast?.(
     `Could not save settings: ${failedCalls.map(describeSettingsFailure).join(", ")}.`,
     "error",
   );
-  return false;
+  return { uiSaved: false, policySaved: false };
 }
 
 export function saveServerSettings(api, uiPrefs, policy) {

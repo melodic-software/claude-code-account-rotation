@@ -83,6 +83,24 @@ test("wwwroot JS files contain zero console logging calls", () => {
   assert.deepEqual(violations, [], `Unexpected console.* calls in: ${violations.join(", ")}`);
 });
 
+test("wwwroot JS files never call Array methods directly on HTMLCollection .children", () => {
+  const jsFiles = collectFiles(WWWROOT, new Set([".js"]));
+  const badCollectionCall =
+    /(?<!Array\.from\([^)\n]*)\.children(?:\s*\|\|\s*\[\])?\)\s*\.\s*(?:find|filter|map|some|every|reduce)\s*\(|\b\.children\.(?:find|filter|map|some|every|reduce)\s*\(/;
+  const violations = [];
+  for (const filePath of jsFiles) {
+    const content = fs.readFileSync(filePath, "utf8");
+    if (badCollectionCall.test(content)) {
+      violations.push(path.relative(WWWROOT, filePath));
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `Wrap .children in Array.from(...) before calling Array methods: ${violations.join(", ")}`,
+  );
+});
+
 test("pure domain modules never reference document or window globals", () => {
   const browserGlobalPattern = /\b(?:document|window)\./;
   const violations = [];

@@ -1,4 +1,14 @@
-import { actionButton, el, restoreFocus } from "./dom.js";
+import {
+  actionButton,
+  confirmAction,
+  el,
+  iconTextButton,
+  restoreFocus,
+  syncAppShellInert,
+  trapDrawerTab,
+} from "./dom.js";
+import { passState, pluralize } from "./domain.js";
+import { icon } from "./icons.js";
 import {
   DEFAULT_ACCENT_HUE,
   DEFAULT_AUTOMATION_POLICY,
@@ -15,6 +25,112 @@ const PRESET_HUE_ANTHROPIC = 38;
 const PRESET_HUE_OBSIDIAN = 245;
 const PRESET_HUE_FOREST = 145;
 const PRESET_HUE_HIGH_CONTRAST = 45;
+
+export const NAV_TABS = [
+  { id: "burn", label: "Burn queue", shortLabel: "Burn", iconName: "flame", shortcut: "1" },
+  { id: "assign", label: "Assign roles", shortLabel: "Assign", iconName: "layers", shortcut: "2" },
+  { id: "fleet", label: "Fleet", shortLabel: "Fleet", iconName: "server", shortcut: "3" },
+  { id: "accounts", label: "Accounts", shortLabel: "Accounts", iconName: "users", shortcut: "4" },
+];
+
+export function buildNavLink(tab, active, badgeCount, compact, onSelect) {
+  const btn = el("button", `nav-item${active ? " active" : ""}`);
+  btn.type = "button";
+  btn.dataset.tab = tab.id;
+  btn.setAttribute("aria-current", active ? "page" : "false");
+  btn.title = `${tab.label} (press ${tab.shortcut})`;
+  btn.appendChild(icon(tab.iconName, { size: 16 }));
+  btn.appendChild(el("span", "nav-label", compact ? tab.shortLabel : tab.label));
+  if (badgeCount > 0) {
+    const badge = btn.appendChild(el("span", "nav-badge", String(badgeCount)));
+    badge.title = pluralize(badgeCount, "attention item");
+  }
+  btn.addEventListener("click", () => onSelect(tab.id));
+  return btn;
+}
+
+function buildViewSegControl(choices, current, labelId, onPick) {
+  const seg = el("div", "seg-control");
+  seg.setAttribute("role", "group");
+  if (labelId) {
+    seg.setAttribute("aria-labelledby", labelId);
+  }
+  for (const [value, label, iconName] of choices) {
+    const active = current === value;
+    const btn = iconTextButton(label, iconName, `seg-choice${active ? " active" : ""}`, (event) => {
+      event?.stopPropagation?.();
+      onPick(value);
+    });
+    btn.dataset.focusKey = `view-pref:${labelId}:${value}`;
+    btn.setAttribute("aria-pressed", String(active));
+    seg.appendChild(btn);
+  }
+  return seg;
+}
+
+export function buildViewSettingsPopover(state, onStateChange, wasOpen, onOpenStudio) {
+  const details = el("details", "settings-flyout");
+  details.open = Boolean(wasOpen);
+  const summary = el("summary", "btn quiet sm icon-inline");
+  summary.appendChild(icon("sliders", { size: 14 }));
+  summary.appendChild(el("span", "settings-label", "View"));
+  summary.setAttribute("aria-label", "View and theme settings");
+  summary.title = "View and theme settings";
+  details.appendChild(summary);
+
+  const pop = el("div", "flyout-popover settings-popover");
+  pop.addEventListener("click", (event) => event.stopPropagation());
+
+  const layoutHead = el("p", "flyout-heading", "Navigation layout");
+  layoutHead.id = "view-nav-layout-heading";
+  pop.appendChild(layoutHead);
+  const shells = [
+    ["sidebar", "Sidebar", "sidebar"],
+    ["topbar", "Top bar", "topbar"],
+  ];
+  pop.appendChild(
+    buildViewSegControl(shells, state.shell, layoutHead.id, (shell) => onStateChange({ shell })),
+  );
+
+  const themeHead = el("p", "flyout-heading", "Theme");
+  themeHead.id = "view-theme-heading";
+  pop.appendChild(themeHead);
+  const themes = [
+    ["system", "Auto", "monitor"],
+    ["light", "Light", "sun"],
+    ["dark", "Dark", "moon"],
+  ];
+  pop.appendChild(
+    buildViewSegControl(themes, state.theme, themeHead.id, (theme) => onStateChange({ theme })),
+  );
+
+  if (onOpenStudio) {
+    const studioFoot = el("div", "flyout-foot");
+    const openBtn = el("button", "btn primary sm", "Theme & policy studio");
+    openBtn.type = "button";
+    openBtn.addEventListener("click", () => {
+      details.open = false;
+      onOpenStudio();
+    });
+    studioFoot.appendChild(openBtn);
+    pop.appendChild(studioFoot);
+  }
+
+  details.appendChild(pop);
+  return details;
+}
+
+export function formatPassCaption(dashboard) {
+  const pass = passState(dashboard);
+  if (pass) {
+    return pass.charAt(0).toUpperCase() + pass.slice(1);
+  }
+  const stamp = new Date(dashboard.capturedAt).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `Updated ${stamp}`;
+}
 
 export function applyUiPreferences(stateOrTheme) {
   const root = document.documentElement;
@@ -59,6 +175,40 @@ function findSpinner(btn) {
   );
 }
 
+function hasBaseDisabled(btn) {
+  if (typeof btn.hasAttribute === "function") {
+    return btn.hasAttribute("data-base-disabled");
+  }
+  return btn.getAttribute?.("data-base-disabled") != null;
+}
+
+function syncSingleActionButton(btn, activeActions) {
+  const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
+  if (!key) {
+    return;
+  }
+  const inFlight = Boolean(activeActions?.has?.(key) || activeActions?.has?.(`${key}:preview`));
+  if (inFlight) {
+    const wasBusy = btn.getAttribute?.("aria-busy") === "true";
+    if (!wasBusy && btn.disabled && !hasBaseDisabled(btn)) {
+      btn.setAttribute("data-base-disabled", "true");
+    }
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    if (!findSpinner(btn) && typeof btn.insertBefore === "function") {
+      const spin = el("span", "spinner");
+      spin.setAttribute("aria-hidden", "true");
+      btn.insertBefore(spin, btn.firstChild || null);
+    }
+    return;
+  }
+  if (btn.getAttribute?.("aria-busy") === "true") {
+    btn.removeAttribute("aria-busy");
+    btn.disabled = hasBaseDisabled(btn);
+    findSpinner(btn)?.remove?.();
+  }
+}
+
 export function syncActionButtons(activeActions) {
   if (typeof document.querySelectorAll !== "function") {
     return;
@@ -66,25 +216,34 @@ export function syncActionButtons(activeActions) {
   /** @type {NodeListOf<HTMLButtonElement>} */
   const actionButtons = document.querySelectorAll("[data-action-key]");
   for (const btn of actionButtons) {
-    const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
-    if (!key) {
-      continue;
-    }
-    const inFlight = Boolean(activeActions?.has?.(key));
-    if (inFlight) {
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
-      if (!findSpinner(btn) && typeof btn.insertBefore === "function") {
-        const spin = el("span", "spinner");
-        spin.setAttribute("aria-hidden", "true");
-        btn.insertBefore(spin, btn.firstChild || null);
-      }
-    } else if (btn.getAttribute?.("aria-busy") === "true") {
-      btn.removeAttribute("aria-busy");
-      btn.disabled = false;
-      findSpinner(btn)?.remove?.();
-    }
+    syncSingleActionButton(btn, activeActions);
   }
+}
+
+export function renderServiceBanner(banner, dashboard, connectionError, onRetry) {
+  if (dashboard?.banner) {
+    banner.hidden = false;
+    banner.className = "banner";
+    banner.setAttribute("role", "status");
+    banner.replaceChildren(el("b", null, "Switching is off"), el("span", null, dashboard.banner));
+    return;
+  }
+  if (connectionError) {
+    banner.hidden = false;
+    banner.className = "banner reconnect";
+    banner.setAttribute("role", "alert");
+    const retryBtn = actionButton("Retry now", "btn secondary sm", onRetry);
+    banner.replaceChildren(
+      el("b", null, "Reconnecting"),
+      el("span", null, `Dashboard polling paused (${connectionError}). Retrying automatically.`),
+      retryBtn,
+    );
+    return;
+  }
+  banner.hidden = true;
+  banner.className = "banner";
+  banner.setAttribute("role", "status");
+  banner.replaceChildren();
 }
 
 const PRESETS = [
@@ -138,9 +297,12 @@ function buildSegmentedGroup(ariaLabel, choices, onPick) {
 
 function buildRangeControl(options) {
   const { id, label, min, max, step = 1, unit, onInput } = options;
-  const wrap = el("label", "studio-field");
+  const wrap = el("div", "studio-field");
   const head = el("div", "studio-field-head");
-  head.appendChild(el("span", null, label));
+  const labelNode = el("label", null, label);
+  labelNode.htmlFor = id;
+  labelNode.setAttribute("for", id);
+  head.appendChild(labelNode);
   const valNode = el("span", "mono", `${min}${unit}`);
   head.appendChild(valNode);
   wrap.appendChild(head);
@@ -152,10 +314,12 @@ function buildRangeControl(options) {
   input.max = String(max);
   input.step = String(step);
   input.value = String(min);
-  input.setAttribute("aria-label", label);
+  input.setAttribute("aria-valuetext", `${min}${unit}`);
   input.addEventListener("input", () => {
     const next = Number(input.value);
-    valNode.textContent = `${next}${unit}`;
+    const formatted = `${next}${unit}`;
+    valNode.textContent = formatted;
+    input.setAttribute("aria-valuetext", formatted);
     onInput(next);
   });
   wrap.appendChild(input);
@@ -166,17 +330,23 @@ function buildRangeControl(options) {
       if (String(input.value) !== text) {
         input.value = text;
       }
-      valNode.textContent = `${value}${unit}`;
+      const formatted = `${value}${unit}`;
+      valNode.textContent = formatted;
+      input.setAttribute("aria-valuetext", formatted);
     },
   };
 }
 
 function buildSwitchRow(options) {
-  const { title, sub, onToggle } = options;
+  const { id, title, sub, onToggle } = options;
   const row = el("div", "studio-switch-row");
   const copy = el("div", "studio-switch-copy");
   copy.appendChild(el("span", "studio-switch-title", title));
-  copy.appendChild(el("span", "studio-switch-sub", sub));
+  const subNode = el("span", "studio-switch-sub", sub);
+  if (id) {
+    subNode.id = `studio-switch-sub-${id}`;
+  }
+  copy.appendChild(subNode);
   row.appendChild(copy);
 
   const btn = el("button", "switch-btn");
@@ -184,6 +354,9 @@ function buildSwitchRow(options) {
   btn.setAttribute("role", "switch");
   btn.setAttribute("aria-checked", "false");
   btn.setAttribute("aria-label", title);
+  if (subNode.id) {
+    btn.setAttribute("aria-describedby", subNode.id);
+  }
   btn.appendChild(el("span", "switch-thumb"));
   btn.addEventListener("click", () => onToggle());
   row.appendChild(btn);
@@ -207,6 +380,7 @@ export function createStudioDrawer(host, options = {}) {
   const { onStateChange, onPolicyChange, onSaveServer, api } = options;
   let openState = false;
   let policy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
+  let savedPolicy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
   let uiDirty = false;
   const dirtyPolicyKeys = new Set();
   let lastState = null;
@@ -216,7 +390,27 @@ export function createStudioDrawer(host, options = {}) {
   let bodyEl = null;
   let closeBtn = null;
   let saveBtn = null;
+  let dirtyPill = null;
   let controls = null;
+  const lifecycle = typeof AbortController === "function" ? new AbortController() : null;
+
+  function syncDirtyUi() {
+    const policyDirty = dirtyPolicyKeys.size > 0;
+    const anyDirty = uiDirty || policyDirty;
+    if (dirtyPill) {
+      dirtyPill.hidden = !policyDirty;
+    }
+    if (saveBtn) {
+      if (anyDirty) {
+        saveBtn.removeAttribute("data-base-disabled");
+      } else {
+        saveBtn.setAttribute("data-base-disabled", "true");
+      }
+      if (saveBtn.getAttribute("aria-busy") !== "true") {
+        saveBtn.disabled = !anyDirty;
+      }
+    }
+  }
 
   function ensureShell() {
     if (drawer && backdrop && host.contains(drawer)) {
@@ -225,27 +419,31 @@ export function createStudioDrawer(host, options = {}) {
     controls = null;
     backdrop = el("div", "studio-backdrop");
     backdrop.setAttribute("aria-hidden", "true");
-    backdrop.addEventListener("click", () => close());
+    backdrop.addEventListener("click", () => void close());
 
     drawer = el("aside", "studio-drawer");
     drawer.id = "studio-drawer";
     drawer.setAttribute("role", "dialog");
     drawer.setAttribute("aria-modal", "true");
-    drawer.setAttribute("aria-label", "Theme and policy studio");
-    drawer.setAttribute("aria-labelledby", "studio-title");
+    drawer.setAttribute("aria-labelledby", "studio-drawer-title");
     drawer.setAttribute("aria-hidden", "true");
     drawer.inert = true;
 
     const head = el("div", "studio-head");
     const titles = el("div");
     const h2 = el("h2", "studio-title", "Theme & policy studio");
-    h2.id = "studio-title";
+    h2.id = "studio-drawer-title";
     titles.appendChild(h2);
-    titles.appendChild(el("p", "studio-sub", "Applies live and saves to config.json"));
+    titles.appendChild(
+      el("p", "studio-sub", "Theme updates live; click Save settings to persist policy."),
+    );
+    dirtyPill = el("span", "badge warn studio-dirty-pill", "Unsaved policy changes");
+    dirtyPill.hidden = true;
+    titles.appendChild(dirtyPill);
     head.appendChild(titles);
 
-    closeBtn = actionButton("Close", "btn quiet sm", () => close());
-    closeBtn.setAttribute("aria-label", "Close theme and policy studio");
+    closeBtn = actionButton("Close", "btn quiet sm", () => void close());
+    closeBtn.setAttribute("aria-label", "Close Theme & policy studio");
     head.appendChild(closeBtn);
     drawer.appendChild(head);
 
@@ -272,6 +470,8 @@ export function createStudioDrawer(host, options = {}) {
 
     saveBtn = actionButton("Save settings", "btn primary sm", handleSaveServer);
     saveBtn.dataset.actionKey = "settings:save";
+    saveBtn.disabled = true;
+    saveBtn.setAttribute("data-base-disabled", "true");
     foot.appendChild(saveBtn);
     drawer.appendChild(foot);
 
@@ -339,7 +539,7 @@ export function createStudioDrawer(host, options = {}) {
       "Navigation shell",
       [
         ["sidebar", "Sidebar"],
-        ["topbar", "Topbar"],
+        ["topbar", "Top bar"],
       ],
       (shell) => updateAppearance({ shell }),
     );
@@ -440,6 +640,7 @@ export function createStudioDrawer(host, options = {}) {
     automation.appendChild(el("h3", "studio-section-title", "CI automation & guard toggles"));
     for (const [key, title, sub] of POLICY_TOGGLES) {
       const row = buildSwitchRow({
+        id: key,
         title,
         sub,
         onToggle: () => updatePolicy({ [key]: !policy[key] }),
@@ -449,8 +650,20 @@ export function createStudioDrawer(host, options = {}) {
     }
     bodyEl.appendChild(automation);
 
+    const interaction = el("section", "studio-section");
+    interaction.appendChild(el("h3", "studio-section-title", "Accessibility & shortcuts"));
+    refs.keyboardShortcuts = buildSwitchRow({
+      id: "keyboardShortcuts",
+      title: "Keyboard shortcuts",
+      sub: "Single-key shortcuts (1-4 switch tabs, / search, r refresh)",
+      onToggle: () =>
+        updateAppearance({ keyboardShortcuts: !(lastState?.keyboardShortcuts ?? true) }),
+    });
+    interaction.appendChild(refs.keyboardShortcuts.node);
+    bodyEl.appendChild(interaction);
+
     const jsonSec = el("section", "studio-section");
-    jsonSec.appendChild(el("h3", "studio-section-title", "Configurable JSON"));
+    jsonSec.appendChild(el("h3", "studio-section-title", "Configuration JSON (read-only)"));
     refs.jsonPre = el("pre", "studio-json-pre", "");
     jsonSec.appendChild(refs.jsonPre);
     bodyEl.appendChild(jsonSec);
@@ -470,6 +683,7 @@ export function createStudioDrawer(host, options = {}) {
     controls.typography.sync(state.typography || "serif");
     controls.accentHue.sync(state.accentHue ?? DEFAULT_ACCENT_HUE);
     controls.radiusLg.sync(state.radiusLg ?? DEFAULT_RADIUS_LG);
+    controls.keyboardShortcuts?.sync(state.keyboardShortcuts ?? true);
   }
 
   function syncPolicyControls() {
@@ -491,6 +705,7 @@ export function createStudioDrawer(host, options = {}) {
     }
     syncAppearanceControls(state);
     syncPolicyControls();
+    syncDirtyUi();
     controls.jsonPre.textContent = buildExportJson(state, policy);
   }
 
@@ -509,12 +724,15 @@ export function createStudioDrawer(host, options = {}) {
       uiDirty = false;
     }
     if (clearPolicy) {
+      savedPolicy = parseAutomationPolicy(policy);
       dirtyPolicyKeys.clear();
     }
+    syncDirtyUi();
   }
 
   function updateAppearance(patch) {
     uiDirty = true;
+    syncDirtyUi();
     onStateChange?.(patch);
   }
 
@@ -534,6 +752,7 @@ export function createStudioDrawer(host, options = {}) {
       }
     }
     policy = next;
+    syncDirtyUi();
     if (openState && lastState) {
       syncBody(lastState);
     }
@@ -548,12 +767,14 @@ export function createStudioDrawer(host, options = {}) {
     backdrop.className = `studio-backdrop${openState ? " open" : ""}`;
     drawer.setAttribute("aria-hidden", String(!openState));
     drawer.inert = !openState;
+    syncAppShellInert();
   }
 
   function render(state) {
     lastState = state || lastState;
     ensureShell();
     syncOpenClasses();
+    syncDirtyUi();
     if (openState && lastState) {
       syncBody(lastState);
     }
@@ -576,9 +797,25 @@ export function createStudioDrawer(host, options = {}) {
     }
   }
 
-  function close() {
+  async function close(closeOpts = {}) {
     if (!openState) {
       return;
+    }
+    if (!closeOpts.force && dirtyPolicyKeys.size > 0) {
+      const ask = api?.confirm || confirmAction;
+      const discard = await ask({
+        title: "Discard unsaved policy changes?",
+        body: "You have unsaved policy changes in Theme & policy studio. Closing now discards them.",
+        confirmLabel: "Discard changes",
+        tone: "danger",
+      });
+      if (!discard) {
+        return;
+      }
+      policy = parseAutomationPolicy(savedPolicy);
+      dirtyPolicyKeys.clear();
+      syncDirtyUi();
+      onPolicyChange?.(policy);
     }
     openState = false;
     syncOpenClasses();
@@ -593,25 +830,50 @@ export function createStudioDrawer(host, options = {}) {
     }
     policy = parseAutomationPolicy(nextPolicy);
     if (opts.fromServer) {
+      savedPolicy = parseAutomationPolicy(policy);
       dirtyPolicyKeys.clear();
     }
+    syncDirtyUi();
     if (openState && lastState) {
       syncBody(lastState);
     }
     return true;
   }
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && openState) {
-      event.preventDefault();
-      close();
+  function handleKeyDown(event) {
+    if (!openState || document.querySelector?.("dialog[open]")) {
+      return;
     }
-  });
+    if (event.key === "Escape") {
+      event.preventDefault();
+      void close();
+      return;
+    }
+    if (event.key === "Tab" && drawer) {
+      trapDrawerTab(drawer, event);
+    }
+  }
+
+  const keyOptions = lifecycle ? { signal: lifecycle.signal } : undefined;
+  document.addEventListener("keydown", handleKeyDown, keyOptions);
+
+  function destroy() {
+    if (lifecycle) {
+      lifecycle.abort();
+    } else {
+      document.removeEventListener?.("keydown", handleKeyDown);
+    }
+    if (openState) {
+      openState = false;
+      syncOpenClasses();
+    }
+  }
 
   return {
     render,
     open,
     close,
+    destroy,
     isOpen: () => openState,
     isUiDirty: () => uiDirty,
     isPolicyDirty: () => dirtyPolicyKeys.size > 0,

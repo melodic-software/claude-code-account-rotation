@@ -114,7 +114,7 @@ public static partial class RosterCrDT
         Roster mergedRoster = new(working.Select(static item => item.Entry));
         ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Builder mergedEntriesMeta =
             ImmutableDictionary.CreateBuilder<AccountEmail, RosterEntrySyncMetadata>();
-        foreach (WorkingAccount item in working)
+        foreach (WorkingAccount item in working.Where(static item => !item.Metadata.Equals(RosterEntrySyncMetadata.Empty)))
         {
             mergedEntriesMeta[item.Entry.Email] = item.Metadata;
         }

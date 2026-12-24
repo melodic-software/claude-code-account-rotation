@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Sandbox;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Sandbox;
@@ -133,5 +135,78 @@ public sealed class StartupArgumentsSandboxTests
         parsed.Value.ScenarioPath.ShouldBe("/tmp/scenario.json");
         parsed.Value.Port.ShouldBe(49123);
         parsed.Value.SubcommandArgs.ShouldBeNull();
+    }
+
+    [Fact]
+    public void StartupArgumentsParseConfigPortVersionHelpAndRejectUnknownOptions()
+    {
+        StartupArguments parsed = StartupArguments.Parse(["--config", "x.json", "--port", "5001"]).Value;
+        parsed.ConfigPath.ShouldBe("x.json");
+        parsed.Port.ShouldBe(5001);
+        parsed.Open.ShouldBeFalse();
+
+        StartupArguments.Parse(["--open"]).Value.Open.ShouldBeTrue();
+        StartupArguments.Parse(["--read-ci-usage"]).Value.ReadCiUsage.ShouldBeTrue();
+        parsed.ReadCiUsage.ShouldBeFalse();
+        StartupArguments.Parse(["--read-ci-usage"]).Value.Emails.ShouldBeFalse();
+        StartupArguments.Parse(["--read-ci-usage", "--emails"]).Value.Emails.ShouldBeTrue();
+        StartupArguments.Parse(["--emails"]).Error.ShouldBe("--emails is valid only with --read-ci-usage");
+        StartupArguments.Parse(["--read-ci-usage"]).Value.AllAccounts.ShouldBeFalse();
+        StartupArguments.Parse(["--read-ci-usage", "--all-accounts"]).Value.AllAccounts.ShouldBeTrue();
+        StartupArguments.Parse(["--all-accounts"]).Error.ShouldBe("--all-accounts is valid only with --read-ci-usage");
+        StartupArguments.Parse(["--version"]).Value.ShowVersion.ShouldBeTrue();
+        StartupArguments.Parse(["--help"]).Value.ShowHelp.ShouldBeTrue();
+        StartupArguments.Parse(["-h"]).Value.ShowHelp.ShouldBeTrue();
+        StartupArguments.Parse(["/?"]).Value.ShowHelp.ShouldBeTrue();
+        StartupArguments.Parse(["--port", "0"]).Value.Port.ShouldBe(0);
+        StartupArguments.Parse(["--port", "abc"]).IsFailure.ShouldBeTrue();
+        StartupArguments.Parse(["--port", "-1"]).IsFailure.ShouldBeTrue();
+        StartupArguments.Parse(["--bogus"]).IsFailure.ShouldBeTrue();
+        StartupArguments.Parse(["unknowncmd"]).IsFailure.ShouldBeTrue();
+        StartupArguments.Parse(["--config"]).IsFailure.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HelpListsEveryFlagAndDoesNotStartTheServer()
+    {
+        using Process process = new();
+        process.StartInfo = new ProcessStartInfo(FollowerProcess.ExecutablePath)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        process.StartInfo.ArgumentList.Add("--help");
+        process.Start().ShouldBeTrue();
+
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, TestContext.Current.CancellationToken);
+        bool exited = true;
+        try
+        {
+            await process.WaitForExitAsync(linked.Token);
+        }
+        catch (OperationCanceledException) when (!process.HasExited)
+        {
+            exited = false;
+            process.Kill(entireProcessTree: true);
+        }
+
+        exited.ShouldBeTrue("`--help` kept running, so the server started");
+        process.ExitCode.ShouldBe(0);
+        string output = await stdout;
+        output.ShouldContain("--config");
+        output.ShouldContain("--port");
+        output.ShouldContain("--version");
+        output.ShouldContain("--read-ci-usage");
+        output.ShouldContain("--emails");
+        output.ShouldContain("--help");
+        output.ShouldContain("-h");
+        output.ShouldContain("/?");
+        output.ShouldContain("0 lets the operating system choose a free port");
+        output.ShouldNotContain("Dashboard:");
+        (await stderr).ShouldBeEmpty();
     }
 }

@@ -18,6 +18,7 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 
 internal static partial class AutomationEndpoints
 {
+    public const int MaxStopFailureBodyBytes = 16 * 1024;
     private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
 
     internal static async Task HandleEventsSseAsync(
@@ -223,10 +224,33 @@ internal static partial class AutomationEndpoints
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
+        if (http.Request.ContentLength is long contentLength && contentLength > MaxStopFailureBodyBytes)
+        {
+            return Results.Json(
+                new { error = "stop-failure payload exceeds 16 KB limit" },
+                statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+
+        (byte[]? rawBytes, bool tooLarge) = await ObservabilityEndpoints.ReadBoundedBodyAsync(
+            http.Request.Body,
+            MaxStopFailureBodyBytes,
+            cancellationToken);
+        if (tooLarge)
+        {
+            return Results.Json(
+                new { error = "stop-failure payload exceeds 16 KB limit" },
+                statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+
+        if (rawBytes is null || rawBytes.Length == 0)
+        {
+            return Results.BadRequest(new { error = "request body must be a JSON object" });
+        }
+
         JsonObject? body;
         try
         {
-            body = await JsonNode.ParseAsync(http.Request.Body, cancellationToken: cancellationToken) as JsonObject;
+            body = JsonNode.Parse(Encoding.UTF8.GetString(rawBytes)) as JsonObject;
         }
         catch (JsonException)
         {

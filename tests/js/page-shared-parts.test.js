@@ -152,7 +152,7 @@ test("inspector facts, sign-in button and sign-in discard prompt", async () => {
         ["Signed in on", "", "This machine, Laptop"],
         ["Stored CI secrets", "", "Stored on This machine, Laptop"],
         ["Extra usage", "", "Off"],
-        ["Login", "warn", "login expires in 24\u00a0h\u00a00\u00a0min"],
+        ["Login", "warn", "Login expires in 24\u00a0h\u00a00\u00a0min"],
         ["Browser", "", "Edge"],
         ["Refresh", "", "Rate limited"],
         ["Notes", "", "Careful"],

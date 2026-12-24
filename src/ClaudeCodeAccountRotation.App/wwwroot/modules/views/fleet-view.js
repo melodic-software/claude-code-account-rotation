@@ -1,10 +1,17 @@
 import { actionButton, addOption, el, iconTextButton } from "../dom.js";
-import { BYTES_PER_KB, passState, recommended, sideLabel, takesOn, uniqueName } from "../domain.js";
+import {
+  BYTES_PER_KB,
+  passState,
+  pluralize,
+  recommended,
+  sideLabel,
+  takesOn,
+  uniqueName,
+} from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
 import { sameEmail, shortVersion } from "../fleet-domain.js";
 import { renderActionableNotices } from "../notices.js";
 import { appendActionTimeline } from "../ui/client-telemetry.js";
-import { buildUsageAlertsSection } from "../ui/usage-alerts.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
 
 function remoteControlLabel(remoteControl) {
@@ -62,7 +69,7 @@ function buildServiceCard(dashboard, remoteControl, api) {
     kv.appendChild(dd);
   }
   if (remoteControl) {
-    kv.appendChild(el("dt", null, "Remote Control"));
+    kv.appendChild(el("dt", null, "Remote control"));
     kv.appendChild(el("dd", null, remoteControlLabel(remoteControl)));
   }
   serviceCard.appendChild(kv);
@@ -97,6 +104,7 @@ function appendLocalSideSwitch(ctrl, options) {
   const swBtn = actionButton("Switch", "btn secondary sm", () =>
     api.switchSide(side.side, select.value),
   );
+  swBtn.setAttribute("aria-label", `Switch ${sideLabel(side.side)}`);
   const syncKey = () => {
     const key = `switch:${side.side}:${select.value}`;
     swBtn.dataset.actionKey = key;
@@ -118,7 +126,9 @@ function buildPeerRow(options) {
   li.setAttribute("data-side-key", side.side);
   const meta = el("div", "peer-meta");
   const titleLine = el("div", "peer-title-line");
-  titleLine.appendChild(el("span", `dot ${side.online ? "ok" : "warn"}`));
+  const dot = el("span", `dot ${side.online ? "ok" : "warn"}`);
+  dot.setAttribute("aria-hidden", "true");
+  titleLine.appendChild(dot);
   titleLine.appendChild(el("strong", null, sideLabel(side.side)));
   titleLine.appendChild(el("span", "badge", side.online ? "Online" : "Offline"));
   if (side.version) {
@@ -153,6 +163,7 @@ function buildPeerRow(options) {
       api.releaseSide(side.side, side.liveAccount),
     );
     btn.dataset.actionKey = `release:${side.side}`;
+    btn.setAttribute("aria-label", `Release ${sideLabel(side.side)}`);
     btn.disabled =
       Boolean(dashboard?.banner) || Boolean(api?.isActionInFlight?.(`release:${side.side}`));
     ctrl.appendChild(btn);
@@ -189,12 +200,15 @@ function buildPeersCard({ sides, dashboard, policy, at, api, selectedLocalTarget
 const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
 const DEFAULT_LOG_CAP_MB = 35;
 const DEFAULT_LOG_CAP_BYTES = DEFAULT_LOG_CAP_MB * BYTES_PER_MB;
-const ISO_TIME_START = 11;
-const ISO_TIME_END = 19;
 const DIAG_RING_MAX_ENTRIES = 40;
 const TIMELINE_LIMIT = 30;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
+
+function formatLocalTime(ts) {
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? String(ts) : new Date(parsed).toLocaleTimeString();
+}
 
 function formatBytes(bytes) {
   const n = Number(bytes);
@@ -254,9 +268,7 @@ function buildDiagRingEntry(entry) {
   const cat = entry.category || entry.span || entry.source || "app";
   const msg = entry.message || entry.detail || JSON.stringify(entry);
   if (ts) {
-    li.appendChild(
-      el("span", "muted", String(ts).slice(ISO_TIME_START, ISO_TIME_END) || String(ts)),
-    );
+    li.appendChild(el("span", "muted", formatLocalTime(ts)));
   }
   li.appendChild(el("span", `say ${diagToneForLevel(lvl)}`, lvl));
   li.appendChild(el("span", "badge", cat));
@@ -288,16 +300,31 @@ function appendDiagnosticsBody(card, data) {
 }
 
 function buildDiagnosticsCard(diagState) {
-  const { data, error, loading, statusData, statusError, onReload, onLoadStatus } = diagState;
+  const { data, error, loading, statusData, statusError, statusLoading, onReload, onLoadStatus } =
+    diagState;
   const card = el("section", "surface-card diag-telemetry-card");
   const head = el("div", "card-head-row");
   head.appendChild(el("h2", "card-title", "Live diagnostics & telemetry"));
   const actions = el("div", "header-actions");
   const btnText = loading ? "Loading..." : data ? "Refresh diagnostics" : "Load diagnostics";
   const loadBtn = actionButton(btnText, "btn secondary sm", onReload);
+  loadBtn.dataset.actionKey = "fleet:diagnostics";
   loadBtn.disabled = Boolean(loading);
+  if (loading) {
+    loadBtn.setAttribute("aria-busy", "true");
+  }
   actions.appendChild(loadBtn);
-  actions.appendChild(actionButton("Inspect /api/status", "btn quiet sm", onLoadStatus));
+  const statusBtn = actionButton(
+    statusLoading ? "Loading..." : "Inspect status JSON",
+    "btn quiet sm",
+    onLoadStatus,
+  );
+  statusBtn.dataset.actionKey = "fleet:status-json";
+  statusBtn.disabled = Boolean(statusLoading);
+  if (statusLoading) {
+    statusBtn.setAttribute("aria-busy", "true");
+  }
+  actions.appendChild(statusBtn);
   head.appendChild(actions);
   card.appendChild(head);
 
@@ -326,8 +353,32 @@ function buildDiagnosticsCard(diagState) {
   return card;
 }
 
+function buildFleetAlertsSummary(dashboard, onStateChange) {
+  const alerts = Array.isArray(dashboard?.alerts) ? dashboard.alerts : [];
+  if (!alerts.length) {
+    return null;
+  }
+  const card = el("section", "surface-card fleet-alerts-summary");
+  const head = el("div", "card-head-row");
+  head.appendChild(el("h2", "card-title", "Usage alerts"));
+  head.appendChild(
+    actionButton("Review in Burn queue", "btn secondary sm", () =>
+      onStateChange?.({ tab: "burn" }),
+    ),
+  );
+  card.appendChild(head);
+  card.appendChild(
+    el(
+      "p",
+      "muted",
+      `${pluralize(alerts.length, "active usage alert")}. Review thresholds and rotate accounts on Burn queue.`,
+    ),
+  );
+  return card;
+}
+
 function renderFleetRoot(ctx, peerState) {
-  const { dashboard, sides, api, remoteControl, policy } = ctx;
+  const { dashboard, sides, api, remoteControl, policy, onStateChange } = ctx;
   const at = new Date(dashboard.capturedAt).getTime();
   const root = el("div", "view-fleet");
 
@@ -339,7 +390,16 @@ function renderFleetRoot(ctx, peerState) {
     errCard.appendChild(
       el("p", "say warn", `Fleet configuration could not be loaded: ${peerState.configError}`),
     );
-    errCard.appendChild(actionButton("Retry", "btn secondary sm", peerState.reloadConfig));
+    const retryBtn = actionButton(
+      peerState.configLoading ? "Retrying..." : "Retry",
+      "btn secondary sm",
+      peerState.reloadConfig,
+    );
+    retryBtn.disabled = Boolean(peerState.configLoading);
+    if (peerState.configLoading) {
+      retryBtn.setAttribute("aria-busy", "true");
+    }
+    errCard.appendChild(retryBtn);
     root.appendChild(errCard);
   }
 
@@ -349,6 +409,8 @@ function renderFleetRoot(ctx, peerState) {
       config: peerState.config,
       dashboard,
       api,
+      draftMachineLabel: peerState.draftMachineLabel,
+      onDraftMachineLabelChange: peerState.setDraftMachineLabel,
       onConfigChanged: peerState.reloadConfig,
       onAutomationChanged: peerState.onAutomationChanged,
       bundlePreviewOpen: peerState.bundlePreviewOpen,
@@ -366,6 +428,7 @@ function renderFleetRoot(ctx, peerState) {
       testResults: peerState.testResults,
       selectedRemoteTargets: peerState.selectedRemoteTargets,
       onTestResult: peerState.setTestResult,
+      onClearTestResult: peerState.clearTestResult,
       onConfigChanged: peerState.reloadConfig,
     }),
   );
@@ -387,9 +450,18 @@ function renderFleetRoot(ctx, peerState) {
 
   root.appendChild(buildDiagnosticsCard(peerState.diagState));
 
-  const alertsCard = buildUsageAlertsSection({ variant: "card", dashboard, api, policy });
-  if (alertsCard) {
-    root.appendChild(alertsCard);
+  const alertsSummary = buildFleetAlertsSummary(dashboard, onStateChange);
+  if (alertsSummary) {
+    root.appendChild(alertsSummary);
+  }
+
+  const activeNoticeIds = new Set(
+    (dashboard.warnings || []).map((_warning, index) => `notice-${index}`),
+  );
+  for (const id of Array.from(peerState.expandedNoticeIds)) {
+    if (!activeNoticeIds.has(id)) {
+      peerState.expandedNoticeIds.delete(id);
+    }
   }
 
   const noticesSection = renderActionableNotices({
@@ -414,12 +486,12 @@ function renderFleetRoot(ctx, peerState) {
 
 const CONFIG_RETRY_COOLDOWN_MS = 15000;
 
-function readOptionalEndpoint(api, path) {
+function readOptionalEndpoint(api, path, signal) {
   if (!api || typeof api.send !== "function") {
     return Promise.resolve({ ok: false, status: 0 });
   }
-  return api
-    .send(path, "GET", null)
+  const req = signal ? api.send(path, "GET", null, { signal }) : api.send(path, "GET", null);
+  return req
     .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
     .catch(() => ({ ok: false, status: 0 }));
 }
@@ -432,6 +504,7 @@ export function createFleetView() {
   let reloadQueuedBackground = true;
   let nextRetryAt = 0;
   let bundlePreviewOpen = false;
+  let draftMachineLabel = null;
   let lastRerender = null;
   let lastBackgroundRerender = null;
   let lastOnAutomationChanged = null;
@@ -445,8 +518,13 @@ export function createFleetView() {
   let tracesData = null;
   let selectedTraceId = null;
   let traceDetail = null;
+  let traceAbort = null;
+  let traceGen = 0;
   let statusData = null;
   let statusError = "";
+  let statusLoading = false;
+  let statusAbort = null;
+  let statusGen = 0;
   const testResults = {};
   const expandedNoticeIds = new Set();
   const selectedLocalTargets = new Map();
@@ -497,14 +575,23 @@ export function createFleetView() {
     if (!traceId || !lastApi) {
       return;
     }
+    traceAbort?.abort?.();
+    traceAbort = typeof AbortController === "function" ? new AbortController() : null;
+    const signal = traceAbort?.signal;
+    traceGen += 1;
+    const gen = traceGen;
     const q = encodeURIComponent(traceId);
     traceDetail = { traceId, spans: null, logs: null, loading: true };
     notifyRerender(background);
     void Promise.all([
-      readOptionalEndpoint(lastApi, `/api/traces?limit=${TIMELINE_LIMIT}&traceId=${q}`),
-      readOptionalEndpoint(lastApi, `/api/logs/recent?limit=${TIMELINE_LIMIT}&traceId=${q}`),
+      readOptionalEndpoint(lastApi, `/api/traces?limit=${TIMELINE_LIMIT}&traceId=${q}`, signal),
+      readOptionalEndpoint(
+        lastApi,
+        `/api/logs/recent?limit=${TIMELINE_LIMIT}&traceId=${q}`,
+        signal,
+      ),
     ]).then(([tracesRes, logsRes]) => {
-      if (selectedTraceId !== traceId) {
+      if (selectedTraceId !== traceId || gen !== traceGen || signal?.aborted) {
         return;
       }
       traceDetail = {
@@ -519,6 +606,9 @@ export function createFleetView() {
 
   function selectTrace(traceId) {
     if (!traceId || selectedTraceId === traceId) {
+      traceAbort?.abort?.();
+      traceAbort = null;
+      traceGen += 1;
       selectedTraceId = null;
       traceDetail = null;
       lastRerender?.();
@@ -553,7 +643,7 @@ export function createFleetView() {
         } else if (res?.status === HTTP_NOT_FOUND) {
           diagError = "Diagnostics endpoint is not enabled on this server version yet.";
         } else {
-          diagError = `Could not load diagnostics (HTTP ${res?.status || "error"}).`;
+          diagError = `Could not load diagnostics (HTTP ${res?.status || "error"}). Click Refresh diagnostics to try again.`;
         }
         if (actionsRes.ok && Array.isArray(actionsRes.data?.entries)) {
           actionsData = actionsRes.data.entries;
@@ -562,8 +652,9 @@ export function createFleetView() {
           tracesData = tracesRes.data.spans;
         }
       })
-      .catch((error) => {
-        diagError = `Could not load diagnostics (${error?.message || error}).`;
+      .catch(() => {
+        diagError =
+          "Could not reach the local service for diagnostics. Ensure Account rotation is running and try again.";
       })
       .finally(() => {
         diagLoading = false;
@@ -593,23 +684,40 @@ export function createFleetView() {
     if (!lastApi || typeof lastApi.fetchCompactStatus !== "function") {
       return;
     }
+    statusAbort?.abort?.();
+    statusAbort = typeof AbortController === "function" ? new AbortController() : null;
+    const signal = statusAbort?.signal;
+    statusGen += 1;
+    const gen = statusGen;
+    statusLoading = true;
     statusError = "";
+    lastRerender?.();
     void lastApi
-      .fetchCompactStatus()
+      .fetchCompactStatus(signal ? { signal } : undefined)
       .then((res) => {
+        if (gen !== statusGen || signal?.aborted) {
+          return;
+        }
         if (res?.ok) {
           statusData = res.data;
         } else if (res?.status === HTTP_NOT_FOUND) {
-          statusError = "Compact /api/status endpoint is not enabled on this server version yet.";
+          statusError = "Status JSON endpoint is not enabled on this server version yet.";
         } else {
-          statusError = `Could not load /api/status (HTTP ${res?.status || "error"}).`;
+          statusError = `Could not load status JSON (HTTP ${res?.status || "error"}). Try again.`;
         }
       })
-      .catch((error) => {
-        statusError = `Could not load /api/status (${error?.message || error}).`;
+      .catch(() => {
+        if (gen !== statusGen || signal?.aborted) {
+          return;
+        }
+        statusError =
+          "Could not reach the local service for status JSON. Ensure Account rotation is running and try again.";
       })
       .finally(() => {
-        lastRerender?.();
+        if (gen === statusGen) {
+          statusLoading = false;
+          lastRerender?.();
+        }
       });
   }
 
@@ -624,13 +732,18 @@ export function createFleetView() {
     return renderFleetRoot(ctx, {
       config,
       configError,
+      configLoading: loading,
       bundlePreviewOpen,
+      draftMachineLabel,
       testResults,
       expandedNoticeIds,
       selectedLocalTargets,
       selectedRemoteTargets,
       reloadConfig: () => reloadConfig({ background: false }),
       onAutomationChanged: () => lastOnAutomationChanged?.(),
+      setDraftMachineLabel(val) {
+        draftMachineLabel = val;
+      },
       toggleNoticeExpand(id) {
         if (expandedNoticeIds.has(id)) {
           expandedNoticeIds.delete(id);
@@ -644,8 +757,21 @@ export function createFleetView() {
         lastRerender?.();
       },
       setTestResult(machine, outcome) {
-        testResults[machine] = outcome;
+        if (outcome) {
+          testResults[machine] = outcome;
+        } else {
+          delete testResults[machine];
+        }
         lastRerender?.();
+      },
+      clearTestResult(machine) {
+        if (machine) {
+          delete testResults[machine];
+          return;
+        }
+        for (const key of Object.keys(testResults)) {
+          delete testResults[key];
+        }
       },
       diagState: {
         data: diagData,
@@ -657,6 +783,7 @@ export function createFleetView() {
         traceDetail,
         statusData,
         statusError,
+        statusLoading,
         onReload: () => loadDiagnostics({ background: false }),
         onLoadStatus: loadCompactStatus,
         onSelectTrace: selectTrace,

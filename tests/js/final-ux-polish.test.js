@@ -417,7 +417,7 @@ test("zero-accounts empty state offers Add an account CTA while zero-filter stat
       onInspect: () => {},
       onRerender: () => {},
     });
-    assert.match(fleetDom.collectText(), /API key auto-rotation/);
+    assert.match(fleetDom.collectText(), /Auto-rotate CI API keys/);
     assert.match(fleetDom.collectText(), /All promo keys healthy/);
   });
 });

@@ -37,7 +37,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string? actionKey = ReadActionHeader(context.Request);
 
         Activity? priorActivity = Activity.Current;
-        Activity? activity = StartRequestActivity(context, method, routePath, actionKey, priorActivity);
+        (Activity? activity, bool ownsActivity) = StartRequestActivity(context, method, routePath, rawPath, actionKey, priorActivity);
 
         bool useMonotonicClock = ReferenceEquals(_clock, TimeProvider.System);
         long startStamp = useMonotonicClock ? Stopwatch.GetTimestamp() : 0L;
@@ -78,11 +78,19 @@ internal sealed partial class RequestTelemetryMiddleware(
             }
             finally
             {
-                string finalRoutePath = ResolveRoutePath(context, rawPath);
-                if (activity is not null && !string.Equals(finalRoutePath, routePath, StringComparison.Ordinal))
+                string? matchedRoute = ResolveMatchedRouteTemplate(context);
+                string finalRoutePath = matchedRoute ?? routePath;
+                if (activity is not null)
                 {
-                    activity.DisplayName = method + " " + finalRoutePath;
-                    activity.SetTag("url.path", finalRoutePath);
+                    if (!string.IsNullOrEmpty(matchedRoute))
+                    {
+                        activity.SetTag("http.route", matchedRoute);
+                    }
+
+                    if (!string.Equals(finalRoutePath, routePath, StringComparison.Ordinal))
+                    {
+                        activity.DisplayName = method + " " + finalRoutePath;
+                    }
                 }
 
                 double elapsedMs = useMonotonicClock
@@ -108,38 +116,78 @@ internal sealed partial class RequestTelemetryMiddleware(
         }
         finally
         {
-            activity?.Dispose();
-            if (!ReferenceEquals(Activity.Current, priorActivity))
+            if (ownsActivity)
             {
-                Activity.Current = priorActivity;
+                activity?.Dispose();
+                if (!ReferenceEquals(Activity.Current, priorActivity))
+                {
+                    Activity.Current = priorActivity;
+                }
             }
         }
     }
 
-    private Activity? StartRequestActivity(
+    private (Activity? Activity, bool OwnsActivity) StartRequestActivity(
         HttpContext context,
         string method,
-        string path,
+        string routePath,
+        string rawPath,
         string? actionKey,
         Activity? priorActivity)
     {
-        string spanName = method + " " + path;
+        string spanName = method + " " + routePath;
+        if (IsHttpServerActivity(priorActivity))
+        {
+            priorActivity!.DisplayName = spanName;
+            EnrichRequestActivity(priorActivity, method, routePath: ResolveMatchedRouteTemplate(context), sanitizedUrlPath: null, actionKey);
+            return (priorActivity, false);
+        }
+
         Activity.Current = null;
         Activity? activity = telemetry.StartActivityFromRequest(context, spanName, ActivityKind.Server);
         if (activity is null)
         {
             Activity.Current = priorActivity;
-            return null;
+            return (null, false);
         }
 
+        string sanitizedUrlPath = SanitizeTelemetryField(rawPath);
+        EnrichRequestActivity(
+            activity,
+            method,
+            routePath: ResolveMatchedRouteTemplate(context),
+            sanitizedUrlPath: string.IsNullOrEmpty(sanitizedUrlPath) ? "/" : sanitizedUrlPath,
+            actionKey);
+        return (activity, true);
+    }
+
+    private static bool IsHttpServerActivity(Activity? activity) =>
+        activity is not null
+        && (activity.Kind == ActivityKind.Server
+            || string.Equals(activity.OperationName, "Microsoft.AspNetCore.Hosting.HttpRequestIn", StringComparison.Ordinal));
+
+    private static void EnrichRequestActivity(
+        Activity activity,
+        string method,
+        string? routePath,
+        string? sanitizedUrlPath,
+        string? actionKey)
+    {
         activity.SetTag("http.request.method", method);
-        activity.SetTag("url.path", path);
+        if (sanitizedUrlPath is not null)
+        {
+            activity.SetTag("url.path", sanitizedUrlPath);
+        }
+
+        if (!string.IsNullOrEmpty(routePath))
+        {
+            activity.SetTag("http.route", routePath);
+        }
+
         if (!string.IsNullOrWhiteSpace(actionKey))
         {
             activity.SetTag("ccar.action", actionKey);
         }
-
-        return activity;
     }
 
     private static void CompleteActivity(Activity? activity, int statusCode, Exception? unhandled, bool clientAborted)
@@ -159,10 +207,6 @@ internal sealed partial class RequestTelemetryMiddleware(
         {
             activity.SetStatus(ActivityStatusCode.Error, "HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
         }
-        else if (statusCode < StatusCodes.Status400BadRequest)
-        {
-            activity.SetStatus(ActivityStatusCode.Ok);
-        }
     }
 
     private void RecordStructuredTelemetry(
@@ -176,17 +220,17 @@ internal sealed partial class RequestTelemetryMiddleware(
         bool isFailed = !isCancelled && (record.StatusCode >= StatusCodes.Status400BadRequest || unhandled is not null);
         bool isSlowRead = !isMutating && !isFailed && !isCancelled && !record.IsStreaming && record.ElapsedMs > SlowReadThresholdMs;
 
+        if (!isFailed && !isCancelled && IsBackgroundTelemetryOrSyncPath(record.RawPath))
+        {
+            return;
+        }
+
         if (isMutating || isFailed || isCancelled || isSlowRead)
         {
             EmitRequestLog(record, isFailed, isSlowRead);
         }
 
         if (!isMutating && !isFailed && !isCancelled)
-        {
-            return;
-        }
-
-        if (!isFailed && !isCancelled && string.Equals(record.RawPath, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -267,17 +311,34 @@ internal sealed partial class RequestTelemetryMiddleware(
             && contentType.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveRoutePath(HttpContext context, string fallbackPath)
+    private static bool IsBackgroundTelemetryOrSyncPath(string rawPath)
+    {
+        string trimmed = rawPath.TrimEnd('/');
+        return string.Equals(trimmed, "/api/peer/sync", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ResolveMatchedRouteTemplate(HttpContext context)
     {
         string? routePattern = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
         if (string.IsNullOrWhiteSpace(routePattern))
         {
-            string sanitizedFallback = SanitizeTelemetryField(fallbackPath);
-            return string.IsNullOrEmpty(sanitizedFallback) ? "/" : sanitizedFallback;
+            return null;
         }
 
         string normalized = routePattern.StartsWith('/') ? routePattern : "/" + routePattern;
         return ScrubControlCharsAndClamp(RollingJsonLogProvider.RedactSecrets(normalized), MaxTelemetryFieldLength);
+    }
+
+    private static string ResolveRoutePath(HttpContext context, string fallbackPath)
+    {
+        if (ResolveMatchedRouteTemplate(context) is string matched)
+        {
+            return matched;
+        }
+
+        string sanitizedFallback = SanitizeTelemetryField(fallbackPath);
+        return string.IsNullOrEmpty(sanitizedFallback) ? "/" : sanitizedFallback;
     }
 
     private static bool IsMutatingMethod(string method) =>

@@ -29,6 +29,8 @@ import { filterCounts } from "../roles.js";
 import { buildUsageAlertsSection } from "../ui/usage-alerts.js";
 
 const expandedNoticeIds = new Set();
+const weeklyLeftFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const SINGULAR_EPSILON = 0.05;
 
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
@@ -52,7 +54,12 @@ function buildFleetSummaryBar(dashboard) {
     "Usable and logged in accounts available now",
   );
   if (summary.weeklyLeft !== null) {
-    addFigure(summary.weeklyLeft.toFixed(1), "accounts of 7-day quota left");
+    const formatted = weeklyLeftFormatter.format(summary.weeklyLeft);
+    const unit =
+      Math.abs(summary.weeklyLeft - 1) < SINGULAR_EPSILON
+        ? "account of 7-day quota left"
+        : "accounts of 7-day quota left";
+    addFigure(formatted, unit);
   }
   if (summary.nextReset) {
     addFigure(
@@ -170,6 +177,7 @@ function buildToolbar(dashboard, state, policy, onStateChange, filterFlyoutOpen)
   const sortLabel = el("label", "inline-select");
   sortLabel.appendChild(el("span", "select-prefix", "Sort"));
   const sort = el("select");
+  sort.setAttribute("data-focus-key", "burn-sort");
   sort.setAttribute("aria-label", "Sort burn queue");
   const sortChoices = [
     ["burn", "Burn queue"],

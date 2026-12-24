@@ -132,7 +132,7 @@ function splitBadgePart(role, email, partner) {
   const keyFrom = role.keySetOn ? email : partner;
   const hint = role.keySetOn
     ? "; Generate CI token re-sends the token. "
-    : "; Push API key re-sends the key. ";
+    : "; API key and roles re-sends the key. ";
   return `split: token from ${tokenFrom}, key from ${keyFrom}${hint}`;
 }
 
@@ -350,7 +350,7 @@ export function keyStoredWords(view, admin) {
     return `${stored} It is used only when you click Check API key.`;
   }
   const target = (view.pushesTo || []).length
-    ? `Push API key sends it to ${view.pushesTo.join(", ")}.`
+    ? `API key and roles sends it to ${view.pushesTo.join(", ")}.`
     : "No GitHub secret yet: use Generate CI token and pick a role with a key half.";
   return `${stored} ${target}`;
 }
@@ -446,7 +446,7 @@ export function catalogNotice(catalog, at) {
     return null;
   }
   if (catalog.error) {
-    return `The lane catalog could not be read (${catalog.error}), so Generate CI token and Push API key are refused until it is.`;
+    return `The lane catalog could not be read (${catalog.error}), so Generate CI token and API key and roles are refused until it is.`;
   }
   return "The lane catalog has not been read yet; load it to see the roles and which of them take a key.";
 }
@@ -825,7 +825,7 @@ function staleUsageNotices(account, at, staleThresholdMinutes) {
       );
     }
   }
-  return dated.length ? dated : [`read ${span(age)} ago, may be out of date`];
+  return dated.length ? dated : [`read ${span(age)} ago, may be out of date; refresh to update`];
 }
 
 export function rowNotices(account, dashboard, at, accounts, policy) {
