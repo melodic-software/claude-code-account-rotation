@@ -9,7 +9,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -386,7 +385,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             var origins = new LoopbackOrigins(TestPort);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
+            builder.ListenOnLoopback();
             builder.Logging.ClearProviders();
             builder.Logging.AddProvider(logProvider);
             builder.Services.AddSingleton<TimeProvider>(clock);
@@ -409,7 +408,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             });
 
             await app.StartAsync(Token);
-            using HttpClient client = app.GetTestClient();
+            using HttpClient client = app.CreateSingleConnectionClient();
 
             _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject { ["account"] = "alice@example.com" });
 
@@ -556,7 +555,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             logProvider.AttachOtlpExporter(exporter);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
+            builder.ListenOnLoopback();
             builder.Logging.ClearProviders();
             builder.Logging.AddProvider(logProvider);
             builder.Services.AddSingleton<TimeProvider>(clock);
@@ -574,7 +573,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             });
 
             await app.StartAsync(Token);
-            using HttpClient client = app.GetTestClient();
+            using HttpClient client = app.CreateSingleConnectionClient();
 
             using HttpResponseMessage rawEmailResp = await client.PostAsync(
                 new Uri("/api/accounts/alice@example.com/switch", UriKind.Relative),
@@ -609,6 +608,7 @@ public sealed class ZeroBlackBoxObservabilityTests
                 clock.GetUtcNow(),
                 attributes: [new("account", "charlie@example.com"), new("encoded", "bob%40example.com")]);
 
+            await app.StopAsync(Token);
             await exporter.FlushOnceAsync(Token);
 
             string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
@@ -638,8 +638,6 @@ public sealed class ZeroBlackBoxObservabilityTests
             logsBody.ShouldContain(AppTelemetry.FormatAccountTag("bob@example.com", hashAccountEmails: true));
             logsBody.ShouldContain(AppTelemetry.FormatAccountTag("charlie@example.com", hashAccountEmails: true));
             logsBody.ShouldContain(AppTelemetry.FormatAccountTag("dana@example.com", hashAccountEmails: true));
-
-            await app.StopAsync(Token);
         }
         finally
         {
@@ -673,7 +671,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             logProvider.AttachOtlpExporter(exporter);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
+            builder.ListenOnLoopback();
             builder.Logging.ClearProviders();
             builder.Logging.AddProvider(logProvider);
             builder.Services.AddSingleton<TimeProvider>(clock);
@@ -687,7 +685,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             app.MapPost("/api/accounts/{email}/switch", () => Results.Ok(new { switched = true }));
 
             await app.StartAsync(Token);
-            using HttpClient client = app.GetTestClient();
+            using HttpClient client = app.CreateSingleConnectionClient();
 
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/accounts/a%40b.com/switch", UriKind.Relative));
             request.Headers.Add(RequestTelemetryMiddleware.ActionHeaderName, "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch");
@@ -701,6 +699,7 @@ public sealed class ZeroBlackBoxObservabilityTests
                 clock.GetUtcNow(),
                 attributes: [new("ccar.action", "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch")]);
 
+            await app.StopAsync(Token);
             await exporter.FlushOnceAsync(Token);
 
             string expectedHash = AppTelemetry.FormatAccountTag("a@b.com", hashAccountEmails: true);
@@ -718,8 +717,6 @@ public sealed class ZeroBlackBoxObservabilityTests
             tracesBody.ShouldContain(expectedHash);
             logsBody.ShouldContain(expectedHash);
             actionEntry.Action.ShouldContain(expectedHash);
-
-            await app.StopAsync(Token);
         }
         finally
         {
