@@ -10,7 +10,12 @@
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
     "staticAnalysis": {
-      "mode": "enforcing"
+      "mode": "enforcing",
+      "tools": {
+        "knip": {
+          "mode": "auto"
+        }
+      }
     },
     "runChecks": {
       "typos": true,
