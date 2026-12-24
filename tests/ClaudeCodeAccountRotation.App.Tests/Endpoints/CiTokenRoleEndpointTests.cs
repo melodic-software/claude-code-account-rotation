@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -44,7 +45,7 @@ public sealed partial class CiTokenRoleEndpointTests
         }
 
         PathReader reader = new();
-        KeyStore store = new();
+        InMemorySecretStore store = new();
         factory.Overrides = services =>
         {
             services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
@@ -954,30 +955,6 @@ public sealed partial class CiTokenRoleEndpointTests
             return Task.FromResult(Answers.TryGetValue(path, out Result<JsonNode, GhApiFailure> answer)
                 ? answer
                 : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("no answer scripted for " + path, RateLimited: false)));
-        }
-    }
-
-    private sealed class KeyStore : ISecretStore
-    {
-        private readonly Dictionary<(SecretKind, string), string> _items = [];
-
-        public Dictionary<(SecretKind, string), string> Items => _items;
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            _items[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
-
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            _items.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
     }
 }

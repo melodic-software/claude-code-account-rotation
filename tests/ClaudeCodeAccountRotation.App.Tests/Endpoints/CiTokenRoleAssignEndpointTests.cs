@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,7 +14,7 @@ public sealed partial class CiTokenRoleEndpointTests
 {
     private static readonly string _pastedToken = SetupTokenScript.FakeToken('P', 60);
 
-    private static KeyStore StoreOf(AppFactory factory) => (KeyStore)factory.Services.GetRequiredService<ISecretStore>();
+    private static InMemorySecretStore StoreOf(AppFactory factory) => (InMemorySecretStore)factory.Services.GetRequiredService<ISecretStore>();
 
     private static Task<HttpResponseMessage> PasteTokenAsync(HttpClient client, string token) =>
         client.PutAsJsonAsync(Account(Email, "/ci-token-value"), new { token }, TestContext.Current.CancellationToken);
@@ -279,7 +280,7 @@ public sealed partial class CiTokenRoleEndpointTests
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
-        KeyStore store = StoreOf(factory);
+        InMemorySecretStore store = StoreOf(factory);
         factory.Secrets.SetErrorFor = _ =>
         {
             store.Items.Remove((SecretKind.CiToken, Email));

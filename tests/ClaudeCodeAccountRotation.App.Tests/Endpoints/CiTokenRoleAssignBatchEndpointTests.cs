@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -384,7 +385,7 @@ public sealed partial class CiTokenRoleEndpointTests
             Overrides = services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new KeyStore()));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new InMemorySecretStore()));
                 replace(services);
             },
         };
