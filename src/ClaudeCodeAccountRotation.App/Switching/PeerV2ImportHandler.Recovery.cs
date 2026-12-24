@@ -57,34 +57,32 @@ internal sealed partial class PeerV2ImportHandler
 
     private async Task<PendingPatchRecovery> RecoverPendingPatchWithGateLockedAsync(PeerV2PendingPatch pending)
     {
-        try
-        {
-            using IDisposable permit = await _storage.Gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
-            if (ResolveTargetSide(pending.Side.Value) != LocalSideName)
-            {
-                return await RecoverChildPendingCommitLockedAsync(pending);
-            }
-
-            CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
-            bool swapOccurred = pending.Swapped
-                || (!File.Exists(LocalStagingPath)
-                    && live is not null
-                    && (live.Fingerprint == pending.IncomingFingerprint || live.Fingerprint != pending.OutgoingFingerprint));
-            if (!swapOccurred)
-            {
-                await ClearPendingPatchLockedAsync();
-                StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
-                return PendingPatchRecovery.Discarded();
-            }
-
-            RefreshTokenFingerprint effectiveFingerprint = live?.Fingerprint ?? pending.IncomingFingerprint;
-            Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, effectiveFingerprint);
-            return patched.Match(PendingPatchRecovery.Done, PendingPatchRecovery.Fail);
-        }
-        catch (TimeoutException)
+        using IDisposable? permit = await _storage.Gate.TryAcquireAsync(TimeSpan.Zero, CancellationToken.None);
+        if (permit is null)
         {
             return PendingPatchRecovery.Fail("another credential change is in progress while completing state-file patch");
         }
+
+        if (ResolveTargetSide(pending.Side.Value) != LocalSideName)
+        {
+            return await RecoverChildPendingCommitLockedAsync(pending);
+        }
+
+        CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
+        bool swapOccurred = pending.Swapped
+            || (!File.Exists(LocalStagingPath)
+                && live is not null
+                && (live.Fingerprint == pending.IncomingFingerprint || live.Fingerprint != pending.OutgoingFingerprint));
+        if (!swapOccurred)
+        {
+            await ClearPendingPatchLockedAsync();
+            StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+            return PendingPatchRecovery.Discarded();
+        }
+
+        RefreshTokenFingerprint effectiveFingerprint = live?.Fingerprint ?? pending.IncomingFingerprint;
+        Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, effectiveFingerprint);
+        return patched.Match(PendingPatchRecovery.Done, PendingPatchRecovery.Fail);
     }
 
     private async Task<PendingPatchRecovery> RecoverChildPendingCommitLockedAsync(PeerV2PendingPatch pending)

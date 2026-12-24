@@ -12,15 +12,20 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     DateTimeOffset? LastCheckedAt,
     string? LastSummary,
     string? LastError,
-    ImmutableHashSet<string>? DroppedRecords = null,
-    ImmutableHashSet<string>? UnexpectedValueNotified = null,
-    ImmutableDictionary<string, int>? FailedStopPasses = null)
+    ImmutableHashSet<string> DroppedRecords,
+    ImmutableHashSet<string> UnexpectedValueNotified,
+    ImmutableDictionary<string, int> FailedStopPasses)
 {
+    private static readonly ImmutableHashSet<string> _noOrganizations = ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
+
     public static ApiKeyAutoRotationSnapshot Empty { get; } = new(
-        ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
+        _noOrganizations,
         LastCheckedAt: null,
         LastSummary: null,
-        LastError: null);
+        LastError: null,
+        DroppedRecords: _noOrganizations,
+        UnexpectedValueNotified: _noOrganizations,
+        FailedStopPasses: ImmutableDictionary.Create<string, int>(StringComparer.OrdinalIgnoreCase));
 
     public bool IsAutoDisabled(string organization) => DisabledOrganizations.Contains(organization);
 
@@ -32,31 +37,29 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     public ApiKeyAutoRotationSnapshot WithoutAutoDisabled(string organization) => this with
     {
         DisabledOrganizations = DisabledOrganizations.Remove(organization),
-        DroppedRecords = DroppedRecords?.Remove(organization),
+        DroppedRecords = DroppedRecords.Remove(organization),
     };
 
     public ApiKeyAutoRotationSnapshot WithRecordDropped(string organization) => WithoutAutoDisabled(organization) with
     {
-        DroppedRecords = (DroppedRecords ?? ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase)).Add(organization),
+        DroppedRecords = DroppedRecords.Add(organization),
     };
 
-    public bool IsRecordDropped(string organization) => DroppedRecords?.Contains(organization) == true;
+    public bool IsRecordDropped(string organization) => DroppedRecords.Contains(organization);
 
-    public bool IsUnexpectedValueNotified(string organization) => UnexpectedValueNotified?.Contains(organization) == true;
+    public bool IsUnexpectedValueNotified(string organization) => UnexpectedValueNotified.Contains(organization);
 
-    public ApiKeyAutoRotationSnapshot WithUnexpectedValueNotified(string organization, bool notified)
+    public ApiKeyAutoRotationSnapshot WithUnexpectedValueNotified(string organization, bool notified) => this with
     {
-        ImmutableHashSet<string> current = UnexpectedValueNotified ?? ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
-        return this with { UnexpectedValueNotified = notified ? current.Add(organization) : current.Remove(organization) };
-    }
+        UnexpectedValueNotified = notified ? UnexpectedValueNotified.Add(organization) : UnexpectedValueNotified.Remove(organization),
+    };
 
-    public int FailedStopPassesFor(string organization) => FailedStopPasses?.GetValueOrDefault(organization) ?? 0;
+    public int FailedStopPassesFor(string organization) => FailedStopPasses.GetValueOrDefault(organization);
 
-    public ApiKeyAutoRotationSnapshot WithFailedStopPasses(string organization, int passes)
+    public ApiKeyAutoRotationSnapshot WithFailedStopPasses(string organization, int passes) => this with
     {
-        ImmutableDictionary<string, int> current = FailedStopPasses ?? ImmutableDictionary.Create<string, int>(StringComparer.OrdinalIgnoreCase);
-        return this with { FailedStopPasses = passes == 0 ? current.Remove(organization) : current.SetItem(organization, passes) };
-    }
+        FailedStopPasses = passes == 0 ? FailedStopPasses.Remove(organization) : FailedStopPasses.SetItem(organization, passes),
+    };
 }
 
 internal sealed class ApiKeyAutoRotationStateFile : IDisposable
@@ -107,7 +110,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         ["disabledOrganizations"] = ToJson(snapshot.DisabledOrganizations),
         ["droppedRecords"] = ToJson(snapshot.DroppedRecords),
         ["unexpectedValueNotified"] = ToJson(snapshot.UnexpectedValueNotified),
-        ["failedStopPasses"] = new JsonObject((snapshot.FailedStopPasses ?? ImmutableDictionary<string, int>.Empty)
+        ["failedStopPasses"] = new JsonObject(snapshot.FailedStopPasses
             .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(static pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
         ["lastCheckedAt"] = snapshot.LastCheckedAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
@@ -115,8 +118,8 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
         ["lastError"] = snapshot.LastError,
     };
 
-    private static JsonArray ToJson(ImmutableHashSet<string>? organizations) =>
-        new([.. (organizations ?? []).Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]);
+    private static JsonArray ToJson(ImmutableHashSet<string> organizations) =>
+        new([.. organizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]);
 
     private static ImmutableHashSet<string> Organizations(JsonNode? node) =>
         ImmutableHashSet.CreateRange(

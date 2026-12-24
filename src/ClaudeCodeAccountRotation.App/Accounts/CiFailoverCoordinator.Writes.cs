@@ -161,7 +161,7 @@ internal sealed partial class CiFailoverCoordinator
         return (runningOrgs, false, firstError);
     }
 
-    private async Task<Result<Unit, string>> ConfirmCostGateRunningAsync(string organization)
+    private async Task<Result<Unit, GhApiFailure>> ConfirmCostGateRunningAsync(string organization)
     {
         ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
         Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(
@@ -170,14 +170,17 @@ internal sealed partial class CiFailoverCoordinator
             CancellationToken.None);
         if (read.IsFailure)
         {
-            return Result<Unit, string>.Failure(read.Error.RateLimited
-                ? GhSecretWriter.RateLimitMessage
-                : $"{costGate.Name} could not be read before key write.");
+            return Result<Unit, GhApiFailure>.Failure(read.Error with
+            {
+                Message = read.Error.RateLimited
+                    ? GhSecretWriter.RateLimitMessage
+                    : $"{costGate.Name} could not be read before key write.",
+            });
         }
 
         return costGate.IsRunning(read.Value)
-            ? Result<Unit, string>.Success(Unit.Value)
-            : Result<Unit, string>.Failure($"{costGate.Name} is no longer true (fail-closed).");
+            ? Result<Unit, GhApiFailure>.Success(Unit.Value)
+            : Result<Unit, GhApiFailure>.Failure(new GhApiFailure($"{costGate.Name} is no longer true (fail-closed).", RateLimited: false));
     }
 
     private async Task<RotationWriteOutcome> ExecuteWritesAsync(
@@ -268,7 +271,7 @@ internal sealed partial class CiFailoverCoordinator
             .OrderBy(static write => write.Item.IsKey)
             .GroupBy(static write => write.Item.IsKey ? write.Item.Role.Owner : null, StringComparer.OrdinalIgnoreCase))
         {
-            Func<Task<Result<Unit, string>>>? maySend = context.IsAutoFailover && group.Key is string organization
+            Func<Task<Result<Unit, GhApiFailure>>>? maySend = context.IsAutoFailover && group.Key is string organization
                 ? () => ConfirmCostGateRunningAsync(organization)
                 : null;
             SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SecretWrites.SendAsync(

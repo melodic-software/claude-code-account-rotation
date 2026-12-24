@@ -14,7 +14,7 @@ internal static class SecretWrites
         TimeProvider clock,
         Action<TItem, SecretTarget> onSet,
         Action<TItem, SecretTarget> onFailed,
-        Func<Task<Result<Unit, string>>>? maySend = null)
+        Func<Task<Result<Unit, GhApiFailure>>>? maySend = null)
     {
         ArgumentNullException.ThrowIfNull(writes);
         ArgumentNullException.ThrowIfNull(writer);
@@ -30,7 +30,8 @@ internal static class SecretWrites
         {
             if (stop is null && maySend is not null && await maySend() is { IsFailure: true } refused)
             {
-                stop = refused.Error;
+                stop = refused.Error.Message;
+                rateLimited = refused.Error.RateLimited;
             }
 
             Result<Unit, string> set = stop is null
@@ -45,7 +46,7 @@ internal static class SecretWrites
 
             onFailed(item, secret);
             failed.Add(secret.Secret + ": " + set.Error);
-            if (set.Error == GhSecretWriter.RateLimitMessage)
+            if (rateLimited || set.Error == GhSecretWriter.RateLimitMessage)
             {
                 rateLimited = true;
                 stop = RateLimitStop;

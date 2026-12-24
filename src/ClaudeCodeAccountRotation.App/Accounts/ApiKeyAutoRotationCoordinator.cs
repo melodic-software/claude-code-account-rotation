@@ -132,24 +132,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             }
         }
 
-        Dictionary<string, List<CiRole>> byOrg = new(StringComparer.OrdinalIgnoreCase);
-        foreach (CiRole role in roles)
-        {
-            if (!byOrg.TryGetValue(role.Owner, out List<CiRole>? list))
-            {
-                list = [];
-                byOrg[role.Owner] = list;
-            }
-
-            list.Add(role);
-        }
-
-        foreach (List<CiRole> list in byOrg.Values)
-        {
-            list.Sort(static (left, right) => string.Compare(left.Prefix, right.Prefix, StringComparison.OrdinalIgnoreCase));
-        }
-
-        return byOrg;
+        return roles
+            .GroupBy(static role => role.Owner, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                static owned => owned.Key,
+                static owned => owned.OrderBy(static role => role.Prefix, StringComparer.OrdinalIgnoreCase).ToList(),
+                StringComparer.OrdinalIgnoreCase);
     }
 
     private async Task<(int Detected, bool RateLimited)> DetectCreditStopsAsync(
@@ -189,15 +177,15 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            (CreditStopArtifact? stop, string? hitSecret, bool rateLimited) = await FindCreditStopAsync(heldKeyed, repositories, errors, cancellationToken);
+            ((CreditStopArtifact Artifact, string Secret)? stop, bool rateLimited) = await FindCreditStopAsync(heldKeyed, repositories, errors, cancellationToken);
             if (rateLimited)
             {
                 return (detected, true);
             }
 
-            if (stop is not null)
+            if (stop is (CreditStopArtifact artifact, string hitSecret))
             {
-                DateTimeOffset exhaustedAt = stop.CreatedAt;
+                DateTimeOffset exhaustedAt = artifact.CreatedAt;
                 await ci.RosterFile.UpdateAsync(
                     current => current.Find(entry.Email) is RosterEntry existing
                         ? current.With(existing with { ApiCreditExhaustedAt = exhaustedAt })
@@ -205,14 +193,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                     CancellationToken.None,
                     via: LaneVia.AutoRotate);
                 detected++;
-                LogCreditStopDetected(logger, entry.Email.Value, hitSecret ?? string.Empty, exhaustedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+                LogCreditStopDetected(logger, entry.Email.Value, hitSecret, exhaustedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
             }
         }
 
         return (detected, false);
     }
 
-    private async Task<(CreditStopArtifact? Stop, string? Secret, bool RateLimited)> FindCreditStopAsync(
+    private async Task<((CreditStopArtifact Artifact, string Secret)? Stop, bool RateLimited)> FindCreditStopAsync(
         List<CiRoleAssignment> heldKeyed,
         IReadOnlyList<string> repositories,
         List<string> errors,
@@ -228,7 +216,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 errors.Add($"{repository} ({secretName}): {artifacts.Error.Message}");
                 if (artifacts.Error.RateLimited)
                 {
-                    return (null, null, true);
+                    return (null, true);
                 }
 
                 continue;
@@ -237,11 +225,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             DateTimeOffset cutoff = KeySetCutoff(assignment);
             if (artifacts.Value.LastOrDefault(artifact => artifact.CreatedAt > cutoff) is CreditStopArtifact newest)
             {
-                return (newest, secretName, false);
+                return ((newest, secretName), false);
             }
         }
 
-        return (null, null, false);
+        return (null, false);
     }
 
     private async Task<(RosterEntry Account, string ApiKey)?> SelectTopSpareAsync(
@@ -291,7 +279,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private async Task<(int Sent, bool RateLimited)> RotateRolesAsync(
         KeyTransfer transfer,
-        Func<Task<Result<Unit, string>>> maySend,
+        Func<Task<Result<Unit, GhApiFailure>>> maySend,
         List<string> errors,
         CancellationToken cancellationToken)
     {
@@ -309,7 +297,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private async Task<(int Sent, bool RateLimited)> SendKeyAsync(
         KeyTransfer transfer,
-        Func<Task<Result<Unit, string>>> maySend,
+        Func<Task<Result<Unit, GhApiFailure>>> maySend,
         List<string> errors,
         CancellationToken cancellationToken)
     {
@@ -403,12 +391,15 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return read;
     }
 
-    private async Task<Result<Unit, string>> StillAsReadAsync(string organization, string? costGate, bool ownsDisable, List<string> errors)
+    private async Task<Result<Unit, GhApiFailure>> StillAsReadAsync(string organization, string? costGate, bool ownsDisable, List<string> errors)
     {
         Result<string?, GhApiFailure> now = await ReadCostGateAsync(organization, errors, CancellationToken.None);
         if (now.IsFailure)
         {
-            return Result<Unit, string>.Failure(now.Error.RateLimited ? GhSecretWriter.RateLimitMessage : $"{CostGate.Name} could not be read again.");
+            return Result<Unit, GhApiFailure>.Failure(now.Error with
+            {
+                Message = now.Error.RateLimited ? GhSecretWriter.RateLimitMessage : $"{CostGate.Name} could not be read again.",
+            });
         }
 
         if (now.Value != CostGate.StoppedValueText && stateFile.Snapshot.IsAutoDisabled(organization))
@@ -419,8 +410,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         }
 
         return now.Value == costGate && stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable
-            ? Result<Unit, string>.Success(Unit.Value)
-            : Result<Unit, string>.Failure($"{CostGate.Name} was changed during this check.");
+            ? Result<Unit, GhApiFailure>.Success(Unit.Value)
+            : Result<Unit, GhApiFailure>.Failure(new GhApiFailure($"{CostGate.Name} was changed during this check.", RateLimited: false));
     }
 
     private async Task<CostGateWrite> TrySetCostGateAsync(
@@ -446,14 +437,14 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         bool confirmed = !IsUnexpected(costGate);
         if (confirmed && await StillAsReadAsync(organization, costGate, ownsDisable: running, errors) is { IsFailure: true } changed)
         {
-            if (changed.Error == GhSecretWriter.RateLimitMessage)
+            if (changed.Error.RateLimited)
             {
                 return CostGateWrite.RateLimited;
             }
 
             if (running)
             {
-                errors.Add($"{organization}: did not set {CostGate.Name}={CostGate.RunningValueText}: {changed.Error}");
+                errors.Add($"{organization}: did not set {CostGate.Name}={CostGate.RunningValueText}: {changed.Error.Message}");
                 return CostGateWrite.NotWritten;
             }
 

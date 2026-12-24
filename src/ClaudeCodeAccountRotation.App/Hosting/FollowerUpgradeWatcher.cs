@@ -91,18 +91,14 @@ internal sealed partial class FollowerUpgradeWatcher(
         IHostApplicationLifetime lifetime,
         CancellationToken cancellationToken)
     {
-        IDisposable? permit = null;
+        IDisposable? permit = await gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        if (permit is null)
+        {
+            return false;
+        }
+
         try
         {
-            try
-            {
-                permit = await gate.AcquireAsync(TimeSpan.Zero, cancellationToken);
-            }
-            catch (TimeoutException)
-            {
-                return false;
-            }
-
             if (await journal.ReadOpenAsync(cancellationToken) is not null)
             {
                 return false;
