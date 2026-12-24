@@ -14,50 +14,14 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Drives <c>claude auth login --email &lt;address&gt;</c> under one account's
-/// config directory with stdin and stdout piped, per the spike that settled the
-/// mechanism on this machine.
-/// <para>
-/// What the spike settled and this file relies on: the sign-in URL is printed
-/// wrapped in OSC 8 hyperlink escapes, so the URL is matched as a substring on
-/// its authorize path rather than read as a line; the code prompt reads a piped
-/// line; a rejected code leaves the prompt open for another attempt rather than
-/// ending the process; and a non-zero exit says nothing on its own, so the
-/// completion signal is the credential file appearing in the folder.
-/// </para>
-/// <para>
-/// A finished session stays readable for ten minutes, the same window a login
-/// is given to complete, and is then dropped. The child is killed on expiry, on
-/// cancel, and at shutdown. Nothing here writes the code anywhere but the
-/// child's standard input, and no message returned to the page is built from
-/// the child's own output. An audit line names the account and the outcome of
-/// a start, a completion, a failure, or a revocation, and never the code, the
-/// pair, or anything the child printed.
-/// </para>
-/// </summary>
 internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner, ISessionFamilyLoginRunner, IDisposable
 {
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(10);
 
-    /// <summary>
-    /// How long a session stays readable after it leaves
-    /// <see cref="LoginSessionState.Pending"/>. The same ten minutes as
-    /// <see cref="SessionLifetime"/>: a reload during the login's own window
-    /// still finds the session, and a finished one is never dropped sooner than
-    /// that. A session that is still pending, or whose reader has not finished,
-    /// is kept.
-    /// </summary>
     internal static readonly TimeSpan CompletedSessionRetention = SessionLifetime;
 
-    /// <summary>
-    /// How long shutdown waits for a login's reader to leave the child before
-    /// the child is disposed. The reader is cancelled first; this bound is only
-    /// the finish that follows. Every session in flight shares that one wait.
-    /// </summary>
     internal static readonly TimeSpan DisposeWait = TimeSpan.FromSeconds(2);
 
-    /// <summary>How long a start waits for the URL, and a code for the CLI's answer.</summary>
     private static readonly TimeSpan _replyBudget = TimeSpan.FromSeconds(45);
 
     private static readonly TimeSpan _gateWait = TimeSpan.FromSeconds(30);
@@ -159,29 +123,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             : new SessionFamilyLoginAdmission(profiles, sessionFamilies, pairs, authStatus, logout, _tierPolicy);
     }
 
-    /// <summary>
-    /// The argument list, never a command line. <c>--email</c> is what puts
-    /// <c>login_hint</c> on the authorize URL, which is what pre-fills the
-    /// address in the mapped browser profile.
-    /// </summary>
     public static string[] Arguments(AccountEmail email) => ["auth", "login", "--email", email.Value];
 
-    /// <summary>
-    /// Admits a login and starts its child, all of it under the one mutation
-    /// gate, which is what makes starting a login safe beside a switch.
-    /// <para>
-    /// Three things happen inside the gate and none of them is safe outside it.
-    /// The scan for a login already running against the folder, and the
-    /// registration that makes this one visible to that scan, are one step, so
-    /// a double-submit cannot put two children on one <c>CLAUDE_CONFIG_DIR</c>.
-    /// The live account is read again here, not just at the endpoint, because a
-    /// switch can complete between the endpoint's read and this call, and a
-    /// login into the live account's own parked folder is the second holder the
-    /// tool exists to prevent. And because the switch reads the registration
-    /// under the same gate, a switch either sees this login and refuses or
-    /// completes before this one is admitted; the two can never interleave.
-    /// </para>
-    /// </summary>
     public async Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
@@ -309,13 +252,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         return Snapshot(session);
     }
 
-    /// <summary>
-    /// Completes once the session's pump has finished the folder. Expiry settles a
-    /// session inside the request that notices it, and the folder is finished on
-    /// the pump afterwards; a test asserting on what that finish left behind has
-    /// nothing else to await, and an id no session answers to is that test waiting
-    /// for nothing, so it throws rather than completing.
-    /// </summary>
     internal Task FinishedAsync(LoginSessionId id) =>
         _sessions.TryGetValue(id.Value, out Session? session)
             ? session.Pump
@@ -344,12 +280,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         _sessions.Clear();
     }
 
-    /// <summary>
-    /// The first URL in the text whose path is the OAuth authorize path. The
-    /// pattern stops at every control character, so the OSC 8 escape bytes the
-    /// URL is wrapped in are never part of the match, and it anchors on the
-    /// path rather than on the prompt's wording, which is likelier to change.
-    /// </summary>
     internal static Uri? ExtractAuthorizeUrl(string text)
     {
         foreach (Match match in UrlPattern().Matches(text))
@@ -367,14 +297,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     [GeneratedRegex(@"https://[^\s\p{Cc}""'<>]+", RegexOptions.None, matchTimeoutMilliseconds: 2000)]
     private static partial Regex UrlPattern();
 
-    /// <summary>
-    /// Reads the child, then finishes the folder. Anything other than the child
-    /// ending is logged and, if the session is still pending, recorded as a
-    /// failure before the ten-minute expiry. The pump task itself does not
-    /// fault: an exception that escaped this method would be unobserved, because
-    /// nothing in production awaits <see cref="Session.Pump"/>, and the session
-    /// would stay pending until expiry with no line in the log.
-    /// </summary>
     private async Task PumpAsync(Session session)
     {
         try
@@ -391,12 +313,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             {
                 RecordPumpFault(session, fault);
             }
-        }
-#pragma warning disable CA1031 // Do not catch general exception types
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            RecordPumpFault(session, exception);
         }
         finally
         {
@@ -439,13 +355,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
     }
 
-    /// <summary>
-    /// Runs one step of the pump. Cancellation and a closed pipe are how a
-    /// login ends, and neither is a fault. Anything else is returned so the
-    /// caller can log it and still run the steps after it: a throw from
-    /// killing the child must not skip the folder finish or the signal that
-    /// the session has ended.
-    /// </summary>
     private static async Task<Exception?> RunStepAsync(Func<Task> step)
     {
         try
@@ -453,7 +362,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             await step();
             return null;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The pump steps after a failed one must still run; the caller logs the returned fault.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -470,26 +379,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         Settle(session, LoginSessionState.Failed, PumpFaultedMessage, onlyWhilePending: true);
     }
 
-    /// <summary>
-    /// The single point where a finished login is taken at its word, and only
-    /// once the child has ended. Reading the folder mid-run could see a
-    /// credential file written before the state file names its account, and
-    /// pruning on that reading would delete the fresh identity and leave the
-    /// stale one.
-    /// <para>
-    /// A pair in the folder is not proof that this login wrote it. The folder
-    /// may have held a working login before the child started ("Log in again"),
-    /// and a login that ended without completing leaves that pair exactly as it
-    /// found it. So the file is compared with the reading taken at the start:
-    /// the same bytes are the earlier login, untouched, and the session ends the
-    /// way a login that wrote nothing does; different bytes, or a file where
-    /// there was none, are this login's and are judged.
-    /// </para>
-    /// <para>
-    /// The outcome is settled only after the gate is released. A caller that
-    /// sees it may switch at once, and a switch waits no time for the gate.
-    /// </para>
-    /// </summary>
     private async Task FinishAsync(Session session)
     {
         (LoginSessionState State, string Message, bool OnlyWhilePending, bool RefineExpired) outcome;
@@ -502,7 +391,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         {
             outcome = (LoginSessionState.Failed, UnjudgedMessage, false, false);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The login session must reach an end state whatever breaks here; the failure is logged below.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -544,14 +433,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         return (state, message, false, false);
     }
 
-    /// <summary>
-    /// The end of a login that wrote no pair of its own: expired if its time ran
-    /// out, failed otherwise, and only if nothing settled it first, since expiry
-    /// is usually noticed and recorded by whichever request found it. When an
-    /// earlier pair was left untouched, <paramref name="refineExpired"/> lets the
-    /// post-exit check replace the provisional expiry message with the kept-pair
-    /// message once the folder has actually been inspected.
-    /// </summary>
     private (LoginSessionState State, string Message, bool OnlyWhilePending, bool RefineExpired) Unwritten(
         Session session,
         string expiredMessage,
@@ -566,19 +447,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             expired && refineExpired);
     }
 
-    /// <summary>
-    /// The SHA-256 of a credential file's bytes. Bytes, not the token inside
-    /// them: an unparsable file still compares, and a completed login always
-    /// writes new tokens.
-    /// </summary>
     private static string? Digest(byte[]? credentialFile) =>
         credentialFile is null ? null : Convert.ToHexString(SHA256.HashData(credentialFile));
 
-    /// <summary>
-    /// The credential file's bytes, or null when the folder holds none, read
-    /// through the shared reader so the CLI's own write to the file is never
-    /// blocked by it.
-    /// </summary>
     private static async Task<byte[]?> ReadCredentialFileAsync(string folder)
     {
         string path = Path.Combine(folder, FileSystemCredentialPairStore.FileName);
@@ -597,46 +468,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
     }
 
-    /// <summary>
-    /// Judges the tier of the account that actually signed in, under that
-    /// account's own folder and against the same <see cref="SubscriptionTierPolicy"/>
-    /// the roster admits by, from the CLI's answer alone, and adopts the fresh
-    /// login only once that judgment is in.
-    /// <para>
-    /// No recorded identity takes part. A folder logged in before carries the
-    /// earlier login's <c>profile.json</c>, and a login whose tidy-up could not
-    /// run leaves a state file behind too, so nothing on disk proves which login
-    /// wrote the block that names a Max tier; handing any of it to the judgment
-    /// would let a stale Max identity vouch for the seat that just signed in.
-    /// Anything but Max is refused, including a tier that could not be read,
-    /// since the operator's one address can carry both an Enterprise seat and a
-    /// personal Max account and a login that cannot say which is no evidence
-    /// that it was the second. The one exception is a folder that held a pair
-    /// before this login: an unreadable tier there is no proof either way, and
-    /// deleting what may be the earlier, admitted login is the greater harm, so
-    /// that pair is kept and the operator told to remove the account instead.
-    /// Nothing is adopted on that branch, which is why the judgment comes first:
-    /// a folder whose credentials are kept keeps the profile and the residue that
-    /// belong with them, rather than rewritten in the name of a login nothing could
-    /// vouch for. The refused branch does adopt, deliberately, before the pair is
-    /// discarded: if the delete fails, the rewritten profile names the refused
-    /// seat instead of leaving a stale Max one beside a new pair.
-    /// </para>
-    /// <para>
-    /// The address is judged before the tier. The browser step signs in whichever
-    /// account its profile holds, so a row whose profile is signed in to another
-    /// account completes as that one, and a Max tier says nothing about whose it
-    /// is. A login the CLI names another address for is refused whatever its
-    /// tier: here the pair is proven not to be the row's, so a folder that held
-    /// one before gets those earlier bytes back rather than keeping the new pair.
-    /// That pair is removed without running <c>claude auth logout</c>. It
-    /// belongs to another account, often the live one, and what
-    /// <c>claude auth logout</c> ends beyond the one login is not documented, so
-    /// the tool does not run it against a login of an account the row never
-    /// asked for. A Max login the CLI names no address for is treated as one
-    /// whose tier could not be read.
-    /// </para>
-    /// </summary>
     private async Task<(LoginSessionState State, string Message)> AdmitAsync(Session session)
     {
         (SubscriptionTierVerdict verdict, string? reason, AccountEmail? signedInAs) =
@@ -651,6 +482,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 return (LoginSessionState.Failed, refusal + await RestoreAsync(session, held, retry));
             }
 
+            // What `claude auth logout` ends beyond one login is not documented, and this login can be the live account's:
+            // https://code.claude.com/docs/en/cli-reference
             return (LoginSessionState.Failed, refusal + await DiscardAsync(session, retry, runLogout: false));
         }
 
@@ -685,11 +518,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
     }
 
-    /// <summary>
-    /// Overwrites a pair written by a login that signed in as another account
-    /// with the bytes the folder held before it, with the residue the login left
-    /// removed and the folder's own profile untouched.
-    /// </summary>
     private async Task<string> RestoreAsync(Session session, byte[] held, string retry)
     {
         try
@@ -712,24 +540,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         return RestoredSuffix + retry;
     }
 
-    /// <summary>
-    /// Logs out and empties the folder of a login that turned out not to be a
-    /// Max account, and says which of those two happened. A login that signed in
-    /// as another account is emptied the same way with <paramref name="runLogout"/>
-    /// false, for the reason on <see cref="AdmitAsync"/>.
-    /// <para>
-    /// Running <c>claude auth logout</c> clears the CLI's own local credential
-    /// state for a seat that must never be rotated, though whether it revokes a
-    /// claude.ai refresh token server-side is not documented. It is not,
-    /// however, what keeps the account out of the rotation. A switch admits any
-    /// folder holding a credential file whatever its token is worth, so the file
-    /// goes too, and it goes even when the logout failed: a skipped logout the
-    /// operator has been told about is the smaller harm beside a switchable
-    /// Enterprise seat. This is the deliberate opposite of the removal endpoint,
-    /// which keeps the folder when a logout fails, because there nothing has yet
-    /// been admitted.
-    /// </para>
-    /// </summary>
     private async Task<string> DiscardAsync(Session session, string retry, bool runLogout = true)
     {
         if (SessionFamilyStore.ListFamilyIds(session.Folder).Count <= 1)
@@ -765,12 +575,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         return suffix + retry;
     }
 
-    /// <summary>
-    /// The pending session that owns <paramref name="folder"/>, or null. Expiry
-    /// is enforced first, so a session whose ten minutes ran out while nothing
-    /// asked releases its folder here rather than holding it until something
-    /// polls the session itself.
-    /// </summary>
     private Session? RunningAgainst(string folder) =>
         FindPending(running => ClaudeCliUsageReader.SamePath(running.Folder, folder)
             || (running.DestinationSlotFolder is string destination && ClaudeCliUsageReader.SamePath(destination, folder)));
@@ -865,15 +669,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         echo?.TrySetResult();
     }
 
-    /// <summary>How many sessions are still held. Tests use it to see an eviction that no request triggered.</summary>
     internal int SessionCount => _sessions.Count;
 
-    /// <summary>
-    /// Drops sessions whose readable window has elapsed. Pending sessions are
-    /// still logins, and a session whose reader has not returned is still
-    /// finishing the folder, so neither is removed. A finished session also
-    /// arms its own timer, so this sweep is not the only way the window ends.
-    /// </summary>
     internal void EvictFinishedSessions()
     {
         DateTimeOffset now = _clock.GetUtcNow();
@@ -904,11 +701,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
     }
 
-    /// <summary>
-    /// The readable window elapsed with nobody asking. If the reader is still
-    /// finishing the folder, try once more when it returns; the window has
-    /// already elapsed by then, and a pending session never gets here.
-    /// </summary>
     private void EvictWhenDue(Session session)
     {
         if (Volatile.Read(ref _disposed) != 0)

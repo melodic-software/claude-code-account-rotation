@@ -452,10 +452,7 @@ public sealed class PeerTests
                 (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("gen3");
             }
 
-            foreach (string name in _logNames)
-            {
-                File.Delete(Path.Combine(prepared.AppData, name));
-            }
+            DeleteLogs(prepared.AppData);
 
             await File.WriteAllTextAsync(logPath, "current\n", TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(logPath + ".1", "one\n", TestContext.Current.CancellationToken);
@@ -507,10 +504,7 @@ public sealed class PeerTests
             File.Exists(logPath + ".2").ShouldBeFalse();
             File.Exists(logPath + ".3").ShouldBeFalse();
 
-            foreach (string name in _logNames)
-            {
-                File.Delete(Path.Combine(prepared.AppData, name));
-            }
+            DeleteLogs(prepared.AppData);
 
             await File.WriteAllTextAsync(logPath, "just-ended\n", TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(logPath + ".1", "middle\n", TestContext.Current.CancellationToken);
@@ -525,10 +519,7 @@ public sealed class PeerTests
             (await File.ReadAllTextAsync(logPath + ".2", TestContext.Current.CancellationToken)).ShouldBe("middle\n");
             File.Exists(logPath + ".3").ShouldBeFalse();
 
-            foreach (string name in _logNames)
-            {
-                File.Delete(Path.Combine(prepared.AppData, name));
-            }
+            DeleteLogs(prepared.AppData);
 
             byte[] oneByte = [(byte)'Z'];
             byte[] underTheCap = new byte[OneMebibyte - 1];
@@ -543,10 +534,7 @@ public sealed class PeerTests
             (await File.ReadAllBytesAsync(logPath + ".1", TestContext.Current.CancellationToken)).AsSpan().SequenceEqual(oneByte).ShouldBeTrue();
             (await File.ReadAllBytesAsync(logPath + ".2", TestContext.Current.CancellationToken)).AsSpan().SequenceEqual(underTheCap).ShouldBeTrue();
 
-            foreach (string name in _logNames)
-            {
-                File.Delete(Path.Combine(prepared.AppData, name));
-            }
+            DeleteLogs(prepared.AppData);
 
             byte[] oneByteOver = new byte[OneMebibyte];
             Array.Fill(oneByteOver, (byte)'B');
@@ -582,10 +570,7 @@ public sealed class PeerTests
             await WriteSiblingBinaryAsync(prepared.Binary, "should-not-run", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             foreach (string name in _logNames)
             {
-                foreach (string existing in _logNames)
-                {
-                    File.Delete(Path.Combine(prepared.AppData, existing));
-                }
+                DeleteLogs(prepared.AppData);
 
                 string secret = Path.Combine(prepared.Root, "secret");
                 await File.WriteAllTextAsync(secret, "untouched\n", TestContext.Current.CancellationToken);
@@ -751,6 +736,14 @@ public sealed class PeerTests
             "{\"appDataDirectory\":\"" + appData + "\"}",
             cancellationToken);
         return new PreparedWrapper(root, appData, wrapper, binary, argvPath, witnessPath, configPath);
+    }
+
+    private static void DeleteLogs(string appData)
+    {
+        foreach (string name in _logNames)
+        {
+            File.Delete(Path.Combine(appData, name));
+        }
     }
 
     private static int WitnessRuns(string witnessPath) =>

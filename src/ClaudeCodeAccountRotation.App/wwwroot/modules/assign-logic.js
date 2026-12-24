@@ -246,7 +246,7 @@ export function keyAccounts(rows) {
   return [...new Set(keyed.map((row) => row.chosen))];
 }
 
-export function batchBody(rows, costs) {
+export function batchBody(rows, costs, options) {
   const costSettings = {};
   for (const email of keyAccounts(rows)) {
     const reading = costs?.[email] || {};
@@ -256,12 +256,16 @@ export function batchBody(rows, costs) {
     }
     costSettings[email] = answered.costSettings;
   }
-  return {
+  const body = {
     rows: (rows || [])
       .filter((row) => row.changed)
       .map((row) => ({ account: row.chosen, role: row.role.item, halves: row.halves })),
     costSettings,
   };
+  if (options && typeof options.allowLiveOverlap === "boolean") {
+    body.allowLiveOverlap = options.allowLiveOverlap;
+  }
+  return body;
 }
 
 export function roleTitle(name) {

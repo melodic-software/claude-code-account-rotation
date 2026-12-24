@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -37,7 +38,8 @@ internal sealed record DashboardView(
     string? MachineId = null,
     bool SyncPaused = false,
     IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null,
-    string? LocalSide = null);
+    string? LocalSide = null,
+    IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null);
 
 /// <summary>One reported side on a paired remote peer, sourced non-blockingly from <see cref="Fleet.PeerTelemetryCache"/>.</summary>
 internal sealed record RemotePeerSideView(
@@ -429,13 +431,13 @@ internal sealed record UsageLimitView(
 /// <summary>The usage-credits block: whether extra usage is on, why not, and whether the spend limit stopped it.</summary>
 internal sealed record UsageCreditsView(bool Enabled, string? DisabledReason, bool SpendLimitReached);
 
-/// <summary>
-/// How one account's last turn in a refresh pass went, or <c>idle</c> before
-/// there has been one. <see cref="State"/> is the outcome kind in kebab-case
-/// because the app configures no JSON enum converter: every enum-shaped field on
-/// this page is a string on the wire.
-/// </summary>
-internal sealed record RefreshStateView(string State, string? Message, DateTimeOffset? RetryAt)
+internal sealed record RefreshStateView(
+    string State,
+    string? Message,
+    DateTimeOffset? RetryAt,
+    string? FailureReason = null,
+    DateTimeOffset? RecordedAt = null,
+    string? RecoveryHint = null)
 {
     /// <summary>Nothing has read this account yet, and nothing refused to.</summary>
     public static RefreshStateView Idle { get; } = new("idle", Message: null, RetryAt: null);

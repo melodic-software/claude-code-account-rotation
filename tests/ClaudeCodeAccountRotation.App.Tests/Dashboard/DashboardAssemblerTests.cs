@@ -233,7 +233,7 @@ public sealed class DashboardAssemblerTests
         DateTimeOffset sessionResetsAt = now.AddHours(4);
         await WriteTeeAsync(
             factory,
-            TeeWithSessionPercent(LiveEmail, now.AddMinutes(-5), sessionPercent: 100, sessionResetsAt, weeklyPercent: 43, now.AddDays(2)));
+            TeeWithSessionPercent(now.AddMinutes(-5), sessionResetsAt, now.AddDays(2)));
 
         JsonElement card = await LiveCardAsync(factory);
 
@@ -251,7 +251,7 @@ public sealed class DashboardAssemblerTests
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "live-token", TestContext.Current.CancellationToken);
         await WriteTeeAsync(
             factory,
-            TeeWithSessionPercent(LiveEmail, now.AddMinutes(-10), sessionPercent: 100, now.AddHours(4), weeklyPercent: 43, now.AddDays(2)));
+            TeeWithSessionPercent(now.AddMinutes(-10), now.AddHours(4), now.AddDays(2)));
         Record(factory, LiveEmail, now.AddMinutes(-1), Weekly(0, now.AddDays(7)), Scoped("Fable", 0, now.AddDays(7)));
 
         JsonElement card = await LiveCardAsync(factory);
@@ -272,12 +272,7 @@ public sealed class DashboardAssemblerTests
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
-        factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(new UsageSnapshot(
-            AccountEmail.Parse(OtherEmail).Value,
-            now.AddMinutes(-1),
-            QuotaSource.Cached,
-            [Weekly(0, now.AddDays(7))],
-            ExtraUsage: null));
+        RecordCached(factory, OtherEmail, now.AddMinutes(-1), Weekly(0, now.AddDays(7)));
 
         JsonElement card = await CardAsync(factory, OtherEmail);
 
@@ -399,18 +394,11 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task PreSwitchWindowsAreUnattributed()
     {
-        await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
-        await factory.ParkedProfileAsync(LiveEmail, "incoming-token", TestContext.Current.CancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await using AppFactory factory = await AwaitingSwitchToLiveAsync();
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(OtherEmail));
 
         using HttpClient client = factory.CreateMutatingClient();
-        using HttpResponseMessage switched = await client.PostAsync(
-            new Uri("/api/accounts/" + Uri.EscapeDataString(LiveEmail) + "/switch", UriKind.Relative),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage switched = await SwitchAsync(client, LiveEmail);
         switched.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
 
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(LiveEmail));
@@ -436,11 +424,7 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ASwitchWithNoReadableTeeClearsAnEarlierStash()
     {
-        await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
-        await factory.ParkedProfileAsync(LiveEmail, "incoming-token", TestContext.Current.CancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await using AppFactory factory = await AwaitingSwitchToLiveAsync();
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(OtherEmail));
 
         using HttpClient client = factory.CreateMutatingClient();
@@ -458,6 +442,16 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("usageNote").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
+    private static async Task<AppFactory> AwaitingSwitchToLiveAsync()
+    {
+        AppFactory factory = new();
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
+        await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
+        await factory.ParkedProfileAsync(LiveEmail, "incoming-token", TestContext.Current.CancellationToken);
+        factory.Cli.Email = LiveEmail;
+        return factory;
+    }
+
     private static Task<HttpResponseMessage> SwitchAsync(HttpClient client, string email) =>
         client.PostAsync(
             new Uri("/api/accounts/" + Uri.EscapeDataString(email) + "/switch", UriKind.Relative),
@@ -467,19 +461,12 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task AnAbsurdResetTimeInTheTeeBreaksNeitherEndpoint()
     {
-        await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "outgoing-token", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync(OtherEmail, TestContext.Current.CancellationToken);
-        await factory.ParkedProfileAsync(LiveEmail, "incoming-token", TestContext.Current.CancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await using AppFactory factory = await AwaitingSwitchToLiveAsync();
         await WriteTeeAsync(factory, RateLimitsTeeFileReaderTests.Tee(OtherEmail, fiveHourResetsAt: 1000000000000000000L));
 
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage dashboard = await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken);
-        using HttpResponseMessage switched = await client.PostAsync(
-            new Uri("/api/accounts/" + Uri.EscapeDataString(LiveEmail) + "/switch", UriKind.Relative),
-            content: null,
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage switched = await SwitchAsync(client, LiveEmail);
 
         dashboard.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
         switched.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
@@ -492,12 +479,11 @@ public sealed class DashboardAssemblerTests
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync(OtherEmail, "refresh-b", TestContext.Current.CancellationToken);
         DateTimeOffset captured = factory.Clock.GetUtcNow().AddHours(-4);
-        factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(new UsageSnapshot(
-            AccountEmail.Parse(OtherEmail).Value,
+        RecordCached(
+            factory,
+            OtherEmail,
             captured,
-            QuotaSource.Cached,
-            [new UsageLimit("session", LimitKind.Session, "session", 43, "ok", factory.Clock.GetUtcNow().AddHours(1), null, IsActive: true)],
-            ExtraUsage: null));
+            new UsageLimit("session", LimitKind.Session, "session", 43, "ok", factory.Clock.GetUtcNow().AddHours(1), null, IsActive: true));
 
         JsonElement card = await CardAsync(factory, OtherEmail);
 
@@ -525,8 +511,7 @@ public sealed class DashboardAssemblerTests
         Record(factory, ThirdEmail, now.AddHours(-1), Weekly(58, now.AddHours(1)));
         Record(factory, FifthEmail, now.AddHours(-1), Weekly(4, now.AddMinutes(30)));
 
-        using HttpClient client = factory.CreateClient();
-        JsonElement dashboard = await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken);
+        JsonElement dashboard = (await DashboardAsync(factory)).Element;
 
         dashboard.GetProperty("accounts").EnumerateArray()
             .Select(static card => card.GetProperty("email").GetString())
@@ -574,8 +559,7 @@ public sealed class DashboardAssemblerTests
             AppFactory.AccountJson(OtherEmail).ToJsonString(),
             TestContext.Current.CancellationToken);
 
-        using HttpClient client = factory.CreateClient();
-        JsonElement dashboard = await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken);
+        JsonElement dashboard = (await DashboardAsync(factory)).Element;
 
         dashboard.GetProperty("accounts").EnumerateArray()
             .Count(card => card.GetProperty("email").GetString() == OtherEmail)
@@ -589,12 +573,7 @@ public sealed class DashboardAssemblerTests
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         await RosterAsync(factory, Entry(LiveEmail), Entry(FirstEmail));
-        factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(new UsageSnapshot(
-            AccountEmail.Parse(FirstEmail).Value,
-            now.AddHours(-6),
-            QuotaSource.Cached,
-            [Weekly(100, now.AddHours(-1))],
-            ExtraUsage: null));
+        RecordCached(factory, FirstEmail, now.AddHours(-6), Weekly(100, now.AddHours(-1)));
 
         JsonElement card = await CardAsync(factory, FirstEmail);
 
@@ -833,9 +812,7 @@ public sealed class DashboardAssemblerTests
             "refresh-dead",
             TestContext.Current.CancellationToken,
             loginExpiresAt: factory.Clock.GetUtcNow().AddDays(20));
-        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
-            AccountEmail.Parse(ExpiredEmail).Value,
-            CredentialFiles.Pair("refresh-dead").Fingerprint);
+        MarkLoginDead(factory, "refresh-dead");
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
 
@@ -863,19 +840,17 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task ADeadParkedLoginForAnAccountLiveOnAnOnlineSideOffersNoLoginHere()
     {
-        FakePeerRotationInstance side = Side();
-        side.OutgoingEmail = ExpiredEmail;
-        side.OutgoingRefreshToken = "refresh-relogin";
+        FakePeerRotationInstance side = SideLiveOnExpired();
         await using AppFactory factory = await SharedStoreAsync(side);
         _ = await factory.ParkedProfileAsync(
             ExpiredEmail,
             "refresh-dead",
             TestContext.Current.CancellationToken,
             loginExpiresAt: factory.Clock.GetUtcNow().AddDays(20));
-        AccountEmail email = AccountEmail.Parse(ExpiredEmail).Value;
-        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordLoginDead(email, CredentialFiles.Pair("refresh-dead").Fingerprint);
-        quota.RecordOutcome(email, new RefreshOutcome(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead, null, factory.Clock.GetUtcNow()));
+        MarkLoginDead(factory, "refresh-dead");
+        factory.Services.GetRequiredService<QuotaState>().RecordOutcome(
+            AccountEmail.Parse(ExpiredEmail).Value,
+            new RefreshOutcome(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead, null, factory.Clock.GetUtcNow()));
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
 
@@ -905,10 +880,7 @@ public sealed class DashboardAssemblerTests
     {
         await using AppFactory factory = await SharedStoreAsync(Side());
         _ = await factory.ParkedProfileAsync(ExpiredEmail, "refresh-paused", TestContext.Current.CancellationToken);
-        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
-            AccountEmail.Parse(ExpiredEmail).Value,
-            CredentialFiles.Pair("refresh-paused").Fingerprint,
-            factory.Clock.GetUtcNow().AddHours(6));
+        MarkLoginDead(factory, "refresh-paused", factory.Clock.GetUtcNow().AddHours(6));
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
 
@@ -924,13 +896,8 @@ public sealed class DashboardAssemblerTests
     {
         await using AppFactory factory = await SharedStoreAsync(Side());
         _ = await factory.ParkedProfileAsync(ExpiredEmail, "refresh-paused", TestContext.Current.CancellationToken);
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            roster => roster.With(new RosterEntry(AccountEmail.Parse(ExpiredEmail).Value, null, null, null, Paused: true, null)),
-            TestContext.Current.CancellationToken);
-        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
-            AccountEmail.Parse(ExpiredEmail).Value,
-            CredentialFiles.Pair("refresh-paused").Fingerprint,
-            factory.Clock.GetUtcNow().AddHours(6));
+        await PauseOnRosterAsync(factory);
+        MarkLoginDead(factory, "refresh-paused", factory.Clock.GetUtcNow().AddHours(6));
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
 
@@ -951,26 +918,15 @@ public sealed class DashboardAssemblerTests
     [InlineData(true, false, true)]
     public async Task ALoginMarkOnAFolderStrandedInRecoveryLeavesItStrandedAndUnswitchable(bool permanent, bool rosterPaused, bool liveOnSide)
     {
-        FakePeerRotationInstance side = Side();
-        if (liveOnSide)
-        {
-            side.OutgoingEmail = ExpiredEmail;
-            side.OutgoingRefreshToken = "refresh-relogin";
-        }
-
+        FakePeerRotationInstance side = liveOnSide ? SideLiveOnExpired() : Side();
         await using AppFactory factory = await SharedStoreAsync(side);
         string folder = await factory.ParkedProfileAsync(ExpiredEmail, "refresh-b", TestContext.Current.CancellationToken);
         if (rosterPaused)
         {
-            await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
-                roster => roster.With(new RosterEntry(AccountEmail.Parse(ExpiredEmail).Value, null, null, null, Paused: true, null)),
-                TestContext.Current.CancellationToken);
+            await PauseOnRosterAsync(factory);
         }
 
-        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
-            AccountEmail.Parse(ExpiredEmail).Value,
-            CredentialFiles.Pair("refresh-b").Fingerprint,
-            permanent ? null : factory.Clock.GetUtcNow().AddHours(6));
+        MarkLoginDead(factory, "refresh-b", permanent ? null : factory.Clock.GetUtcNow().AddHours(6));
         await StrandAsync(factory, folder);
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
@@ -986,15 +942,10 @@ public sealed class DashboardAssemblerTests
     [Fact]
     public async Task APausedLoginForAnAccountLiveOnAnOnlineSideSaysNoLoginIsOfferedHere()
     {
-        FakePeerRotationInstance side = Side();
-        side.OutgoingEmail = ExpiredEmail;
-        side.OutgoingRefreshToken = "refresh-relogin";
+        FakePeerRotationInstance side = SideLiveOnExpired();
         await using AppFactory factory = await SharedStoreAsync(side);
         _ = await factory.ParkedProfileAsync(ExpiredEmail, "refresh-paused", TestContext.Current.CancellationToken);
-        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
-            AccountEmail.Parse(ExpiredEmail).Value,
-            CredentialFiles.Pair("refresh-paused").Fingerprint,
-            factory.Clock.GetUtcNow().AddHours(6));
+        MarkLoginDead(factory, "refresh-paused", factory.Clock.GetUtcNow().AddHours(6));
 
         JsonElement card = await CardAsync(factory, ExpiredEmail);
 
@@ -1080,14 +1031,7 @@ public sealed class DashboardAssemblerTests
     public async Task AWslHeldAccountsFiguresComeFromThatSidesTeeWithItsCaptureAge()
     {
         FakePeerRotationInstance side = Side();
-        side.Tee = new StatuslineSnapshot(
-            _teeCapturedAt,
-            SessionId: null,
-            AccountEmail.Parse(HeldEmail).Value,
-            FiveHourPercent: 31,
-            FiveHourResetsAt: _teeCapturedAt.AddHours(5),
-            SevenDayPercent: 12,
-            SevenDayResetsAt: _teeCapturedAt.AddDays(4));
+        side.Tee = SideTee(HeldEmail);
         await using AppFactory factory = await SharedStoreAsync(side);
 
         JsonElement card = await CardAsync(factory, HeldEmail);
@@ -1110,14 +1054,7 @@ public sealed class DashboardAssemblerTests
     public async Task AWslHeldAccountKeepsTheLeadersReadUntilFresherFiguresArrive()
     {
         FakePeerRotationInstance side = Side();
-        side.Tee = new StatuslineSnapshot(
-            _teeCapturedAt,
-            SessionId: null,
-            AccountEmail.Parse(ParkedEmail).Value,
-            FiveHourPercent: 88,
-            FiveHourResetsAt: _teeCapturedAt.AddHours(5),
-            SevenDayPercent: 77,
-            SevenDayResetsAt: _teeCapturedAt.AddDays(4));
+        side.Tee = SideTee(ParkedEmail, fiveHour: 88, sevenDay: 77);
         await using AppFactory factory = await SharedStoreAsync(side);
         DateTimeOffset readAt = _teeCapturedAt.AddDays(-1);
         Record(factory, HeldEmail, readAt, Weekly(64, _teeCapturedAt.AddDays(6)));
@@ -1138,14 +1075,7 @@ public sealed class DashboardAssemblerTests
     public async Task AWslHeldAccountsNewerTeeOutranksAnOlderLeaderRead()
     {
         FakePeerRotationInstance side = Side();
-        side.Tee = new StatuslineSnapshot(
-            _teeCapturedAt,
-            SessionId: null,
-            AccountEmail.Parse(HeldEmail).Value,
-            FiveHourPercent: 31,
-            FiveHourResetsAt: _teeCapturedAt.AddHours(5),
-            SevenDayPercent: 12,
-            SevenDayResetsAt: _teeCapturedAt.AddDays(4));
+        side.Tee = SideTee(HeldEmail);
         await using AppFactory factory = await SharedStoreAsync(side);
         Record(factory, HeldEmail, _teeCapturedAt.AddDays(-1), Weekly(64, _teeCapturedAt.AddDays(6)));
 
@@ -1164,14 +1094,7 @@ public sealed class DashboardAssemblerTests
     public async Task AWslTeeObservationOutlivesTheNextWriteForAnotherAccount()
     {
         FakePeerRotationInstance side = Side();
-        side.Tee = new StatuslineSnapshot(
-            _teeCapturedAt,
-            SessionId: null,
-            AccountEmail.Parse(HeldEmail).Value,
-            FiveHourPercent: 31,
-            FiveHourResetsAt: _teeCapturedAt.AddHours(5),
-            SevenDayPercent: 12,
-            SevenDayResetsAt: _teeCapturedAt.AddDays(4));
+        side.Tee = SideTee(HeldEmail);
         await using AppFactory factory = await SharedStoreAsync(side);
         _ = await CardAsync(factory, HeldEmail);
         side.Tee = side.Tee with { CapturedAt = _teeCapturedAt.AddMinutes(5), Account = AccountEmail.Parse(ParkedEmail).Value };
@@ -1250,14 +1173,11 @@ public sealed class DashboardAssemblerTests
     public async Task AWslHeldAccountsFiguresGoWhenTheirWindowHasResetSinceTheyWereTaken()
     {
         FakePeerRotationInstance side = Side();
-        side.Tee = new StatuslineSnapshot(
-            _teeCapturedAt,
-            SessionId: null,
-            AccountEmail.Parse(HeldEmail).Value,
-            FiveHourPercent: 31,
-            FiveHourResetsAt: _teeCapturedAt.AddMinutes(1),
-            SevenDayPercent: 12,
-            SevenDayResetsAt: _teeCapturedAt.AddMinutes(1));
+        side.Tee = SideTee(HeldEmail) with
+        {
+            FiveHourResetsAt = _teeCapturedAt.AddMinutes(1),
+            SevenDayResetsAt = _teeCapturedAt.AddMinutes(1),
+        };
         await using AppFactory factory = await SharedStoreAsync(side);
 
         JsonElement card = await CardAsync(factory, HeldEmail);
@@ -1475,6 +1395,35 @@ public sealed class DashboardAssemblerTests
     /// <summary>A side that answers, holds nothing, and reports this build's own version.</summary>
     private static FakePeerRotationInstance Side() => new(mailbox: Path.GetTempPath()) { OutgoingEmail = null, OutgoingRefreshToken = null };
 
+    private static FakePeerRotationInstance SideLiveOnExpired()
+    {
+        FakePeerRotationInstance side = Side();
+        side.OutgoingEmail = ExpiredEmail;
+        side.OutgoingRefreshToken = "refresh-relogin";
+        return side;
+    }
+
+    private static StatuslineSnapshot SideTee(string email, double fiveHour = 31, double sevenDay = 12) =>
+        new(
+            _teeCapturedAt,
+            SessionId: null,
+            AccountEmail.Parse(email).Value,
+            FiveHourPercent: fiveHour,
+            FiveHourResetsAt: _teeCapturedAt.AddHours(5),
+            SevenDayPercent: sevenDay,
+            SevenDayResetsAt: _teeCapturedAt.AddDays(4));
+
+    private static void MarkLoginDead(AppFactory factory, string refreshToken, DateTimeOffset? until = null) =>
+        factory.Services.GetRequiredService<QuotaState>().RecordLoginDead(
+            AccountEmail.Parse(ExpiredEmail).Value,
+            CredentialFiles.Pair(refreshToken).Fingerprint,
+            until);
+
+    private static async Task PauseOnRosterAsync(AppFactory factory) =>
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            static roster => roster.With(new RosterEntry(AccountEmail.Parse(ExpiredEmail).Value, null, null, null, Paused: true, null)),
+            TestContext.Current.CancellationToken);
+
     private static IReadOnlyList<string?> OfferedTo(JsonElement card) =>
         [.. card.GetProperty("offeredTo").EnumerateArray().Select(static side => side.GetString())];
 
@@ -1491,14 +1440,8 @@ public sealed class DashboardAssemblerTests
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", TestContext.Current.CancellationToken);
         await factory.WriteStateFileAsync(LiveEmail, TestContext.Current.CancellationToken);
         _ = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
-        string held = Path.Combine(factory.ProfilesRoot, HeldEmail);
-        Directory.CreateDirectory(held);
-        await File.WriteAllTextAsync(
-            Path.Combine(held, "profile.json"),
-            AppFactory.AccountJson(HeldEmail).ToJsonString(),
-            TestContext.Current.CancellationToken);
-        await HolderRecordFile.WriteAsync(
-            held,
+        await factory.HeldProfileAsync(
+            HeldEmail,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-held").Fingerprint, _teeCapturedAt),
             TestContext.Current.CancellationToken);
         return factory;
@@ -1555,8 +1498,14 @@ public sealed class DashboardAssemblerTests
 
     /// <summary>Puts one on-demand read into the state the page reads, the way a pass does.</summary>
     private static void Record(AppFactory factory, string email, DateTimeOffset capturedAt, params UsageLimit[] limits) =>
+        RecordFrom(factory, QuotaSource.OnDemandRefresh, email, capturedAt, limits);
+
+    private static void RecordCached(AppFactory factory, string email, DateTimeOffset capturedAt, params UsageLimit[] limits) =>
+        RecordFrom(factory, QuotaSource.Cached, email, capturedAt, limits);
+
+    private static void RecordFrom(AppFactory factory, QuotaSource source, string email, DateTimeOffset capturedAt, UsageLimit[] limits) =>
         factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(
-            new UsageSnapshot(AccountEmail.Parse(email).Value, capturedAt, QuotaSource.OnDemandRefresh, limits, ExtraUsage: null));
+            new UsageSnapshot(AccountEmail.Parse(email).Value, capturedAt, source, limits, ExtraUsage: null));
 
     /// <summary>The seven-day window, the one the usable order is keyed on. No reset instant means the endpoint gave none.</summary>
     private static UsageLimit Weekly(double percent, DateTimeOffset? resetsAt = null) =>
@@ -1598,13 +1547,7 @@ public sealed class DashboardAssemblerTests
     /// but with a session figure that helper cannot produce: the merge fact needs
     /// a session percentage past the exhaustion line, not the helper's fixed 69.
     /// </summary>
-    private static string TeeWithSessionPercent(
-        string email,
-        DateTimeOffset capturedAt,
-        double sessionPercent,
-        DateTimeOffset sessionResetsAt,
-        double weeklyPercent,
-        DateTimeOffset weeklyResetsAt) =>
+    private static string TeeWithSessionPercent(DateTimeOffset capturedAt, DateTimeOffset sessionResetsAt, DateTimeOffset weeklyResetsAt) =>
         new JsonObject
         {
             ["captured_at"] = capturedAt.ToString("O"),
@@ -1612,10 +1555,10 @@ public sealed class DashboardAssemblerTests
             ["session_name"] = "a session",
             ["rate_limits"] = new JsonObject
             {
-                ["five_hour"] = new JsonObject { ["used_percentage"] = sessionPercent, ["resets_at"] = sessionResetsAt.ToUnixTimeSeconds() },
-                ["seven_day"] = new JsonObject { ["used_percentage"] = weeklyPercent, ["resets_at"] = weeklyResetsAt.ToUnixTimeSeconds() },
+                ["five_hour"] = new JsonObject { ["used_percentage"] = 100, ["resets_at"] = sessionResetsAt.ToUnixTimeSeconds() },
+                ["seven_day"] = new JsonObject { ["used_percentage"] = 43, ["resets_at"] = weeklyResetsAt.ToUnixTimeSeconds() },
             },
-            ["account"] = new JsonObject { ["email"] = email },
+            ["account"] = new JsonObject { ["email"] = LiveEmail },
         }.ToJsonString();
 
     [Fact]

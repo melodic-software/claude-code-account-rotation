@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -13,17 +14,12 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// Direct HTTPS mesh transport implementing <see cref="IPeerTransport"/>.
-/// Signs every request over canonical bytes with <see cref="IPeerCrypto"/>
-/// and never follows HTTP redirects.
-/// </summary>
 internal sealed class DirectMeshHttpsTransport : IPeerTransport
 {
     public static readonly TimeSpan SyncProbeTimeout = RemotePeerHttpClientPool.SyncProbeTimeout;
 
     private readonly IPeerCrypto _crypto;
-    private readonly Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> _clientForPeer;
+    private readonly Func<RemotePeerConfiguration, PeerClientTimeoutProfile, Result<HttpClient, string>> _clientForPeer;
     private readonly RemotePeerRegistry _peers;
     private readonly TimeProvider _clock;
 
@@ -32,7 +28,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         HttpClient client,
         RemotePeerRegistry peers,
         TimeProvider clock)
-        : this(crypto, CreateFixedClientAccessor(client), peers, clock)
+        : this(crypto, CreateFixedClientAccessor(client), peers, clock, useProfileSelector: true)
     {
     }
 
@@ -41,7 +37,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         Func<MachineId, HttpClient> clientForMachine,
         RemotePeerRegistry peers,
         TimeProvider clock)
-        : this(crypto, WrapClientAccessor(clientForMachine), peers, clock)
+        : this(crypto, WrapClientAccessor(clientForMachine), peers, clock, useProfileSelector: true)
     {
     }
 
@@ -50,7 +46,31 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> clientForPeer,
         RemotePeerRegistry peers,
         TimeProvider clock)
+        : this(
+            crypto,
+            (RemotePeerConfiguration peer, PeerClientTimeoutProfile profile) => clientForPeer(peer, profile == PeerClientTimeoutProfile.SyncProbe),
+            peers,
+            clock,
+            useProfileSelector: true)
     {
+        ArgumentNullException.ThrowIfNull(clientForPeer);
+    }
+
+    internal static DirectMeshHttpsTransport WithTimeoutProfiles(
+        IPeerCrypto crypto,
+        Func<RemotePeerConfiguration, PeerClientTimeoutProfile, Result<HttpClient, string>> clientForPeer,
+        RemotePeerRegistry peers,
+        TimeProvider clock) =>
+        new(crypto, clientForPeer, peers, clock, useProfileSelector: true);
+
+    private DirectMeshHttpsTransport(
+        IPeerCrypto crypto,
+        Func<RemotePeerConfiguration, PeerClientTimeoutProfile, Result<HttpClient, string>> clientForPeer,
+        RemotePeerRegistry peers,
+        TimeProvider clock,
+        bool useProfileSelector)
+    {
+        _ = useProfileSelector;
         ArgumentNullException.ThrowIfNull(crypto);
         ArgumentNullException.ThrowIfNull(clientForPeer);
         ArgumentNullException.ThrowIfNull(peers);
@@ -101,13 +121,13 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         return loaded.PublicKey.ExportSubjectPublicKeyInfo();
     }
 
-    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> CreateFixedClientAccessor(HttpClient client)
+    private static Func<RemotePeerConfiguration, PeerClientTimeoutProfile, Result<HttpClient, string>> CreateFixedClientAccessor(HttpClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
         return (_, _) => Result<HttpClient, string>.Success(client);
     }
 
-    private static Func<RemotePeerConfiguration, bool, Result<HttpClient, string>> WrapClientAccessor(Func<MachineId, HttpClient> accessor)
+    private static Func<RemotePeerConfiguration, PeerClientTimeoutProfile, Result<HttpClient, string>> WrapClientAccessor(Func<MachineId, HttpClient> accessor)
     {
         ArgumentNullException.ThrowIfNull(accessor);
         return (peer, _) => Result<HttpClient, string>.Success(accessor(peer.Machine));
@@ -117,6 +137,28 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         pathAndQuery.StartsWith("/api/peer/v2/sync", StringComparison.Ordinal)
         || pathAndQuery.StartsWith("/api/peer/v2/telemetry", StringComparison.Ordinal)
         || pathAndQuery.StartsWith("/api/peer/v2/dashboard", StringComparison.Ordinal);
+
+    internal static bool IsLongMutationPath(string pathAndQuery) =>
+        pathAndQuery.StartsWith("/api/peer/v2/remote-switch", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/remote-release", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/assign", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/refresh", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/v2/import", StringComparison.Ordinal)
+        || (pathAndQuery.StartsWith("/api/peer/v2/accounts/", StringComparison.Ordinal)
+            && (pathAndQuery.EndsWith("/assign", StringComparison.Ordinal)
+                || pathAndQuery.EndsWith("/refresh", StringComparison.Ordinal)));
+
+    internal static PeerClientTimeoutProfile TimeoutProfileFor(string pathAndQuery)
+    {
+        if (IsSyncOrProbePath(pathAndQuery))
+        {
+            return PeerClientTimeoutProfile.SyncProbe;
+        }
+
+        return IsLongMutationPath(pathAndQuery)
+            ? PeerClientTimeoutProfile.LongMutation
+            : PeerClientTimeoutProfile.Standard;
+    }
 
     public async Task<Result<PeerTransportResponse, string>> SendAsync(
         PeerTransportRequest request,
@@ -170,13 +212,15 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         message.Headers.Add(PeerAuthHeaders.Nonce, nonce);
         message.Headers.Add(PeerAuthHeaders.Target, peer.Machine.Value);
         message.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signed.Value.Signature.Span));
+        AppTelemetry.InjectTraceParent(message);
         if (request.Payload.Length > 0 || method == HttpMethod.Post)
         {
             message.Content = new ByteArrayContent(request.Payload.ToArray());
             message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
 
-        bool isSyncOrProbe = IsSyncOrProbePath(pathAndQuery);
+        PeerClientTimeoutProfile timeoutProfile = TimeoutProfileFor(pathAndQuery);
+        bool isSyncOrProbe = timeoutProfile == PeerClientTimeoutProfile.SyncProbe;
         TimeSpan syncTimeout = SyncTimeoutOverride ?? RemotePeerHttpClientPool.SyncProbeTimeout;
         using CancellationTokenSource? timeoutCts = isSyncOrProbe
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
@@ -186,7 +230,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
 
         try
         {
-            Result<HttpClient, string> clientResult = _clientForPeer(peer, isSyncOrProbe);
+            Result<HttpClient, string> clientResult = _clientForPeer(peer, timeoutProfile);
             if (clientResult.IsFailure)
             {
                 return Result<PeerTransportResponse, string>.Failure(clientResult.Error);

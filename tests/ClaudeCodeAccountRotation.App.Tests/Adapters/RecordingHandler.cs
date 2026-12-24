@@ -10,7 +10,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 /// </summary>
 internal sealed class RecordingHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
 {
-    private readonly Queue<HttpResponseMessage> _responses = new(responses);
+    private readonly Queue<Func<HttpResponseMessage>> _responses = new(responses.Select(static r => (Func<HttpResponseMessage>)(() => r)));
 
     public List<HttpRequestMessage> Requests { get; } = [];
 
@@ -24,7 +24,9 @@ internal sealed class RecordingHandler(params HttpResponseMessage[] responses) :
     /// answered a request nobody scripted would let an unexpected outbound call
     /// pass for a deliberate one.
     /// </summary>
-    public void Enqueue(HttpResponseMessage response) => _responses.Enqueue(response);
+    public void Enqueue(HttpResponseMessage response) => _responses.Enqueue(() => response);
+
+    public void EnqueueJson(HttpStatusCode status, string body) => _responses.Enqueue(() => Json(status, body));
 
     /// <summary>Set to hold every request open until it completes or the request is cancelled.</summary>
     public Task? Hold { get; set; }
@@ -43,7 +45,7 @@ internal sealed class RecordingHandler(params HttpResponseMessage[] responses) :
         }
 
         return _responses.Count > 0
-            ? _responses.Dequeue()
+            ? _responses.Dequeue()()
             : throw new InvalidOperationException("The adapter sent " + (Requests.Count).ToString(System.Globalization.CultureInfo.InvariantCulture) + " requests but the script held fewer responses.");
     }
 

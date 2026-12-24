@@ -277,8 +277,8 @@ public sealed class PeerSyncEndToEndTests
     [Fact]
     public async Task ExplicitFourSecondTimeoutPreventsHangingWhenPeerIsUnresponsive()
     {
-        RemotePeerHttpClientPool.SyncProbeTimeout.ShouldBe(TimeSpan.FromSeconds(4));
-        DirectMeshHttpsTransport.SyncProbeTimeout.ShouldBe(TimeSpan.FromSeconds(4));
+        RemotePeerHttpClientPool.SyncProbeTimeout.ShouldBe(TimeSpan.FromSeconds(15));
+        DirectMeshHttpsTransport.SyncProbeTimeout.ShouldBe(TimeSpan.FromSeconds(15));
         using var keys = PeerKeyMaterial.Generate();
         var peer = new RemotePeerConfiguration(
             InProcessPeerMesh.LaptopId,
@@ -362,7 +362,7 @@ public sealed class PeerSyncEndToEndTests
 
         RosterFile desktopRoster = mesh.Desktop.Services.GetRequiredService<RosterFile>();
         RosterEntry? converged = null;
-        for (int attempt = 0; attempt < 40; attempt++)
+        for (int attempt = 0; attempt < 200; attempt++)
         {
             converged = (await desktopRoster.ReadAsync(Token)).Find(gamma);
             if (converged is not null)

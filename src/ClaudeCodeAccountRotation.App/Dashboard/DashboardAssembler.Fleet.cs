@@ -5,41 +5,81 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
 internal sealed partial class DashboardAssembler
 {
+    private static List<FleetHolder> CollectActiveFleetHolders(
+        IReadOnlyList<AccountCardView> cards,
+        FleetDashboardSnapshot fleet)
+    {
+        List<FleetHolder> holders = [];
+        foreach (AccountCardView card in cards)
+        {
+            if (AccountEmail.Parse(card.Email) is not { IsSuccess: true } parsed)
+            {
+                continue;
+            }
+
+            if (card.Holders is { Count: > 0 } structured)
+            {
+                foreach (AccountHolderView holder in structured)
+                {
+                    if (holder.Online)
+                    {
+                        holders.Add(new FleetHolder(parsed.Value, holder.MachineId, holder.Side, holder.Online, holder.IsLocal));
+                    }
+                }
+            }
+            else if (card.IsLive && card.CliLoggedOut is null)
+            {
+                holders.Add(new FleetHolder(
+                    parsed.Value,
+                    fleet.LocalMachineId,
+                    PeerV2ImportHandler.LocalSideName.Value,
+                    Online: true,
+                    IsLocal: true));
+            }
+        }
+
+        return holders;
+    }
+
     private FleetDashboardSnapshot ReadFleetDashboardSnapshot()
     {
         MachineConfiguration? machine = fleetRuntimeConfig?.Machine ?? configuration?.Machine;
         List<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
 
-        if (remotePeerRegistry is not null)
+        if (remotePeerRegistry is null)
+        {
+            if (peerTelemetryCache is not null)
+            {
+                foreach (PeerTelemetrySnapshot telemetry in peerTelemetryCache.SnapshotAll())
+                {
+                    RemotePeerDashboardView view = new(
+                        telemetry.MachineId.Value,
+                        telemetry.Label,
+                        telemetry.Online,
+                        Paused: false,
+                        telemetry.LastSeenAt,
+                        telemetry.LastSyncedAt,
+                        telemetry.LastSyncError,
+                        telemetry.AppVersion,
+                        HasVersionDrift(telemetry.AppVersion),
+                        ReportedSides(telemetry));
+                    peerEntries.Add((null, telemetry, view));
+                }
+            }
+        }
+        else
         {
             foreach (RemotePeerConfiguration peer in remotePeerRegistry.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
             {
                 PeerTelemetrySnapshot? telemetry = peerTelemetryCache?.TryGet(peer.Machine);
                 peerEntries.Add((peer, telemetry, BuildRemotePeerView(peer, telemetry)));
-            }
-        }
-        else if (peerTelemetryCache is not null)
-        {
-            foreach (PeerTelemetrySnapshot telemetry in peerTelemetryCache.SnapshotAll())
-            {
-                RemotePeerDashboardView view = new(
-                    telemetry.MachineId.Value,
-                    telemetry.Label,
-                    telemetry.Online,
-                    Paused: false,
-                    telemetry.LastSeenAt,
-                    telemetry.LastSyncedAt,
-                    telemetry.LastSyncError,
-                    telemetry.AppVersion,
-                    HasVersionDrift(telemetry.AppVersion),
-                    ReportedSides(telemetry));
-                peerEntries.Add((null, telemetry, view));
             }
         }
 

@@ -277,25 +277,28 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         SlotState effectiveTargetSlot = SlotState.Parked;
         ParkedProfile planningTarget = targetProfile;
-        if (selectedIncoming is not null)
+        if (selectedIncoming is null)
+        {
+            if (live.Account?.Email != target)
+            {
+                MultiSessionAssignmentDecision assignment = MultiSessionPolicy.EvaluateAssignment(
+                    [.. targetFamilies.Select(static slot => slot.ToCoreSlot())],
+                    SideName.Windows);
+                if (assignment.Kind == MultiSessionAssignmentKind.NeedsAdditionalSession)
+                {
+                    return Refuse(target, SwitchRefusal.NoFreeSessionFamily);
+                }
+
+                if (assignment.Kind == MultiSessionAssignmentKind.BlockedInTransit)
+                {
+                    effectiveTargetSlot = SlotState.InTransit;
+                }
+            }
+        }
+        else
         {
             planningTarget = targetProfile with { FolderPath = selectedIncoming.SlotPath, HasCredentials = selectedIncoming.HasCredentials };
             targetCredentials = await _pairs.ReadParkedAsync(selectedIncoming.SlotPath, cancellationToken);
-        }
-        else if (live.Account?.Email != target)
-        {
-            MultiSessionAssignmentDecision assignment = MultiSessionPolicy.EvaluateAssignment(
-                [.. targetFamilies.Select(static slot => slot.ToCoreSlot())],
-                SideName.Windows);
-            if (assignment.Kind == MultiSessionAssignmentKind.NeedsAdditionalSession)
-            {
-                return Refuse(target, SwitchRefusal.NoFreeSessionFamily);
-            }
-
-            if (assignment.Kind == MultiSessionAssignmentKind.BlockedInTransit)
-            {
-                effectiveTargetSlot = SlotState.InTransit;
-            }
         }
 
         bool targetStranded = _recovery.HasRecoveryFor(planningTarget.FolderPath);
@@ -374,7 +377,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             await _pairs.MoveParkedToLiveAsync(plan.IncomingFolderPath, committed);
             await _journal.WriteAsync(entry with { StepReached = SwitchStep.Unparked }, committed);
 
-            await _stateFile.PatchAccountBlockAsync(plan.IncomingAccount, committed);
+            await _stateFile.PatchAccountBlockAndOnboardingAsync(plan.IncomingAccount, committed);
             await _journal.WriteAsync(entry with { StepReached = SwitchStep.Patched }, committed);
 
             await _owner.WriteAsync(
@@ -684,9 +687,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 ? await _pairs.ReadLiveAsync(cancellationToken)
                 : await _pairs.ReadParkedAsync(folder, cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             if (!live || !CliLogoutMonitor.IsTokenAbsence(exception))
             {
@@ -728,7 +729,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                     return ("the unpark of " + entry.Incoming.Value + " completed but its account block is missing from " + incomingFolder + ", so the state file was not patched", true);
                 }
 
-                await _stateFile.PatchAccountBlockAsync(incomingAccount, cancellationToken);
+                await _stateFile.PatchAccountBlockAndOnboardingAsync(incomingAccount, cancellationToken);
                 current = incomingAccount;
             }
 

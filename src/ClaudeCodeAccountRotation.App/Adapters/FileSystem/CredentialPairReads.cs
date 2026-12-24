@@ -4,7 +4,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>Reads that answer null for a credential pair that cannot be read or parsed.</summary>
 internal static class CredentialPairReads
 {
     public static Task<CredentialPair?> TryReadLiveAsync(this ICredentialPairStore pairs, CancellationToken cancellationToken) =>

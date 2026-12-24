@@ -13,7 +13,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 /// serialize it against every other collection as well.
 /// </summary>
 [CollectionDefinition(Name)]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1515:Consider making public types internal", Justification = "xUnit1027 requires a collection definition class to be public.")]
 public sealed class OutOfProcessFollowers
 {
     public const string Name = "out-of-process followers";

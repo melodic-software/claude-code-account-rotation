@@ -65,6 +65,28 @@ public sealed class LoginEndpointTests
         return (await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
     }
 
+    private static async Task<JsonObject> LoginWithCodeAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        JsonObject started = await StartLoginAsync(client, cancellationToken);
+        return await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, cancellationToken);
+    }
+
+    private static Task FinishedAsync(AppFactory factory, string id)
+    {
+        var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
+        return runner.FinishedAsync(new LoginSessionId(id)).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+    }
+
+    private static string StateJson(JsonObject account) =>
+        new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = account }.ToJsonString();
+
+    private static Func<ScriptedLoginChild, string, Task> WritePairAndExit(string refreshToken) =>
+        async (child, code) =>
+        {
+            await CredentialFiles.WriteAsync(child.ConfigDirectory, refreshToken, CancellationToken.None);
+            child.Exit();
+        };
+
     [Fact]
     public async Task TheBrowserIsHandedTheAuthorizeUrlWithNoEscapeBytesAndTheEmailPreFilled()
     {
@@ -155,9 +177,8 @@ public sealed class LoginEndpointTests
             TestContext.Current.CancellationToken);
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
         JsonObject profile = JsonNode.Parse(
@@ -188,9 +209,8 @@ public sealed class LoginEndpointTests
         factory.Cli.SubscriptionType = "ultra";
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
         factory.Cli.LogoutCalls.ShouldBeEmpty();
@@ -206,9 +226,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         string folder = FolderOf(factory, ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(RefusedMessage(subscriptionType));
@@ -231,9 +250,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         string folder = FolderOf(factory, ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         string message = refused["message"]!.GetValue<string>();
@@ -251,9 +269,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         string folder = FolderOf(factory, ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldContain("did not report what kind of account signed in");
@@ -268,9 +285,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         string folder = FolderOf(factory, ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
         completed["message"]!.GetValue<string>().ShouldBe("Logged in as " + ParkedEmail + ".");
@@ -291,7 +307,7 @@ public sealed class LoginEndpointTests
             await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-" + signedInAs, CancellationToken.None);
             await File.WriteAllTextAsync(
                 Path.Combine(child.ConfigDirectory, ".claude.json"),
-                new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(signedInAs) }.ToJsonString(),
+                StateJson(AppFactory.AccountJson(signedInAs)),
                 CancellationToken.None);
             child.Exit();
         };
@@ -312,9 +328,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = SignInAs(factory, LiveEmail);
         string folder = FolderOf(factory, ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(
@@ -340,9 +355,8 @@ public sealed class LoginEndpointTests
         byte[] profileBefore = await File.ReadAllBytesAsync(profilePath, TestContext.Current.CancellationToken);
         factory.LoginChild.OnCode = SignInAs(factory, LiveEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(
@@ -364,13 +378,12 @@ public sealed class LoginEndpointTests
         byte[] pairBefore = await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(
             Path.Combine(folder, ".claude.json"),
-            new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(ParkedEmail) }.ToJsonString(),
+            StateJson(AppFactory.AccountJson(ParkedEmail)),
             TestContext.Current.CancellationToken);
         factory.LoginChild.OnCode = SignInAs(factory, LiveEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["message"]!.GetValue<string>().ShouldContain("put back");
         (await File.ReadAllBytesAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken)).ShouldBe(pairBefore);
@@ -386,9 +399,8 @@ public sealed class LoginEndpointTests
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         factory.Cli.EmailByDirectory[FolderOf(factory, ParkedEmail)] = ParkedEmail.ToUpperInvariant();
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
         factory.Cli.LogoutCalls.ShouldBeEmpty();
@@ -402,9 +414,8 @@ public sealed class LoginEndpointTests
         string folder = FolderOf(factory, ParkedEmail);
         factory.Cli.EmailByDirectory[folder] = null;
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldContain("did not report which address signed in");
@@ -449,9 +460,8 @@ public sealed class LoginEndpointTests
             child.Exit();
         };
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(RefusedMessage("enterprise"));
@@ -467,18 +477,13 @@ public sealed class LoginEndpointTests
         Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(
             Path.Combine(folder, ".claude.json"),
-            new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = StaleMaxIdentity() }.ToJsonString(),
+            StateJson(StaleMaxIdentity()),
             TestContext.Current.CancellationToken);
         factory.Cli.SubscriptionType = "enterprise";
-        factory.LoginChild.OnCode = async (child, code) =>
-        {
-            await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-" + child.Email, CancellationToken.None);
-            child.Exit();
-        };
+        factory.LoginChild.OnCode = WritePairAndExit("refresh-" + ParkedEmail);
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject refused = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject refused = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         refused["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         refused["message"]!.GetValue<string>().ShouldBe(RefusedMessage("enterprise"));
@@ -499,9 +504,8 @@ public sealed class LoginEndpointTests
             return Task.CompletedTask;
         };
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject ended = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject ended = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         ended["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         ended["message"]!.GetValue<string>().ShouldContain("left as it was");
@@ -522,8 +526,7 @@ public sealed class LoginEndpointTests
 
         factory.Clock.Advance(TimeSpan.FromMinutes(10));
         JsonObject expired = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
-        var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
-        await runner.FinishedAsync(new LoginSessionId(id)).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await FinishedAsync(factory, id);
         JsonObject after = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
 
         expired["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Expired));
@@ -545,8 +548,7 @@ public sealed class LoginEndpointTests
 
         factory.Clock.Advance(TimeSpan.FromMinutes(10));
         factory.LoginChild.Last.Exit();
-        var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
-        await runner.FinishedAsync(new LoginSessionId(id)).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await FinishedAsync(factory, id);
         JsonObject after = (await client.GetFromJsonAsync<JsonObject>(SessionPath(id), TestContext.Current.CancellationToken))!;
 
         after["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Expired));
@@ -571,15 +573,10 @@ public sealed class LoginEndpointTests
         string folder = FolderOf(factory, ParkedEmail);
         await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
         factory.Cli.ReadError = "claude auth status printed no JSON object";
-        factory.LoginChild.OnCode = async (child, code) =>
-        {
-            await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-new", CancellationToken.None);
-            child.Exit();
-        };
+        factory.LoginChild.OnCode = WritePairAndExit("refresh-new");
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject kept = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject kept = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         kept["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         kept["message"]!.GetValue<string>().ShouldContain("could not be checked");
@@ -603,15 +600,14 @@ public sealed class LoginEndpointTests
         {
             await File.WriteAllTextAsync(
                 Path.Combine(child.ConfigDirectory, ".claude.json"),
-                new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) }.ToJsonString(),
+                StateJson(AppFactory.AccountJson(child.Email)),
                 CancellationToken.None);
             await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-new", CancellationToken.None);
             child.Exit();
         };
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject kept = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject kept = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         kept["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         (await File.ReadAllBytesAsync(profilePath, TestContext.Current.CancellationToken)).ShouldBe(profileBefore);
@@ -625,15 +621,10 @@ public sealed class LoginEndpointTests
         string folder = FolderOf(factory, ParkedEmail);
         await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
         factory.Cli.ReadFault = new InvalidOperationException("the adapter threw");
-        factory.LoginChild.OnCode = async (child, code) =>
-        {
-            await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-new", CancellationToken.None);
-            child.Exit();
-        };
+        factory.LoginChild.OnCode = WritePairAndExit("refresh-new");
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject faulted = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject faulted = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         faulted["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Failed));
         faulted["message"]!.GetValue<string>().ShouldContain("failed");
@@ -652,9 +643,8 @@ public sealed class LoginEndpointTests
         await SeedPairAsync(folder, "refresh-old", TestContext.Current.CancellationToken);
         factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
         factory.Cli.LogoutCalls.ShouldBeEmpty();
@@ -668,18 +658,16 @@ public sealed class LoginEndpointTests
         List<FileStream> held = [];
         factory.LoginChild.OnCode = async (child, code) =>
         {
-            JsonObject state = new() { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(child.Email) };
             string statePath = Path.Combine(child.ConfigDirectory, ".claude.json");
             Directory.CreateDirectory(child.ConfigDirectory);
-            await File.WriteAllTextAsync(statePath, state.ToJsonString(), TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(statePath, StateJson(AppFactory.AccountJson(child.Email)), TestContext.Current.CancellationToken);
             held.Add(new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.None));
             await CredentialFiles.WriteAsync(child.ConfigDirectory, "refresh-" + child.Email, TestContext.Current.CancellationToken);
             child.Exit();
         };
         using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
 
-        JsonObject completed = await SubmitCodeAsync(client, started["id"]!.GetValue<string>(), Code, TestContext.Current.CancellationToken);
+        JsonObject completed = await LoginWithCodeAsync(client, TestContext.Current.CancellationToken);
 
         try
         {

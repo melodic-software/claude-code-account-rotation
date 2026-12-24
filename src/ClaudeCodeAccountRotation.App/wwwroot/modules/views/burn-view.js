@@ -3,14 +3,19 @@ import {
   ago,
   figuresAsOf,
   fleetSummary,
-  localStamps,
   multiActiveBadge,
   resetIn,
   resetTitle,
   unbroken,
   uniqueName,
 } from "../domain.js";
-import { accountHolders, isOnlineHolder } from "../fleet-domain.js";
+import {
+  accountHolders,
+  isOnlineHolder,
+  localMachineLabel,
+  peerMachineId,
+  resolveSelectedMachine,
+} from "../fleet-domain.js";
 import { renderFleetStrip } from "../fleet-strip.js";
 import { icon } from "../icons.js";
 import {
@@ -19,7 +24,10 @@ import {
   buildFiltersFlyout,
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
+import { renderActionableNotices } from "../notices.js";
 import { alertLines, alertRole, bestSpareActions, filterCounts, roleTitle } from "../roles.js";
+
+const expandedNoticeIds = new Set();
 
 function buildFleetSummaryBar(dashboard) {
   const accounts = dashboard.accounts || [];
@@ -92,6 +100,57 @@ function buildFleetSummaryBar(dashboard) {
   return strip;
 }
 
+function buildMachineCockpitSwitcher(dashboard, state, onStateChange) {
+  const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
+  if (!peers.length) {
+    return null;
+  }
+  const selected = resolveSelectedMachine(state?.selectedMachine, dashboard);
+  const seg = el("div", "seg-control machine-cockpit-switcher");
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "Machine cockpit switcher");
+
+  const localLabel = localMachineLabel(dashboard);
+  const choices = [
+    {
+      value: "local",
+      label: "This machine",
+      title: `Scope to this machine (${localLabel})`,
+      dot: "ok",
+    },
+    ...peers.map((peer) => {
+      const mId = peerMachineId(peer);
+      const label = peer.label || mId;
+      const dot = peer.paused || peer.lastSyncError ? "warn" : peer.online ? "ok" : "offline";
+      return {
+        value: mId,
+        label,
+        title: `Scope to ${label}${peer.online ? " (online)" : " (offline)"}`,
+        dot,
+      };
+    }),
+    { value: "all", label: "All machines", title: "Show sides across all machines", dot: null },
+  ];
+
+  for (const choice of choices) {
+    const active = selected === choice.value;
+    const btn = el("button", `seg-choice${active ? " active" : ""}`);
+    btn.type = "button";
+    btn.dataset.machine = choice.value;
+    btn.title = choice.title;
+    btn.setAttribute("aria-pressed", String(active));
+    if (choice.dot) {
+      const dot = el("span", `dot ${choice.dot}`);
+      dot.setAttribute("aria-hidden", "true");
+      btn.appendChild(dot);
+    }
+    btn.appendChild(el("span", null, choice.label));
+    btn.addEventListener("click", () => onStateChange?.({ selectedMachine: choice.value }));
+    seg.appendChild(btn);
+  }
+  return seg;
+}
+
 function buildRibbon(ariaLabel, iconName, title, items) {
   const box = el("section", "alerts-ribbon");
   box.setAttribute("aria-label", ariaLabel);
@@ -107,35 +166,89 @@ function buildRibbon(ariaLabel, iconName, title, items) {
   return box;
 }
 
+function buildBusyAlertButton(cls, actionKey, label, api, onClick) {
+  const busy = Boolean(api?.isActionInFlight?.(actionKey));
+  const btn = el("button", cls);
+  btn.type = "button";
+  btn.dataset.actionKey = actionKey;
+  btn.disabled = busy;
+  if (busy) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+  }
+  btn.appendChild(document.createTextNode(label));
+  btn.addEventListener("click", () => {
+    if (!btn.disabled) {
+      onClick();
+    }
+  });
+  return btn;
+}
+
+function buildAlertSmartRotateButton(alert, dashboard, api) {
+  if (typeof api?.smartRotateCi !== "function") {
+    return null;
+  }
+  const alertEmail = alert.account || dashboard.alerts?.[alert.first]?.account || null;
+  const alertAccount = alertEmail
+    ? (dashboard.accounts || []).find((candidate) => candidate.email === alertEmail)
+    : null;
+  const alertRoles = (alertAccount?.roster?.ciRoles || [])
+    .map((role) => role.prefix || role.name || role.tokenSecret)
+    .filter(Boolean);
+  const smartKey = alertEmail ? `ci:smart-rotate:${alertEmail}` : "ci:smart-rotate";
+  const payload = alertEmail
+    ? {
+        sourceAccount: alertEmail,
+        roles: alertRoles,
+        expectedCurrentAccount: alertEmail,
+      }
+    : {};
+  return buildBusyAlertButton("btn primary sm", smartKey, "Smart rotate CI", api, () => {
+    void api.smartRotateCi(payload);
+  });
+}
+
+function buildAlertRowItem(alert, spareActions, dashboard, api) {
+  const item = el("li", `alert-item ${alert.kind}`);
+  const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
+  text.title = `${alert.title}\n${alert.text}`;
+  item.appendChild(text);
+
+  const actions = spareActions[alert.first] || [];
+  const roles = el("div", "alert-roles");
+  for (const action of actions) {
+    const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
+    const btn = buildBusyAlertButton(
+      "btn secondary sm",
+      actionKey,
+      `Move ${roleTitle(alertRole(action.label))}`,
+      api,
+      () => api.assignToBestSpare(action),
+    );
+    btn.title = action.label;
+    btn.setAttribute("aria-label", action.label);
+    roles.appendChild(btn);
+  }
+  const smartBtn = buildAlertSmartRotateButton(alert, dashboard, api);
+  if (smartBtn) {
+    roles.appendChild(smartBtn);
+  }
+  if (roles.children.length) {
+    item.appendChild(roles);
+  }
+  return item;
+}
+
 function buildAlertsRibbon(dashboard, api) {
   const alerts = alertLines(dashboard.alerts, dashboard.accounts);
   if (!alerts.length) {
     return null;
   }
   const spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
-  const items = alerts.map((alert) => {
-    const item = el("li", `alert-item ${alert.kind}`);
-    const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
-    text.title = `${alert.title}\n${alert.text}`;
-    item.appendChild(text);
-
-    const actions = spareActions[alert.first] || [];
-    if (actions.length) {
-      const roles = el("div", "alert-roles");
-      for (const action of actions) {
-        const btn = actionButton(
-          `Move ${roleTitle(alertRole(action.label))}`,
-          "btn secondary sm",
-          () => api.assignToBestSpare(action),
-        );
-        btn.title = action.label;
-        btn.setAttribute("aria-label", action.label);
-        roles.appendChild(btn);
-      }
-      item.appendChild(roles);
-    }
-    return item;
-  });
+  const items = alerts.map((alert) => buildAlertRowItem(alert, spareActions, dashboard, api));
   return buildRibbon(
     "Usage alerts",
     "alertTriangle",
@@ -198,27 +311,32 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   return bar;
 }
 
-function buildBurnNoticesRibbon(dashboard) {
-  if (!dashboard.warnings?.length) {
-    return null;
-  }
-  const items = dashboard.warnings.map((warning) => {
-    const item = el("li", "alert-item");
-    item.appendChild(el("p", "alert-text", unbroken(localStamps(warning))));
-    return item;
-  });
-  return buildRibbon("Service notices", "info", `Notices \u00b7 ${items.length}`, items);
-}
-
 export function renderBurnView(ctx) {
-  const { dashboard, sides, state, api, onStateChange, onInspect, onAddAccount, filterFlyoutOpen } =
-    ctx;
+  const {
+    dashboard,
+    sides,
+    state,
+    policy,
+    api,
+    onStateChange,
+    onInspect,
+    onAddAccount,
+    onRerender,
+    filterFlyoutOpen,
+  } = ctx;
   const root = el("div", "view-burn");
 
   const header = el("div", "view-header burn-header");
   const titleWrap = el("div", "view-titles");
   titleWrap.appendChild(el("h1", "view-title", "Burn queue"));
   header.appendChild(titleWrap);
+
+  const switcher = buildMachineCockpitSwitcher(dashboard, state, onStateChange);
+  if (switcher) {
+    const headerActions = el("div", "burn-header-actions");
+    headerActions.appendChild(switcher);
+    header.appendChild(headerActions);
+  }
   header.appendChild(buildFleetSummaryBar(dashboard));
   root.appendChild(header);
 
@@ -237,9 +355,29 @@ export function renderBurnView(ctx) {
   if (alertsRibbon) {
     root.appendChild(alertsRibbon);
   }
-  const noticesRibbon = buildBurnNoticesRibbon(dashboard);
-  if (noticesRibbon) {
-    root.appendChild(noticesRibbon);
+  const activeNoticeIds = new Set(
+    (dashboard.warnings || []).map((_warning, index) => `notice-${index}`),
+  );
+  for (const id of Array.from(expandedNoticeIds)) {
+    if (!activeNoticeIds.has(id)) {
+      expandedNoticeIds.delete(id);
+    }
+  }
+  const noticesSection = renderActionableNotices({
+    warnings: dashboard.warnings,
+    api,
+    expandedIds: expandedNoticeIds,
+    onToggleExpand(id) {
+      if (expandedNoticeIds.has(id)) {
+        expandedNoticeIds.delete(id);
+      } else {
+        expandedNoticeIds.add(id);
+      }
+      onRerender?.();
+    },
+  });
+  if (noticesSection) {
+    root.appendChild(noticesSection);
   }
 
   root.appendChild(buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen));
@@ -258,6 +396,7 @@ export function renderBurnView(ctx) {
       dashboard,
       sides,
       state,
+      policy,
       api,
       onStateChange,
       onInspect,

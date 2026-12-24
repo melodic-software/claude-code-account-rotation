@@ -670,7 +670,12 @@ test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard m
   await withFakeDom(async (doc) => {
     const { startApp } = await loadMod("boot.js");
     const prevWin = globalThis.window;
-    const saved = new Map([["ccar.view.v2", JSON.stringify({ machineFilter: "peer-1", page: 2 })]]);
+    const saved = new Map([
+      [
+        "ccar.view.v2",
+        JSON.stringify({ machineFilter: "peer-1", selectedMachine: "all", page: 2 }),
+      ],
+    ]);
     globalThis.window = {
       localStorage: {
         getItem: (k) => (saved.has(k) ? saved.get(k) : null),

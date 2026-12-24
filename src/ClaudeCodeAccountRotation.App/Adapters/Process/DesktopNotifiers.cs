@@ -5,19 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// A Windows toast through Windows PowerShell 5.1, which can load the WinRT
-/// notification types. The toast XML is built here, with every value escaped,
-/// and reaches the script base64-encoded, so no alias or address is ever part
-/// of the script text.
-/// <para>
-/// A desktop app's toast needs an AppUserModelID that a Start shortcut carries
-/// (<see href="https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotificationmanager.createtoastnotifier"/>,
-/// "Sending toast notifications from desktop apps"). This tool installs no
-/// shortcut, so the script binds to Windows PowerShell's own Start entry, found
-/// with <c>Get-StartApps</c>.
-/// </para>
-/// </summary>
 internal sealed class WindowsToastNotifier(CommandRunner powershell) : IDesktopNotifier
 {
     public async Task<Result<Unit, string>> ShowAsync(string title, string body, CancellationToken cancellationToken)
@@ -35,7 +22,6 @@ internal sealed class WindowsToastNotifier(CommandRunner powershell) : IDesktopN
             : Result<Unit, string>.Failure("powershell.exe exited with code " + ran.Value.ExitCode + ": " + ran.Value.Output.Trim());
     }
 
-    /// <summary>The toast's XML: the generic template with the title and body as its two text lines.</summary>
     internal static string ToastXml(string title, string body) =>
         new XElement(
             "toast",
@@ -44,6 +30,8 @@ internal sealed class WindowsToastNotifier(CommandRunner powershell) : IDesktopN
                 new XElement("binding", new XAttribute("template", "ToastGeneric"), new XElement("text", title), new XElement("text", body))))
         .ToString(SaveOptions.DisableFormatting);
 
+    // A desktop toast needs the AppUserModelID of a Start shortcut. This tool installs none, so it uses Windows PowerShell's:
+    // https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotificationmanager.createtoastnotifier
     internal static string Script(string title, string body) =>
         "$ErrorActionPreference = 'Stop'\n"
         + "[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]\n"
@@ -55,7 +43,6 @@ internal sealed class WindowsToastNotifier(CommandRunner powershell) : IDesktopN
         + "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))\n";
 }
 
-/// <summary>A desktop notification through libnotify's <c>notify-send</c>, with the title and body as arguments.</summary>
 internal sealed class NotifySendNotifier(CommandRunner notifySend) : IDesktopNotifier
 {
     public async Task<Result<Unit, string>> ShowAsync(string title, string body, CancellationToken cancellationToken)
@@ -71,14 +58,12 @@ internal sealed class NotifySendNotifier(CommandRunner notifySend) : IDesktopNot
             : Result<Unit, string>.Failure("notify-send exited with code " + ran.Value.ExitCode);
     }
 
-    /// <summary>The first <c>notify-send</c> on PATH, or null.</summary>
     public static string? Locate(string? path) =>
         (path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(static directory => Path.Combine(directory, "notify-send"))
             .FirstOrDefault(File.Exists);
 }
 
-/// <summary>Where no desktop notifier is available: the alert still shows on the page.</summary>
 internal sealed class UnavailableDesktopNotifier(string reason) : IDesktopNotifier
 {
     public Task<Result<Unit, string>> ShowAsync(string title, string body, CancellationToken cancellationToken) =>

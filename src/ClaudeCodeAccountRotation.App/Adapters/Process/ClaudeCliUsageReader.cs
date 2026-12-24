@@ -8,47 +8,12 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Reads the live account's usage through the unmodified CLI: one
-/// <c>get_usage</c> control request over <c>--input-format stream-json</c>
-/// with <c>skip_behaviors</c>, which makes no model call. The child runs under
-/// this side's own live config directory and nothing else, from a fixed empty
-/// working directory, in safe mode so no hook, plugin or MCP server of the
-/// operator's starts for it.
-/// <para>
-/// <c>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC</c> is removed from the child's
-/// environment: with it set, the CLI's usage request fails inside the CLI and it
-/// answers with its last saved snapshot as though it were current.
-/// A settings file can still set it, so every answer is also checked for
-/// freshness: <c>seven_day_breakdown.as_of</c>, the server's capture time, must
-/// be no older than the run minus <see cref="FreshnessTolerance"/>. An answer
-/// without one is not trusted either.
-/// </para>
-/// <para>
-/// Nothing the child printed is logged or returned: a failure carries a fixed
-/// sentence and, at most, an exit code.
-/// </para>
-/// </summary>
 internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 {
-    /// <summary>
-    /// How far before the run's start the server's capture time may fall and
-    /// still count as this run's read: clock skew between this machine and the
-    /// server, which the WSL clock in particular can drift into. A saved
-    /// snapshot younger than this is let through, and is at most this old.
-    /// </summary>
     internal static readonly TimeSpan FreshnessTolerance = TimeSpan.FromSeconds(60);
 
-    /// <summary>
-    /// How long one read may take before the child is killed and the endpoint
-    /// is read instead. A safe-mode read measured about 1.6 s on 2.1.312. Kept
-    /// short because the fallback runs after it inside the same bounds: the
-    /// leader's deadline for a read through the other side, and the host's
-    /// 45 s shutdown drain.
-    /// </summary>
     internal static readonly TimeSpan Bound = TimeSpan.FromSeconds(15);
 
-    /// <summary>How long the child gets to exit once its answer is in and its input is closed, before it is killed.</summary>
     private static readonly TimeSpan _exitGrace = TimeSpan.FromSeconds(5);
 
     internal static readonly string[] Arguments =
@@ -67,7 +32,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
     private readonly TimeSpan _timeout;
     private readonly TimeProvider _timeProvider;
 
-    /// <param name="workingDirectory">A folder of the tool's own, created if absent and never anything the operator works in.</param>
     public ClaudeCliUsageReader(
         ClaudeExecutable executable,
         string liveConfigDirectory,
@@ -86,15 +50,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         _timeProvider = timeProvider;
     }
 
-    /// <summary>
-    /// What <c>CLAUDE_CONFIG_DIR</c> the child needs to see the same live
-    /// directory and state file this side does: the directory itself when the
-    /// state file sits inside it, or unset for the CLI's default layout
-    /// (<c>~/.claude</c> beside <c>~/.claude.json</c>). Pointing the CLI at
-    /// <c>~/.claude</c> explicitly would move its state file into that folder,
-    /// so the default layout must leave the variable unset. Any other layout
-    /// cannot be expressed to the CLI and is refused.
-    /// </summary>
     internal static Result<string?, string> ConfigDirectoryFor(string liveConfigDirectory, string stateFilePath, string homeDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(liveConfigDirectory);
@@ -108,6 +63,8 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             return Result<string?, string>.Success(live);
         }
 
+        // CLAUDE_CONFIG_DIR moves .claude.json into the folder it names, so the CLI's default layout must leave it unset:
+        // https://code.claude.com/docs/en/claude-directory
         return SamePath(live, Path.Combine(home, ".claude")) && SamePath(state, Path.Combine(home, ".claude.json"))
             ? Result<string?, string>.Success(null)
             : Result<string?, string>.Failure("the state file is neither inside the live directory nor at the CLI's default place beside it, so the CLI cannot be pointed at this layout");
@@ -116,17 +73,13 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
     internal static bool SamePath(string left, string right) =>
         string.Equals(left, right, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    /// <summary>
-    /// How the child is started: the shared start info, standard input
-    /// redirected, the working directory set, and the flag that turns a usage
-    /// read into a stale snapshot removed. That flag is the operator's own
-    /// setting and no other command needs it gone, so it is cleared here only.
-    /// </summary>
     internal ProcessStartInfo StartInfo(string? configDirectory)
     {
         ProcessStartInfo startInfo = _executable.StartInfo(Arguments, configDirectory);
         startInfo.RedirectStandardInput = true;
         startInfo.WorkingDirectory = _workingDirectory;
+        // With this set, the CLI's usage request fails and it answers with its last saved snapshot as if that were current:
+        // https://github.com/melodic-software/claude-code-account-rotation/issues/220
         startInfo.Environment.Remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
         return startInfo;
     }
@@ -222,10 +175,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         }
     }
 
-    /// <summary>
-    /// Kills the child and waits, briefly and on a fresh bound, for it to be
-    /// gone: until it is, Windows holds its working directory open.
-    /// </summary>
     private static async Task KillAndReapAsync(System.Diagnostics.Process process)
     {
         ChildProcess.TryKill(process);
@@ -248,11 +197,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
             ["request"] = new JsonObject { ["subtype"] = "get_usage", ["skip_behaviors"] = true },
         }.ToJsonString();
 
-    /// <summary>
-    /// Reads standard output a line at a time until the control response for
-    /// <paramref name="requestId"/>, skipping every other event the CLI streams
-    /// first. Null when the output ends before it.
-    /// </summary>
     private static async Task<string?> AnswerLineAsync(StreamReader output, string requestId, CancellationToken cancellationToken)
     {
         while (await output.ReadLineAsync(cancellationToken) is string line)
@@ -283,10 +227,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         }
     }
 
-    /// <summary>
-    /// The control response turned into the endpoint's shape, or why it cannot
-    /// be. Pure, so every refusal is tested without a process.
-    /// </summary>
     internal static Result<LiveUsageAnswer, string> Parse(string line, string requestId, DateTimeOffset startedAt, DateTimeOffset now)
     {
         JsonDocument document;
@@ -373,15 +313,6 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         }
     }
 
-    /// <summary>
-    /// The generic array built from the named windows, for a CLI whose answer
-    /// lacks <c>limits[]</c>: the five-hour and seven-day windows and each
-    /// model-scoped one. Every other window, codenamed or new, is ignored, and a
-    /// window whose utilization is absent or outside 0 to 100 is left out
-    /// rather than shown as a number nobody measured. The caller has already
-    /// refused an answer whose 5-hour window is present but unreadable, so a
-    /// missing session row here means the answer carries no 5-hour window.
-    /// </summary>
     private static JsonArray Windows(JsonElement limits)
     {
         JsonArray windows = [];

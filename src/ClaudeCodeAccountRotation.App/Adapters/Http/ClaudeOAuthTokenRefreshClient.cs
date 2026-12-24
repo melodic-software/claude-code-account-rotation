@@ -10,12 +10,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Http;
 
-/// <summary>
-/// Renews one parked pair through the OAuth token endpoint, exactly as spike 03
-/// did. The rotated tokens are returned to the caller and written nowhere:
-/// this client owns no file, and the old refresh token is dead the moment the
-/// endpoint answers 200, so the caller must persist what comes back.
-/// </summary>
 internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
 {
     private readonly HttpClient _http;
@@ -92,11 +86,6 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         }
     }
 
-    /// <summary>
-    /// The response shape spike 03 recorded. The login's own expiry is
-    /// recomputed from <c>refresh_token_expires_in</c> rather than carried over,
-    /// so the pair records whatever expiry the endpoint reports.
-    /// </summary>
     private Result<RefreshedTokens, UsageReadFailure> Tokens(JsonElement body, string sentRefreshToken)
     {
         string? accessToken = Text(body, "access_token");
@@ -114,13 +103,6 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
             Text(body, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []));
     }
 
-    /// <summary>
-    /// The OAuth <c>error</c> code of a refusal (RFC 6749 section 5.2), or the
-    /// <c>error.type</c> of Anthropic's API error envelope, and only that:
-    /// <c>error_description</c> and <c>error.message</c> are free text the tool does not control, so
-    /// it never reaches a log. The code is kept only when it is the short
-    /// lower-case token the RFC allows, else it reads as unknown.
-    /// </summary>
     private static async Task<string> OAuthErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         try

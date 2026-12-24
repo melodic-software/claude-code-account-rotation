@@ -44,6 +44,18 @@ public sealed class LaneHistorySyncTests : IDisposable
         left.DeduplicationKey().ShouldNotBe(differentHalf.DeduplicationKey());
     }
 
+    private static async Task<List<LaneHistoryBatch>> PagesAsync(LaneHistoryFile file, int maxBytes, int pageLimit, string why)
+    {
+        List<LaneHistoryBatch> pages = [await file.ReadSinceAsync(null, maxBytes, Token)];
+        while (pages[^1].HasMore)
+        {
+            pages.Count.ShouldBeLessThan(pageLimit, why);
+            pages.Add(await file.ReadSinceAsync(pages[^1].NextCursor, maxBytes, Token, pages[^1].NextAfterKey));
+        }
+
+        return pages;
+    }
+
     [Fact]
     public async Task ReadSinceAsyncPagesIncrementallyStrictlyUnderByteCapWithoutSkippingEntries()
     {
@@ -146,29 +158,10 @@ public sealed class LaneHistorySyncTests : IDisposable
         int oversizedBytes = Encoding.UTF8.GetByteCount(oversized.ToJson().ToJsonString());
         normalBytes.ShouldBeLessThan(oversizedBytes);
 
-        DateTimeOffset? cursor = null;
-        string? afterKey = null;
-        List<LaneHistoryEntry> collected = [];
-        int pages = 0;
+        List<LaneHistoryBatch> pages = await PagesAsync(file, normalBytes, pageLimit: 10, "oversized entry must advance cursor and never loop forever");
 
-        while (true)
-        {
-            LaneHistoryBatch batch = await file.ReadSinceAsync(cursor, normalBytes, Token, afterKey);
-            pages++;
-            batch.EstimatedBytes.ShouldBeLessThanOrEqualTo(normalBytes);
-            collected.AddRange(batch.Entries);
-
-            cursor = batch.NextCursor;
-            afterKey = batch.NextAfterKey;
-            if (!batch.HasMore)
-            {
-                break;
-            }
-
-            pages.ShouldBeLessThan(10, "oversized entry must advance cursor and never loop forever");
-        }
-
-        collected.Select(static e => e.Account).ShouldBe(["same-tick@example.com", "later@example.com"]);
+        pages.ShouldAllBe(page => page.EstimatedBytes <= normalBytes);
+        pages.SelectMany(static page => page.Entries).Select(static e => e.Account).ShouldBe(["same-tick@example.com", "later@example.com"]);
     }
 
     [Fact]
@@ -187,30 +180,12 @@ public sealed class LaneHistorySyncTests : IDisposable
         await file.AppendAsync(burst, Token);
 
         const int maxBytes = 420;
-        DateTimeOffset? cursor = null;
-        string? afterKey = null;
-        List<LaneHistoryEntry> collected = [];
-        int pages = 0;
+        List<LaneHistoryBatch> pages = await PagesAsync(file, maxBytes, pageLimit: 15, "same-timestamp burst must make strict forward progress");
 
-        while (true)
-        {
-            LaneHistoryBatch batch = await file.ReadSinceAsync(cursor, maxBytes, Token, afterKey);
-            pages++;
-            batch.EstimatedBytes.ShouldBeLessThanOrEqualTo(maxBytes);
-            batch.Entries.ShouldNotBeEmpty();
-            collected.AddRange(batch.Entries);
-
-            cursor = batch.NextCursor;
-            afterKey = batch.NextAfterKey;
-            if (!batch.HasMore)
-            {
-                break;
-            }
-
-            pages.ShouldBeLessThan(15, "same-timestamp burst must make strict forward progress");
-        }
-
-        pages.ShouldBeGreaterThan(2);
+        pages.ShouldAllBe(static page => page.EstimatedBytes <= maxBytes);
+        pages.ShouldAllBe(static page => page.Entries.Count > 0);
+        pages.Count.ShouldBeGreaterThan(2);
+        List<LaneHistoryEntry> collected = [.. pages.SelectMany(static page => page.Entries)];
         collected.Count.ShouldBe(burst.Count);
         collected.Select(static e => e.DeduplicationKey()).Distinct(StringComparer.Ordinal).Count().ShouldBe(burst.Count);
     }

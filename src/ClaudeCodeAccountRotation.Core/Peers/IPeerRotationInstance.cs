@@ -187,7 +187,12 @@ public enum PeerUsageOutcome
 /// holds percentages and reset instants and no token. <paramref name="Detail"/>
 /// is a sentence the leader logs, never a token or a path.
 /// </summary>
-public sealed record PeerUsageRead(PeerUsageOutcome Outcome, JsonObject? Body, TimeSpan? RetryAfter, string Detail)
+public sealed record PeerUsageRead(
+    PeerUsageOutcome Outcome,
+    JsonObject? Body,
+    TimeSpan? RetryAfter,
+    string Detail,
+    DateTimeOffset? CapturedAt = null)
 {
     /// <summary>
     /// The <see cref="PeerUsageOutcome.NotHeld"/> detail a side gives only when

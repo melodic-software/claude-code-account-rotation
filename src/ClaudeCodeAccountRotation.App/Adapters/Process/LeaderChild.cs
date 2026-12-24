@@ -5,34 +5,17 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// A leader this process started to run on after it exits, seen only as
-/// "still running or exited with a code, and can be killed". Disposing it
-/// releases the handle and leaves the process running.
-/// </summary>
 internal interface ILeaderChild : IDisposable
 {
-    /// <summary>The exit code once the child has exited; null while it runs.</summary>
     int? ExitCode { get; }
 
     int Id { get; }
 
-    /// <summary>Kills the child and its tree, then waits up to <paramref name="wait"/>; true once it has exited.</summary>
     bool Stop(TimeSpan wait);
 }
 
-/// <summary>Starts this executable as a leader with the given argument list.</summary>
 internal delegate Result<ILeaderChild, string> LeaderChildFactory(IReadOnlyList<string> arguments);
 
-/// <summary>
-/// This executable started again with no window: <c>CREATE_NO_WINDOW</c> gives
-/// it a console of its own that is never shown, so closing the launching
-/// terminal does not reach it, and the console programs it starts in turn
-/// (<c>wsl.exe</c>, <c>claude</c>) attach to that hidden console rather than
-/// each opening a window. No stream is redirected: on Windows a redirect of
-/// any one stream hands the child this process's other handles, and the
-/// leader's log would print into the launching terminal after this exits.
-/// </summary>
 internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process process) : ILeaderChild
 {
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership transfers to the caller through the result.")]
@@ -45,6 +28,8 @@ internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process proc
             return Result<ILeaderChild, string>.Failure("could not start the leader: this executable's path is unknown");
         }
 
+        // No stream is redirected: if one is, .NET on Windows gives the child this process's own handles for the others:
+        // https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.Windows.cs#L463-L496
         ProcessStartInfo start = new(executable)
         {
             UseShellExecute = false,
@@ -62,6 +47,8 @@ internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process proc
 
         if (OperatingSystem.IsWindows())
         {
+            // A leader that inherited these would hold the caller's pipe open, so `$(exe --open)` would never see its end:
+            // https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance
             StopStandardHandleInheritance();
         }
 
@@ -90,12 +77,6 @@ internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process proc
 
     public void Dispose() => process.Dispose();
 
-    /// <summary>
-    /// Clears the inherit flag on this process's standard handles. The start
-    /// passes <c>bInheritHandles</c>, so a child would otherwise hold a caller's
-    /// pipe open for its whole life, and <c>$(exe --open)</c> would never see
-    /// end of file. Safe here: this process exits right after the start.
-    /// </summary>
     [SupportedOSPlatform("windows")]
     internal static void StopStandardHandleInheritance()
     {
@@ -105,7 +86,6 @@ internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process proc
         }
     }
 
-    /// <summary>False for a handle that is not valid, such as no standard handle at all.</summary>
     [SupportedOSPlatform("windows")]
     internal static bool StopInheriting(nint handle) => SetHandleInformation(handle, HandleFlagInherit, 0);
 

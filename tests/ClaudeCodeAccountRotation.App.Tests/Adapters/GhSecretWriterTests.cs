@@ -58,7 +58,7 @@ public sealed class GhSecretWriterTests : IDisposable
         string recorded = Path.Combine(_root, "recorded");
         string gh = StandIn(recorded, exitCode: 0);
 
-        GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(gh);
         Result<Unit, string> set = await writer.SetAsync(
             CiTokenSecret.Parse("LANE_TOKEN", null, "octo").Value,
             OrgSecretVisibility.Private,
@@ -84,7 +84,7 @@ public sealed class GhSecretWriterTests : IDisposable
     public async Task ASecretInOneRepositoryIsRefusedBeforeGhStartsWhateverItsName(string name)
     {
         string recorded = Path.Combine(_root, "recorded");
-        GhSecretWriter writer = new(StandIn(recorded, exitCode: 0), TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(StandIn(recorded, exitCode: 0));
 
         Result<Unit, string> set = await writer.SetAsync(CiTokenSecret.Parse(name, "octo/repo", null).Value, null, [], "value", TestContext.Current.CancellationToken);
 
@@ -131,7 +131,7 @@ public sealed class GhSecretWriterTests : IDisposable
     {
         string gh = StandIn(Path.Combine(_root, "recorded"), exitCode: 4);
 
-        GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(gh);
         Result<Unit, string> set = await writer.SetAsync(
             CiTokenSecret.Parse("TOKEN", null, "octo").Value,
             OrgSecretVisibility.Private,
@@ -149,7 +149,7 @@ public sealed class GhSecretWriterTests : IDisposable
     {
         string gh = StandIn(Path.Combine(_root, "recorded"), exitCode: 1);
 
-        GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(gh);
         Result<Unit, string> check = await writer.CheckAsync(TestContext.Current.CancellationToken);
 
         check.Error.ShouldContain("gh auth login");
@@ -161,7 +161,7 @@ public sealed class GhSecretWriterTests : IDisposable
     {
         string log = Path.Combine(_root, "calls");
         string gh = Script("echo \"start " + StandInScripts.MonotonicNanoseconds + "\" >> '" + log + "'\ncat > /dev/null\necho \"end " + StandInScripts.MonotonicNanoseconds + "\" >> '" + log + "'\n");
-        GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(gh);
 
         foreach (string name in new[] { "A_CLAUDE_CODE_OAUTH_TOKEN", "A_CLAUDE_API_KEY", "B_CLAUDE_CODE_OAUTH_TOKEN", "B_CLAUDE_API_KEY" })
         {
@@ -185,12 +185,14 @@ public sealed class GhSecretWriterTests : IDisposable
     public async Task ARateLimitAnswerIsNamedAsOneWithoutGhsOutput()
     {
         string gh = Script("cat > /dev/null\necho 'HTTP 403: API rate limit exceeded for user ID 1 (stand-in)' >&2\nexit 1\n");
-        GhSecretWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
+        GhSecretWriter writer = Writer(gh);
 
         Result<Unit, string> set = await writer.SetAsync(CiTokenSecret.Parse("TOKEN", null, "octo").Value, OrgSecretVisibility.All, [], "value", TestContext.Current.CancellationToken);
 
         set.Error.ShouldBe(GhSecretWriter.RateLimitMessage);
     }
+
+    private GhSecretWriter Writer(string gh) => new(gh, TimeSpan.FromSeconds(30), _gate);
 
     /// <summary>A gh that runs <paramref name="body"/>.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
@@ -204,17 +206,10 @@ public sealed class GhSecretWriterTests : IDisposable
 
     /// <summary>A gh that records its arguments and standard input, prints something, and exits as told.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private string StandIn(string recorded, int exitCode)
-    {
-        string path = Path.Combine(_root, "gh");
-        File.WriteAllText(
-            path,
-            "#!/bin/sh\n"
-            + "echo \"$*\" > '" + recorded + ".args'\n"
+    private string StandIn(string recorded, int exitCode) =>
+        Script(
+            "echo \"$*\" > '" + recorded + ".args'\n"
             + "cat > '" + recorded + ".stdin'\n"
             + "echo 'stand-in says hello' >&2\n"
             + "exit " + exitCode + "\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return path;
-    }
 }

@@ -19,15 +19,22 @@ public sealed class ProfileFolderStoreTests : IDisposable
         _store = new ProfileFolderStore(_profilesRoot, NullLogger<ProfileFolderStore>.Instance);
     }
 
-    private static JsonObject AccountJson(string email) => new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };
-
     private async Task<string> FolderWithProfileAsync(string folderName, string email)
     {
         string folder = Path.Combine(_profilesRoot, folderName);
         Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email).ToJsonString(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AppFactory.AccountJson(email).ToJsonString(), TestContext.Current.CancellationToken);
         return folder;
     }
+
+    private static Task WriteFreshLoginStateAsync(string folder, string email) =>
+        File.WriteAllTextAsync(
+            Path.Combine(folder, ".claude.json"),
+            new JsonObject { ["numStartups"] = 1, ["oauthAccount"] = AppFactory.AccountJson(email) }.ToJsonString(),
+            TestContext.Current.CancellationToken);
+
+    private static async Task<string> ProfileEmailAsync(string folder) =>
+        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!.GetValue<string>();
 
     [Fact]
     public async Task ListReadsIdentityFromTheProfileFileNotTheFolderName()
@@ -48,8 +55,7 @@ public sealed class ProfileFolderStoreTests : IDisposable
     {
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         Directory.CreateDirectory(folder);
-        JsonObject stateFile = new() { ["numStartups"] = 1, ["oauthAccount"] = AccountJson("b@example.com") };
-        await File.WriteAllTextAsync(Path.Combine(folder, ".claude.json"), stateFile.ToJsonString(), TestContext.Current.CancellationToken);
+        await WriteFreshLoginStateAsync(folder, "b@example.com");
         await CredentialFiles.WriteAsync(folder, "refresh-b", TestContext.Current.CancellationToken);
 
         ParkedProfile profile = (await _store.ListAsync(TestContext.Current.CancellationToken)).ShouldHaveSingleItem();
@@ -86,9 +92,9 @@ public sealed class ProfileFolderStoreTests : IDisposable
     {
         ParkedProfile profile = await _store.EnsureFolderAsync(AccountEmail.Parse("a@example.com").Value, TestContext.Current.CancellationToken);
 
-        await _store.WriteProfileAsync(profile.FolderPath, OAuthAccountBlock.FromJson(AccountJson("a@example.com")), TestContext.Current.CancellationToken);
+        await _store.WriteProfileAsync(profile.FolderPath, OAuthAccountBlock.FromJson(AppFactory.AccountJson("a@example.com")), TestContext.Current.CancellationToken);
 
-        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(profile.FolderPath, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!.GetValue<string>().ShouldBe("a@example.com");
+        (await ProfileEmailAsync(profile.FolderPath)).ShouldBe("a@example.com");
     }
 
     [Fact]
@@ -123,8 +129,7 @@ public sealed class ProfileFolderStoreTests : IDisposable
     {
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         Directory.CreateDirectory(Path.Combine(folder, "projects"));
-        JsonObject stateFile = new() { ["numStartups"] = 1, ["oauthAccount"] = AccountJson("b@example.com") };
-        await File.WriteAllTextAsync(Path.Combine(folder, ".claude.json"), stateFile.ToJsonString(), TestContext.Current.CancellationToken);
+        await WriteFreshLoginStateAsync(folder, "b@example.com");
         await File.WriteAllTextAsync(Path.Combine(folder, "settings.json"), "{}", TestContext.Current.CancellationToken);
         await CredentialFiles.WriteAsync(folder, "refresh-b", TestContext.Current.CancellationToken);
 
@@ -132,21 +137,19 @@ public sealed class ProfileFolderStoreTests : IDisposable
 
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
             .ShouldBe([".credentials.json", "profile.json"]);
-        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!.GetValue<string>().ShouldBe("b@example.com");
+        (await ProfileEmailAsync(folder)).ShouldBe("b@example.com");
     }
 
     [Fact]
     public async Task PruneLoginResidueKeepsTheSupersededRecordTheEscapeHatchWroteJustBeforeIt()
     {
-        string folder = Path.Combine(_profilesRoot, "b@example.com");
-        Directory.CreateDirectory(folder);
+        string folder = await FolderWithProfileAsync("b@example.com", "b@example.com");
         await SupersededFamilyFile.WriteAsync(
             folder,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-b-on-wsl").Fingerprint, DateTimeOffset.UnixEpoch),
             TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(folder, "settings.json"), "{}", TestContext.Current.CancellationToken);
         await CredentialFiles.WriteAsync(folder, "refresh-b-fresh", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
 
         await _store.PruneLoginResidueAsync(folder, TestContext.Current.CancellationToken);
 
@@ -158,15 +161,13 @@ public sealed class ProfileFolderStoreTests : IDisposable
     public async Task AdoptingAFreshLoginRewritesTheProfileBeforeItPrunes()
     {
         string folder = await FolderWithProfileAsync("c@example.com", "stale@example.com");
-        JsonObject stateFile = new() { ["numStartups"] = 1, ["oauthAccount"] = AccountJson("c@example.com") };
-        await File.WriteAllTextAsync(Path.Combine(folder, ".claude.json"), stateFile.ToJsonString(), TestContext.Current.CancellationToken);
+        await WriteFreshLoginStateAsync(folder, "c@example.com");
         await CredentialFiles.WriteAsync(folder, "refresh-c", TestContext.Current.CancellationToken);
 
         bool adopted = await _store.AdoptFreshLoginAsync(folder, TestContext.Current.CancellationToken);
 
         adopted.ShouldBeTrue();
-        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!
-            .GetValue<string>().ShouldBe("c@example.com");
+        (await ProfileEmailAsync(folder)).ShouldBe("c@example.com");
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
             .ShouldBe([".credentials.json", "profile.json"]);
     }
@@ -181,8 +182,7 @@ public sealed class ProfileFolderStoreTests : IDisposable
 
         adopted.ShouldBeFalse();
         File.Exists(Path.Combine(folder, ".claude.json")).ShouldBeTrue();
-        JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "profile.json"), TestContext.Current.CancellationToken))!["emailAddress"]!
-            .GetValue<string>().ShouldBe("stale@example.com");
+        (await ProfileEmailAsync(folder)).ShouldBe("stale@example.com");
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
@@ -196,7 +196,7 @@ public sealed class ProfileFolderStoreTests : IDisposable
         {
             ArgumentException refusal = await Should.ThrowAsync<ArgumentException>(() => _store.WriteProfileAsync(
                 link,
-                OAuthAccountBlock.FromJson(AccountJson("a@example.com")),
+                OAuthAccountBlock.FromJson(AppFactory.AccountJson("a@example.com")),
                 TestContext.Current.CancellationToken));
 
             refusal.Message.ShouldContain("symbolic link");

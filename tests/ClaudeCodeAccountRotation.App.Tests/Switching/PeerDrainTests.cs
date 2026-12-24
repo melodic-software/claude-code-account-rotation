@@ -277,7 +277,7 @@ public sealed class PeerDrainTests
             Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 
-    private sealed class TimerDrivenClock(DateTimeOffset start) : TimeProvider
+    internal sealed class TimerDrivenClock(DateTimeOffset start) : TimeProvider
     {
         private readonly Lock _mutex = new();
         private readonly List<ScheduledTimer> _timers = [];

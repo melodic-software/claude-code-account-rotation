@@ -46,6 +46,20 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
             && (configuration.ExtraTokenSecrets ?? []).Contains(role.TokenSecretName, StringComparer.OrdinalIgnoreCase);
     }
 
+    public bool IsListed(CiRole role, LaneCatalog? catalog)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        if (catalog is null)
+        {
+            return true;
+        }
+
+        bool inOrganization = string.Equals(role.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
+        return inOrganization
+            && (IsExtra(role)
+                || (role.TokenSecretOverride is null && catalog.Lists(role)));
+    }
+
     /// <summary>The extra token secrets as roles in <paramref name="catalog"/>'s organization, in configured order.</summary>
     public IReadOnlyList<CiRole> ExtraRoles(LaneCatalog catalog)
     {

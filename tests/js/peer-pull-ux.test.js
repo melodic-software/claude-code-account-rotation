@@ -105,7 +105,7 @@ test("ledger-grid enables Win and WSL buttons with peer-pull tooltips on pullabl
       items: [{ account: pullable, hidden: false, resetAt: null, groupHeading: null }],
       dashboard,
       sides,
-      state: { ...DEFAULT_VIEW_V2 },
+      state: { ...DEFAULT_VIEW_V2, selectedMachine: "all" },
       api,
       onStateChange: () => {},
       onInspect: () => {},

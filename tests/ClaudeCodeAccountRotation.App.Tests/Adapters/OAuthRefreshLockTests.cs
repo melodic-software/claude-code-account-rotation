@@ -164,12 +164,17 @@ public sealed class OAuthRefreshLockTests : IDisposable
         Directory.SetLastWriteTimeUtc(_lockDirectory, TimeProvider.System.GetUtcNow().UtcDateTime.AddSeconds(-61));
         OAuthRefreshLock refreshLock = new(_liveDirectory, TimeProvider.System);
 
+        (await AcquireWithinTheBoundAsync(refreshLock, "the acquisition must honor the wait bound instead of spinning")).IsFailure.ShouldBeTrue();
+        Directory.Exists(_lockDirectory).ShouldBeTrue();
+    }
+
+    private static async Task<Result<IAsyncDisposable, string>> AcquireWithinTheBoundAsync(OAuthRefreshLock refreshLock, string because)
+    {
         Task<Result<IAsyncDisposable, string>> acquire = refreshLock.AcquireAsync(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);
         Task finished = await Task.WhenAny(acquire, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
-        finished.ShouldBeSameAs(acquire, "the acquisition must honor the wait bound instead of spinning");
-        (await acquire).IsFailure.ShouldBeTrue();
-        Directory.Exists(_lockDirectory).ShouldBeTrue();
+        finished.ShouldBeSameAs(acquire, because);
+        return await acquire;
     }
 
     public static bool OnWindows => OperatingSystem.IsWindows();
@@ -202,11 +207,7 @@ public sealed class OAuthRefreshLockTests : IDisposable
         {
             OAuthRefreshLock refreshLock = new(_liveDirectory, TimeProvider.System);
 
-            Task<Result<IAsyncDisposable, string>> acquire = refreshLock.AcquireAsync(TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);
-            Task finished = await Task.WhenAny(acquire, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-
-            finished.ShouldBeSameAs(acquire, "a denied create must honor the wait bound instead of throwing or spinning");
-            (await acquire).IsFailure.ShouldBeTrue();
+            (await AcquireWithinTheBoundAsync(refreshLock, "a denied create must honor the wait bound instead of throwing or spinning")).IsFailure.ShouldBeTrue();
         }
         finally
         {

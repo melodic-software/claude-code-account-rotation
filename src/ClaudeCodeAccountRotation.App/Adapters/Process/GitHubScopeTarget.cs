@@ -4,7 +4,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>GitHub Actions API scope for a secret or variable target.</summary>
 internal enum GitHubScopeKind
 {
     Organization,
@@ -12,10 +11,6 @@ internal enum GitHubScopeKind
     Repository,
 }
 
-/// <summary>
-/// A validated GitHub scope and owner pair targeting an organization login,
-/// an enterprise slug, or a repository (<c>owner/name</c>).
-/// </summary>
 internal sealed record GitHubScopeTarget
 {
     public GitHubScopeTarget(GitHubScopeKind scope, string owner)
@@ -74,10 +69,6 @@ internal sealed record GitHubScopeTarget
     }
 }
 
-/// <summary>
-/// Single source of truth for GitHub Actions REST API paths across
-/// organization, enterprise, and repository scopes.
-/// </summary>
 internal static partial class ActionsScopePath
 {
     public const string EnterpriseVariablesRefusal =

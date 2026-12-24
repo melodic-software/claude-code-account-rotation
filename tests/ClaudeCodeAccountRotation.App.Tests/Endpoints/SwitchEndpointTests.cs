@@ -35,16 +35,55 @@ public sealed class SwitchEndpointTests
         return factory;
     }
 
+    private static readonly IReadOnlyList<ProcessEntry> _unidentifiedProcesses = [new ProcessEntry(4, 0, "svchost.exe", null)];
+
+    private static ScheduledTaskRemoteControlTests.Script RestartableAfter(ScheduledTaskRemoteControlTests.Script states) =>
+        states.Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml).Answer("/End", 0).Answer("/Run", 0);
+
+    private static void UseScriptedTask(AppFactory factory, ScheduledTaskRemoteControlTests.Script script, ScheduledTaskRemoteControlTests.Killer killer, IReadOnlyList<ProcessEntry> table) =>
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
+            "claude-remote-control",
+            script.RunAsync,
+            script.RunAsync,
+            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
+            killer.KillAsync,
+            TimeProvider.System,
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(1),
+            NullLogger<ScheduledTaskRemoteControl>.Instance,
+            ScheduledTaskRemoteControlTests.Expand)));
+
+    private static async Task<JsonObject> SwitchedBodyAsync(HttpClient client)
+    {
+        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+    }
+
+    private static Task ExpireParkedAccessTokenAsync(AppFactory factory) =>
+        File.WriteAllTextAsync(
+            Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName),
+            CredentialFiles.Shape("refresh-b", factory.Clock.GetUtcNow().AddHours(-1), factory.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            TestContext.Current.CancellationToken);
+
+    private static async Task StartRefreshAndWaitForRequestAsync(AppFactory factory, HttpClient client)
+    {
+        (await client.PostAsync(new Uri("/api/accounts/b%40example.com/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken)).Dispose();
+        while (factory.Outbound.Requests.Count == 0)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
     [Fact]
     public async Task ASwitchMovesThePairsAndReportsTheOutcome()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["now"]!.GetValue<string>().ShouldBe("b@example.com");
         body["parkedAs"]!.GetValue<string>().ShouldBe("a@example.com");
         body["identityMismatchWarning"]!.GetValue<bool>().ShouldBeFalse();
@@ -58,10 +97,8 @@ public sealed class SwitchEndpointTests
         factory.Cli.LoggedIn = false;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["cliEmail"].ShouldBeNull();
         body["cliError"]!.GetValue<string>().ShouldBe("claude auth status reports no login");
     }
@@ -73,10 +110,8 @@ public sealed class SwitchEndpointTests
         factory.Cli.Email = null;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["cliError"]!.GetValue<string>().ShouldBe("claude auth status names no account");
     }
 
@@ -87,10 +122,8 @@ public sealed class SwitchEndpointTests
         factory.RemoteControl.Running = true;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeTrue();
         body["remoteControlWarning"].ShouldBeNull();
         factory.RemoteControl.Restarts.ShouldBe(1);
@@ -146,29 +179,14 @@ public sealed class SwitchEndpointTests
     public async Task AStoppedTaskWhoseEarlierStateWasUnknownIsNotStartedByTheSwitch()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script()
             .Answer("/Query", Result<(int, string), string>.Failure("powershell.exe did not finish within 20 s"))
-            .Answer("/Query", 0, "3")
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
-            "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand)));
+            .Answer("/Query", 0, "3"));
+        UseScriptedTask(factory, script, new ScheduledTaskRemoteControlTests.Killer(), _unidentifiedProcesses);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("was not started");
         script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
@@ -178,28 +196,12 @@ public sealed class SwitchEndpointTests
     public async Task AnUnreadableStateWhoseProcessesCannotBeIdentifiedIsAWarningNotASilentSkip()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", Result<(int, string), string>.Failure("schtasks.exe did not finish within 20 s"))
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
-            "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand)));
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", Result<(int, string), string>.Failure("schtasks.exe did not finish within 20 s")));
+        UseScriptedTask(factory, script, new ScheduledTaskRemoteControlTests.Killer(), _unidentifiedProcesses);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("could not be read");
         script.Calls.ShouldNotContain(static call => call.StartsWith("/End", StringComparison.Ordinal) || call.StartsWith("/Run", StringComparison.Ordinal));
@@ -224,10 +226,8 @@ public sealed class SwitchEndpointTests
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"].ShouldBeNull();
         factory.RemoteControl.Restarts.ShouldBe(0);
@@ -241,10 +241,8 @@ public sealed class SwitchEndpointTests
         factory.RemoteControl.RestartError = "schtasks /End exited with code 1: ERROR: Access is denied.";
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["now"]!.GetValue<string>().ShouldBe("b@example.com");
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         string warning = body["remoteControlWarning"]!.GetValue<string>();
@@ -262,10 +260,8 @@ public sealed class SwitchEndpointTests
         factory.Cli.Email = "a@example.com";
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["identityMismatchWarning"]!.GetValue<bool>().ShouldBeTrue();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("Start-ScheduledTask claude-remote-control");
         factory.RemoteControl.Restarts.ShouldBe(0);
@@ -275,20 +271,14 @@ public sealed class SwitchEndpointTests
     public async Task AStoppedTaskWhoseServerOutlivedItsShellIsRestartedAndTheOrphanEnded()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", 0, "3")
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "3"));
         ScheduledTaskRemoteControlTests.Killer killer = new() { Log = script };
         IReadOnlyList<ProcessEntry> table = [.. ScheduledTaskRemoteControlTests.Machine.Where(static process => process.Id is not (10 or 20))];
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(StoppedTask(script, killer, table)));
+        UseScriptedTask(factory, script, killer, table);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeTrue();
         killer.Killed.ShouldBe([30]);
         script.Calls.IndexOf("Kill 30").ShouldBeLessThan(script.Calls.IndexOf("/Run /TN claude-remote-control"));
@@ -299,64 +289,30 @@ public sealed class SwitchEndpointTests
     public async Task AStoppedTaskWithNoServerLeftIsNotStartedByTheSwitch()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", 0, "3")
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "3"));
         ScheduledTaskRemoteControlTests.Killer killer = new();
         IReadOnlyList<ProcessEntry> table = [.. ScheduledTaskRemoteControlTests.Machine.Where(static process => process.Id is not (10 or 20 or 30))];
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(StoppedTask(script, killer, table)));
+        UseScriptedTask(factory, script, killer, table);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
+        body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         killer.Killed.ShouldBeEmpty();
         script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
     }
-
-    private static ScheduledTaskRemoteControl StoppedTask(ScheduledTaskRemoteControlTests.Script script, ScheduledTaskRemoteControlTests.Killer killer, IReadOnlyList<ProcessEntry> table) =>
-        new(
-            "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
-            killer.KillAsync,
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand);
 
     [Fact]
     public async Task AnOrphanedServerThatCannotBeEndedIsAWarningAndTheSwitchStands()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", 0, "4")
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "4"));
         ScheduledTaskRemoteControlTests.Killer killer = new() { Refuse = 30 };
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
-            "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(ScheduledTaskRemoteControlTests.Machine)),
-            killer.KillAsync,
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand)));
+        UseScriptedTask(factory, script, killer, ScheduledTaskRemoteControlTests.Machine);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["now"]!.GetValue<string>().ShouldBe("b@example.com");
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("claude.exe (process 30)");
@@ -368,28 +324,12 @@ public sealed class SwitchEndpointTests
     public async Task ARunningTaskWhoseProcessesCannotBeIdentifiedIsAWarningAndTheSwitchStands()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", 0, "4")
-            .Answer("/XML", 0, ScheduledTaskRemoteControlTests.TaskXml)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
-            "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success([new ProcessEntry(4, 0, "svchost.exe", null)])),
-            new ScheduledTaskRemoteControlTests.Killer().KillAsync,
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand)));
+        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "4"));
+        UseScriptedTask(factory, script, new ScheduledTaskRemoteControlTests.Killer(), _unidentifiedProcesses);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["now"]!.GetValue<string>().ShouldBe("b@example.com");
         string warning = body["remoteControlWarning"]!.GetValue<string>();
         warning.ShouldContain("running but its processes could not be identified");
@@ -405,10 +345,8 @@ public sealed class SwitchEndpointTests
         factory.Cli.Email = null;
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("did not report a login for b@example.com");
         factory.RemoteControl.Restarts.ShouldBe(0);
@@ -422,10 +360,8 @@ public sealed class SwitchEndpointTests
         factory.Overrides = static services => services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(new LoggedOutAs("b@example.com")));
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        JsonObject body = await SwitchedBodyAsync(client);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonObject body = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
         body["cliError"]!.GetValue<string>().ShouldBe("claude auth status reports no login");
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         body["remoteControlWarning"]!.GetValue<string>().ShouldContain("was not restarted");
@@ -609,10 +545,7 @@ public sealed class SwitchEndpointTests
     public async Task AnExpiredParkedAccessTokenStillSwitchesAndThisToolSendsNothing()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(
-            Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-b", factory.Clock.GetUtcNow().AddHours(-1), factory.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            TestContext.Current.CancellationToken);
+        await ExpireParkedAccessTokenAsync(factory);
         using HttpClient client = factory.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
@@ -650,11 +583,7 @@ public sealed class SwitchEndpointTests
         TaskCompletionSource never = new();
         factory.Outbound.Hold = never.Task;
         using HttpClient client = factory.CreateMutatingClient();
-        (await client.PostAsync(new Uri("/api/accounts/b%40example.com/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken)).Dispose();
-        while (factory.Outbound.Requests.Count == 0)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
+        await StartRefreshAndWaitForRequestAsync(factory, client);
 
         using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
 
@@ -667,10 +596,7 @@ public sealed class SwitchEndpointTests
     public async Task ASwitchDuringATokenRequestLetsTheRotatedPairLandFirst()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(
-            Path.Combine(factory.ProfilesRoot, "b@example.com", CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-b", factory.Clock.GetUtcNow().AddHours(-1), factory.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            TestContext.Current.CancellationToken);
+        await ExpireParkedAccessTokenAsync(factory);
         TaskCompletionSource answer = new();
         factory.Outbound.Hold = answer.Task;
 #pragma warning disable CA2000 // The handler hands the response to the adapter, which disposes it.
@@ -679,11 +605,7 @@ public sealed class SwitchEndpointTests
             """{"access_token":"access-rotated","refresh_token":"refresh-rotated","expires_in":28800,"refresh_token_expires_in":2419200}"""));
 #pragma warning restore CA2000
         using HttpClient client = factory.CreateMutatingClient();
-        (await client.PostAsync(new Uri("/api/accounts/b%40example.com/refresh", UriKind.Relative), content: null, TestContext.Current.CancellationToken)).Dispose();
-        while (factory.Outbound.Requests.Count == 0)
-        {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
+        await StartRefreshAndWaitForRequestAsync(factory, client);
 
         Task<HttpResponseMessage> switching = client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
         await Task.Delay(200, TestContext.Current.CancellationToken);

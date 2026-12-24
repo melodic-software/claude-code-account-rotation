@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -13,26 +14,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// The other side over loopback HTTP: the calls of
-/// <see cref="IPeerRotationInstance"/> against the follower's routes.
-/// <para>
-/// Every mutating call carries <see cref="SameOriginMutationFilter.HeaderName"/>
-/// and <b>no</b> <c>Origin</c> header, which is what the follower's filter
-/// wants from a non-browser caller: the custom header is the thing a
-/// cross-site form post cannot add, and an absent Origin is what a
-/// process-to-process request honestly has. The bearer is added by
-/// <see cref="FollowerLoopbackTokenHandler"/> on this client. This class does
-/// not read the follower's instance file and does not copy the token.
-/// </para>
-/// <para>
-/// Nothing here throws for an unreachable side. The distro being off is an
-/// ordinary state, and every failure comes back as a reason the coordinator
-/// turns into <see cref="SwitchRefusal.SideOffline"/> or a banner. The stop
-/// request is the exception: an unreachable side is a success there, because
-/// it has nothing to drain.
-/// </para>
-/// </summary>
 internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
 {
     private readonly HttpClient _client;
@@ -50,12 +31,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
 
     public SideName Side { get; }
 
-    /// <summary>
-    /// What a read of that side is allowed to cost. A side that is off refuses
-    /// the connection at once and needs none of this; a side that is listening
-    /// but wedged would otherwise hold the page's own poll for the client's
-    /// whole timeout, and the page asks every ten seconds.
-    /// </summary>
     public TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     public Task<Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken) =>
@@ -76,12 +51,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
             },
             cancellationToken);
 
-    /// <summary>
-    /// The other side's tee observation. Its account is parsed here rather than
-    /// trusted, the way this side parses its own tee file: an address it cannot
-    /// read leaves the snapshot unattributed, and an unattributed snapshot is
-    /// shown on no card.
-    /// </summary>
     private static StatuslineSnapshot? Tee(ImportEndpoints.TeeView? view) => view is null
         ? null
         : new StatuslineSnapshot(
@@ -133,14 +102,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
             static view => new LogOutAnswer(view.LoggedOut, view.Detail),
             cancellationToken);
 
-    /// <summary>
-    /// What a usage read through that side may cost. Longer than a dashboard
-    /// read, because that side reads through its CLI first and, when the CLI
-    /// gives no fresh answer, through the usage endpoint, each at its own
-    /// bound, before it answers; ten seconds more covers that side's
-    /// reconciliation and lock. Cut shorter, the leader would give up on a
-    /// fallback still under way and report the side unreachable.
-    /// </summary>
     public TimeSpan UsageReadTimeout { get; init; } =
         ClaudeCliUsageReader.Bound + AnthropicEndpoints.RequestTimeout + TimeSpan.FromSeconds(10);
 
@@ -155,7 +116,8 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
                 Enum.TryParse(view.Outcome, ignoreCase: false, out PeerUsageOutcome outcome) ? outcome : PeerUsageOutcome.Failed,
                 view.Body,
                 view.RetryAfterSeconds is double seconds ? TimeSpan.FromSeconds(seconds) : null,
-                view.Detail),
+                view.Detail,
+                view.CapturedAt),
             bounded.Token);
         cancellationToken.ThrowIfCancellationRequested();
         return answer;
@@ -173,13 +135,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
                 view.LoginExpiresAt),
             cancellationToken);
 
-    /// <summary>
-    /// Bounded like a read: the follower answers before it drains, so a side
-    /// that takes longer is wedged, and the leader's stop should not wait on it.
-    /// Only a 409 is a refusal. A 503 from <see cref="FollowerLoopbackTokenHandler"/>
-    /// (no token to read, so no follower) and any other answer leave that side
-    /// as it is and let the caller stop.
-    /// </summary>
     public async Task<Result<string, string>> ShutdownAsync(CancellationToken cancellationToken)
     {
         const string route = "/api/shutdown";
@@ -212,7 +167,9 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
         bounded.CancelAfter(ReadTimeout);
         try
         {
-            using HttpResponseMessage response = await _client.GetAsync(new Uri(route, UriKind.Relative), bounded.Token);
+            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(route, UriKind.Relative));
+            AppTelemetry.InjectTraceParent(request);
+            using HttpResponseMessage response = await _client.SendAsync(request, bounded.Token);
             return await ProjectAsync(response, route, project, bounded.Token);
         }
         catch (Exception exception) when (Unreachable(exception))
@@ -231,7 +188,12 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     {
         try
         {
-            using HttpResponseMessage response = await _client.PostAsJsonAsync(new Uri(route, UriKind.Relative), body, cancellationToken);
+            using HttpRequestMessage request = new(HttpMethod.Post, new Uri(route, UriKind.Relative))
+            {
+                Content = JsonContent.Create(body),
+            };
+            AppTelemetry.InjectTraceParent(request);
+            using HttpResponseMessage response = await _client.SendAsync(request, cancellationToken);
             return await ProjectAsync(response, route, project, cancellationToken);
         }
         catch (Exception exception) when (Unreachable(exception))
@@ -240,11 +202,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
         }
     }
 
-    /// <summary>
-    /// A 409 carries the follower's own sentence, and that sentence is the
-    /// evidence the coordinator's crash table reads ("not imported: …"). It is
-    /// passed through unchanged rather than replaced with a status code.
-    /// </summary>
     private static async Task<Result<TOut, string>> ProjectAsync<TView, TOut>(
         HttpResponseMessage response,
         string route,
@@ -286,11 +243,6 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     private static RefreshTokenFingerprint? Fingerprint(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : new RefreshTokenFingerprint(value);
 
-    /// <summary>
-    /// The other side's account block, or null when it sent none or one this
-    /// side cannot read: a peer's malformed block is a missing fact, never an
-    /// exception out of a port that promises failures instead.
-    /// </summary>
     private static OAuthAccountBlock? Account(JsonObject? block)
     {
         if (block is null)

@@ -1,0 +1,413 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Net.Http.Headers;
+
+namespace ClaudeCodeAccountRotation.App.Endpoints;
+
+internal static partial class AutomationEndpoints
+{
+    public static void Map(IEndpointRouteBuilder routes)
+    {
+        ArgumentNullException.ThrowIfNull(routes);
+        RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
+
+        routes.MapGet("/api/status", HandleStatusAsync);
+        routes.MapGet("/api/recommendations", HandleRecommendationsAsync);
+        routes.MapGet("/api/diagnostics", HandleDiagnosticsAsync);
+        routes.MapGet("/api/events", HandleEventsSseAsync);
+        mutations.MapPost("/events/stop-failure", HandleStopFailureAsync);
+        mutations.MapPost("/machines/{machine}/refresh", HandleMachineRefreshAsync);
+
+        MapSettingsRoutes(routes, mutations);
+    }
+
+    private static async Task<IResult> HandleStatusAsync(
+        HttpContext http,
+        DashboardAssembler assembler,
+        FleetRuntimeConfig runtimeConfig,
+        QuotaState quota,
+        RosterFile rosterFile,
+        CiLaneAttributionStore attribution,
+        DiagnosticsRingBuffer diagnostics,
+        CiFailoverCoordinator failover,
+        FleetHolderReader holderReader,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        DashboardView dash = await assembler.AssembleAsync(cancellationToken);
+        DateTimeOffset now = clock.GetUtcNow();
+        CiAutomationOptions policy = runtimeConfig.CiAutomation;
+        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
+
+        string localMachineId = dash.MachineId ?? "local";
+        string localMachineLabel = dash.MachineLabel ?? "This machine";
+        string localSide = dash.LocalSide ?? "local";
+
+        List<object> activeSides = [];
+        if (dash.LiveAccount?.Email is string localLive)
+        {
+            activeSides.Add(new
+            {
+                machineId = localMachineId,
+                machineLabel = localMachineLabel,
+                side = localSide,
+                online = true,
+                account = localLive,
+            });
+        }
+
+        foreach (FleetHolder localHolder in holders.Where(h =>
+            h.IsLocal && !string.Equals(h.Side, localSide, StringComparison.OrdinalIgnoreCase)))
+        {
+            activeSides.Add(new
+            {
+                machineId = localMachineId,
+                machineLabel = localMachineLabel,
+                side = localHolder.Side,
+                online = localHolder.Online,
+                account = localHolder.Account.Value,
+            });
+        }
+
+        foreach (RemotePeerDashboardView peer in dash.RemotePeers ?? [])
+        {
+            foreach (RemotePeerSideView side in peer.Sides.Where(static s => s.LiveAccount is not null))
+            {
+                activeSides.Add(new
+                {
+                    machineId = peer.MachineId,
+                    machineLabel = peer.Label,
+                    side = side.Side,
+                    online = peer.Online && side.Online,
+                    account = side.LiveAccount,
+                });
+            }
+        }
+
+        List<object> peers =
+        [
+            .. (dash.RemotePeers ?? []).Select(peer => (object)new
+            {
+                machineId = peer.MachineId,
+                label = peer.Label,
+                online = peer.Online,
+                paused = peer.Paused,
+                lastSyncedAt = peer.LastSyncedAt,
+                syncLagSeconds = peer.LastSyncedAt is DateTimeOffset synced ? (int)Math.Max(0, Math.Round((now - synced).TotalSeconds)) : (int?)null,
+                lastSeenAt = peer.LastSeenAt,
+                versionDrift = peer.VersionDrift,
+            }),
+        ];
+
+        List<object> stablePeers =
+        [
+            .. (dash.RemotePeers ?? []).Select(peer => (object)new
+            {
+                machineId = peer.MachineId,
+                label = peer.Label,
+                online = peer.Online,
+                paused = peer.Paused,
+                lastSyncedAt = peer.LastSyncedAt,
+                lastSeenAt = peer.LastSeenAt,
+                versionDrift = peer.VersionDrift,
+            }),
+        ];
+
+        List<object> burnNow = [];
+        List<object> stale = [];
+        List<object> stableStale = [];
+        List<object> refreshErrors = [];
+        double staleSecondsThreshold = policy.StaleThresholdMinutes * 60.0;
+
+        foreach (AccountCardView card in dash.Accounts)
+        {
+            AccountEmail? parsed = AccountEmail.Parse(card.Email).Match(static ok => (AccountEmail?)ok, static _ => null);
+            if (parsed is null)
+            {
+                continue;
+            }
+
+            MergedUsage? merged = quota.MergedFor(parsed.Value);
+            IReadOnlyList<UsageLimit> limits = merged?.Rows.Select(static r => r.Limit).ToList() ?? [];
+            if (card.Roster is not { Paused: true } && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
+            {
+                UsageLimit? weekly = limits.FirstOrDefault(l => l.Kind == LimitKind.WeeklyAll && !l.HasResetBy(now));
+                burnNow.Add(new
+                {
+                    email = card.Email,
+                    weeklyPercent = weekly?.Percent,
+                    headroomPercent = weekly is null ? (double?)null : Math.Max(0.0, 100.0 - weekly.Percent),
+                    weeklyResetsAt = weekly?.ResetsAt,
+                });
+            }
+
+            if (quota.LatestFor(parsed.Value) is UsageSnapshot latest)
+            {
+                double ageSeconds = Math.Max(0.0, (now - latest.CapturedAt).TotalSeconds);
+                if (ageSeconds >= staleSecondsThreshold)
+                {
+                    stale.Add(new
+                    {
+                        email = card.Email,
+                        capturedAt = latest.CapturedAt,
+                        stalenessSeconds = (int)Math.Round(ageSeconds),
+                        failureReason = card.Refresh.FailureReason,
+                    });
+                    stableStale.Add(new
+                    {
+                        email = card.Email,
+                        capturedAt = latest.CapturedAt,
+                        failureReason = card.Refresh.FailureReason,
+                    });
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(card.Refresh.FailureReason))
+            {
+                refreshErrors.Add(new
+                {
+                    email = card.Email,
+                    reason = card.Refresh.FailureReason,
+                    message = card.Refresh.Message,
+                    recoveryHint = card.Refresh.RecoveryHint,
+                });
+            }
+        }
+
+        ConflictPolicy conflictPolicy = policy.AvoidLocalLiveHolders
+            ? ConflictPolicy.AvoidLiveHolders
+            : ConflictPolicy.AllowOverlap;
+        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(
+            roster,
+            holders,
+            excluded: null,
+            requireKey: false,
+            conflictPolicy,
+            now,
+            cancellationToken);
+
+        IReadOnlyList<CiLaneAttributionSummary> laneAttribution = attribution.GetSummary(TimeSpan.FromDays(7), now);
+        IReadOnlyList<DiagnosticEntry> recentDiagErrors = [.. diagnostics.Snapshot(20).Where(static e => e.Level is "error" or "warning").Take(10)];
+
+        List<string> notices = [.. dash.Warnings.Take(10)];
+        var alerts = dash.Alerts.Select(static a => new
+        {
+            account = a.Account,
+            level = a.Level,
+            percent = a.Percent,
+            threshold = a.Threshold,
+            window = a.Window,
+            bestSpare = a.BestSpare,
+        }).ToList();
+        var errors = new
+        {
+            refresh = refreshErrors,
+            diagnosticsCount = diagnostics.TotalRecorded,
+            recent = recentDiagErrors.Select(static e => new
+            {
+                timestamp = e.Timestamp,
+                level = e.Level,
+                category = e.Category,
+                refusal = e.Refusal,
+                message = e.Message,
+            }).ToList(),
+        };
+        var refresh = new
+        {
+            inProgress = dash.Refresh.InProgress,
+            lockedUntil = dash.Refresh.LockedUntil,
+        };
+
+        object stableForEtag = new
+        {
+            machineId = localMachineId,
+            machineLabel = localMachineLabel,
+            localSide,
+            version = dash.Version ?? AppComposition.Version,
+            activeSides,
+            peers = stablePeers,
+            notices,
+            alerts,
+            burnNow,
+            stale = stableStale,
+            errors,
+            nextCiPick = nextCiPick?.Value,
+            laneAttribution,
+            refresh,
+        };
+
+        string etag = ComputeStrongEtag(JsonSerializer.Serialize(stableForEtag, JsonSerializerOptions.Web));
+
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.CacheControl = "no-store";
+        if (MatchesIfNoneMatch(http.Request, etag))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        object payload = new
+        {
+            machineId = localMachineId,
+            machineLabel = localMachineLabel,
+            localSide,
+            version = dash.Version ?? AppComposition.Version,
+            activeSides,
+            peers,
+            notices,
+            alerts,
+            burnNow,
+            stale,
+            errors,
+            nextCiPick = nextCiPick?.Value,
+            laneAttribution,
+            refresh,
+        };
+
+        string json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
+        return Results.Content(json, "application/json; charset=utf-8", Encoding.UTF8);
+    }
+
+    private static async Task<IResult> HandleRecommendationsAsync(
+        FleetRuntimeConfig runtimeConfig,
+        RosterFile rosterFile,
+        QuotaState quota,
+        FleetHolderReader holderReader,
+        CiFailoverCoordinator failover,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        CiAutomationOptions policy = runtimeConfig.CiAutomation;
+        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
+
+        List<BurnCandidate> candidates = [];
+        int order = 0;
+        foreach (RosterEntry entry in roster.Entries)
+        {
+            IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static r => r.Limit).ToList() ?? [];
+            candidates.Add(BurnCandidate.From(entry, limits, now, hasCredentials: true, rosterOrder: order++));
+        }
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, burnPolicy);
+        BurnRankedAccount? localPick = ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable && !item.IsHeldLiveOnOnlineSide)
+            ?? ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable);
+
+        ConflictPolicy conflictPolicy = policy.AvoidLocalLiveHolders
+            ? ConflictPolicy.AvoidLiveHolders
+            : ConflictPolicy.AllowOverlap;
+        HashSet<AccountEmail> excludeLocal = localPick is null ? [] : [localPick.Candidate.Email];
+
+        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(roster, holders, excludeLocal, requireKey: false, conflictPolicy, now, cancellationToken)
+            ?? await failover.SelectNextCiAccountAsync(roster, holders, excluded: null, requireKey: false, conflictPolicy, now, cancellationToken)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, conflictPolicy)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, conflictPolicy);
+
+        return Results.Ok(new
+        {
+            computedAt = now,
+            nextLocalPick = localPick?.Candidate.Email.Value,
+            nextCiPick = nextCiPick?.Value,
+            burnNow = ranked.Where(static r => r.IsBurnNow).Select(static r => r.Candidate.Email.Value).ToList(),
+            policy = new
+            {
+                burnNowWindowHours = policy.BurnNowWindowHours,
+                rotateThresholdPercent = policy.RotateThresholdPercent,
+                avoidLocalLiveHolders = policy.AvoidLocalLiveHolders,
+            },
+            ranked = ranked.Select(static item => new
+            {
+                email = item.Candidate.Email.Value,
+                standing = item.Standing.ToString().ToLowerInvariant(),
+                weeklyResetsAt = item.WeeklyResetsAt,
+                nextResetAt = item.NextResetAt,
+                headroomPercent = item.HeadroomPercent,
+                worstUsedPercent = item.WorstUsedPercent,
+                isBurnNow = item.IsBurnNow,
+                isHeldLiveOnOnlineSide = item.IsHeldLiveOnOnlineSide,
+            }).ToList(),
+        });
+    }
+
+    private static async Task<IResult> HandleDiagnosticsAsync(
+        int? limit,
+        DiagnosticsRingBuffer diagnostics,
+        HealthCheckService healthChecks,
+        RollingJsonLogProvider? logProvider,
+        FleetRuntimeConfig? runtimeConfig,
+        CancellationToken cancellationToken)
+    {
+        HealthReport health = await healthChecks.CheckHealthAsync(cancellationToken);
+        int boundedLimit = limit is int requested && requested > 0 ? Math.Min(requested, diagnostics.Capacity) : diagnostics.Capacity;
+        IReadOnlyList<DiagnosticEntry> entries = diagnostics.Snapshot(boundedLimit);
+        LogRetentionStats? logs = logProvider?.GetRetentionStats();
+        (Uri? webhookEndpoint, string? webhookSource) = AppEventBus.ResolveWebhookWithSource(
+            runtimeConfig?.CiAutomation,
+            Environment.GetEnvironmentVariable);
+
+        return Results.Ok(new
+        {
+            health = new
+            {
+                status = health.Status.ToString(),
+                totalDurationMs = Math.Round(health.TotalDuration.TotalMilliseconds, 2),
+                checks = health.Entries.ToDictionary(
+                    static pair => pair.Key,
+                    static pair => new { status = pair.Value.Status.ToString(), description = pair.Value.Description }),
+            },
+            capacity = diagnostics.Capacity,
+            totalRecorded = diagnostics.TotalRecorded,
+            logs,
+            webhookConfigured = webhookEndpoint is not null,
+            webhookSource,
+            entries,
+        });
+    }
+
+    private static string ComputeStrongEtag(string json)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(json));
+        return "\"" + Convert.ToHexStringLower(hash)[..32] + "\"";
+    }
+
+    private static bool MatchesIfNoneMatch(HttpRequest request, string etag)
+    {
+        if (!request.Headers.TryGetValue(HeaderNames.IfNoneMatch, out Microsoft.Extensions.Primitives.StringValues values) || values.Count == 0)
+        {
+            return false;
+        }
+
+        return values
+            .Where(static raw => !string.IsNullOrWhiteSpace(raw))
+            .SelectMany(static raw => raw!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Any(token => token == "*" || string.Equals(token, etag, StringComparison.Ordinal));
+    }
+
+    private static string? ReadString(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private static int? ReadInt(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out int number) ? number : null;
+}

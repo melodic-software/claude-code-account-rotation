@@ -8,24 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// The follower as the leader's child: <c>wsl.exe -d &lt;distribution&gt; -u
-/// &lt;user&gt; --exec &lt;wrapper&gt; --follower &lt;executablePath&gt; --port &lt;port&gt; [--config &lt;path&gt;]</c>.
-/// The wrapper is <c>claude-code-account-rotation-follower-log</c> beside the
-/// configured binary. <c>--exec</c> is that wrapper; <c>--follower</c> is the
-/// binary <see cref="PeerLaunch.ExecutablePath"/> names, so a renamed build is
-/// the process that actually starts. The wrapper keeps the follower's stdout.
-/// <para>
-/// Design decision 3 makes the follower leader-spawned, so nothing is
-/// installed in the distro that a running leader does not start. This class is
-/// deliberately thin: it starts the child, reports whether it is alive, and
-/// reports whether its distribution is running.
-/// Whether the side is <i>usable</i> is a different question, answered by
-/// <see cref="IPeerRotationInstance.ReadDashboardAsync"/>, because a
-/// <c>wsl.exe</c> that exited says nothing about a follower the operator
-/// started themselves.
-/// </para>
-/// </summary>
 internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDisposable
 {
     private readonly PeerLaunch _launch;
@@ -41,7 +23,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         ArgumentException.ThrowIfNullOrWhiteSpace(leaderVersion);
     }
 
-    /// <summary>Starts what <paramref name="startInfo"/> describes in place of <c>wsl.exe</c>, so a test can run a real child.</summary>
     internal WslDistributionPeerHost(SideName side, PeerLaunch launch, Func<ProcessStartInfo> startInfo, ILogger<WslDistributionPeerHost> logger)
     {
         ArgumentNullException.ThrowIfNull(launch);
@@ -111,12 +92,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
     }
 
-    /// <summary>
-    /// Asks <c>wsl.exe --list --running --quiet</c>, which only enumerates
-    /// distributions and so never boots one: a distribution kept off for
-    /// maintenance stays off. A <c>wsl.exe</c> that cannot be started, fails,
-    /// or does not answer within <see cref="_runningListBound"/> says false.
-    /// </summary>
     public async Task<bool> IsDistributionRunningAsync(CancellationToken cancellationToken)
     {
         using System.Diagnostics.Process list = new() { StartInfo = RunningListStartInfo() };
@@ -159,13 +134,8 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
 
     private static readonly TimeSpan _runningListBound = TimeSpan.FromSeconds(10);
 
-    /// <summary><c>wsl.exe</c> by full path, never resolved through the working directory or PATH.</summary>
     internal static string WslExecutable { get; } = Path.Combine(Environment.SystemDirectory, "wsl.exe");
 
-    /// <summary>
-    /// The list command, separated so a test can assert it without spawning
-    /// anything. <c>wsl.exe</c> writes UTF-16 unless <c>WSL_UTF8=1</c>.
-    /// </summary>
     public static ProcessStartInfo RunningListStartInfo()
     {
         ProcessStartInfo start = new(WslExecutable)
@@ -180,15 +150,12 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         start.ArgumentList.Add("--list");
         start.ArgumentList.Add("--running");
         start.ArgumentList.Add("--quiet");
+        // wsl.exe writes UTF-16 without this:
+        // https://github.com/microsoft/WSL/releases/tag/0.64.0
         start.Environment["WSL_UTF8"] = "1";
         return start;
     }
 
-    /// <summary>
-    /// Whether <paramref name="distribution"/> is one of the names <paramref name="output"/>
-    /// lists, one per line. NULs are dropped first, so a <c>wsl.exe</c> too old to
-    /// honor <c>WSL_UTF8</c> still matches.
-    /// </summary>
     public static bool IsListed(string output, string distribution)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -212,11 +179,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
     }
 
-    /// <summary>
-    /// Starts the child under <see cref="_mutex"/>, so two starts cannot both
-    /// spawn one. Nothing here touches the child once it is started: its exit
-    /// handler runs under the child's own lock and takes <see cref="_mutex"/>.
-    /// </summary>
     private Result<Unit, string> StartChild()
     {
         System.Diagnostics.Process child = new()
@@ -245,13 +207,8 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// Whether <paramref name="child"/> is still running. Never called under
-    /// <see cref="_mutex"/>: <see cref="System.Diagnostics.Process.HasExited"/>
-    /// can raise <see cref="System.Diagnostics.Process.Exited"/> under the
-    /// child's own lock, and that handler takes <see cref="_mutex"/>. A child
-    /// disposed meanwhile is not running.
-    /// </summary>
+    // Never call this under _mutex: HasExited can raise Exited under the process's own lock, and that handler takes _mutex:
+    // https://github.com/dotnet/runtime/blob/main/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.cs
     private static bool IsAlive(System.Diagnostics.Process? child)
     {
         try
@@ -264,13 +221,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
     }
 
-    /// <summary>
-    /// The <c>wsl.exe</c> start, separated so a test can assert it without
-    /// spawning anything. The leader's version crosses into the distribution in
-    /// <see cref="FollowerUpgrade.LeaderVersionVariable"/>, which
-    /// <c>WSLENV</c> must list for <c>wsl.exe</c> to pass it. Any list the
-    /// leader inherited is kept. A follower that predates the variable ignores it.
-    /// </summary>
     public static ProcessStartInfo StartInfo(PeerLaunch launch, string leaderVersion, string? inheritedWslEnv)
     {
         ArgumentNullException.ThrowIfNull(launch);
@@ -284,23 +234,14 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
             start.ArgumentList.Add(argument);
         }
 
+        // wsl.exe passes a Windows variable into the distribution only when WSLENV lists it:
+        // https://learn.microsoft.com/en-us/windows/wsl/filesystems#share-environment-variables-between-windows-and-wsl-with-wslenv
         const string shared = FollowerUpgrade.LeaderVersionVariable + "/u";
         start.Environment[FollowerUpgrade.LeaderVersionVariable] = leaderVersion;
         start.Environment["WSLENV"] = string.IsNullOrEmpty(inheritedWslEnv) ? shared : inheritedWslEnv + ":" + shared;
         return start;
     }
 
-    /// <summary>
-    /// The command line, separated so a test can assert it without spawning anything.
-    /// <para>
-    /// <c>--exec</c> is the wrapper beside <see cref="PeerLaunch.ExecutablePath"/>.
-    /// <c>--follower</c> is that path, so the wrapper runs the configured binary
-    /// rather than a hard-coded sibling name. The configured path is a Linux path
-    /// spelled on Windows, so the sibling wrapper is built by splitting on
-    /// <c>/</c> and rejoining with <c>/</c>.
-    /// <see cref="Path.GetDirectoryName(string)"/> would emit backslashes.
-    /// </para>
-    /// </summary>
     public static IReadOnlyList<string> Arguments(PeerLaunch launch)
     {
         ArgumentNullException.ThrowIfNull(launch);
@@ -321,21 +262,15 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         return arguments;
     }
 
-    /// <summary>The follower-log wrapper in the same directory as <paramref name="executablePath"/>.</summary>
     private static string WrapperPath(string executablePath)
     {
+        // A Linux path handled on Windows, where System.IO.Path would write backslashes:
+        // https://learn.microsoft.com/en-us/dotnet/api/system.io.path.directoryseparatorchar
         string[] segments = executablePath.Split('/');
         segments[^1] = "claude-code-account-rotation-follower-log";
         return string.Join('/', segments);
     }
 
-    /// <summary>
-    /// The leader going away takes the side with it, which is what design 11's
-    /// "the follower is its child, so down too" says. A <c>wsl.exe</c> child is
-    /// not in a job object, so this is a request rather than a guarantee: the
-    /// in-distro process can outlive a killed leader, and the crash table is
-    /// written for exactly that.
-    /// </summary>
     public void Dispose()
     {
         System.Diagnostics.Process? child;
@@ -355,10 +290,6 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         child.Dispose();
     }
 
-    /// <summary>
-    /// Reports the exit of the child this host still tracks. An exit after
-    /// <see cref="Dispose"/>, or of a child a later start has replaced, is not reported.
-    /// </summary>
     private void OnChildExited(object? sender, EventArgs e)
     {
         int exitCode;

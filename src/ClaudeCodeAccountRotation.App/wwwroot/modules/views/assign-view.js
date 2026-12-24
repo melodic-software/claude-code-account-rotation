@@ -150,7 +150,8 @@ function collectAssignLimitSources(rows, accounts) {
 }
 
 function buildAssignHeader(options) {
-  const { roles, state, onStateChange, onSmartFill, onJumpKillSwitches } = options;
+  const { roles, state, api, onStateChange, onSmartFill, onSmartRotate, onJumpKillSwitches } =
+    options;
   const header = el("div", "view-header");
   const titles = el("div", "view-titles");
   titles.appendChild(el("h1", "view-title", "Assign roles"));
@@ -173,6 +174,27 @@ function buildAssignHeader(options) {
   guardLabel.appendChild(el("span", null, "Avoid live holders"));
   headerActions.appendChild(guardLabel);
 
+  if (typeof api?.smartRotateCi === "function") {
+    const rotateKey = "ci:smart-rotate";
+    const rotateBusy = Boolean(api.isActionInFlight?.(rotateKey));
+    const rotateBtn = el("button", "btn primary sm");
+    rotateBtn.type = "button";
+    rotateBtn.dataset.actionKey = rotateKey;
+    rotateBtn.disabled = rotateBusy;
+    if (rotateBusy) {
+      rotateBtn.setAttribute("aria-busy", "true");
+      const spin = el("span", "spinner");
+      spin.setAttribute("aria-hidden", "true");
+      rotateBtn.appendChild(spin);
+    } else {
+      rotateBtn.appendChild(icon("refresh", { size: 14 }));
+    }
+    rotateBtn.appendChild(el("span", null, "Smart rotate CI"));
+    rotateBtn.title = "Rotate exhausted CI roles to the next non-local burn-order account";
+    rotateBtn.addEventListener("click", onSmartRotate);
+    headerActions.appendChild(rotateBtn);
+  }
+
   if (roles.length) {
     const smartBtn = el("button", "btn secondary sm");
     smartBtn.type = "button";
@@ -191,6 +213,64 @@ function buildAssignHeader(options) {
   }
   header.appendChild(headerActions);
   return header;
+}
+
+function buildAttributionRow(item) {
+  const laneName = item.role || item.lane || "CI lane";
+  const rawPct = Number(item.pctShare ?? item.percentShare ?? item.deltaPercent ?? 0);
+  const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+  const runs = Number(item.runs7d ?? item.runs ?? 0);
+  const row = el("div", "ci-attr-row");
+  const rowHead = el("div", "ci-attr-head");
+  rowHead.appendChild(
+    el("span", null, `${laneName}${runs > 0 ? ` (${pluralize(runs, "run")})` : ""}`),
+  );
+  rowHead.appendChild(el("span", "mono", `${pct}%`));
+  row.appendChild(rowHead);
+
+  const track = el("div", "bar");
+  const fill = el("i", pct >= 50 ? "high" : "ok");
+  fill.style.width = `${pct}%`;
+  if (pct > 0) {
+    fill.dataset.nonzero = "";
+  }
+  track.appendChild(fill);
+  row.appendChild(track);
+  return row;
+}
+
+function buildCiAttributionCard(dashboard, roles) {
+  const entries = Array.isArray(dashboard?.ciLaneAttribution)
+    ? dashboard.ciLaneAttribution
+    : Array.isArray(dashboard?.laneAttribution)
+      ? dashboard.laneAttribution
+      : [];
+  if (!entries.length && !roles.length) {
+    return null;
+  }
+  const card = el("section", "surface-card ci-attribution-card");
+  const head = el("div", "card-head-row");
+  head.appendChild(el("h2", "card-title", "7-day quota share by CI lane"));
+  head.appendChild(el("span", "muted mono", "ci_lane_usage_delta_percent"));
+  card.appendChild(head);
+
+  if (!entries.length) {
+    card.appendChild(
+      el(
+        "p",
+        "muted",
+        "Per-lane 7-day quota attribution appears here as CI runs complete on assigned roles.",
+      ),
+    );
+    return card;
+  }
+
+  const list = el("div", "ci-attribution-list");
+  for (const item of entries) {
+    list.appendChild(buildAttributionRow(item));
+  }
+  card.appendChild(list);
+  return card;
 }
 
 function buildCatalogNoticeCard(notice, api, onRerender) {
@@ -584,40 +664,51 @@ export function createAssignView() {
       const blocked = needed.some((email) => gates[email].questions.blocked);
       const appState = applyState(rows);
       const off = appState.disabled || blocked || running;
+      const batchBusy =
+        typeof api?.isActionInFlight === "function"
+          ? Boolean(api.isActionInFlight("assign:batch"))
+          : Boolean(api?.isBusy?.());
+      applyBtn.dataset.actionKey = "assign:batch";
       applyBtn.textContent = appState.text;
       applyBtn.toggleAttribute("data-blocked", off);
-      applyBtn.disabled = off || api.isBusy();
+      applyBtn.disabled = off || batchBusy;
       status.textContent = said || changeSummary(rows);
       return rows;
     }
 
     function sendAssignBatch(payload) {
-      void api.mutate("/api/assign", "POST", payload, (result) => {
-        if (!result.ok) {
-          said = refused(result.body);
-          onRerender();
-          return null;
-        }
-        running = true;
-        said = "";
-        return api
-          .followAssignJob(result.body, (job) => {
-            results = {};
-            job.rows.forEach((row, index) => {
-              results[roleKey(payload.rows[index].role)] = jobRowView(row);
-            });
-            sync();
-          })
-          .then((done) => {
-            running = false;
-            if (done) {
-              choicesByKey.clear();
-              sendsByKey.clear();
-              said = jobSummary(done).text;
-            }
+      void api.mutate(
+        "/api/assign",
+        "POST",
+        payload,
+        (result) => {
+          if (!result.ok) {
+            said = refused(result.body);
             onRerender();
-          });
-      });
+            return null;
+          }
+          running = true;
+          said = "";
+          return api
+            .followAssignJob(result.body, (job) => {
+              results = {};
+              job.rows.forEach((row, index) => {
+                results[roleKey(payload.rows[index].role)] = jobRowView(row);
+              });
+              sync();
+            })
+            .then((done) => {
+              running = false;
+              if (done) {
+                choicesByKey.clear();
+                sendsByKey.clear();
+                said = jobSummary(done).text;
+              }
+              onRerender();
+            });
+        },
+        "assign:batch",
+      );
     }
 
     form.addEventListener("submit", (event) => {
@@ -630,7 +721,7 @@ export function createAssignView() {
       for (const email of keyAccounts(rows)) {
         readings[email] = gates[email].questions.read();
       }
-      const payload = batchBody(rows, readings);
+      const payload = batchBody(rows, readings, { allowLiveOverlap: !state.assignGuard });
       if (payload.error) {
         status.textContent = payload.error;
         return;
@@ -663,7 +754,14 @@ export function createAssignView() {
       buildAssignHeader({
         roles,
         state,
+        api,
         onStateChange,
+        onSmartRotate: () => {
+          void api.smartRotateCi?.({
+            avoidLiveHolders: Boolean(state.assignGuard),
+            allowLiveOverlap: !state.assignGuard,
+          });
+        },
         onJumpKillSwitches: () => {
           checkCard.scrollIntoView?.({ behavior: "smooth", block: "start" });
           const orgField = checkCard.querySelector?.('[data-focus-key="assign-org"]');
@@ -734,6 +832,11 @@ export function createAssignView() {
         el("p", "muted", "No roles known yet: run Check roles below, or load the lane catalog."),
       );
       root.appendChild(empty);
+    }
+
+    const attrCard = buildCiAttributionCard(dashboard, roles);
+    if (attrCard) {
+      root.appendChild(attrCard);
     }
 
     root.appendChild(checkCard);

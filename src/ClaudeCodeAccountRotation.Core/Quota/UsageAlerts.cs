@@ -82,36 +82,36 @@ public static class UsageAlerts
     }
 
     /// <summary>
-    /// The roster account, other than <paramref name="except"/>, with the most
-    /// headroom: the lowest figure across its open windows. A paused account, one
-    /// with no 5-hour or 7-day figure, and one with any window spent are never
-    /// named, the same accounts the switch-now prompt never names. Ties go to
-    /// roster order. Null when no account qualifies.
+    /// Returns the next eligible CI spare other than <paramref name="except"/> via
+    /// <see cref="BurnOrderPlanner.SelectNextCiAccount"/>, excluding paused, spent,
+    /// unmeasured, and (when avoided) online live-held accounts; null if none qualifies.
     /// </summary>
-    public static AccountEmail? BestSpare(Roster roster, AccountEmail except, Func<AccountEmail, IReadOnlyList<UsageLimit>> limits, DateTimeOffset now)
+    public static AccountEmail? BestSpare(
+        Roster roster,
+        AccountEmail except,
+        Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
+        DateTimeOffset now,
+        IEnumerable<FleetHolder>? activeLocalHolders = null,
+        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
+        BurnPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(limits);
-        AccountEmail? best = null;
-        double bestUsed = double.MaxValue;
-        foreach (AccountEmail email in roster.Entries.Where(entry => !entry.Paused && entry.Email != except).Select(static entry => entry.Email))
-        {
-            List<UsageLimit> open = [.. Open(limits(email), now)];
-            if (!open.Any(static limit => limit.Kind is LimitKind.Session or LimitKind.WeeklyAll)
-                || open.Any(static limit => limit.Percent >= 100))
-            {
-                continue;
-            }
 
-            double used = open.Max(static limit => limit.Percent);
-            if (used < bestUsed)
-            {
-                best = email;
-                bestUsed = used;
-            }
+        List<BurnCandidate> candidates = new(roster.Entries.Count);
+        for (int index = 0; index < roster.Entries.Count; index++)
+        {
+            RosterEntry entry = roster.Entries[index];
+            candidates.Add(BurnCandidate.From(entry, limits(entry.Email), now, rosterOrder: index));
         }
 
-        return best;
+        return BurnOrderPlanner.SelectNextCiAccount(
+            candidates,
+            activeLocalHolders,
+            new HashSet<AccountEmail> { except },
+            now,
+            policy,
+            conflictPolicy);
     }
 
     private static IEnumerable<UsageLimit> Open(IReadOnlyList<UsageLimit> limits, DateTimeOffset now) =>

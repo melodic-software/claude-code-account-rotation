@@ -60,6 +60,30 @@ public sealed partial class ApiKeyAutoRotationTests
         switches[Metered].ShouldBe("false");
     }
 
+    [Fact]
+    public async Task TogglingAvoidLocalLiveHoldersAtRuntimeControlsWhetherLiveHeldSpareIsSelected()
+    {
+        (AppFactory factory, _, ScriptedSecretWriter secretWriter, _, Dictionary<string, string> switches, _, _) =
+            await StartWithSwitchAsync("true", creditLeft: false, withSpare: true);
+        await using AppFactory app = factory;
+        await factory.WriteStateFileAsync("spare@example.com", Token);
+
+        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotationPassResult blocked = await coordinator.RunPassAsync(Token);
+        blocked.RolesRotated.ShouldBe(0);
+        secretWriter.Writes.ShouldBeEmpty();
+        switches[Metered].ShouldBe("false");
+
+        App.Fleet.FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<App.Fleet.FleetRuntimeConfig>();
+        (await runtimeConfig.UpdateCiAutomationAsync(runtimeConfig.CiAutomation with { AvoidLocalLiveHolders = false }, Token))
+            .IsSuccess.ShouldBeTrue();
+
+        ApiKeyAutoRotationPassResult allowed = await coordinator.RunPassAsync(Token);
+        allowed.RolesRotated.ShouldBe(1);
+        secretWriter.Writes.ShouldHaveSingleItem().Value.ShouldBe("sk-ant-spare@example.com");
+        switches[Metered].ShouldBe("true");
+    }
+
     private sealed partial class MemorySecretStore
     {
         public Action<AccountEmail>? OnRead { get; set; }

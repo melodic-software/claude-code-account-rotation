@@ -7,45 +7,15 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Runs the unmodified CLI with an argument list (never a joined command line),
-/// optionally under <c>CLAUDE_CONFIG_DIR</c>, and kills the process at the
-/// timeout. A non-zero exit, a timeout, or unparsable output is a failure
-/// carrying a short classified sentence, except the exit code 1 with which
-/// <c>auth status</c> answers for a folder holding no login. Two commands run this way: <c>auth status
-/// --json</c>, the authority on which account a folder holds, and <c>auth
-/// logout</c>, which logs a removed account out of its folder.
-/// <para>
-/// A failure carries the command and its exit code, or which kind of failure it
-/// was, and nothing the child wrote. What the child wrote goes to the log, cut
-/// off at <see cref="LoggedOutputLimit"/> characters, never into the returned
-/// string: those strings are embedded verbatim in the responses the page
-/// renders, and the child's output is on the wrong side of that boundary
-/// whatever it happens to hold.
-/// </para>
-/// </summary>
 internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus, IClaudeCliLogout
 {
     private static readonly string[] _statusArguments = ["auth", "status", "--json"];
     private static readonly string[] _logoutArguments = ["auth", "logout"];
 
-    /// <summary>
-    /// How much of a child's printout one log line may quote. A CLI failure is a
-    /// sentence or two, and 400 characters covers that while leaving room for the
-    /// warning template in a typical log record. Anything longer is the case the
-    /// cap exists for (a dumped document, a token, a stack), and
-    /// <see cref="TruncationMarker"/> says the log is not the whole printout.
-    /// </summary>
     private const int LoggedOutputLimit = 400;
 
     private const string TruncationMarker = " (truncated)";
 
-    /// <summary>
-    /// How long to keep reading after a kill. The timeout token is already
-    /// canceled, so this bound is a fresh source: long enough for a killed child
-    /// to finish flushing what it had written, and short enough that a pipe that
-    /// never closes cannot hold the caller.
-    /// </summary>
     private static readonly TimeSpan _pipeDrainAfterKill = TimeSpan.FromSeconds(2);
 
     private readonly ClaudeExecutable _executable;
@@ -53,7 +23,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
     private readonly TimeSpan _timeout;
     private readonly ILogger<ClaudeCliProcessAuthStatus> _logger;
 
-    /// <param name="liveConfigDirectory">The folder a read without one runs under, from <see cref="ClaudeCliUsageReader.ConfigDirectoryFor"/>: null for the CLI's default layout, a failure when the CLI cannot be pointed at the live one.</param>
     public ClaudeCliProcessAuthStatus(ClaudeExecutable executable, Result<string?, string> liveConfigDirectory, TimeSpan timeout, ILogger<ClaudeCliProcessAuthStatus> logger)
     {
         ArgumentNullException.ThrowIfNull(executable);
@@ -95,14 +64,10 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         return run.IsFailure ? Result<Unit, string>.Failure(run.Error) : Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// Whether a non-zero exit is the CLI saying that nobody is logged in: exit
-    /// code 1 (https://code.claude.com/docs/en/cli-reference) with the status
-    /// document, whose <c>loggedIn</c> is false. Exit code 1 with anything else
-    /// is a failed run.
-    /// </summary>
     private static bool IsLoggedOutAnswer(int exitCode, string output)
     {
+        // `claude auth status` exits with 1 when nobody is logged in:
+        // https://code.claude.com/docs/en/cli-reference
         if (exitCode != 1)
         {
             return false;
@@ -121,7 +86,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         }
     }
 
-    /// <param name="isAnswer">Whether a non-zero exit code with that standard output is an answer rather than a failure.</param>
     private async Task<Result<string, string>> RunAsync(string[] arguments, string? configDirectory, Func<int, string, bool> isAnswer, CancellationToken cancellationToken)
     {
         string command = "claude " + string.Join(' ', arguments);
@@ -171,12 +135,6 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
         return Result<string, string>.Failure(command + " exited with code " + exitCode + "; see the log for what it printed");
     }
 
-    /// <summary>
-    /// Reads whatever both pipes still have after <see cref="ChildProcess.TryKill"/>.
-    /// The caller's token may already be canceled, and the timeout token always is,
-    /// so the bound is a new source. A read that faults or does not finish is
-    /// observed here; its text is not.
-    /// </summary>
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Drains child-process stdout/stderr read tasks started by the caller after killing the process; this host has no SynchronizationContext.")]
     private static async Task<string> PrintedAfterKillAsync(Task<string> standardOutput, Task<string> standardError)
     {

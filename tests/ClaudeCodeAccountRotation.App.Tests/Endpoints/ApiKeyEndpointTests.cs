@@ -57,6 +57,15 @@ public sealed class ApiKeyEndpointTests
             .Single(account => account["email"]!.GetValue<string>() == email)["roster"]?.AsObject();
     }
 
+    private static async Task StoreKeyAsync(HttpClient client)
+    {
+        using HttpResponseMessage put = await client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
+        put.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    private static async Task<JsonObject> BodyAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+
     private static string[] AppDataListing(AppFactory factory) =>
         [.. Directory.EnumerateFileSystemEntries(factory.AppData, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
 
@@ -83,8 +92,7 @@ public sealed class ApiKeyEndpointTests
         (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
-        using HttpResponseMessage put = await client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
-        put.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await StoreKeyAsync(client);
 
         using HttpResponseMessage response = await client.DeleteAsync(ApiKey(Parked), TestContext.Current.CancellationToken);
 
@@ -104,7 +112,7 @@ public sealed class ApiKeyEndpointTests
         string roster = await File.ReadAllTextAsync(Path.Combine(factory.AppData, "roster.json"), TestContext.Current.CancellationToken);
 
         using HttpResponseMessage response = await client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
-        JsonObject refusal = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        JsonObject refusal = await BodyAsync(response);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         refusal["message"]!.GetValue<string>().ShouldBe("no Secret Service provider (stand-in)");
@@ -128,7 +136,7 @@ public sealed class ApiKeyEndpointTests
         string[] before = AppDataListing(factory);
 
         using HttpResponseMessage response = await client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
-        string message = (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["message"]!.GetValue<string>();
+        string message = (await BodyAsync(response))["message"]!.GetValue<string>();
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         message.ShouldBe(probe.Error);
@@ -276,15 +284,6 @@ public sealed class ApiKeyEndpointTests
     private static readonly string _manualCommand = OperatingSystem.IsWindows()
         ? "cmdkey /delete:" + Target
         : "unlock the keyring, then run secret-tool clear kind console-api-key email " + Parked;
-
-    private static async Task StoreKeyAsync(HttpClient client)
-    {
-        using HttpResponseMessage put = await client.PutAsJsonAsync(ApiKey(Parked), new { key = PlantedKey }, TestContext.Current.CancellationToken);
-        put.StatusCode.ShouldBe(HttpStatusCode.OK);
-    }
-
-    private static async Task<JsonObject> BodyAsync(HttpResponseMessage response) =>
-        (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
 
     [Fact]
     public async Task ARecordedKeyTheStoreCannotDeleteKeepsTheAccountAndItsRecordUntilARetrySucceeds()

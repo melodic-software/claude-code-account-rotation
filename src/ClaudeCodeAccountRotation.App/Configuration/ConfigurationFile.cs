@@ -95,6 +95,21 @@ internal static class ConfigurationFile
             return Refused(" has admittedRateLimitTiers that is not an array of strings");
         }
 
+        if (raw["observability"] is JsonNode observabilityNode && ParseObservability(observabilityNode) is null)
+        {
+            return Refused(" has observability that is not an object with valid retention/export fields");
+        }
+
+        if (raw["ciAutomation"] is JsonNode ciAutomationNode && ParseCiAutomation(ciAutomationNode) is null)
+        {
+            return Refused(" has ciAutomation that is not an object with valid automation policy fields");
+        }
+
+        if (raw["ui"] is JsonNode uiNode && ParseUiPreferences(uiNode) is null)
+        {
+            return Refused(" has ui that is not an object with valid UI preference fields");
+        }
+
         if (raw.TryGetPropertyValue("travelReserve", out JsonNode? topLevelReserve) && topLevelReserve is not null)
         {
             onNotice?.Invoke("Ignoring deprecated travelReserve configuration; peer-to-peer mode replaces travel reserve.");
@@ -168,6 +183,42 @@ internal static class ConfigurationFile
         ["admittedRateLimitTiers"] = StringArrayToJson(configuration.AdmittedRateLimitTiers),
         ["machine"] = FleetConfigurationParser.ToJson(configuration.Machine),
         ["remotePeers"] = FleetConfigurationParser.ToJson(configuration.RemotePeers),
+        ["observability"] = configuration.Observability is ObservabilityOptions obs
+            ? new JsonObject
+            {
+                ["logMaxFileBytes"] = obs.LogMaxFileBytes,
+                ["logMaxFiles"] = obs.LogMaxFiles,
+                ["diagnosticsRingCapacity"] = obs.DiagnosticsRingCapacity,
+                ["otlpEndpoint"] = obs.OtlpEndpoint,
+                ["hashAccountEmailsInMetrics"] = obs.HashAccountEmailsInMetrics,
+            }
+            : null,
+        ["ciAutomation"] = configuration.CiAutomation is CiAutomationOptions ci
+            ? new JsonObject
+            {
+                ["apiKeyAutoRotationEnabled"] = ci.ApiKeyAutoRotationEnabled,
+                ["oauthCiAutoRotationEnabled"] = ci.OAuthCiAutoRotationEnabled,
+                ["rotateThresholdPercent"] = ci.RotateThresholdPercent,
+                ["requeueLimitFailedRuns"] = ci.RequeueLimitFailedRuns,
+                ["avoidLocalLiveHolders"] = ci.AvoidLocalLiveHolders,
+                ["staleThresholdMinutes"] = ci.StaleThresholdMinutes,
+                ["burnNowWindowHours"] = ci.BurnNowWindowHours,
+                ["webhookUrl"] = ci.WebhookEndpoint,
+                ["allowMcpSmartRotate"] = ci.AllowMcpSmartRotate,
+            }
+            : null,
+        ["ui"] = configuration.Ui is UiPreferencesOptions ui
+            ? new JsonObject
+            {
+                ["preset"] = ui.Preset,
+                ["mode"] = ui.Mode,
+                ["accentHue"] = ui.AccentHue,
+                ["shell"] = ui.Shell,
+                ["density"] = ui.Density,
+                ["typography"] = ui.Typography,
+                ["radiusLg"] = ui.RadiusLg,
+            }
+            : null,
     };
 
     private static JsonArray PeersToJson(IReadOnlyList<PeerConfiguration>? peers)
@@ -239,7 +290,10 @@ internal static class ConfigurationFile
             TrimmedStringList(raw, "extraTokenSecrets") ?? defaults.ExtraTokenSecrets,
             raw["apiKeyAutoRotation"] is JsonNode autoRotation ? ApiKeyAutoRotation(autoRotation) : defaults.ApiKeyAutoRotation,
             RawStringList(raw, "admittedSubscriptionTiers") ?? defaults.AdmittedSubscriptionTiers,
-            RawStringList(raw, "admittedRateLimitTiers") ?? defaults.AdmittedRateLimitTiers);
+            RawStringList(raw, "admittedRateLimitTiers") ?? defaults.AdmittedRateLimitTiers,
+            Observability: raw["observability"] is JsonNode obsNode ? ParseObservability(obsNode) : defaults.Observability,
+            CiAutomation: raw["ciAutomation"] is JsonNode ciNode ? ParseCiAutomation(ciNode) : defaults.CiAutomation,
+            Ui: raw["ui"] is JsonNode uiNode ? ParseUiPreferences(uiNode) : defaults.Ui);
     }
 
     private static bool IsStringArray(JsonNode node) =>
@@ -288,6 +342,151 @@ internal static class ConfigurationFile
         }
 
         return new ApiKeyAutoRotationConfiguration(enabled, pollMinutes);
+    }
+
+    private static ObservabilityOptions? ParseObservability(JsonNode node)
+    {
+        if (node is not JsonObject settings)
+        {
+            return null;
+        }
+
+        if (!TryOptionalInt64(settings, "logMaxFileBytes", ObservabilityOptions.DefaultLogMaxFileBytes, out long maxBytes)
+            || !TryOptionalInt32(settings, "logMaxFiles", ObservabilityOptions.DefaultLogMaxFiles, out int maxFiles)
+            || !TryOptionalInt32(settings, "diagnosticsRingCapacity", ObservabilityOptions.DefaultDiagnosticsRingCapacity, out int ringCapacity)
+            || !TryOptionalNullableString(settings, "otlpEndpoint", defaultValue: null, out string? otlpEndpoint)
+            || !TryOptionalBool(settings, "hashAccountEmailsInMetrics", defaultValue: true, out bool hashEmails))
+        {
+            return null;
+        }
+
+        return new ObservabilityOptions(
+            maxBytes,
+            maxFiles,
+            ringCapacity,
+            string.IsNullOrWhiteSpace(otlpEndpoint) ? null : otlpEndpoint.Trim(),
+            hashEmails);
+    }
+
+    private static CiAutomationOptions? ParseCiAutomation(JsonNode node)
+    {
+        if (node is not JsonObject settings)
+        {
+            return null;
+        }
+
+        if (!TryOptionalBool(settings, "apiKeyAutoRotationEnabled", defaultValue: false, out bool apiKeyAuto)
+            || !TryOptionalBool(settings, "oauthCiAutoRotationEnabled", defaultValue: false, out bool oauthAuto)
+            || !TryOptionalInt32(settings, "rotateThresholdPercent", CiAutomationOptions.DefaultRotateThresholdPercent, out int threshold)
+            || !TryOptionalBool(settings, "requeueLimitFailedRuns", defaultValue: true, out bool requeue)
+            || !TryOptionalBool(settings, "avoidLocalLiveHolders", defaultValue: true, out bool avoidLocal)
+            || !TryOptionalInt32(settings, "staleThresholdMinutes", CiAutomationOptions.DefaultStaleThresholdMinutes, out int staleMinutes)
+            || !TryOptionalInt32(settings, "burnNowWindowHours", CiAutomationOptions.DefaultBurnNowWindowHours, out int burnHours)
+            || !TryOptionalNullableString(settings, "webhookUrl", defaultValue: null, out string? webhookUrl)
+            || !TryOptionalBool(settings, "allowMcpSmartRotate", defaultValue: false, out bool allowMcpSmartRotate))
+        {
+            return null;
+        }
+
+        return new CiAutomationOptions(
+            apiKeyAuto,
+            oauthAuto,
+            threshold,
+            requeue,
+            avoidLocal,
+            staleMinutes,
+            burnHours,
+            string.IsNullOrWhiteSpace(webhookUrl) ? null : webhookUrl.Trim(),
+            allowMcpSmartRotate);
+    }
+
+    private static UiPreferencesOptions? ParseUiPreferences(JsonNode node)
+    {
+        if (node is not JsonObject settings)
+        {
+            return null;
+        }
+
+        if (!TryOptionalString(settings, "preset", UiPreferencesOptions.DefaultPreset, out string preset)
+            || !TryOptionalString(settings, "mode", UiPreferencesOptions.DefaultMode, out string mode)
+            || !TryOptionalInt32(settings, "accentHue", UiPreferencesOptions.DefaultAccentHue, out int accentHue)
+            || !TryOptionalString(settings, "shell", UiPreferencesOptions.DefaultShell, out string shell)
+            || !TryOptionalString(settings, "density", UiPreferencesOptions.DefaultDensity, out string density)
+            || !TryOptionalString(settings, "typography", UiPreferencesOptions.DefaultTypography, out string typography)
+            || !TryOptionalInt32(settings, "radiusLg", UiPreferencesOptions.DefaultRadiusLg, out int radiusLg))
+        {
+            return null;
+        }
+
+        return new UiPreferencesOptions(
+            preset.Trim().ToLowerInvariant(),
+            mode.Trim().ToLowerInvariant(),
+            accentHue,
+            shell.Trim().ToLowerInvariant(),
+            density.Trim().ToLowerInvariant(),
+            typography.Trim().ToLowerInvariant(),
+            radiusLg);
+    }
+
+    private static bool TryOptionalBool(JsonObject obj, string key, bool defaultValue, out bool value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
+    }
+
+    private static bool TryOptionalInt32(JsonObject obj, string key, int defaultValue, out int value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
+    }
+
+    private static bool TryOptionalInt64(JsonObject obj, string key, long defaultValue, out long value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
+    }
+
+    private static bool TryOptionalString(JsonObject obj, string key, string defaultValue, out string value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        if (node is JsonValue jsonValue && jsonValue.TryGetValue(out string? parsed) && !string.IsNullOrWhiteSpace(parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryOptionalNullableString(JsonObject obj, string key, string? defaultValue, out string? value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
     }
 
     /// <summary>

@@ -124,7 +124,7 @@ public sealed class GhVariableWriterTests : IDisposable
     public async Task A404FromAStandInGhIsOneCallAndNoCreate()
     {
         string calls = Path.Combine(_root, "calls");
-        string gh = await StandInAsync(calls, "printf '%s' '" + Recorded404Body + "'\nprintf 'gh: Not Found (HTTP 404)\\n' >&2\nexit 1\n");
+        string gh = StandIn(calls, "printf '%s' '" + Recorded404Body + "'\nprintf 'gh: Not Found (HTTP 404)\\n' >&2\nexit 1\n");
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
         Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken);
@@ -140,7 +140,7 @@ public sealed class GhVariableWriterTests : IDisposable
     {
         string calls = Path.Combine(_root, "calls");
         string stamps = Path.Combine(_root, "stamps");
-        string gh = await StandInAsync(calls, "echo \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\nsleep 0.2\necho \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\nexit 0\n");
+        string gh = StampedStandIn(calls, stamps, "sleep 0.2");
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
         Result<Unit, GhApiFailure>[] both = await Task.WhenAll(
@@ -148,7 +148,7 @@ public sealed class GhVariableWriterTests : IDisposable
             writer.SetOrganizationVariableAsync("octo", "PR_REVIEW_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken));
 
         both.ShouldAllBe(static set => set.IsSuccess);
-        long[] at = [.. (await File.ReadAllLinesAsync(stamps, TestContext.Current.CancellationToken)).Select(static line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];
+        long[] at = await StampsAsync(stamps);
         at.Length.ShouldBe(4);
         TimeSpan.FromTicks((at[2] - at[1]) / 100).ShouldBeGreaterThanOrEqualTo(GhWriteGate.Spacing);
     }
@@ -172,7 +172,7 @@ public sealed class GhVariableWriterTests : IDisposable
     {
         string calls = Path.Combine(_root, "calls");
         string stamps = Path.Combine(_root, "stamps");
-        string gh = await StandInAsync(calls, "echo \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\ncat > /dev/null\necho \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\nexit 0\n");
+        string gh = StampedStandIn(calls, stamps, "cat > /dev/null");
         GhSecretWriter secrets = new(gh, TimeSpan.FromSeconds(30), _gate);
         GhVariableWriter variables = new(gh, TimeSpan.FromSeconds(30), _gate);
 
@@ -181,7 +181,7 @@ public sealed class GhVariableWriterTests : IDisposable
         (await variables.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken))
             .IsSuccess.ShouldBeTrue();
 
-        long[] at = [.. (await File.ReadAllLinesAsync(stamps, TestContext.Current.CancellationToken)).Select(static line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];
+        long[] at = await StampsAsync(stamps);
         at.Length.ShouldBe(4);
         (await File.ReadAllLinesAsync(calls, TestContext.Current.CancellationToken))[1].ShouldStartWith("api --method PATCH");
         (at[2] - at[1]).ShouldBeGreaterThanOrEqualTo(1_000_000_000L);
@@ -189,11 +189,16 @@ public sealed class GhVariableWriterTests : IDisposable
 
     /// <summary>A gh that appends its arguments to <paramref name="calls"/>, then runs <paramref name="then"/>.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private async Task<string> StandInAsync(string calls, string then)
+    private string StandIn(string calls, string then) =>
+        StandInScripts.WriteShell(Path.Combine(_root, "gh"), "echo \"$*\" >> '" + calls + "'\n" + then);
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private string StampedStandIn(string calls, string stamps, string between)
     {
-        string gh = Path.Combine(_root, "gh");
-        await File.WriteAllTextAsync(gh, "#!/bin/sh\necho \"$*\" >> '" + calls + "'\n" + then, TestContext.Current.CancellationToken);
-        File.SetUnixFileMode(gh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return gh;
+        string stamp = "echo \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\n";
+        return StandIn(calls, stamp + between + "\n" + stamp + "exit 0\n");
     }
+
+    private static async Task<long[]> StampsAsync(string stamps) =>
+        [.. (await File.ReadAllLinesAsync(stamps, TestContext.Current.CancellationToken)).Select(static line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture))];
 }

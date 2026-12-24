@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -67,6 +68,8 @@ internal sealed partial class PeerSyncService : IDisposable
     private readonly PeerLocalTelemetrySources _localSources;
     private readonly TimeProvider _clock;
     private readonly ILogger<PeerSyncService> _logger;
+    private readonly AppTelemetry? _telemetry;
+    private readonly AppEventBus? _eventBus;
     private readonly ConcurrentDictionary<MachineId, SemaphoreSlim> _peerGates = [];
 
     public PeerSyncService(
@@ -80,7 +83,9 @@ internal sealed partial class PeerSyncService : IDisposable
         PeerSyncCursorStore cursors,
         PeerLocalTelemetrySources localSources,
         TimeProvider clock,
-        ILogger<PeerSyncService> logger)
+        ILogger<PeerSyncService> logger,
+        AppTelemetry? telemetry = null,
+        AppEventBus? eventBus = null)
     {
         ArgumentNullException.ThrowIfNull(transport);
         ArgumentNullException.ThrowIfNull(peers);
@@ -98,6 +103,8 @@ internal sealed partial class PeerSyncService : IDisposable
         _runtimeConfig = runtimeConfig;
         _rosterFile = rosterFile;
         _quota = quota;
+        _telemetry = telemetry;
+        _eventBus = eventBus;
         _usageCache = usageCache;
         _telemetryCache = telemetryCache;
         _cursors = cursors;
@@ -378,7 +385,7 @@ internal sealed partial class PeerSyncService : IDisposable
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            _ = exception;
+            LogBestEffortSyncFailed(machine.Value, exception.GetType().Name, exception.Message);
         }
     }
 
@@ -397,6 +404,8 @@ internal sealed partial class PeerSyncService : IDisposable
 
         SemaphoreSlim gate = _peerGates.GetOrAdd(machine, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
+        using Activity? activity = _telemetry?.StartActivity("peer.sync");
+        activity?.SetTag("peer.machine", peer.Machine.Value);
         var stopwatch = Stopwatch.StartNew();
         try
         {
@@ -566,7 +575,7 @@ internal sealed partial class PeerSyncService : IDisposable
         }
         catch (JsonException exception)
         {
-            _ = exception;
+            LogProbeResponseParseFailed(peer.Machine.Value, exception.Message);
         }
 
         bool drift = !string.IsNullOrWhiteSpace(appVersion)
@@ -797,6 +806,15 @@ internal sealed partial class PeerSyncService : IDisposable
             };
 
         _ = await _telemetryCache.UpsertAsync(offline, cancellationToken);
+        if (existing is { Online: true } && _eventBus is not null)
+        {
+            _ = _eventBus.Publish(AppEventTypes.PeerOffline, new JsonObject
+            {
+                ["machineId"] = peer.Machine.Value,
+                ["label"] = peer.Label,
+                ["error"] = sanitizedError,
+            });
+        }
     }
 
     private static PeerSideTelemetry MarkSideOffline(PeerSideTelemetry side) => side with
@@ -808,7 +826,7 @@ internal sealed partial class PeerSyncService : IDisposable
             : side.Detail,
     };
 
-    private static string ExtractErrorMessage(ReadOnlySpan<byte> body, int statusCode)
+    private string ExtractErrorMessage(ReadOnlySpan<byte> body, int statusCode)
     {
         if (!body.IsEmpty)
         {
@@ -821,7 +839,7 @@ internal sealed partial class PeerSyncService : IDisposable
             }
             catch (JsonException exception)
             {
-                _ = exception;
+                LogErrorBodyParseFailed(statusCode, exception.Message);
             }
         }
 
@@ -830,4 +848,13 @@ internal sealed partial class PeerSyncService : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Peer sync with {Machine} failed unexpectedly ({ExceptionType})")]
     private partial void LogPeerSyncFailed(string machine, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Best-effort peer sync with {Machine} failed ({ExceptionType}): {Detail}")]
+    private partial void LogBestEffortSyncFailed(string machine, string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Probe telemetry response from {Machine} could not be parsed as JSON: {Detail}")]
+    private partial void LogProbeResponseParseFailed(string machine, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Error response body for HTTP {StatusCode} from peer could not be parsed as JSON: {Detail}")]
+    private partial void LogErrorBodyParseFailed(int statusCode, string detail);
 }

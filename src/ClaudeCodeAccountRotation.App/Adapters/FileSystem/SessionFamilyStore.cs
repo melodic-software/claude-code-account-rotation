@@ -9,9 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Observed state of one on-disk session family slot for an account.
-/// </summary>
 internal sealed record SessionFamilySlotDetail(
     SessionFamilyId Id,
     string SlotPath,
@@ -25,15 +22,6 @@ internal sealed record SessionFamilySlotDetail(
     public SessionFamilySlot ToCoreSlot() => new(Id, EffectiveState, HeldBy, Returning, HeldByMachine);
 }
 
-/// <summary>
-/// Backward-compatible on-disk layout for <c>1..N</c> independent single-holder
-/// OAuth session families per account:
-/// <list type="bullet">
-/// <item><c>default</c>: <c>profiles/&lt;folder&gt;/.credentials.json</c> + <c>holder.json</c></item>
-/// <item>secondary (<c>s2</c>, <c>s3</c>, ...): <c>profiles/&lt;folder&gt;/sessions/&lt;familyId&gt;/.credentials.json</c> + <c>holder.json</c></item>
-/// </list>
-/// Every move is an atomic same-volume rename; credentials are never copied.
-/// </summary>
 internal sealed class SessionFamilyStore
 {
     public const string SessionsDirectoryName = "sessions";
@@ -50,11 +38,9 @@ internal sealed class SessionFamilyStore
 
     public string ProfilesRoot => _profilesRoot;
 
-    /// <summary>Slot directory for <paramref name="email"/> and <paramref name="familyId"/>.</summary>
     public string SlotPathFor(AccountEmail email, SessionFamilyId familyId) =>
         SlotPathFor(Path.Combine(_profilesRoot, ProfileFolderName.FromEmail(email)), familyId);
 
-    /// <summary>Slot directory inside <paramref name="accountFolder"/> for <paramref name="familyId"/>.</summary>
     public static string SlotPathFor(string accountFolder, SessionFamilyId familyId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accountFolder);
@@ -64,14 +50,8 @@ internal sealed class SessionFamilyStore
             : Path.Combine(root, SessionsDirectoryName, familyId.Value);
     }
 
-    /// <summary>
-    /// Maps a slot path (either <c>profiles/&lt;folder&gt;</c> or
-    /// <c>profiles/&lt;folder&gt;/sessions/&lt;familyId&gt;</c>) back to its
-    /// owning account root folder (<c>profiles/&lt;folder&gt;</c>).
-    /// </summary>
     public string AccountFolderFor(string slotPath) => AccountFolderFor(_profilesRoot, slotPath);
 
-    /// <inheritdoc cref="AccountFolderFor(string)"/>
     public static string AccountFolderFor(string profilesRoot, string slotPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
@@ -92,10 +72,8 @@ internal sealed class SessionFamilyStore
             : relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>Derives the <see cref="SessionFamilyId"/> from a validated slot path.</summary>
     public SessionFamilyId FamilyIdFor(string slotPath) => FamilyIdFor(_profilesRoot, slotPath);
 
-    /// <inheritdoc cref="FamilyIdFor(string)"/>
     public static SessionFamilyId FamilyIdFor(string profilesRoot, string slotPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
@@ -111,11 +89,6 @@ internal sealed class SessionFamilyStore
         return SessionFamilyId.Default;
     }
 
-    /// <summary>
-    /// Unique, collision-free mailbox key for a slot under <paramref name="profilesRoot"/>:
-    /// <c>&lt;accountFolder&gt;</c> for <c>default</c>, and
-    /// <c>&lt;accountFolder&gt;~&lt;familyId&gt;</c> for secondary families.
-    /// </summary>
     public static string SlotKey(string profilesRoot, string slotPath)
     {
         string accountFolderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(AccountFolderFor(profilesRoot, slotPath)));
@@ -123,10 +96,6 @@ internal sealed class SessionFamilyStore
         return family.IsDefault ? accountFolderName : accountFolderName + SlotKeySeparator + family.Value;
     }
 
-    /// <summary>
-    /// Parses a mailbox file name back into its target slot path, account email,
-    /// and direction (claim vs returning export).
-    /// </summary>
     public static bool TryResolveMailboxSlot(
         string profilesRoot,
         string mailboxFileName,
@@ -179,11 +148,6 @@ internal sealed class SessionFamilyStore
         return true;
     }
 
-    /// <summary>
-    /// Lists all session family identifiers on disk for <paramref name="accountFolder"/>,
-    /// always starting with <see cref="SessionFamilyId.Default"/> followed by any
-    /// discovered non-link secondary directories under <c>sessions/</c>.
-    /// </summary>
     public static IReadOnlyList<SessionFamilyId> ListFamilyIds(string accountFolder)
     {
         List<SessionFamilyId> families = [SessionFamilyId.Default];
@@ -213,11 +177,9 @@ internal sealed class SessionFamilyStore
         return families;
     }
 
-    /// <summary>All slot paths (default + secondary) for <paramref name="accountFolder"/>.</summary>
     public static IReadOnlyList<string> AllSlotPaths(string accountFolder) =>
         [.. ListFamilyIds(accountFolder).Select(id => SlotPathFor(accountFolder, id))];
 
-    /// <summary>Reads every family slot for an account using <see cref="SharedStoreSlots"/> when enabled.</summary>
     public static async Task<IReadOnlyList<SessionFamilySlotDetail>> ReadSlotsAsync(
         AccountEmail email,
         string accountFolder,
@@ -244,11 +206,6 @@ internal sealed class SessionFamilyStore
         return results;
     }
 
-    /// <summary>
-    /// Finds the slot path of <paramref name="accountFolder"/> currently held by
-    /// <paramref name="side"/> (matching <paramref name="fingerprint"/> first,
-    /// then any empty slot whose <c>holder.json</c> names <paramref name="side"/>).
-    /// </summary>
     public static Task<string?> FindHeldSlotForSideAsync(
         string accountFolder,
         SideName side,
@@ -292,11 +249,6 @@ internal sealed class SessionFamilyStore
         return sideOnlyMatch;
     }
 
-    /// <summary>
-    /// Finds the slot path currently held by <paramref name="side"/>, or else
-    /// any slot carrying a <c>superseded.json</c> record for <paramref name="side"/>
-    /// (matching <paramref name="fingerprint"/> first).
-    /// </summary>
     public static async Task<string?> FindHeldOrSupersededSlotForSideAsync(
         string accountFolder,
         SideName side,
@@ -317,11 +269,6 @@ internal sealed class SessionFamilyStore
             slotPath => SupersededFamilyFile.ReadAsync(slotPath, cancellationToken));
     }
 
-    /// <summary>
-    /// Whether any transit mailbox file (claim or returning export) exists on
-    /// disk for <paramref name="slotPath"/>, checked unconditionally regardless
-    /// of whether shared-store coordination is enabled.
-    /// </summary>
     public bool HasTransitFile(string slotPath) => MailboxHolds(_profilesRoot, slotPath, "*");
 
     internal static bool MailboxHolds(string profilesRoot, string slotPath, string suffix)
@@ -336,11 +283,6 @@ internal sealed class SessionFamilyStore
         return Directory.EnumerateFiles(transitRoot, claimed + suffix, SearchOption.AllDirectories).Any();
     }
 
-    /// <summary>
-    /// Collects every refresh-token fingerprint known for <paramref name="email"/>
-    /// (plus the current live pair if present) across all session family slots,
-    /// holder records, <c>superseded.json</c> files, and transit mailboxes.
-    /// </summary>
     public async Task<HashSet<RefreshTokenFingerprint>> CollectKnownFingerprintsAsync(
         AccountEmail email,
         CredentialPair? livePair,
@@ -380,13 +322,6 @@ internal sealed class SessionFamilyStore
         return known;
     }
 
-    /// <summary>
-    /// Sweeps orphaned folders left under <c>profiles/.login-staging/</c> by a
-    /// crashed secondary login: any folder holding <c>.credentials.json</c> has
-    /// its credential pair atomically moved into <paramref name="quarantineRoot"/>
-    /// before the staging directory is removed; credential-free folders are
-    /// removed directly.
-    /// </summary>
     public async Task<(int Swept, int Quarantined)> ReconcileOrphanedStagingAsync(
         string quarantineRoot,
         DateTimeOffset now,
@@ -433,10 +368,6 @@ internal sealed class SessionFamilyStore
         return (swept, quarantined);
     }
 
-    /// <summary>
-    /// Creates an isolated staging directory on the same volume as the profiles
-    /// root for minting an additional independent session family.
-    /// </summary>
     public string CreateLoginStagingFolder(AccountEmail email, SessionFamilyId familyId, LoginSessionId sessionId)
     {
         string stagingRoot = Path.Combine(_profilesRoot, LoginStagingDirectoryName);
@@ -446,11 +377,6 @@ internal sealed class SessionFamilyStore
         return path;
     }
 
-    /// <summary>
-    /// Atomically moves a freshly minted credential pair from its isolated
-    /// staging folder into <c>sessions/&lt;familyId&gt;/.credentials.json</c> via
-    /// same-volume rename, never copying credentials.
-    /// </summary>
     public async Task<Result<string, string>> MoveStagedCredentialToFamilyAsync(
         string stagingFolder,
         string accountFolder,
@@ -490,7 +416,6 @@ internal sealed class SessionFamilyStore
         return await MoveCredentialFileAsync(sourcePath, destinationPath, "session " + familyId.Value, cancellationToken);
     }
 
-    /// <summary>Deletes an idle secondary session family directory under this store.</summary>
     public Result<Unit, string> DeleteIdleFamily(string accountFolder, SessionFamilyId familyId)
     {
         if (familyId.IsDefault)
@@ -519,7 +444,6 @@ internal sealed class SessionFamilyStore
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>User-facing target label matching the UI segment buttons (<c>Win</c>, <c>Mac</c>, <c>Linux</c>, <c>WSL</c>).</summary>
     public static string HolderDisplayLabel(SideName side)
     {
         string raw = side.Value;

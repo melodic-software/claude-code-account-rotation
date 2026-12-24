@@ -734,6 +734,21 @@ export function buildApiKeyPanel(ctx) {
   return panel;
 }
 
+async function postQuickAssignWithConflictRetry(api, body, account, role) {
+  const first = await api.send("/api/assign", "POST", body);
+  if (first.ok || first.body?.refusal !== "LiveHolderConflict") {
+    return first;
+  }
+  const ask = api.confirm || confirmAction;
+  const retry = await ask({
+    title: "Assign live account anyway?",
+    body: `${first.body.message || `${account.email} is currently held live.`}\n\nAssign ${account.email} to ${role.label} anyway?`,
+    confirmLabel: "Assign anyway",
+    tone: "danger",
+  });
+  return retry ? api.send("/api/assign", "POST", { ...body, allowLiveOverlap: true }) : first;
+}
+
 export function buildQuickAssignPanel(ctx) {
   const { account, dashboard, api, onClose, onRerender } = ctx;
   const panel = el("section", "drawer-subpanel");
@@ -819,7 +834,7 @@ export function buildQuickAssignPanel(ctx) {
       running = true;
       syncCost();
       try {
-        const res = await api.send("/api/assign", "POST", body);
+        const res = await postQuickAssignWithConflictRetry(api, body, account, role);
         if (!res.ok) {
           status.textContent = refused(res.body);
           status.className = "panel-status say crit";

@@ -53,7 +53,8 @@ internal sealed partial class DashboardAssembler(
     ClaudeCodeAccountRotationConfiguration? configuration = null,
     PeerTelemetryCache? peerTelemetryCache = null,
     RemotePeerRegistry? remotePeerRegistry = null,
-    FleetRuntimeConfig? fleetRuntimeConfig = null)
+    FleetRuntimeConfig? fleetRuntimeConfig = null,
+    CiLaneAttributionStore? ciLaneAttribution = null)
 {
     private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
@@ -153,9 +154,7 @@ internal sealed partial class DashboardAssembler(
         {
             _ = await executor.RepairStaleIdentityAsync(cancellationToken);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             if (!CliLogoutMonitor.IsTokenAbsence(exception))
             {
@@ -332,6 +331,8 @@ internal sealed partial class DashboardAssembler(
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
             quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
+        List<FleetHolder> activeFleetHolders = CollectActiveFleetHolders(cards, fleet);
+
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
             cards,
@@ -346,7 +347,7 @@ internal sealed partial class DashboardAssembler(
                 alert.Percent,
                 alert.Threshold,
                 alert.Window,
-                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt)?.Value))],
+                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders)?.Value))],
             alerts?.ComputedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
@@ -357,7 +358,8 @@ internal sealed partial class DashboardAssembler(
             fleet.LocalMachineId,
             fleet.SyncPaused,
             fleet.RemotePeers,
-            LocalSide: PeerV2ImportHandler.LocalSideName.Value);
+            LocalSide: PeerV2ImportHandler.LocalSideName.Value,
+            CiLaneAttribution: ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt));
     }
 
     /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
@@ -610,9 +612,7 @@ internal sealed partial class DashboardAssembler(
             ForgetUnreadable(profile.FolderPath);
             return pair;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             WarnUnreadableOnce(profile.FolderPath, exception.Message, live: false);
             return null;
@@ -639,9 +639,7 @@ internal sealed partial class DashboardAssembler(
         {
             return (null, false);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             WarnUnreadableOnce(options.LiveConfigDirectory, exception.Message, live: true);
             return (null, true);
@@ -847,7 +845,13 @@ internal sealed partial class DashboardAssembler(
     {
         if (folder is string stranded && recovery.HasRecoveryFor(stranded))
         {
-            return new RefreshStateView(Kebab(RefreshOutcomeKind.Stranded), RefreshMessages.Stranded, RetryAt: null);
+            return new RefreshStateView(
+                Kebab(RefreshOutcomeKind.Stranded),
+                RefreshMessages.Stranded,
+                RetryAt: null,
+                FailureReason: RefreshFailureReasons.ToWireCode(RefreshFailureReason.Stranded),
+                RecordedAt: quota.OutcomeFor(email)?.RecordedAt,
+                RecoveryHint: RefreshMessages.RecoveryHintFor(RefreshFailureReason.Stranded));
         }
 
         return Refresh(quota.OutcomeFor(email));
@@ -856,7 +860,13 @@ internal sealed partial class DashboardAssembler(
     /// <summary>An account's last outcome as the wire reads it, or idle before it has one.</summary>
     internal static RefreshStateView Refresh(RefreshOutcome? outcome) => outcome is null
         ? RefreshStateView.Idle
-        : new RefreshStateView(Kebab(outcome.Kind), outcome.Message, outcome.RetryAt);
+        : new RefreshStateView(
+            Kebab(outcome.Kind),
+            outcome.Message,
+            outcome.RetryAt,
+            FailureReason: RefreshFailureReasons.ToWireCode(outcome.EffectiveFailureReason),
+            RecordedAt: outcome.RecordedAt,
+            RecoveryHint: outcome.EffectiveRecoveryHint);
 
     /// <summary>
     /// An outcome kind as the wire spells it: <c>SessionWillRefresh</c> becomes

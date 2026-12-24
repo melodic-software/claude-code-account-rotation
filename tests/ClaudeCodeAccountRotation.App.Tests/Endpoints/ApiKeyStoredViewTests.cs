@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -28,7 +28,7 @@ public sealed class ApiKeyStoredViewTests
     {
         AppFactory factory = new()
         {
-            Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new NamedStore())),
+            Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new InMemorySecretStore { DisplayName = "the test vault" })),
         };
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email }, cancellationToken);
@@ -89,30 +89,5 @@ public sealed class ApiKeyStoredViewTests
         body["storedIn"]!.GetValue<string>().ShouldBe("the test vault");
         body["pushesTo"]!.AsArray().ShouldBeEmpty();
         body["roster"]!["adminKeySetOn"].ShouldNotBeNull();
-    }
-
-    /// <summary>An OS store that always answers, under a name no real store has.</summary>
-    private sealed class NamedStore : ISecretStore
-    {
-        private readonly Dictionary<(SecretKind, string), string> _items = [];
-
-        public string DisplayName => "the test vault";
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            _items[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(_items.GetValueOrDefault((kind, email.Value))));
-
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            _items.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
     }
 }

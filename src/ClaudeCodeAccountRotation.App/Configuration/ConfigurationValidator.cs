@@ -79,6 +79,21 @@ internal static class ConfigurationValidator
             return Failure($"apiKeyAutoRotation.pollIntervalMinutes must be between {ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes} and {ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes}");
         }
 
+        if (ValidateObservability(configuration.Observability) is string obsError)
+        {
+            return Failure(obsError);
+        }
+
+        if (ValidateCiAutomation(configuration.CiAutomation) is string ciError)
+        {
+            return Failure(ciError);
+        }
+
+        if (ValidateUiPreferences(configuration.Ui) is string uiError)
+        {
+            return Failure(uiError);
+        }
+
         Result<SubscriptionTierPolicy, string> tierPolicy = SubscriptionTierPolicy.Create(
             configuration.AdmittedSubscriptionTiers,
             configuration.AdmittedRateLimitTiers);
@@ -373,6 +388,113 @@ internal static class ConfigurationValidator
     /// <summary>Slash-separated parts of letters, digits, '.', '_' and '-', none empty, . or ..</summary>
     private static bool SafeSegments(string value) =>
         value.Split('/').All(static part => part.Length > 0 && part is not "." and not ".." && part.All(static c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'));
+
+    private static string? ValidateObservability(ObservabilityOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        if (options.LogMaxFileBytes is < ObservabilityOptions.MinLogMaxFileBytes or > ObservabilityOptions.MaxLogMaxFileBytes)
+        {
+            return $"observability.logMaxFileBytes must be between {ObservabilityOptions.MinLogMaxFileBytes} and {ObservabilityOptions.MaxLogMaxFileBytes}";
+        }
+
+        if (options.LogMaxFiles is < ObservabilityOptions.MinLogMaxFiles or > ObservabilityOptions.MaxLogMaxFiles)
+        {
+            return $"observability.logMaxFiles must be between {ObservabilityOptions.MinLogMaxFiles} and {ObservabilityOptions.MaxLogMaxFiles}";
+        }
+
+        if (options.DiagnosticsRingCapacity is < ObservabilityOptions.MinDiagnosticsRingCapacity or > ObservabilityOptions.MaxDiagnosticsRingCapacity)
+        {
+            return $"observability.diagnosticsRingCapacity must be between {ObservabilityOptions.MinDiagnosticsRingCapacity} and {ObservabilityOptions.MaxDiagnosticsRingCapacity}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.OtlpEndpoint)
+            && !ObservabilityOptions.TryParseOtlpEndpoint(options.OtlpEndpoint, out _))
+        {
+            return "observability.otlpEndpoint must be an https URL (or http on loopback) without embedded credentials";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateCiAutomation(CiAutomationOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        if (options.RotateThresholdPercent is < CiAutomationOptions.MinRotateThresholdPercent or > CiAutomationOptions.MaxRotateThresholdPercent)
+        {
+            return $"ciAutomation.rotateThresholdPercent must be between {CiAutomationOptions.MinRotateThresholdPercent} and {CiAutomationOptions.MaxRotateThresholdPercent}";
+        }
+
+        if (options.StaleThresholdMinutes is < CiAutomationOptions.MinStaleThresholdMinutes or > CiAutomationOptions.MaxStaleThresholdMinutes)
+        {
+            return $"ciAutomation.staleThresholdMinutes must be between {CiAutomationOptions.MinStaleThresholdMinutes} and {CiAutomationOptions.MaxStaleThresholdMinutes}";
+        }
+
+        if (options.BurnNowWindowHours is < CiAutomationOptions.MinBurnNowWindowHours or > CiAutomationOptions.MaxBurnNowWindowHours)
+        {
+            return $"ciAutomation.burnNowWindowHours must be between {CiAutomationOptions.MinBurnNowWindowHours} and {CiAutomationOptions.MaxBurnNowWindowHours}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.WebhookEndpoint)
+            && !CiAutomationOptions.TryParseWebhookUrl(options.WebhookEndpoint, out _))
+        {
+            return "ciAutomation.webhookUrl must be an https URL (or http on loopback) without embedded credentials";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateUiPreferences(UiPreferencesOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        if (!UiPreferencesOptions.AllowedPresets.Contains(options.Preset, StringComparer.OrdinalIgnoreCase))
+        {
+            return "ui.preset must be one of: " + string.Join(", ", UiPreferencesOptions.AllowedPresets);
+        }
+
+        if (!UiPreferencesOptions.AllowedModes.Contains(options.Mode, StringComparer.OrdinalIgnoreCase))
+        {
+            return "ui.mode must be one of: " + string.Join(", ", UiPreferencesOptions.AllowedModes);
+        }
+
+        if (options.AccentHue is < UiPreferencesOptions.MinAccentHue or > UiPreferencesOptions.MaxAccentHue)
+        {
+            return $"ui.accentHue must be between {UiPreferencesOptions.MinAccentHue} and {UiPreferencesOptions.MaxAccentHue}";
+        }
+
+        if (!UiPreferencesOptions.AllowedShells.Contains(options.Shell, StringComparer.OrdinalIgnoreCase))
+        {
+            return "ui.shell must be one of: " + string.Join(", ", UiPreferencesOptions.AllowedShells);
+        }
+
+        if (!UiPreferencesOptions.AllowedDensities.Contains(options.Density, StringComparer.OrdinalIgnoreCase))
+        {
+            return "ui.density must be one of: " + string.Join(", ", UiPreferencesOptions.AllowedDensities);
+        }
+
+        if (!UiPreferencesOptions.AllowedTypographies.Contains(options.Typography, StringComparer.OrdinalIgnoreCase))
+        {
+            return "ui.typography must be one of: " + string.Join(", ", UiPreferencesOptions.AllowedTypographies);
+        }
+
+        if (options.RadiusLg is < UiPreferencesOptions.MinRadiusLg or > UiPreferencesOptions.MaxRadiusLg)
+        {
+            return $"ui.radiusLg must be between {UiPreferencesOptions.MinRadiusLg} and {UiPreferencesOptions.MaxRadiusLg}";
+        }
+
+        return null;
+    }
 
     private static Result<Unit, string> Failure(string reason) => Result<Unit, string>.Failure(reason);
 }

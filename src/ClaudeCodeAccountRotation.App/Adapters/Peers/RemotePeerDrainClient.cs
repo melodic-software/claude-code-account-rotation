@@ -9,10 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// <see cref="IPeerDrainClient"/> over <see cref="IPeerTransport"/> driving
-/// <c>/api/peer/v2/drain/{prepare,commit,cancel}</c>.
-/// </summary>
 internal sealed class RemotePeerDrainClient : IPeerDrainClient
 {
     private readonly TargetId _target;

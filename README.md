@@ -36,14 +36,14 @@ Code session open on that side follows the switch on its next request. The [glos
 - The tool identifies itself honestly on every request it makes.
 - Every subscription switch is a human click. A parked login's OAuth tokens are refreshed only
   inside a usage read or switch that someone asked for, never on a timer.
-  [Usage alerts](#usage-alerts) never act: they only say that an account backing
-  a CI role is near the end of a usage window. Their Move buttons move a role only
-  when you click one. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
-  applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `METERED_API_KEYS_ENABLED`
-  organization variable: on a timer it moves exhausted accounts' keyed roles to a spare verified
-  zero-billing, and turns that variable off and back on
-  ([rules](#opt-in-ci-api-key-auto-rotation)). It never switches a local CLI login or refreshes an
-  OAuth token.
+  [Usage alerts](#usage-alerts) are informational by default; their Move buttons act only on click.
+  Opt-in `apiKeyAutoRotation` (`enabled: false` by default) is scoped to **CI Console API keys**
+  (`*_CLAUDE_API_KEY`) and `METERED_API_KEYS_ENABLED` ([rules](#opt-in-ci-api-key-auto-rotation)),
+  never switching local CLI logins or refreshing OAuth tokens. Under `ciAutomation`, opt-in
+  `apiKeyAutoRotationEnabled`, `oauthCiAutoRotationEnabled`, and `allowMcpSmartRotate` default to
+  `false`, while `requeueLimitFailedRuns` defaults to `true` after any successful CI rotation
+  (manual or automatic) and `webhookUrl` / `observability.otlpEndpoint` default to `null`; opted-in
+  failover moves eligible CI roles only after a requested read, with no timer or local switch.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -96,7 +96,7 @@ Code session open on that side follows the switch on its next request. The [glos
 
 ### Terms of service and compliance
 
-Last reviewed: 2026-10-05.
+Last reviewed: 2026-12-23.
 
 This is the maintainer's reading of public sources, not legal advice. Anthropic "reserves the right
 to take measures to enforce these restrictions and may do so without prior notice"
@@ -113,10 +113,10 @@ its terms at any time.
 | Claude Code legal and compliance | <https://code.claude.com/docs/en/legal-and-compliance> | checked 2026-12-23 |
 | Claude Code authentication | <https://code.claude.com/docs/en/authentication> | checked 2026-12-23 |
 | Claude Code GitHub Actions | <https://code.claude.com/docs/en/github-actions> | checked 2026-12-23 |
-| Claude Code desktop app | <https://code.claude.com/docs/en/desktop> | checked 2026-10-06 |
-| Log in to your Claude account | <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account> | checked 2026-10-06 |
-| Supported countries | <https://www.anthropic.com/supported-countries> | checked 2026-10-05 |
-| Safeguards warnings and appeals | <https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals> | checked 2026-10-05 |
+| Claude Code desktop app | <https://code.claude.com/docs/en/desktop> | checked 2026-12-23 |
+| Log in to your Claude account | <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account> | checked 2026-12-23 |
+| Supported regions | <https://www.anthropic.com/legal/supported-regions> | effective 2026-11-12, checked 2026-12-23 |
+| Safeguards warnings and appeals | <https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals> | checked 2026-12-23 |
 
 #### What the terms say
 
@@ -137,8 +137,8 @@ its terms at any time.
 - Authentication docs: "To stay signed in to multiple accounts at once, such as work and personal
   accounts, give each account its own configuration directory."
 - GitHub Actions docs: a `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` works on Pro, Max,
-  Ultra, Team and Enterprise plans. For a secret shared across repositories the docs advise an
-  API key instead, "since an OAuth token is tied to the subscription of the person who ran `claude setup-token`."
+  Ultra, Team and Enterprise plans. For a secret shared across repositories the docs say to use an
+  API key and to avoid an OAuth token, because it is tied to one person's subscription.
 - No term in these sources limits how many subscriptions one person may hold, and none names
   usage-limit or rate-limit circumvention.
 
@@ -167,7 +167,7 @@ its terms at any time.
   on purpose ([Assigning accounts to CI roles](#assigning-accounts-to-ci-roles)). Re-read the
   [GitHub Actions docs](https://code.claude.com/docs/en/github-actions), which advise an API key for
   a secret shared across repositories.
-- [ ] Use Claude only from a [supported country](https://www.anthropic.com/supported-countries),
+- [ ] Use Claude only from a [supported country or region](https://www.anthropic.com/legal/supported-regions),
   and avoid VPN exits that change your region: account creation from an unsupported location is a
   listed [suspension reason](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
 - [ ] On the 1st of each month, confirm on every account that Console Billing auto-reload
@@ -186,10 +186,10 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
+| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; opt-in `ciAutomation.oauthCiAutoRotationEnabled` (off by default) acts only on explicit failover triggers or post-read alert events, never on a usage-polling timer, and never switches local CLI accounts | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs), [`CiFailoverCoordinator.cs`](src/ClaudeCodeAccountRotation.App/Accounts/CiFailoverCoordinator.cs) |
 | Refreshes a parked token | Only inside a read or switch that someone asked for. A read refreshes it when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read; a switch tries once more when earlier refreshes failed without a clear reason. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
-| Usage reads | Bounded: at most once a minute per account, only on request. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
-| Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
+| Usage reads | Bounded: at most once a minute per account, only on request or from the optional stop hook. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
+| Usage alerts | Information only by default (a line on the page and a desktop notification); opt-in `ciAutomation` failover may move eligible CI role secrets after a requested usage read crosses the configured threshold | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
@@ -206,9 +206,9 @@ Three points are gray:
 - The [legal page](https://code.claude.com/docs/en/legal-and-compliance) says "developers may not
   collect, store, or intermediate Claude.ai credentials or session tokens". The tool stores and
   moves your own tokens between your own folders, and refreshes parked ones with Claude Code's
-  `client_id`, which no source above names. The closest rule is in the Usage Policy: no access to
-  Claude through services that "misrepresent the product or client being used". Both rules are about
-  offering Claude to others, which this tool does not do; neither names your own credentials.
+  `client_id`, which no source above names. The closest rule is on the log-in page, which prohibits
+  "third-party tools that misrepresent their identity to Anthropic's servers". The legal page's rule
+  is about offering Claude to others, which this tool does not do. Neither names your own credentials.
 
 #### Known enforcement (public reports)
 
@@ -216,8 +216,6 @@ Three points are gray:
   Claude Code client: <https://x.com/trq212/status/2009689809875591565>.
 - Account creation from an unsupported location is a listed reason for suspension:
   [safeguards warnings and appeals](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
-- Not confirmed by Anthropic: community reports link bans to automatic multi-account rotation that
-  refreshes tokens in the background and polls usage for idle accounts: <https://www.reddit.com/r/ClaudeCode/comments/1uouvo8/> (2026-07-06).
 
 #### Claude Desktop is out of scope
 
@@ -387,15 +385,16 @@ app is not running. It posts to `POST /api/hooks/rate-limit` with the headers `P
 takes. It answers 202 when a read started, or 409 with one of these `refusal` values:
 `NoLiveAccount` (no account is logged in on this side), `RateLimited` (the account was read inside
 the last minute, or the usage endpoint's lockout is still running), or `RefreshInProgress` (a
-refresh is already running).
+refresh is already running). For subagent interruption checkpointing and `--resume --allow-account-switch`
+recovery hooks, see [`hooks/claude-code/README.md`](hooks/claude-code/README.md).
 
 ## Usage alerts
 
 An account that backs a CI role spends its windows on CI runs as well as on your sessions, often
 while nobody is watching its card. The leader does not watch it either: no timer reads usage, so an
-alert comes only from a read that someone starts, and a window that has reset shows no figure
-until the next read. `claude-code-account-rotation --read-ci-usage` asks the running instance to read
-every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
+alert comes only from a read that someone or the optional stop hook starts, and a window that has
+reset shows no figure until the next read. `claude-code-account-rotation --read-ci-usage` asks the
+running instance to read every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
 `POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. It is
 the same refresh pass the page starts, under the same once-a-minute budget and lockouts; an account
 the WSL side holds is read there. The instance answers when the pass ends, and the command prints
@@ -914,6 +913,14 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   its record, it tries again on the next check. A desktop notification appears once if that check fails
   too.
 
+## Automation API, CLI, MCP and observability
+
+See [docs/automation-and-observability.md](docs/automation-and-observability.md) for the CLI
+subcommands (`status`, `refresh`, `plan`, `rotate-ci`, `diagnostics`, `mcp`), embedded MCP server,
+`/api/status` (`ETag`/`304`), `/api/recommendations`, `/api/diagnostics`, `/api/events`,
+`/api/settings/{ui,automation}`, `/api/ci/smart-rotate`, and the `observability`, `ciAutomation`,
+and `ui` blocks in `config.json`.
+
 ## Build
 
 Requires the .NET SDK pinned in `global.json`. `lefthook install` sets up the git hooks that the
@@ -1012,50 +1019,8 @@ each, and the page shows the WSL side online.
 
 ## Uninstall
 
-There is no `--uninstall` switch, no uninstall script, and no uninstall route. Remove the tool by
-hand, in this order.
-
-1. If a scheduled task starts the leader at logon, disable it.
-2. Start the leader and the follower if either is not running. Startup finishes or unwinds an
-   open switch or import journal, and it restores a recovery file. Do this even when you already
-   stopped the processes: a journal left behind is what the next start uses to finish a move, and
-   deleting it first leaves a parked pair with nothing to put it back.
-3. While they are running, the page must show no blocking banner.
-   No switch or import may be in flight.
-4. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can hold the account's
-   only working token family: the token endpoint has already invalidated the refresh token in the
-   profile folder. Restart that side, or refresh the card, so the file is restored. Do not continue
-   while such a file remains, even when no card says `credentials stranded in recovery`.
-5. Stop the leader and the follower with `POST /api/shutdown`, each with the token on the second
-   line of its own `instance.url` and the headers in the [Install](#install) example. A 409 means
-   a switch or import is still in flight, or an Assign roles job on the leader is still sending,
-   so the process was left running.
-6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from
-   `config.json`. Read the leader's file, and the follower's when `peers[].launch.configPath`
-   names one, and take each side's `appDataDirectory` from its own file.
-7. Delete each side's app data directory. Also delete `config.json` when `--config` or
-   `peers[].launch.configPath` put that file outside the app data directory.
-8. Delete the executables you installed.
-
-`config.json` and the app data directory default to the locations in [Install](#install); a file
-that moved them is the authority, not these defaults. Leave `profilesRoot` (default
-`~/.claude-profiles`), which holds the parked pairs, `holder.json`, `superseded.json`, and
-`.transit`. Leave `liveConfigDirectory` (default `~/.claude`) and `stateFilePath`, Claude Code's
-state file.
-
-What disappears with the app data directory: the roster alias, notes, pause, and browser
-mapping; the quota cache; the computed queue; and quarantined families.
-
-What survives: the live Claude Code login, and the parked pairs.
-
-Remove account, in the inspector, is the explicit per-account logout: it runs `claude auth logout`
-against that account's profile folder and deletes the folder. Whether `claude auth logout` revokes a
-claude.ai refresh token server-side is not documented, so the token may stay valid until its
-login expires. Uninstall never calls Remove, and never runs `claude auth logout` against the
-live directory.
-
-After a later install, parked folders show as not on the roster, and Adopt is offered only for
-the live account.
+There is no `--uninstall` switch, no uninstall script, and no uninstall route. See
+[docs/uninstall.md](docs/uninstall.md) for the step-by-step manual removal procedure.
 
 ## License
 

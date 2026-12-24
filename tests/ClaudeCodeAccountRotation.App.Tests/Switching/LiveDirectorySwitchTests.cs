@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -33,6 +34,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         Directory.CreateDirectory(_profilesRoot);
     }
 
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private string JournalPath => Path.Combine(_appData, "state", "switch-journal.json");
+
+    private string LiveOwnerPath => Path.Combine(_appData, "state", "live-owner.json");
+
     private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
 
     private static JsonObject AccountJson(string email) => new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };
@@ -44,15 +51,52 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     private async Task WriteStateFileAsync(string email, int startups = 7)
     {
         JsonObject state = new() { ["numStartups"] = startups, ["oauthAccount"] = AccountJson(email), ["trailing"] = "kept" };
-        await File.WriteAllTextAsync(_stateFilePath, state.ToJsonString(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(_stateFilePath, state.ToJsonString(), Token);
     }
 
     private async Task<string> ParkedProfileAsync(string email, string refreshToken)
     {
+        await CredentialFiles.WriteAsync(Path.Combine(_profilesRoot, email), refreshToken, Token);
+        return await IdentifiedProfileAsync(email);
+    }
+
+    private async Task<string> IdentifiedProfileAsync(string email)
+    {
         string folder = Path.Combine(_profilesRoot, email);
-        await CredentialFiles.WriteAsync(folder, refreshToken, TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email).ToJsonString(), TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email).ToJsonString(), Token);
         return folder;
+    }
+
+    private async Task SeedLiveAsync()
+    {
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", Token);
+        await WriteStateFileAsync("a@example.com");
+    }
+
+    private async Task<string> SeedLiveAndParkedAsync()
+    {
+        await SeedLiveAsync();
+        return await ParkedProfileAsync("b@example.com", "refresh-b");
+    }
+
+    private Task<RefreshTokenFingerprint?> LiveFingerprintAsync() => CredentialFiles.FingerprintAsync(_liveDirectory, Token);
+
+    private static async Task<string> StrandCredentialTemporaryAsync(string directory)
+    {
+        string stranded = Path.Combine(directory, TemporaryName(CredentialFiles.FileName));
+        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), Token);
+        return stranded;
+    }
+
+    private async Task<SwitchJournal> WriteJournalAsync(SwitchStep step, string folderA, string folderB)
+    {
+        SwitchJournal journal = new(_appData);
+        await journal.WriteAsync(new SwitchJournalEntry(
+            Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
+            Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
+            step, DateTimeOffset.UtcNow), Token);
+        return journal;
     }
 
     public static bool OnUnix => !OperatingSystem.IsWindows();
@@ -75,12 +119,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
             folders,
             new SwitchJournal(_appData),
             _gate,
-            logins ?? new NoLoginRunning(),
+            logins ?? new NoLoginsRunning(),
             _cli,
             new ManagedLoginPolicyReader(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null),
             new RecoveryFiles(options, store, folders, _quota, NullLogger<RecoveryFiles>.Instance),
             _quota,
-            new SharedStoreSlots(_profilesRoot, sharedStore, _gate, logins ?? new NoLoginRunning(), NullLogger<SharedStoreSlots>.Instance),
+            new SharedStoreSlots(_profilesRoot, sharedStore, _gate, logins ?? new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance),
             options,
             TimeProvider.System,
             _log,
@@ -90,7 +134,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
 
     private async Task<string?> StateFileEmailAsync()
     {
-        var node = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken));
+        var node = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token));
         return node?["oauthAccount"]?["emailAddress"]?.GetValue<string>();
     }
 
@@ -100,13 +144,11 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [InlineData(true, null, "names no account")]
     public async Task ASwitchLogsAWarningOnlyWhenTheCliReportsNoLoginOrNoAccountAfterIt(bool loggedIn, string? email, string? warning)
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.LoggedIn = loggedIn;
         _cli.AccountAddress = email;
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue();
         string[] expected = warning is null ? [] : ["claude auth status " + warning + " after the switch to b@example.com"];
@@ -116,23 +158,21 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchToALoginTheTokenEndpointRejectedIsRefusedAsExpired()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
         _quota.RecordLoginDead(Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint);
 
-        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         refused.Error.ShouldBe(SwitchRefusal.TargetLoginExpired);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken))
+        (await LiveFingerprintAsync())
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), TestContext.Current.CancellationToken))
+        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), Token))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
 
         await ParkedProfileAsync("b@example.com", "refresh-b-fresh");
 
-        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         allowed.IsSuccess.ShouldBeTrue(allowed.IsFailure ? allowed.Error.ToString() : "");
     }
@@ -140,49 +180,45 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchParksTheLivePairUnparksTheTargetAndPatchesTheStateFile()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
         result.Value.Now.ShouldBe(Email("b@example.com"));
         result.Value.ParkedAs.ShouldBe(Email("a@example.com"));
         result.Value.IdentityMismatchWarning.ShouldBeFalse();
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "a@example.com"), TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "a@example.com"), Token)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         File.Exists(Path.Combine(_profilesRoot, "a@example.com", "profile.json")).ShouldBeTrue();
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        JsonNode patchedState = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken))!;
+        JsonNode patchedState = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!;
         patchedState["trailing"]!.GetValue<string>().ShouldBe("kept");
-        patchedState["hasCompletedOnboarding"].ShouldBeNull();
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        patchedState["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
+        File.Exists(JournalPath).ShouldBeFalse();
         Directory.Exists(Path.Combine(_liveDirectory, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
     }
 
     [Fact]
     public async Task SwitchIsRefusedWhileARefreshPassIsInFlight()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
         _quota.TryBeginRun().ShouldBeTrue();
 
-        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         refused.IsFailure.ShouldBeTrue();
         refused.Error.ShouldBe(SwitchRefusal.RefreshInProgress);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
         _quota.EndRun();
 
-        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         allowed.IsSuccess.ShouldBeTrue(allowed.IsFailure ? allowed.Error.ToString() : "");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
@@ -192,21 +228,19 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await ParkedProfileAsync("b@example.com", "refresh-b");
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.Value.ParkedAs.ShouldBeNull();
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
     public async Task ACliReportThatDisagreesIsSurfacedAsAWarning()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "c@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.Value.IdentityMismatchWarning.ShouldBeTrue();
     }
@@ -214,25 +248,22 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesWhileAFreshRefreshLockIsHeldAndMovesNothing()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         Directory.CreateDirectory(Path.Combine(_liveDirectory, OAuthRefreshLock.DirectoryName));
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(lockWait: TimeSpan.FromMilliseconds(300)).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(lockWait: TimeSpan.FromMilliseconds(300)).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.RefreshLockPresent);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         (await StateFileEmailAsync()).ShouldBe("a@example.com");
     }
 
     [Fact]
     public async Task SwitchRefusesAnUnknownTarget()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("nobody@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("nobody@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.TargetHasNoCredentials);
     }
@@ -240,102 +271,97 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesToUnparkAFolderALoginIsRunningAgainst()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
+        string folder = await SeedLiveAndParkedAsync();
 
         Result<SwitchOutcome, SwitchRefusal> result =
-            await Switch(logins: new NoLoginRunning(folder)).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+            await Switch(logins: new ScriptedLogins { Busy = { folder } }).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.LoginInProgress);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(folder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(folder, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
     public async Task SwitchSetsAsideAnOlderFamilyInTheOutgoingSlotAndParksTheLivePair()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a-new", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a-new", Token);
         await WriteStateFileAsync("a@example.com");
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a-old");
         await ParkedProfileAsync("b@example.com", "refresh-b");
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
         result.Value.ParkedAs.ShouldBe(Email("a@example.com"));
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(outgoingFolder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a-new").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(outgoingFolder, Token)).ShouldBe(CredentialFiles.Pair("refresh-a-new").Fingerprint);
         RefreshTokenFingerprint older = CredentialFiles.Pair("refresh-a-old").Fingerprint;
         string setAside = Path.Combine(_appData, "quarantine", "superseded", "a@example.com-" + older.Sha256Hex[..12]);
-        (await CredentialFiles.FingerprintAsync(setAside, TestContext.Current.CancellationToken)).ShouldBe(older);
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        (await CredentialFiles.FingerprintAsync(setAside, Token)).ShouldBe(older);
+        File.Exists(JournalPath).ShouldBeFalse();
 
         _cli.AccountAddress = "a@example.com";
-        Result<SwitchOutcome, SwitchRefusal> back = await Switch().SwitchToAsync(Email("a@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> back = await Switch().SwitchToAsync(Email("a@example.com"), Token);
 
         back.IsSuccess.ShouldBeTrue(back.IsFailure ? back.Error.ToString() : "");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a-new").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a-new").Fingerprint);
     }
 
     [Fact]
     public async Task SwitchRefusesAnOutgoingSlotHoldingTheLivePairsOwnLineageAndJournalsNothing()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a");
         string incomingFolder = await ParkedProfileAsync("b@example.com", "refresh-b");
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.OutgoingSlotHoldsPair);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(outgoingFolder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(incomingFolder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(outgoingFolder, Token)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(incomingFolder, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         Directory.Exists(Path.Combine(_appData, "quarantine")).ShouldBeFalse();
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        File.Exists(JournalPath).ShouldBeFalse();
     }
 
     [Fact]
     public async Task SwitchRefusesATargetWhoseFolderIsTheOutgoingSlotAndMovesNothing()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
         string folder = Path.Combine(_profilesRoot, "a@example.com");
-        await CredentialFiles.WriteAsync(folder, "refresh-b", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(folder, "refresh-b", Token);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson("b@example.com").ToJsonString(), Token);
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.OutgoingSlotHoldsPair);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(folder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(folder, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         Directory.Exists(Path.Combine(_appData, "quarantine")).ShouldBeFalse();
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        File.Exists(JournalPath).ShouldBeFalse();
     }
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "An exclusive open blocks other readers only on Windows")]
     public async Task SwitchRefusesAnOutgoingSlotFileItCannotOpenAndJournalsNothing()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a-old");
         await ParkedProfileAsync("b@example.com", "refresh-b");
 
         Result<SwitchOutcome, SwitchRefusal> result;
         using (new FileStream(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+            result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
         }
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.OutgoingSlotHoldsPair);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(outgoingFolder, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a-old").Fingerprint);
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(outgoingFolder, Token)).ShouldBe(CredentialFiles.Pair("refresh-a-old").Fingerprint);
+        File.Exists(JournalPath).ShouldBeFalse();
     }
 
     public static bool OnWindows => OperatingSystem.IsWindows();
@@ -343,51 +369,46 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task SwitchRefusesAnOutgoingSlotHoldingAFileThatIsNotAPairAndJournalsNothing()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a-old");
         string slotFile = Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName);
-        await File.WriteAllTextAsync(slotFile, "{\"claudeAiOauth\":{\"refre", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(slotFile, "{\"claudeAiOauth\":{\"refre", Token);
         await ParkedProfileAsync("b@example.com", "refresh-b");
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.OutgoingSlotHoldsPair);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         File.Exists(slotFile).ShouldBeTrue();
         Directory.Exists(Path.Combine(_appData, "quarantine")).ShouldBeFalse();
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        File.Exists(JournalPath).ShouldBeFalse();
     }
 
     [Fact]
     public async Task SwitchRefusesToParkIntoAFolderALoginIsRunningAgainst()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         string outgoingFolder = Path.Combine(_profilesRoot, "a@example.com");
 
         Result<SwitchOutcome, SwitchRefusal> result =
-            await Switch(logins: new NoLoginRunning(outgoingFolder)).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+            await Switch(logins: new ScriptedLogins { Busy = { outgoingFolder } }).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.LoginInProgress);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }
 
     [Fact]
     public async Task ATornParkedCredentialFileIsLeftInPlaceAndTheScanContinues()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string torn = await ParkedProfileAsync("b@example.com", "refresh-b");
+        string torn = await SeedLiveAndParkedAsync();
         string tornFile = Path.Combine(torn, CredentialFiles.FileName);
-        await File.WriteAllTextAsync(tornFile, "{", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(tornFile, "{", Token);
         string duplicate = await ParkedProfileAsync("c@example.com", "refresh-a");
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
-        (await File.ReadAllTextAsync(tornFile, TestContext.Current.CancellationToken)).ShouldBe("{");
+        (await File.ReadAllTextAsync(tornFile, Token)).ShouldBe("{");
         report.Quarantined.ShouldHaveSingleItem().ShouldContain("c@example.com");
         File.Exists(Path.Combine(duplicate, CredentialFiles.FileName)).ShouldBeFalse();
     }
@@ -395,77 +416,70 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ATornLiveCredentialFileDoesNotFailReconciliation()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(_liveDirectory, CredentialFiles.FileName), "{", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", Token);
+        await File.WriteAllTextAsync(Path.Combine(_liveDirectory, CredentialFiles.FileName), "{", Token);
         await WriteStateFileAsync("a@example.com");
         string parked = await ParkedProfileAsync("b@example.com", "refresh-b");
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.SwitchingBlocked.ShouldBeFalse();
         report.Quarantined.ShouldBeEmpty();
-        (await File.ReadAllTextAsync(Path.Combine(_liveDirectory, CredentialFiles.FileName), TestContext.Current.CancellationToken)).ShouldBe("{");
+        (await File.ReadAllTextAsync(Path.Combine(_liveDirectory, CredentialFiles.FileName), Token)).ShouldBe("{");
         File.Exists(Path.Combine(parked, CredentialFiles.FileName)).ShouldBeTrue();
     }
 
     [Fact]
     public async Task StartupQuarantinesADuplicateLineageAndBlocksSwitchingUntilCleared()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         string duplicateFolder = await ParkedProfileAsync("c@example.com", "refresh-a");
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.Quarantined.ShouldHaveSingleItem().ShouldContain("c@example.com");
         File.Exists(Path.Combine(duplicateFolder, CredentialFiles.FileName)).ShouldBeFalse();
         Directory.GetFiles(Path.Combine(_appData, "quarantine"), "*", SearchOption.AllDirectories).ShouldHaveSingleItem();
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
-        Result<SwitchOutcome, SwitchRefusal> blocked = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> blocked = await Switch().SwitchToAsync(Email("b@example.com"), Token);
         blocked.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
 
         Directory.Delete(Path.Combine(_appData, "quarantine"), recursive: true);
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
     public async Task ASupersededFamilyInQuarantineIsKeptAndBlocksNoSwitch()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         string quarantined = Path.Combine(_appData, "quarantine", "superseded", "20260920T090000Z-c@example.com");
-        await CredentialFiles.WriteAsync(quarantined, "refresh-c-on-wsl", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(quarantined, "refresh-c-on-wsl", Token);
         _cli.AccountAddress = "b@example.com";
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
-        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
+        Result<SwitchOutcome, SwitchRefusal> allowed = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         report.SwitchingBlocked.ShouldBeFalse();
         allowed.IsSuccess.ShouldBeTrue(allowed.IsFailure ? allowed.Error.ToString() : string.Empty);
-        (await CredentialFiles.FingerprintAsync(quarantined, TestContext.Current.CancellationToken))
+        (await CredentialFiles.FingerprintAsync(quarantined, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-c-on-wsl").Fingerprint);
     }
 
     [Fact]
     public async Task StartupQuarantinesACredentialPairLeftInATemporaryFile()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
-        string stranded = Path.Combine(folder, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        string folder = await SeedLiveAndParkedAsync();
+        string stranded = await StrandCredentialTemporaryAsync(folder);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeFalse();
         string quarantined = report.Quarantined.ShouldHaveSingleItem();
         quarantined.ShouldContain("-temp-b@example.com");
-        (await CredentialFiles.FingerprintAsync(Path.GetDirectoryName(quarantined)!, TestContext.Current.CancellationToken)).ShouldBeNull();
-        JsonNode.Parse(await File.ReadAllTextAsync(quarantined, TestContext.Current.CancellationToken))!["claudeAiOauth"]!["refreshToken"]!
+        (await CredentialFiles.FingerprintAsync(Path.GetDirectoryName(quarantined)!, Token)).ShouldBeNull();
+        JsonNode.Parse(await File.ReadAllTextAsync(quarantined, Token))!["claudeAiOauth"]!["refreshToken"]!
             .GetValue<string>().ShouldBe("refresh-rotated");
         report.SwitchingBlocked.ShouldBeTrue();
     }
@@ -473,13 +487,10 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Device ids are the Unix volume check; Windows compares drive roots")]
     public async Task ACredentialTemporaryOnTheSameInjectedDeviceMovesToQuarantine()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
-        string stranded = Path.Combine(folder, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        string folder = await SeedLiveAndParkedAsync();
+        string stranded = await StrandCredentialTemporaryAsync(folder);
 
-        ReconciliationReport report = await Switch(deviceId: static _ => 1L).ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch(deviceId: static _ => 1L).ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeFalse();
         report.Quarantined.ShouldHaveSingleItem();
@@ -489,15 +500,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Device ids are the Unix volume check; Windows compares drive roots")]
     public async Task ACredentialTemporaryOnADifferentInjectedDeviceStaysPutAndIsNotCopied()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
-        string stranded = Path.Combine(folder, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        string folder = await SeedLiveAndParkedAsync();
+        string stranded = await StrandCredentialTemporaryAsync(folder);
         Func<string, long?> deviceId = path =>
             Path.GetFullPath(path).StartsWith(_profilesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? 1L : 2L;
 
-        ReconciliationReport report = await Switch(deviceId: deviceId).ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch(deviceId: deviceId).ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeTrue();
         report.Quarantined.ShouldBeEmpty();
@@ -511,14 +519,11 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         // A bind mount has the same device id, and rename still returns EXDEV across mount points:
         // https://man7.org/linux/man-pages/man2/rename.2.html
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
-        string stranded = Path.Combine(folder, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        string folder = await SeedLiveAndParkedAsync();
+        string stranded = await StrandCredentialTemporaryAsync(folder);
 
         ReconciliationReport report = await Switch(deviceId: static _ => 1L, rename: static (_, _) => SameVolume.CrossDeviceError)
-            .ReconcileAsync(TestContext.Current.CancellationToken);
+            .ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeTrue();
         report.Quarantined.ShouldBeEmpty();
@@ -536,61 +541,52 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchRefusesWhileACredentialTemporaryIsStrandedInPlace()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
-        string stranded = Path.Combine(_liveDirectory, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        string stranded = await StrandCredentialTemporaryAsync(_liveDirectory);
 
-        Result<SwitchOutcome, SwitchRefusal> blocked = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> blocked = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         blocked.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
         File.Delete(stranded);
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
     public async Task ANonCredentialTemporaryDoesNotBlockASwitch()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
         await File.WriteAllTextAsync(
             Path.Combine(_liveDirectory, TemporaryName(".claude.json")),
             """{"numStartups":3}""",
-            TestContext.Current.CancellationToken);
+            Token);
 
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
     public async Task StartupQuarantinesACredentialTemporaryThatIsTruncated()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
+        string folder = await SeedLiveAndParkedAsync();
         string truncated = Path.Combine(folder, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(truncated, """{"claudeAiOauth":{"accessToken":"acc","refreshTok""", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(truncated, """{"claudeAiOauth":{"accessToken":"acc","refreshTok""", Token);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         File.Exists(truncated).ShouldBeFalse();
         string quarantined = report.Quarantined.ShouldHaveSingleItem();
-        (await File.ReadAllTextAsync(quarantined, TestContext.Current.CancellationToken)).ShouldContain("refreshTok");
+        (await File.ReadAllTextAsync(quarantined, Token)).ShouldContain("refreshTok");
         report.SwitchingBlocked.ShouldBeTrue();
     }
 
     [Fact]
     public async Task ADirectoryThatCannotBeListedCostsOnlyItself()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string stranded = Path.Combine(_liveDirectory, TemporaryName(CredentialFiles.FileName));
-        await File.WriteAllTextAsync(stranded, CredentialFiles.Shape("refresh-rotated").ToJsonString(), TestContext.Current.CancellationToken);
+        await SeedLiveAsync();
+        string stranded = await StrandCredentialTemporaryAsync(_liveDirectory);
         string unlistable = Path.Combine(_profilesRoot, "b@example.com");
         Directory.CreateDirectory(unlistable);
         DenyListing(unlistable);
@@ -598,7 +594,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         {
             Should.Throw<UnauthorizedAccessException>(() => Directory.EnumerateFiles(unlistable, "*").ToList());
 
-            ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+            ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
             report.JournalOutcome.ShouldBe("no open journal");
             File.Exists(stranded).ShouldBeFalse();
@@ -615,7 +611,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            DenyListingOnWindows(directory);
+            SetWindowsListingDeny(directory, deny: true);
         }
         else
         {
@@ -627,7 +623,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            AllowListingOnWindows(directory);
+            SetWindowsListingDeny(directory, deny: false);
         }
         else
         {
@@ -636,40 +632,36 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void DenyListingOnWindows(string directory)
+    private static void SetWindowsListingDeny(string directory, bool deny)
     {
         DirectoryInfo info = new(directory);
         System.Security.AccessControl.DirectorySecurity security = info.GetAccessControl();
-        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+        System.Security.AccessControl.FileSystemAccessRule rule = new(
             System.Security.Principal.WindowsIdentity.GetCurrent().User!,
             System.Security.AccessControl.FileSystemRights.ListDirectory,
-            System.Security.AccessControl.AccessControlType.Deny));
-        info.SetAccessControl(security);
-    }
+            System.Security.AccessControl.AccessControlType.Deny);
+        if (deny)
+        {
+            security.AddAccessRule(rule);
+        }
+        else
+        {
+            security.RemoveAccessRuleAll(rule);
+        }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void AllowListingOnWindows(string directory)
-    {
-        DirectoryInfo info = new(directory);
-        System.Security.AccessControl.DirectorySecurity security = info.GetAccessControl();
-        security.RemoveAccessRuleAll(new System.Security.AccessControl.FileSystemAccessRule(
-            System.Security.Principal.WindowsIdentity.GetCurrent().User!,
-            System.Security.AccessControl.FileSystemRights.ListDirectory,
-            System.Security.AccessControl.AccessControlType.Deny));
         info.SetAccessControl(security);
     }
 
     [Fact]
     public async Task StartupDeletesATemporaryFileThatHoldsNoCredentialPair()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
+        await SeedLiveAsync();
         string residue = Path.Combine(_liveDirectory, TemporaryName(".claude.json"));
-        await File.WriteAllTextAsync(residue, """{"numStartups":3}""", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(residue, """{"numStartups":3}""", Token);
         string foreign = Path.Combine(_liveDirectory, "something.tmp");
-        await File.WriteAllTextAsync(foreign, "not ours", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(foreign, "not ours", Token);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         File.Exists(residue).ShouldBeFalse();
         File.Exists(foreign).ShouldBeTrue();
@@ -680,9 +672,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task TheSweepReachesTheLiveDirectoryTheProfilesAndAppData()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
+        string folder = await SeedLiveAndParkedAsync();
         Directory.CreateDirectory(Path.Combine(_appData, "recovery"));
         string[] stranded =
         [
@@ -692,10 +682,10 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         ];
         foreach ((string path, int index) in stranded.Select(static (path, index) => (path, index)))
         {
-            await File.WriteAllTextAsync(path, CredentialFiles.Shape("rotated-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToJsonString(), TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(path, CredentialFiles.Shape("rotated-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToJsonString(), Token);
         }
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.Quarantined.Count.ShouldBe(3);
         stranded.ShouldAllBe(path => !File.Exists(path));
@@ -704,26 +694,20 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ACrashBetweenUnparkAndPatchIsReconciledAtStartup()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", Token);
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
-        string folderB = Path.Combine(_profilesRoot, "b@example.com");
-        Directory.CreateDirectory(folderB);
-        await File.WriteAllTextAsync(Path.Combine(folderB, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
-        SwitchJournal journal = new(_appData);
-        await journal.WriteAsync(new SwitchJournalEntry(
-            Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
-            Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
-            SwitchStep.Unparked, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken);
+        string folderB = await IdentifiedProfileAsync("b@example.com");
+        SwitchJournal journal = await WriteJournalAsync(SwitchStep.Unparked, folderA, folderB);
 
-        Result<SwitchOutcome, SwitchRefusal> beforeReconcile = await Switch().SwitchToAsync(Email("a@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> beforeReconcile = await Switch().SwitchToAsync(Email("a@example.com"), Token);
         beforeReconcile.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.JournalOutcome.ShouldContain("completed");
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        (await journal.ReadOpenAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
+        (await journal.ReadOpenAsync(Token)).ShouldBeNull();
     }
 
     [Fact]
@@ -732,16 +716,13 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
         string folderB = await ParkedProfileAsync("b@example.com", "refresh-b");
-        await new SwitchJournal(_appData).WriteAsync(new SwitchJournalEntry(
-            Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
-            Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
-            SwitchStep.Parked, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken);
+        await WriteJournalAsync(SwitchStep.Parked, folderA, folderB);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.JournalOutcome.ShouldContain("unwound");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(folderB, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await CredentialFiles.FingerprintAsync(folderB, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         (await StateFileEmailAsync()).ShouldBe("a@example.com");
     }
 
@@ -751,29 +732,23 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
         string folderB = await ParkedProfileAsync("b@example.com", "refresh-b");
-        SwitchJournal journal = new(_appData);
-        await journal.WriteAsync(new SwitchJournalEntry(
-            Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
-            Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
-            SwitchStep.Parked, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken);
+        SwitchJournal journal = await WriteJournalAsync(SwitchStep.Parked, folderA, folderB);
         Directory.CreateDirectory(Path.Combine(_liveDirectory, OAuthRefreshLock.DirectoryName));
 
-        ReconciliationReport report = await Switch(lockWait: TimeSpan.FromMilliseconds(300)).ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch(lockWait: TimeSpan.FromMilliseconds(300)).ReconcileAsync(Token);
 
         report.SwitchingBlocked.ShouldBeTrue();
         report.JournalOutcome.ShouldContain("not unwound yet");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBeNull();
-        (await CredentialFiles.FingerprintAsync(folderA, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await journal.ReadOpenAsync(TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        (await LiveFingerprintAsync()).ShouldBeNull();
+        (await CredentialFiles.FingerprintAsync(folderA, Token)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await journal.ReadOpenAsync(Token)).ShouldNotBeNull();
     }
 
     [Fact]
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test synchronization helper awaits a TaskCompletionSource inside AfterParkAsync to hold the first switch while testing concurrent serialization.")]
     public async Task ConcurrentSwitchesSerializeAndLeaveOneHolderPerLineage()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         await ParkedProfileAsync("c@example.com", "refresh-c");
         TaskCompletionSource<bool> holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<bool> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -787,7 +762,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         };
         LiveDirectorySwitch executor = Switch(gateTimeout: TimeSpan.Zero, pairs: pairs);
         _cli.AccountAddress = "b@example.com";
-        Task<Result<SwitchOutcome, SwitchRefusal>> toB = executor.SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Task<Result<SwitchOutcome, SwitchRefusal>> toB = executor.SwitchToAsync(Email("b@example.com"), Token);
         try
         {
             Task arrived = await Task.WhenAny(holding.Task, toB);
@@ -797,7 +772,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
             }
 
             arrived.ShouldBeSameAs(holding.Task, "the first switch must reach the park while it still holds the gate");
-            Task<Result<SwitchOutcome, SwitchRefusal>> toC = executor.SwitchToAsync(Email("c@example.com"), TestContext.Current.CancellationToken);
+            Task<Result<SwitchOutcome, SwitchRefusal>> toC = executor.SwitchToAsync(Email("c@example.com"), Token);
             Result<SwitchOutcome, SwitchRefusal> refused = await toC;
             release.TrySetResult(true);
             Result<SwitchOutcome, SwitchRefusal> succeeded = await toB;
@@ -815,7 +790,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         List<RefreshTokenFingerprint> fingerprints = [];
         foreach (string directory in new[] { _liveDirectory, Path.Combine(_profilesRoot, "a@example.com"), Path.Combine(_profilesRoot, "b@example.com"), Path.Combine(_profilesRoot, "c@example.com") })
         {
-            if (await CredentialFiles.FingerprintAsync(directory, TestContext.Current.CancellationToken) is RefreshTokenFingerprint fingerprint)
+            if (await CredentialFiles.FingerprintAsync(directory, Token) is RefreshTokenFingerprint fingerprint)
             {
                 fingerprints.Add(fingerprint);
             }
@@ -828,9 +803,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ARequestAbortedAfterTheParkStillCompletesTheUnpark()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
         using CancellationTokenSource request = new();
         DelegatingPairStore pairs = new(new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System))
@@ -841,25 +814,23 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         Result<SwitchOutcome, SwitchRefusal> result = await Switch(pairs: pairs).SwitchToAsync(Email("b@example.com"), request.Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        File.Exists(Path.Combine(_appData, "state", "switch-journal.json")).ShouldBeFalse();
+        File.Exists(JournalPath).ShouldBeFalse();
     }
 
     [Fact]
     public async Task TheOwnerRecordIsReboundWhenTheLivePairRotatesUnderTheSameAccount()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b-rotated", TestContext.Current.CancellationToken);
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b-rotated", Token);
 
-        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> refused = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         refused.Error.ShouldBe(SwitchRefusal.AlreadyOnTarget);
-        JsonObject record = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(_appData, "state", "live-owner.json"), TestContext.Current.CancellationToken))!.AsObject();
+        JsonObject record = JsonNode.Parse(await File.ReadAllTextAsync(LiveOwnerPath, Token))!.AsObject();
         record["fingerprint"]!.GetValue<string>().ShouldBe(CredentialFiles.Pair("refresh-b-rotated").Fingerprint.Sha256Hex);
         record["email"]!.GetValue<string>().ShouldBe("b@example.com");
     }
@@ -867,41 +838,37 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AStaleBlockASessionWroteBackIsRepatchedFromTheOwnersProfile()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
         await WriteStateFileAsync("a@example.com", startups: 8);
 
-        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(TestContext.Current.CancellationToken);
+        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(Token);
 
         outcome.ShouldBe(IdentityRepair.Repatched);
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        JsonNode repaired = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken))!;
+        JsonNode repaired = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!;
         repaired["numStartups"]!.GetValue<int>().ShouldBe(8);
         repaired["hasCompletedOnboarding"].ShouldBeNull();
-        (await Switch().RepairStaleIdentityAsync(TestContext.Current.CancellationToken)).ShouldBe(IdentityRepair.NotNeeded);
+        (await Switch().RepairStaleIdentityAsync(Token)).ShouldBe(IdentityRepair.NotNeeded);
     }
 
     [Fact]
     public async Task ASwitchLandingBeforeTheWatcherRepairsAStaleBlockRepairsItAndParksTheRealOwner()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         await ParkedProfileAsync("c@example.com", "refresh-c");
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
         await WriteStateFileAsync("a@example.com", startups: 8);
         _cli.AccountAddress = "c@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("c@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("c@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
-        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), TestContext.Current.CancellationToken))
+        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), Token))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "a@example.com"), TestContext.Current.CancellationToken))
+        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "a@example.com"), Token))
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         (await StateFileEmailAsync()).ShouldBe("c@example.com");
     }
@@ -909,7 +876,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task AStaleNameWithNoBlockToRestoreIsRefusedWithItsOwnReason()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b", Token);
         await WriteStateFileAsync("a@example.com");
         await ParkedProfileAsync("c@example.com", "refresh-c");
         Directory.CreateDirectory(Path.Combine(_appData, "state"));
@@ -919,26 +886,24 @@ public sealed class LiveDirectorySwitchTests : IDisposable
             ["email"] = "b@example.com",
             ["at"] = DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         };
-        await File.WriteAllTextAsync(Path.Combine(_appData, "state", "live-owner.json"), record.ToJsonString(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(LiveOwnerPath, record.ToJsonString(), Token);
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("c@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("c@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.LiveNameStale);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
     public async Task TheOwnerRecordCarriesTheBlockItRestoresFrom()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
         Directory.Delete(Path.Combine(_profilesRoot, "b@example.com"), recursive: true);
         await WriteStateFileAsync("a@example.com", startups: 8);
 
-        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(TestContext.Current.CancellationToken);
+        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(Token);
 
         outcome.ShouldBe(IdentityRepair.Repatched);
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
@@ -947,22 +912,20 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ABlockTheCliStampedAfterTheSwitchIsALoginAndIsAdopted()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
-        (await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-c", TestContext.Current.CancellationToken);
+        (await Switch().SwitchToAsync(Email("b@example.com"), Token)).IsSuccess.ShouldBeTrue();
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-c", Token);
         JsonObject fresh = AccountJson("c@example.com");
         fresh["profileFetchedAt"] = DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds();
         JsonObject state = new() { ["numStartups"] = 9, ["oauthAccount"] = fresh };
-        await File.WriteAllTextAsync(_stateFilePath, state.ToJsonString(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(_stateFilePath, state.ToJsonString(), Token);
 
-        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(TestContext.Current.CancellationToken);
+        IdentityRepair outcome = await Switch().RepairStaleIdentityAsync(Token);
 
         outcome.ShouldBe(IdentityRepair.NotNeeded);
         (await StateFileEmailAsync()).ShouldBe("c@example.com");
-        File.Exists(Path.Combine(_appData, "state", "live-owner.json")).ShouldBeFalse("a login releases the record");
+        File.Exists(LiveOwnerPath).ShouldBeFalse("a login releases the record");
     }
 
     [Theory]
@@ -971,63 +934,53 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [InlineData("""{"fingerprint": "0000", "email": "a@example.com", "at": 5}""")]
     public async Task ACorruptOwnerRecordNeverFailsTheSwitch(string record)
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         Directory.CreateDirectory(Path.Combine(_appData, "state"));
-        await File.WriteAllTextAsync(Path.Combine(_appData, "state", "live-owner.json"), record, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(LiveOwnerPath, record, Token);
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
     public async Task AJournaledSwitchWhoseLivePairHasRotatedIsStillCompletedAtStartup()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b-rotated", TestContext.Current.CancellationToken);
+        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-b-rotated", Token);
         await WriteStateFileAsync("a@example.com");
         string folderA = await ParkedProfileAsync("a@example.com", "refresh-a");
-        string folderB = Path.Combine(_profilesRoot, "b@example.com");
-        Directory.CreateDirectory(folderB);
-        await File.WriteAllTextAsync(Path.Combine(folderB, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
-        SwitchJournal journal = new(_appData);
-        await journal.WriteAsync(new SwitchJournalEntry(
-            Email("a@example.com"), CredentialFiles.Pair("refresh-a").Fingerprint, folderA,
-            Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint, folderB,
-            SwitchStep.Unparked, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken);
+        string folderB = await IdentifiedProfileAsync("b@example.com");
+        SwitchJournal journal = await WriteJournalAsync(SwitchStep.Unparked, folderA, folderB);
 
-        ReconciliationReport report = await Switch().ReconcileAsync(TestContext.Current.CancellationToken);
+        ReconciliationReport report = await Switch().ReconcileAsync(Token);
 
         report.JournalOutcome.ShouldContain("completed");
         report.SwitchingBlocked.ShouldBeFalse();
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, TestContext.Current.CancellationToken))!["hasCompletedOnboarding"].ShouldBeNull();
-        (await journal.ReadOpenAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
-        JsonObject record = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(_appData, "state", "live-owner.json"), TestContext.Current.CancellationToken))!.AsObject();
+        JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
+        (await journal.ReadOpenAsync(Token)).ShouldBeNull();
+        JsonObject record = JsonNode.Parse(await File.ReadAllTextAsync(LiveOwnerPath, Token))!.AsObject();
         record["fingerprint"]!.GetValue<string>().ShouldBe(CredentialFiles.Pair("refresh-b-rotated").Fingerprint.Sha256Hex);
     }
 
     [Fact]
     public async Task ASwitchToAFolderStrandedInRecoveryIsRefused()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         Directory.CreateDirectory(Path.Combine(_appData, "recovery"));
         await File.WriteAllTextAsync(
             Path.Combine(_appData, "recovery", "b@example.com.credentials.json"),
             "{}",
-            TestContext.Current.CancellationToken);
+            Token);
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.TargetStrandedInRecovery);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken))
+        (await LiveFingerprintAsync())
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), TestContext.Current.CancellationToken))
+        (await CredentialFiles.FingerprintAsync(Path.Combine(_profilesRoot, "b@example.com"), Token))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
@@ -1043,21 +996,19 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     private string Record(string email) => Path.Combine(_profilesRoot, email, HolderRecordFile.FileName);
 
     private Task<HolderRecord?> ReadRecordAsync(string email) =>
-        HolderRecordFile.ReadAsync(Path.Combine(_profilesRoot, email), TestContext.Current.CancellationToken);
+        HolderRecordFile.ReadAsync(Path.Combine(_profilesRoot, email), Token);
 
     [Fact]
     public async Task WithTheStoreSharedASwitchRecordsTheIncomingSlotAsWindowsAndClearsTheOutgoingOne()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         await HolderRecordFile.WriteAsync(
             Path.Combine(_profilesRoot, "a@example.com"),
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-a").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+            Token);
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
         HolderRecord? incoming = await ReadRecordAsync("b@example.com");
@@ -1069,29 +1020,25 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchIsRefusedWhenTheAccountItWouldParkIsAlreadyClaimedIntoAMailbox()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         await ClaimIntoTheWslMailboxAsync("a@example.com");
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.SlotInTransit);
-        (await CredentialFiles.FingerprintAsync(_liveDirectory, TestContext.Current.CancellationToken))
+        (await LiveFingerprintAsync())
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }
 
     [Fact]
     public async Task TheSameMailboxFileRefusesNothingWhenTheStoreIsNotShared()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         await ClaimIntoTheWslMailboxAsync("a@example.com");
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
     }
@@ -1104,18 +1051,16 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         await File.WriteAllTextAsync(
             Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email)),
             CredentialFiles.Shape("refresh-" + email).ToJsonString(),
-            TestContext.Current.CancellationToken);
+            Token);
     }
 
     [Fact]
     public async Task WithTheStoreNotSharedASwitchWritesNoHolderRecordAtAll()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch().SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
         Directory.EnumerateFiles(_profilesRoot, HolderRecordFile.FileName, SearchOption.AllDirectories).ShouldBeEmpty();
@@ -1124,17 +1069,14 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchToASlotTheOtherSideHoldsIsRefusedBeforeTheMissingPairIsNoticed()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = Path.Combine(_profilesRoot, "b@example.com");
-        Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson("b@example.com").ToJsonString(), TestContext.Current.CancellationToken);
+        await SeedLiveAsync();
+        string folder = await IdentifiedProfileAsync("b@example.com");
         await HolderRecordFile.WriteAsync(
             folder,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-b").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+            Token);
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.NoFreeSessionFamily);
@@ -1143,16 +1085,14 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task TheSameRecordOnASlotThatStillHoldsItsPairDoesNotRefuseTheSwitchBecausePossessionWins()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        string folder = await ParkedProfileAsync("b@example.com", "refresh-b");
+        string folder = await SeedLiveAndParkedAsync();
         await HolderRecordFile.WriteAsync(
             folder,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-b").Fingerprint, DateTimeOffset.UnixEpoch),
-            TestContext.Current.CancellationToken);
+            Token);
         _cli.AccountAddress = "b@example.com";
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
         (await ReadRecordAsync("b@example.com"))!.Side.ShouldBe(SideName.Windows);
@@ -1161,17 +1101,15 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ASwitchToASlotWithAHandOffInFlightIsRefused()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         string mailbox = FileSystemCredentialPairStore.MailboxPath(_profilesRoot, SideName.Wsl);
         Directory.CreateDirectory(mailbox);
         await File.WriteAllTextAsync(
             Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName("b@example.com")),
             string.Empty,
-            TestContext.Current.CancellationToken);
+            Token);
 
-        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> result = await Switch(sharedStore: true).SwitchToAsync(Email("b@example.com"), Token);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.SlotInTransit);
@@ -1180,21 +1118,19 @@ public sealed class LiveDirectorySwitchTests : IDisposable
     [Fact]
     public async Task ACrashBetweenTheRecordWriteAndTheUnparkLeavesASlotReconciliationHeals()
     {
-        await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await WriteStateFileAsync("a@example.com");
-        await ParkedProfileAsync("b@example.com", "refresh-b");
+        await SeedLiveAndParkedAsync();
         DelegatingPairStore crashing = new(new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System))
         {
             BeforeUnpark = static () => throw new IOException("the machine went away"),
         };
 
-        await Should.ThrowAsync<IOException>(() => Switch(pairs: crashing, sharedStore: true).SwitchToAsync(Email("b@example.com"), TestContext.Current.CancellationToken));
+        await Should.ThrowAsync<IOException>(() => Switch(pairs: crashing, sharedStore: true).SwitchToAsync(Email("b@example.com"), Token));
 
         string folder = Path.Combine(_profilesRoot, "b@example.com");
         File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
         (await ReadRecordAsync("b@example.com")).ShouldNotBeNull();
-        SharedStoreSlots slots = new(_profilesRoot, enabled: true, _gate, new NoLoginRunning(), NullLogger<SharedStoreSlots>.Instance);
-        SlotSnapshot? reconciled = await slots.ReadAsync(Email("b@example.com"), folder, slotHoldsPair: true, default, TestContext.Current.CancellationToken);
+        SharedStoreSlots slots = new(_profilesRoot, enabled: true, _gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance);
+        SlotSnapshot? reconciled = await slots.ReadAsync(Email("b@example.com"), folder, slotHoldsPair: true, default, Token);
         reconciled!.State.ShouldBe(SlotState.Parked);
         reconciled.StaleRecord.ShouldBeTrue();
     }
@@ -1242,21 +1178,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         public Task<Result<IAsyncDisposable, string>> AcquireRefreshLockAsync(TimeSpan waitBound, CancellationToken cancellationToken) => inner.AcquireRefreshLockAsync(waitBound, cancellationToken);
 
         public string? FreshLockFileName(TimeSpan maxAge) => inner.FreshLockFileName(maxAge);
-    }
-
-    /// <summary>A runner that owns the folders named, and none other.</summary>
-    private sealed class NoLoginRunning(params string[] folders) : ILoginSessionRunner
-    {
-        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public LoginSession? Status(LoginSessionId id) => null;
-
-        public bool IsRunningAgainst(string folderPath) =>
-            folders.Contains(Path.GetFullPath(folderPath), StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed class CannedAuthStatus : IClaudeCliAuthStatus

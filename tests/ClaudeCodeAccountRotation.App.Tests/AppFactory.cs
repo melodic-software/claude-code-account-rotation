@@ -93,13 +93,18 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         string? label = null,
         Core.Fleet.MachineRole role = Core.Fleet.MachineRole.Peer)
     {
-        JsonObject raw = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
-        raw["machine"] = new JsonObject
+        EditConfiguration(raw => raw["machine"] = new JsonObject
         {
             ["id"] = id.Value,
             ["label"] = label ?? id.Value,
             ["role"] = role.ToString().ToLowerInvariant(),
-        };
+        });
+    }
+
+    public void EditConfiguration(Action<JsonObject> edit)
+    {
+        JsonObject raw = JsonNode.Parse(File.ReadAllText(ConfigPath))!.AsObject();
+        edit(raw);
         File.WriteAllText(ConfigPath, raw.ToJsonString());
     }
 
@@ -218,6 +223,15 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             CredentialFiles.Shape(refreshToken, loginExpiresAt: loginExpiresAt).ToJsonString(),
             cancellationToken);
         await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email, profileFetchedAt).ToJsonString(), cancellationToken);
+        return folder;
+    }
+
+    public async Task<string> HeldProfileAsync(string email, HolderRecord holder, CancellationToken cancellationToken)
+    {
+        string folder = Path.Combine(ProfilesRoot, email);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AccountJson(email).ToJsonString(), cancellationToken);
+        await HolderRecordFile.WriteAsync(folder, holder, cancellationToken);
         return folder;
     }
 

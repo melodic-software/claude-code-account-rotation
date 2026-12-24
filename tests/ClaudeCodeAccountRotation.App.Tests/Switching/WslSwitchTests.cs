@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -35,6 +34,21 @@ public sealed class WslSwitchTests
         return await harness.ParkedSlotAsync(Incoming, "refresh-b", Token);
     }
 
+    private static async Task<RefreshTokenFingerprint> SetUpClaimedAsync(WslSwitchHarness harness, bool consumed = false)
+    {
+        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
+        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        if (consumed)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(harness.ClaimedPath(Incoming));
+        }
+
+        return CredentialFiles.Pair("refresh-b").Fingerprint;
+    }
+
+    private static Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchToIncomingAsync(WslSwitch coordinator) =>
+        coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+
     [Fact]
     public async Task ASwitchOfTheOtherSideClaimsVerifiesCommitsAndParksTheOutgoingPair()
     {
@@ -42,8 +56,7 @@ public sealed class WslSwitchTests
         RefreshTokenFingerprint incoming = await SetUpAsync(harness);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.Now.ShouldBe(WslSwitchHarness.Email(Incoming));
@@ -56,10 +69,7 @@ public sealed class WslSwitchTests
 
         (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         File.Exists(harness.RecordPath(Outgoing)).ShouldBeFalse();
-        JsonNode profile = JsonNode.Parse(await File.ReadAllTextAsync(
-            Path.Combine(harness.FolderFor(Outgoing), ProfileFolderStore.ProfileFileName),
-            Token))!;
-        profile["emailAddress"]!.GetValue<string>().ShouldBe(Outgoing);
+        (await harness.ProfileEmailAsync(Outgoing, Token)).ShouldBe(Outgoing);
 
         harness.MailboxFiles().ShouldBeEmpty();
         File.Exists(harness.JournalPath).ShouldBeFalse();
@@ -74,8 +84,7 @@ public sealed class WslSwitchTests
         harness.Side.OutgoingRefreshToken = null;
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.ParkedAs.ShouldBeNull();
@@ -99,8 +108,7 @@ public sealed class WslSwitchTests
         };
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         harness.Side.Calls.ShouldNotContain("Commit");
@@ -118,8 +126,7 @@ public sealed class WslSwitchTests
             Task.FromResult(Result<ImportAnswer, string>.Failure("the side did not answer within 60 s"));
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SideOffline);
         WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
@@ -133,9 +140,7 @@ public sealed class WslSwitchTests
     public async Task AResumptionWhoseSideAnswersNotImportedPutsTheClaimBackAndRefuses()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
         await JournalAtAsync(harness, WslSwitchStep.ExportVerified, incoming);
         using WslSwitch coordinator = harness.Coordinator();
 
@@ -158,8 +163,7 @@ public sealed class WslSwitchTests
             Task.FromResult(Result<ImportResult, string>.Failure("the connection was reset"));
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.PeerDidNotImport);
         harness.Side.Calls.ShouldContain("Status");
@@ -191,8 +195,7 @@ public sealed class WslSwitchTests
         };
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         await AssertGateRefusedAsync(harness, result, incoming);
     }
@@ -202,19 +205,10 @@ public sealed class WslSwitchTests
     {
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint incoming = await SetUpAsync(harness);
-        harness.Side.OnImport = async request =>
-        {
-            await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-someone-else").ToJsonString(), Token);
-            return Result<ImportAnswer, string>.Success(new ImportAnswer(
-                CredentialFiles.Pair("refresh-a").Fingerprint,
-                WslSwitchHarness.Email(Outgoing),
-                false,
-                null));
-        };
+        harness.Side.AnswerImport("refresh-someone-else", "refresh-a", Outgoing);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldBe(SwitchRefusal.ExportNotVerified);
@@ -240,9 +234,7 @@ public sealed class WslSwitchTests
     public async Task ARestartAtClaimedReIssuesTheImportAndFinishesTheHandOff()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
         await JournalAtAsync(harness, WslSwitchStep.Claimed, incoming);
         using WslSwitch coordinator = harness.Coordinator();
 
@@ -259,9 +251,7 @@ public sealed class WslSwitchTests
     public async Task ARestartAtExportVerifiedWhoseSideStillHoldsTheExportCommitsAndParks()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
         await harness.WriteExportAsync(Outgoing, "refresh-a", Token);
         await JournalAtAsync(harness, WslSwitchStep.ExportVerified, incoming);
         harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "the hold is still open");
@@ -280,10 +270,7 @@ public sealed class WslSwitchTests
     public async Task TheLeaderCrashedAfterTheCommitResolvesForwardAndNeverUnclaims()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        StagedImportCredentialPairStore.DeleteIfPresent(harness.ClaimedPath(Incoming));
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness, consumed: true);
         await harness.WriteExportAsync(Outgoing, "refresh-a", Token);
         await harness.IdentifiedSlotAsync(Outgoing, Token);
         await JournalAtAsync(harness, WslSwitchStep.ExportVerified, incoming, withOutgoingAccount: true);
@@ -305,10 +292,7 @@ public sealed class WslSwitchTests
     public async Task AnAccountThatHasOnlyEverLivedOnTheOtherSideGetsItsIdentityWhenItIsParkedBack()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        StagedImportCredentialPairStore.DeleteIfPresent(harness.ClaimedPath(Incoming));
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness, consumed: true);
         await harness.WriteExportAsync(Outgoing, "refresh-a", Token);
         await JournalAtAsync(harness, WslSwitchStep.ExportVerified, incoming, withOutgoingAccount: true);
         harness.Side.Status = new ImportStatus(true, null, incoming, null, "imported");
@@ -328,7 +312,7 @@ public sealed class WslSwitchTests
         harness.Side.OnImport = static _ => Task.FromResult(Result<ImportAnswer, string>.Failure("the side went away after the claim"));
         using WslSwitch coordinator = harness.Coordinator();
 
-        await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        await SwitchToIncomingAsync(coordinator);
 
         WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
         open.ShouldNotBeNull();
@@ -342,19 +326,10 @@ public sealed class WslSwitchTests
     {
         using WslSwitchHarness harness = new();
         await SetUpAsync(harness);
-        harness.Side.OnImport = async request =>
-        {
-            await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-c").ToJsonString(), Token);
-            return Result<ImportAnswer, string>.Success(new ImportAnswer(
-                CredentialFiles.Pair("refresh-c").Fingerprint,
-                WslSwitchHarness.Email("someone-else@example.com"),
-                false,
-                null));
-        };
+        harness.Side.AnswerImport("refresh-c", "refresh-c", "someone-else@example.com");
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.ExportNotVerified);
         harness.Side.Calls.ShouldNotContain("Commit");
@@ -369,16 +344,12 @@ public sealed class WslSwitchTests
         using WslSwitchHarness harness = new();
         await SetUpAsync(harness);
         RefreshTokenFingerprint rotated = CredentialFiles.Pair("refresh-a-rotated").Fingerprint;
-        harness.Side.OnImport = async request =>
-        {
-            await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-a-rotated").ToJsonString(), Token);
-            return Result<ImportAnswer, string>.Success(new ImportAnswer(rotated, WslSwitchHarness.Email(Outgoing), false, null));
-        };
+        harness.Side.AnswerImport("refresh-a-rotated", "refresh-a-rotated", Outgoing);
         harness.Side.OnCommit = () => Task.FromResult(Result<ImportResult, string>.Failure("the answer was lost on the way back"));
         harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "the hold is still open here");
         using WslSwitch coordinator = harness.Coordinator();
 
-        await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        await SwitchToIncomingAsync(coordinator);
 
         WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
         if (open is null)
@@ -395,10 +366,7 @@ public sealed class WslSwitchTests
     public async Task ARestartAtImportedFinishesWhenTheParkItselfAlreadyRan()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        StagedImportCredentialPairStore.DeleteIfPresent(harness.ClaimedPath(Incoming));
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness, consumed: true);
         await harness.ParkedSlotAsync(Outgoing, "refresh-a", Token);
         await JournalAtAsync(harness, WslSwitchStep.Imported, incoming, withOutgoingAccount: true);
         using WslSwitch coordinator = harness.Coordinator();
@@ -415,9 +383,7 @@ public sealed class WslSwitchTests
     public async Task AnIncompatibleSideIsLeftInTransitRatherThanResumedInto()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
         await JournalAtAsync(harness, WslSwitchStep.Claimed, incoming, withOutgoingAccount: true);
         harness.Side.ProtocolVersion = Core.Fleet.ProtocolVersion.Current.Value + 1;
         using WslSwitch coordinator = harness.Coordinator();
@@ -435,8 +401,7 @@ public sealed class WslSwitchTests
     public async Task AClaimWithNoJournalAtAllIsPutBackOnlyOnceTheSideSaysItNeverImportedIt()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        await SetUpClaimedAsync(harness);
         using WslSwitch coordinator = harness.Coordinator();
 
         WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
@@ -452,8 +417,7 @@ public sealed class WslSwitchTests
     public async Task AClaimWithNoJournalIsLeftAloneWhenThatSideSaysItDidImportIt()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        await SetUpClaimedAsync(harness);
         harness.Side.Status = new ImportStatus(true, null, CredentialFiles.Pair("refresh-b").Fingerprint, null, "imported");
         using WslSwitch coordinator = harness.Coordinator();
 
@@ -499,10 +463,7 @@ public sealed class WslSwitchTests
     public async Task ARestartAtImportedParksTheExportWithoutAskingTheSideAnything()
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        StagedImportCredentialPairStore.DeleteIfPresent(harness.ClaimedPath(Incoming));
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness, consumed: true);
         await harness.WriteExportAsync(Outgoing, "refresh-a", Token);
         await JournalAtAsync(harness, WslSwitchStep.Imported, incoming, withOutgoingAccount: true);
         using WslSwitch coordinator = harness.Coordinator();
@@ -522,11 +483,7 @@ public sealed class WslSwitchTests
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.IdentifiedSlotAsync(Incoming, Token);
-        await HolderRecordFile.WriteAsync(
-            harness.FolderFor(Incoming),
-            new HolderRecord(SideName.Wsl, incoming, harness.Clock.GetUtcNow()),
-            Token);
+        await harness.HeldSlotAsync(Incoming, SideName.Wsl, "refresh-b", Token);
         await harness.ParkedSlotAsync(Outgoing, "refresh-a", Token);
         await JournalAtAsync(harness, WslSwitchStep.Parked, incoming, withOutgoingAccount: true);
         using WslSwitch coordinator = harness.Coordinator();
@@ -546,9 +503,7 @@ public sealed class WslSwitchTests
     public async Task AnOfflineSideLeavesBothTheClaimAndTheRecordAloneAndReportsInTransit(WslSwitchStep reached)
     {
         using WslSwitchHarness harness = new();
-        await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
-        RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
-        await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
         if (reached is WslSwitchStep.ExportVerified)
         {
             await harness.WriteExportAsync(Outgoing, "refresh-a", Token);
@@ -574,8 +529,7 @@ public sealed class WslSwitchTests
         await SetUpAsync(harness);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         harness.Side.Calls.ShouldBe(["Dashboard", "Import", "Commit"]);
@@ -588,8 +542,7 @@ public sealed class WslSwitchTests
         await SetUpAsync(harness);
         using WslSwitch coordinator = harness.Coordinator(withPeer: false);
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SideOffline);
         harness.Side.Calls.ShouldBeEmpty();
@@ -604,8 +557,7 @@ public sealed class WslSwitchTests
         harness.Side.DashboardError = "connection refused";
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SideOffline);
         harness.Side.Calls.ShouldBe(["Dashboard"]);
@@ -633,8 +585,7 @@ public sealed class WslSwitchTests
         using WslSwitch coordinator = harness.Coordinator();
         using (await harness.Gate.AcquireAsync(TimeSpan.Zero, Token))
         {
-            Result<WslSwitchOutcome, SwitchRefusal> refused =
-                await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+            Result<WslSwitchOutcome, SwitchRefusal> refused = await SwitchToIncomingAsync(coordinator);
 
             refused.IsFailure.ShouldBeTrue();
             refused.Error.ShouldBe(SwitchRefusal.MutationInProgress);
@@ -658,8 +609,7 @@ public sealed class WslSwitchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         state.Online.ShouldBeFalse();
         state.Detail.ShouldStartWith("incompatible: ");
@@ -679,8 +629,7 @@ public sealed class WslSwitchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         state.Online.ShouldBeTrue();
         state.VersionDrift.ShouldNotBeNull();
@@ -699,8 +648,7 @@ public sealed class WslSwitchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         WslSideState state = await coordinator.ReadSideAsync(SideName.Wsl, Token);
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         state.Online.ShouldBeFalse();
         state.Detail.ShouldStartWith("incompatible: ");
@@ -717,8 +665,7 @@ public sealed class WslSwitchTests
         harness.Side.OutgoingRefreshToken = "refresh-b";
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.AlreadyOnTarget);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -734,8 +681,7 @@ public sealed class WslSwitchTests
         await File.WriteAllTextAsync(Path.Combine(harness.Root, "managed-settings.json"), managedSettings, Token);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(expected);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -746,15 +692,10 @@ public sealed class WslSwitchTests
     {
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync(Incoming, "refresh-b", Token);
-        await harness.IdentifiedSlotAsync(Incoming, Token);
-        await HolderRecordFile.WriteAsync(
-            harness.FolderFor(Incoming),
-            new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-b").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        await harness.HeldSlotAsync(Incoming, SideName.Windows, "refresh-b", Token);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.NoFreeSessionFamily);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -769,8 +710,7 @@ public sealed class WslSwitchTests
         await File.WriteAllTextAsync(harness.ClaimedPath(Incoming), string.Empty, Token);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SlotInTransit);
         (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
@@ -784,8 +724,7 @@ public sealed class WslSwitchTests
         harness.Quota.RecordLoginDead(WslSwitchHarness.Email(Incoming), incoming);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.TargetLoginExpired);
         (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(incoming);
@@ -803,8 +742,7 @@ public sealed class WslSwitchTests
         harness.Side.OutgoingRefreshToken = "refresh-relogin";
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.ParkedAs.ShouldBe(WslSwitchHarness.Email(Outgoing));
@@ -827,8 +765,7 @@ public sealed class WslSwitchTests
         harness.Side.OutgoingRefreshToken = "refresh-relogin";
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SideLiveAccountAmbiguous);
         (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(parked);
@@ -843,14 +780,12 @@ public sealed class WslSwitchTests
         harness.Quota.RecordLoginDead(WslSwitchHarness.Email(Incoming), incoming, harness.Clock.GetUtcNow().AddHours(6));
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> refused =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> refused = await SwitchToIncomingAsync(coordinator);
 
         refused.Error.ShouldBe(SwitchRefusal.TargetLoginExpired);
 
         harness.Clock.Advance(TimeSpan.FromHours(6));
-        Result<WslSwitchOutcome, SwitchRefusal> allowed =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> allowed = await SwitchToIncomingAsync(coordinator);
 
         allowed.IsSuccess.ShouldBeTrue(allowed.IsFailure ? allowed.Error.ToString() : string.Empty);
     }
@@ -865,8 +800,7 @@ public sealed class WslSwitchTests
         harness.Side.OutgoingRefreshToken = "refresh-relogin";
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.SideLiveAccountAmbiguous);
         (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(parked);
@@ -882,8 +816,7 @@ public sealed class WslSwitchTests
         await harness.IdentifiedSlotAsync(Incoming, Token);
         using WslSwitch coordinator = harness.Coordinator();
 
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.Error.ShouldBe(SwitchRefusal.TargetHasNoCredentials);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -905,33 +838,20 @@ public sealed class WslSwitchTests
         using WslSwitchHarness harness = new();
         await SetUpAsync(harness);
         RefreshTokenFingerprint parkedStale = await harness.ParkedSlotAsync(StaleName, "refresh-h", Token);
-        await harness.IdentifiedSlotAsync(Held, Token);
-        await HolderRecordFile.WriteAsync(
-            harness.FolderFor(Held),
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-g").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        await harness.HeldSlotAsync(Held, SideName.Wsl, "refresh-g", Token);
         harness.Side.OutgoingEmail = StaleName;
         harness.Side.OutgoingRefreshToken = "refresh-g";
-        harness.Side.OnImport = async request =>
-        {
-            await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-g").ToJsonString(), Token);
-            return Result<ImportAnswer, string>.Success(new ImportAnswer(
-                CredentialFiles.Pair("refresh-g").Fingerprint, WslSwitchHarness.Email(Held), false, null));
-        };
+        harness.Side.AnswerImport("refresh-g", "refresh-g", Held);
         using WslSwitch coordinator = harness.Coordinator();
 
         (await coordinator.ReadSideAsync(SideName.Wsl, Token)).LiveAccount.ShouldBe(WslSwitchHarness.Email(Held));
-        Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.ParkedAs.ShouldBe(WslSwitchHarness.Email(Held));
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(CredentialFiles.Pair("refresh-g").Fingerprint);
         (await FingerprintAtAsync(harness.PairPath(StaleName))).ShouldBe(parkedStale, "the stale name's own parked pair is untouched");
-        JsonNode profile = JsonNode.Parse(await File.ReadAllTextAsync(
-            Path.Combine(harness.FolderFor(Held), ProfileFolderStore.ProfileFileName),
-            Token))!;
-        profile["emailAddress"]!.GetValue<string>().ShouldBe(Held);
+        (await harness.ProfileEmailAsync(Held, Token)).ShouldBe(Held);
     }
 
     /// <summary>The journal as the step named would have left it, written by hand for a restart.</summary>

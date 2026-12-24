@@ -73,7 +73,17 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     IReadOnlyList<string>? AdmittedSubscriptionTiers = null,
     IReadOnlyList<string>? AdmittedRateLimitTiers = null,
     MachineConfiguration? Machine = null,
-    IReadOnlyList<RemotePeerConfiguration>? RemotePeers = null);
+    IReadOnlyList<RemotePeerConfiguration>? RemotePeers = null,
+    ObservabilityOptions? Observability = null,
+    CiAutomationOptions? CiAutomation = null,
+    UiPreferencesOptions? Ui = null)
+{
+    public ObservabilityOptions EffectiveObservability => Observability ?? ObservabilityOptions.Default;
+
+    public CiAutomationOptions EffectiveCiAutomation => CiAutomation ?? CiAutomationOptions.Default;
+
+    public UiPreferencesOptions EffectiveUi => Ui ?? UiPreferencesOptions.Default;
+}
 
 /// <summary>
 /// Opt-in configuration for unattended CI Console API key rotation and
