@@ -63,9 +63,7 @@ public sealed class FleetManagementEndpointsTests
         await using AppFactory factory = new();
         factory.ConfigureMachine(MachineId.Parse("workstation-01").Value, "Workstation");
 
-        JsonObject seed = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        seed["customOperatorNote"] = "keep-this-unknown-key";
-        await File.WriteAllTextAsync(factory.ConfigPath, seed.ToJsonString(), Token);
+        factory.EditConfiguration(static raw => raw["customOperatorNote"] = "keep-this-unknown-key");
 
         using HttpClient client = factory.CreateMutatingClient();
         HttpResponseMessage patched = await client.PatchAsJsonAsync(
@@ -98,9 +96,7 @@ public sealed class FleetManagementEndpointsTests
         await using AppFactory factory = new();
         factory.ConfigureMachine(MachineId.Parse("desktop-01").Value, "Desktop");
 
-        JsonObject seed = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        seed["preserveMe"] = 42;
-        await File.WriteAllTextAsync(factory.ConfigPath, seed.ToJsonString(), Token);
+        factory.EditConfiguration(static raw => raw["preserveMe"] = 42);
 
         using var peerKeys = PeerKeyMaterial.Generate();
         string validSpki = peerKeys.PublicBundle.ToPinnedString();

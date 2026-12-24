@@ -146,12 +146,9 @@ public sealed class RefusalAnswerContractTests
     public async Task APatchedMachineAnswersAndPersistsItsRolesWireName(string configured, string wire)
     {
         await using AppFactory factory = new();
-        JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        config["machine"] = new JsonObject { ["id"] = "desktop-01", ["label"] = "Desktop", ["role"] = configured };
-        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), Token);
+        factory.EditConfiguration(config => config["machine"] = new JsonObject { ["id"] = "desktop-01", ["label"] = "Desktop", ["role"] = configured });
         using HttpClient client = factory.CreateMutatingClient();
-        config.Remove("machine");
-        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), Token);
+        factory.EditConfiguration(static config => config.Remove("machine"));
 
         using HttpResponseMessage response = await client.PatchAsJsonAsync(
             "/api/fleet/machine", new { label = "Studio", apiKeyAutoRotationEnabled = true }, Token);

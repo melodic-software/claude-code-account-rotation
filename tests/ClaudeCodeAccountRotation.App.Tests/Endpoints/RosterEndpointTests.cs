@@ -28,9 +28,7 @@ public sealed class RosterEndpointTests
     private static async Task<AppFactory> LiveOnAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await factory.MakeLiveAsync(LiveEmail, cancellationToken);
         return factory;
     }
 
@@ -151,9 +149,7 @@ public sealed class RosterEndpointTests
     public async Task AddHonorsConfiguredCustomAdmittedSubscriptionTiers()
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
-        JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        config["admittedSubscriptionTiers"] = new JsonArray("max", "pro_plus");
-        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), TestContext.Current.CancellationToken);
+        factory.EditConfiguration(static config => config["admittedSubscriptionTiers"] = new JsonArray("max", "pro_plus"));
         await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         factory.Cli.SubscriptionType = "pro_plus";
         using HttpClient client = factory.CreateMutatingClient();

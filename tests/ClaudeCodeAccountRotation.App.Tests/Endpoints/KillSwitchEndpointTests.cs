@@ -36,9 +36,7 @@ public sealed class KillSwitchEndpointTests
             services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
             services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(writer));
         };
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", Token);
-        await factory.WriteStateFileAsync("live@example.com", Token);
-        factory.Cli.Email = "live@example.com";
+        await factory.MakeLiveAsync("live@example.com", Token);
         return (factory, reader, writer);
     }
 

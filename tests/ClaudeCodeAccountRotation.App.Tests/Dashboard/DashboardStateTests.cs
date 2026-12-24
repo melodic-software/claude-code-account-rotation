@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -52,7 +51,7 @@ public sealed class DashboardStateTests
             Task.Run(() => ReadUntilFinished(state, race, cancellationToken), cancellationToken),
             Task.Run(() => ReadUntilFinished(state, race, cancellationToken), cancellationToken),
         ];
-        WaitUntilReading(race, cancellationToken);
+        ReadsPass(race, 0, cancellationToken).ShouldBeTrue("the dashboard reader never observed a publication");
         int readsBeforeWrites = Volatile.Read(ref race.Reads);
 
         Task[] writers =
@@ -63,8 +62,7 @@ public sealed class DashboardStateTests
         ];
 
         await Task.WhenAll(writers);
-        WaitUntilReadsAdvance(race, readsBeforeWrites, cancellationToken);
-        Volatile.Read(ref race.Reads).ShouldBeGreaterThan(readsBeforeWrites);
+        ReadsPass(race, readsBeforeWrites, cancellationToken).ShouldBeTrue();
         Volatile.Write(ref race.Finished, 1);
         await Task.WhenAll(readers);
 
@@ -101,34 +99,13 @@ public sealed class DashboardStateTests
         AssertOnePublication(state.Read());
     }
 
-    private static void WaitUntilReading(Race race, CancellationToken cancellationToken)
+    private static bool ReadsPass(Race race, int reads, CancellationToken cancellationToken)
     {
-        var started = Stopwatch.StartNew();
-        while (Volatile.Read(ref race.Reads) == 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (started.Elapsed > TimeSpan.FromSeconds(5))
-            {
-                throw new TimeoutException("the dashboard reader never observed a publication");
-            }
-
-            Thread.Yield();
-        }
-    }
-
-    private static void WaitUntilReadsAdvance(Race race, int readsBeforeWrites, CancellationToken cancellationToken)
-    {
-        var started = Stopwatch.StartNew();
-        while (Volatile.Read(ref race.Reads) <= readsBeforeWrites)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (started.Elapsed > TimeSpan.FromSeconds(5))
-            {
-                return;
-            }
-
-            Thread.Yield();
-        }
+        bool passed = SpinWait.SpinUntil(
+            () => cancellationToken.IsCancellationRequested || Volatile.Read(ref race.Reads) > reads,
+            TimeSpan.FromSeconds(5));
+        cancellationToken.ThrowIfCancellationRequested();
+        return passed;
     }
 
     private static DashboardSnapshot Paired(DashboardSnapshot current, int generation)

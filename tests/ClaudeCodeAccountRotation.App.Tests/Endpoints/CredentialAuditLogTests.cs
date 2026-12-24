@@ -37,9 +37,7 @@ public sealed class CredentialAuditLogTests
     private static async Task<AppFactory> RosteredAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await factory.MakeLiveAsync(LiveEmail, cancellationToken);
         factory.Cli.EmailByDirectory[Path.Combine(factory.ProfilesRoot, ProfileFolderName.FromEmail(AccountEmail.Parse(ParkedEmail).Value))] = ParkedEmail;
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(

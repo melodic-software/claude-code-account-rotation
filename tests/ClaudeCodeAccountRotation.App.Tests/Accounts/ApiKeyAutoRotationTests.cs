@@ -73,19 +73,19 @@ public sealed partial class ApiKeyAutoRotationTests
         bool withCatalog = false)
     {
         AppFactory factory = new();
-        JsonObject config = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        config["laneRepositories"] = new JsonArray("octo/lanes");
-        config["apiKeyAutoRotation"] = new JsonObject
+        factory.EditConfiguration(config =>
         {
-            ["enabled"] = enabled,
-            ["pollIntervalMinutes"] = 15,
-        };
-        if (withCatalog)
-        {
-            config["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-        }
-
-        await File.WriteAllTextAsync(factory.ConfigPath, config.ToJsonString(), Token);
+            config["laneRepositories"] = new JsonArray("octo/lanes");
+            config["apiKeyAutoRotation"] = new JsonObject
+            {
+                ["enabled"] = enabled,
+                ["pollIntervalMinutes"] = 15,
+            };
+            if (withCatalog)
+            {
+                config["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
+            }
+        });
 
         ScriptedReader reader = new();
         ScriptedSecretWriter secretWriter = new();
@@ -103,9 +103,7 @@ public sealed partial class ApiKeyAutoRotationTests
             services.Replace(ServiceDescriptor.Singleton<ApiKeyAutoRotationDelay>(static (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)));
         };
 
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", Token);
-        await factory.WriteStateFileAsync("live@example.com", Token);
-        factory.Cli.Email = "live@example.com";
+        await factory.MakeLiveAsync("live@example.com", Token);
         return (factory, reader, secretWriter, variableWriter, secretStore, factory.Desktop, clock);
     }
 

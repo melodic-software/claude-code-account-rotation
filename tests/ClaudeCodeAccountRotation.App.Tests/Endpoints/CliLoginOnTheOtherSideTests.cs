@@ -42,9 +42,7 @@ public sealed class CliLoginOnTheOtherSideTests
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(
             new PeerRegistry([new Peer(side, null, factory.ProfilesRoot)])));
 
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-c", Token);
-        await factory.WriteStateFileAsync("c@example.com", Token);
-        factory.Cli.Email = "c@example.com";
+        await factory.MakeLiveAsync("c@example.com", Token, "refresh-c");
         await factory.HeldProfileAsync(Handed, new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, factory.Clock.GetUtcNow()), Token);
         await factory.ParkedProfileAsync(LoggedIn, "refresh-b", Token);
         await factory.ParkedProfileAsync(Spare, "refresh-d", Token);
