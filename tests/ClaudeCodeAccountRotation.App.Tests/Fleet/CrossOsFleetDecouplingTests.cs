@@ -711,25 +711,13 @@ public sealed class CrossOsFleetDecouplingTests
             ApiKeyAutoRotation: null), Token);
 
         DashboardAssembler assembler = new(
-            factory.Services.GetRequiredService<ClaudeStateFile>(),
             factory.Services.GetRequiredService<ICredentialPairStore>(),
-            factory.Services.GetRequiredService<ProfileFolderStore>(),
-            factory.Services.GetRequiredService<RosterFile>(),
-            factory.Services.GetRequiredService<RateLimitsTeeFileReader>(),
-            factory.Services.GetRequiredService<LiveDirectorySwitch>(),
-            factory.Services.GetRequiredService<DashboardState>(),
-            factory.Services.GetRequiredService<QuotaState>(),
-            factory.Services.GetRequiredService<RecoveryFiles>(),
-            factory.Services.GetRequiredService<SharedStoreSlots>(),
-            factory.Services.GetRequiredService<WslSwitch>(),
-            factory.Services.GetRequiredService<SwitchOptions>(),
-            factory.Clock,
-            factory.Services.GetRequiredService<IClaudeCliAuthStatus>(),
-            factory.Services.GetRequiredService<CliLogoutMonitor>(),
-            factory.Services.GetRequiredService<LaneCatalogStore>(),
-            NullLogger<DashboardAssembler>.Instance,
-            peerTelemetryCache: cache,
-            remotePeerRegistry: null);
+            factory.Services.GetRequiredService<AccountFiles>(),
+            factory.Services.GetRequiredService<SwitchGuards>(),
+            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null },
+            factory.Services.GetRequiredService<DashboardSwitches>(),
+            new DashboardFleet(PeerTelemetry: cache),
+            NullLogger<DashboardAssembler>.Instance);
 
         DashboardView view = await assembler.AssembleAsync(Token);
         AccountCardView card = view.Accounts.Single(static a => a.Email == AlphaEmail);

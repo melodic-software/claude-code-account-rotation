@@ -198,7 +198,7 @@ internal static class SideEndpoints
         Result<WslSwitchOutcome, SwitchRefusal> outcome =
             await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken);
         if (outcome.IsSuccess
-            || outcome.Error is not (SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide)
+            || !NeedsCredentials(outcome.Error)
             || (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
         {
             return outcome;

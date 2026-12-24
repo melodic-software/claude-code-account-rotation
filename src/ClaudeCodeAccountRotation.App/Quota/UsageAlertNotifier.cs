@@ -36,8 +36,7 @@ internal sealed partial class UsageAlertNotifier
         DateTimeOffset now,
         CancellationToken cancellationToken,
         IEnumerable<FleetHolder>? activeHolders = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
-        BurnPolicy? burnPolicy = null)
+        CiSpareRules? spareRules = null)
     {
         ArgumentNullException.ThrowIfNull(roster);
         _latch ??= new AlertLatch(await ReadAsync(cancellationToken));
@@ -66,7 +65,7 @@ internal sealed partial class UsageAlertNotifier
 
         foreach (UsageAlert alert in fresh)
         {
-            (string title, string body) = Text(alert, roster, limits, now, activeHolders, conflictPolicy, burnPolicy);
+            (string title, string body) = Text(alert, roster, limits, now, activeHolders, spareRules);
             Result<Unit, string> shown = await _desktop.ShowAsync(title, body, cancellationToken);
             if (shown.IsFailure)
             {
@@ -81,8 +80,7 @@ internal sealed partial class UsageAlertNotifier
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
         DateTimeOffset now,
         IEnumerable<FleetHolder>? activeHolders = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
-        BurnPolicy? burnPolicy = null)
+        CiSpareRules? spareRules = null)
     {
         ArgumentNullException.ThrowIfNull(alert);
         ArgumentNullException.ThrowIfNull(roster);
@@ -92,8 +90,8 @@ internal sealed partial class UsageAlertNotifier
         IReadOnlyList<string> roles = [.. (entry?.CiRoles ?? []).Select(static assignment => assignment.Role.Name)];
         body.Append(roles.Count == 1 ? "Backs CI role " : "Backs CI roles ").Append(string.Join(", ", roles)).Append(". ");
         body.Append("Past the ").Append(Percent(alert.Threshold)).Append(alert.Level == AlertLevel.Critical ? " critical threshold. " : " warning. ");
-        AccountEmail? spare = UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, conflictPolicy, burnPolicy, requireStoredCiToken: true)
-            ?? UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, conflictPolicy, burnPolicy, requireStoredCiToken: false);
+        AccountEmail? spare = UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, spareRules, requireStoredCiToken: true)
+            ?? UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, spareRules, requireStoredCiToken: false);
         if (spare is AccountEmail bestSpare)
         {
             double used = UsageAlerts.Open(limits(bestSpare), now).Max(static limit => limit.Percent);

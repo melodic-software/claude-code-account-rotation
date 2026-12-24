@@ -20,34 +20,39 @@ using Microsoft.Extensions.Logging;
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
 internal sealed partial class DashboardAssembler(
-    ClaudeStateFile stateFile,
     ICredentialPairStore pairs,
-    ProfileFolderStore profiles,
-    RosterFile rosterFile,
-    RateLimitsTeeFileReader tee,
-    LiveDirectorySwitch executor,
-    DashboardState state,
-    QuotaState quota,
-    RecoveryFiles recovery,
-    SharedStoreSlots slots,
-    WslSwitch coordinator,
-    SwitchOptions options,
-    TimeProvider timeProvider,
-    IClaudeCliAuthStatus authStatus,
-    CliLogoutMonitor cliLogout,
-    LaneCatalogStore laneCatalog,
-    ILogger<DashboardAssembler> logger,
-    ApiKeyAutoRotationCoordinator? apiKeyAutoRotation = null,
-    SubscriptionTierPolicy? tierPolicy = null,
-    ClaudeCodeAccountRotationConfiguration? configuration = null,
-    PeerTelemetryCache? peerTelemetryCache = null,
-    RemotePeerRegistry? remotePeerRegistry = null,
-    FleetRuntimeConfig? fleetRuntimeConfig = null,
-    CiLaneAttributionStore? ciLaneAttribution = null)
+    AccountFiles files,
+    SwitchGuards guards,
+    DashboardFigures figures,
+    DashboardSwitches switches,
+    DashboardFleet mesh,
+    ILogger<DashboardAssembler> logger)
 {
-    private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
-    private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
-    private readonly LiveOwnerRecord _liveOwner = new(options.AppDataDirectory, timeProvider, logger);
+    private readonly ICredentialPairStore _pairs = pairs;
+    private readonly ClaudeStateFile _stateFile = files.StateFile;
+    private readonly ProfileFolderStore _profiles = files.Profiles;
+    private readonly RecoveryFiles _recovery = files.Recovery;
+    private readonly SharedStoreSlots _slots = files.Slots;
+    private readonly QuotaState _quota = guards.Quota;
+    private readonly SwitchOptions _options = guards.Options;
+    private readonly TimeProvider _timeProvider = guards.Clock;
+    private readonly CliLogoutMonitor? _cliLogout = guards.CliLogout;
+    private readonly RosterFile _rosterFile = figures.RosterFile;
+    private readonly RateLimitsTeeFileReader _tee = figures.Tee;
+    private readonly DashboardState _state = figures.State;
+    private readonly LaneCatalogStore _laneCatalog = figures.LaneCatalog;
+    private readonly ApiKeyAutoRotationCoordinator? _apiKeyAutoRotation = figures.ApiKeyAutoRotation;
+    private readonly CiLaneAttributionStore? _ciLaneAttribution = figures.CiLaneAttribution;
+    private readonly LiveDirectorySwitch _executor = switches.Windows;
+    private readonly WslSwitch _coordinator = switches.Wsl;
+    private readonly IClaudeCliAuthStatus _authStatus = switches.AuthStatus;
+    private readonly SubscriptionTierPolicy _tierPolicy = switches.TierPolicy ?? SubscriptionTierPolicy.Default;
+    private readonly ClaudeCodeAccountRotationConfiguration? _configuration = mesh.Configuration;
+    private readonly PeerTelemetryCache? _peerTelemetryCache = mesh.PeerTelemetry;
+    private readonly RemotePeerRegistry? _remotePeerRegistry = mesh.RemotePeers;
+    private readonly FleetRuntimeConfig? _fleetRuntimeConfig = mesh.RuntimeConfig;
+    private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, files.Slots, files.Recovery, guards.Quota);
+    private readonly LiveOwnerRecord _liveOwner = new(guards.Options.AppDataDirectory, guards.Clock, logger);
     private LiveSeatJudgment? _liveSeatJudgment;
 
     private readonly Lock _unreadableWarningGate = new();
@@ -71,15 +76,6 @@ internal sealed partial class DashboardAssembler(
 
         DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
         DateTimeOffset? resetsAt = ApiCreditPool.NextResetIfExhausted(entry, reference);
-        CiTokenSecretView? ciTokenSecret = null;
-        if (entry.CiTokenSecret is CiTokenSecret secret)
-        {
-            ciTokenSecret = new CiTokenSecretView(
-                secret.Name,
-                secret.Scope == CiSecretScope.Repository ? secret.Owner : null,
-                secret.Scope == CiSecretScope.Organization ? secret.Owner : null);
-        }
-
         return new RosterEntryView(
             entry.Email.Value,
             entry.Alias,
@@ -88,18 +84,8 @@ internal sealed partial class DashboardAssembler(
             entry.Paused,
             entry.Notes,
             entry.CiTokenGeneratedOn,
-            ciTokenSecret,
-            [.. entry.CiRoles.Select(assignment => new CiRoleView(
-                assignment.Role.Name,
-                assignment.Role.Prefix,
-                assignment.Role.Scope == CiSecretScope.Repository ? assignment.Role.Owner : null,
-                assignment.Role.Scope == CiSecretScope.Organization ? assignment.Role.Owner : null,
-                assignment.Role.TokenSecretName,
-                keyed(assignment.Role) ? assignment.Role.KeySecretName : null,
-                assignment.TokenSetOn,
-                assignment.TokenSetAt,
-                keyed(assignment.Role) ? assignment.KeySetOn : null,
-                keyed(assignment.Role) ? assignment.KeySetAt : null))],
+            SecretView(entry.CiTokenSecret),
+            [.. entry.CiRoles.Select(assignment => RoleView(assignment, keyed(assignment.Role)))],
             entry.ConsoleApiKeySetOn,
             entry.AdminKeySetOn,
             entry.BacksCiRole,
@@ -112,193 +98,86 @@ internal sealed partial class DashboardAssembler(
             entry.AcknowledgeSharedBrowserProfile);
     }
 
+    private static CiTokenSecretView? SecretView(CiTokenSecret? secret) => secret?.Scope switch
+    {
+        null => null,
+        CiSecretScope.Repository => new CiTokenSecretView(secret.Name, secret.Owner, null),
+        CiSecretScope.Organization => new CiTokenSecretView(secret.Name, null, secret.Owner),
+        _ => new CiTokenSecretView(secret.Name, null, null),
+    };
+
+    private static CiRoleView RoleView(CiRoleAssignment assignment, bool keyed) => new(
+        assignment.Role.Name,
+        assignment.Role.Prefix,
+        assignment.Role.Scope == CiSecretScope.Repository ? assignment.Role.Owner : null,
+        assignment.Role.Scope == CiSecretScope.Organization ? assignment.Role.Owner : null,
+        assignment.Role.TokenSecretName,
+        keyed ? assignment.Role.KeySecretName : null,
+        assignment.TokenSetOn,
+        assignment.TokenSetAt,
+        keyed ? assignment.KeySetOn : null,
+        keyed ? assignment.KeySetAt : null);
+
     public async Task<DashboardView> AssembleAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            _ = await executor.RepairStaleIdentityAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            if (!CliLogoutMonitor.IsTokenAbsence(exception))
-            {
-                WarnUnreadableOnce(options.LiveConfigDirectory, exception.Message, live: true);
-            }
-        }
-
-        OAuthAccountBlock? liveAccount = await stateFile.ReadAccountBlockAsync(cancellationToken);
+        await RepairLiveNameAsync(cancellationToken);
+        OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         (CredentialPair? livePair, bool liveUnreadable) = await ReadLivePairAsync(cancellationToken);
-        IReadOnlyList<ParkedProfile> parked = await profiles.ListAsync(cancellationToken);
-        StatuslineSnapshot? snapshot = await tee.ReadAsync(cancellationToken);
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        IReadOnlyList<ParkedProfile> parked = await _profiles.ListAsync(cancellationToken);
+        StatuslineSnapshot? snapshot = await _tee.ReadAsync(cancellationToken);
+        Roster roster = await _rosterFile.ReadAsync(cancellationToken);
         AccountEmail? liveEmail = liveAccount?.Email;
-        DateTimeOffset capturedAt = timeProvider.GetUtcNow();
-        string? cliLoggedOutSentence = cliLogout.Sentence(capturedAt);
-        bool cliLoggedOut = cliLoggedOutSentence is not null;
-        IReadOnlyList<WslSideState> sides = await coordinator.ReadSidesAsync(cancellationToken);
+        DateTimeOffset capturedAt = _timeProvider.GetUtcNow();
+        IReadOnlyList<WslSideState> sides = await _coordinator.ReadSidesAsync(cancellationToken);
 
-        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, profiles, _liveOwner, slots.LocalMachine, cancellationToken);
+        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, _profiles, _liveOwner, _slots.LocalMachine, cancellationToken);
         FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
-        string FormatSessionHolder(HolderRecord record) => FormatHolderDisplayLabel(record, fleet);
 
         List<string> warnings = [];
-        List<(AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily)> built = [];
-        DashboardSnapshot published = state.Read();
+        CardContext context = new(
+            roster, sides, hold, capturedAt, _cliLogout?.Sentence(capturedAt), record => FormatHolderDisplayLabel(record, fleet), warnings);
+        DashboardSnapshot published = _state.Read();
         ObserveSides(sides, published);
+        List<BuiltCard> built = [];
         if (liveEmail is AccountEmail live)
         {
-            ParkedProfile? ownFolder = parked.FirstOrDefault(profile => profile.Email == live);
-            string liveFolder = ownFolder?.FolderPath ?? profiles.FolderPathFor(live);
-            (UsageSnapshot? observed, string? note) = Attribute(snapshot, live, published.PreSwitchWindows);
-            if (observed is not null)
-            {
-                quota.RecordObservation(observed);
-            }
-
-            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                live, liveFolder, hold, sides, roster.Find(live), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
-            built.Add(Card(
-                live,
-                isLive: true,
-                livePair is not null || liveUnreadable,
-                ownFolder?.FolderPath,
-                observed,
-                note,
-                roster,
-                capturedAt,
-                livePair?.LoginExpiresAt,
-                liveAccount?.ProfileFetchedAt,
-                sessionInfo,
-                sides,
-                fleet,
-                cliLoggedOut,
-                cliLoggedOutSentence));
+            LiveSeat seat = new(live, liveAccount, livePair, liveUnreadable, Attribute(snapshot, live, published.PreSwitchWindows));
+            built.Add(await LiveCardAsync(seat, parked, context, fleet, cancellationToken));
         }
 
         foreach (ParkedProfile profile in parked.Where(candidate => candidate.Email != liveEmail))
         {
-            CredentialPair? parkedPair = await ReadParkedPairAsync(profile, cancellationToken);
-            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                profile.Email, profile.FolderPath, hold, sides, roster.Find(profile.Email), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
-            CredentialPair? effectivePair = sessionInfo.UsableParkedPair ?? parkedPair;
-            bool loginRejected = quota.IsLoginRejected(profile.Email, effectivePair?.Fingerprint);
-            built.Add(Card(
-                profile.Email,
-                isLive: false,
-                profile.HasCredentials || sessionInfo.ParkedSessionCount > 0,
-                profile.FolderPath,
-                observed: null,
-                note: null,
-                roster,
-                capturedAt,
-                effectivePair?.LoginExpiresAt,
-                profile.Account?.ProfileFetchedAt,
-                sessionInfo,
-                sides,
-                fleet,
-                cliLoggedOut,
-                loginDead: loginRejected,
-                loginPaused: !loginRejected && quota.IsLoginDead(profile.Email, effectivePair?.Fingerprint, capturedAt)));
+            built.Add(await ParkedCardAsync(profile, context, fleet, cancellationToken));
         }
 
         foreach (AccountEmail email in roster.Entries
-            .Where(entry => !built.Exists(pair => string.Equals(pair.Card.Email, entry.Email.Value, StringComparison.Ordinal)))
+            .Where(entry => !built.Exists(card => string.Equals(card.Shown.Email, entry.Email.Value, StringComparison.Ordinal)))
             .Select(static entry => entry.Email))
         {
-            string folder = profiles.FolderPathFor(email);
-            CardSessionSummary sessionInfo = await _sessionFamilyAssembler.ReadAsync(
-                email, folder, hold, sides, roster.Find(email), capturedAt, cliLoggedOut, warnings, cancellationToken, FormatSessionHolder);
-            built.Add(Card(
-                email, isLive: false, hasCredentials: sessionInfo.ParkedSessionCount > 0, folder, observed: null, note: null, roster, capturedAt,
-                loginExpiresAt: sessionInfo.UsableParkedPair?.LoginExpiresAt,
-                loggedInAt: null,
-                sessionInfo: sessionInfo,
-                sides,
-                fleet,
-                cliLoggedOut));
+            built.Add(await FolderlessCardAsync(email, context, fleet, cancellationToken));
         }
 
-        var byStanding = built.ToDictionary(
-            static pair => pair.Standing,
-            static pair => (pair.Card, pair.HasUsableParkedFamily),
-            (IEqualityComparer<AccountStanding>)ReferenceEqualityComparer.Instance);
-        List<AccountCardView> cards = [.. AccountAvailability
-            .Arrange([.. built.Select(static pair => pair.Standing)], capturedAt)
-            .Select(arranged => EnrichCardWithFleet(
-                byStanding[arranged.Standing].Card with
-                {
-                    Standing = Wire(arranged.Key.Standing),
-                    NextResetAt = arranged.Key.NextResetAt,
-                    LimitedModel = arranged.Key.LimitedModel,
-                },
-                arranged.Standing.Email,
-                sides,
-                fleet,
-                cliLoggedOut,
-                slots.Enabled,
-                byStanding[arranged.Standing].HasUsableParkedFamily))];
-
-        if (liveEmail is null && livePair is not null)
+        List<AccountCardView> cards = ArrangeCards(built, context, fleet);
+        if (liveEmail is null)
         {
-            warnings.Add("The live directory holds a credential pair but the state file names no account.");
+            warnings.AddRange(NamelessSeatWarnings(livePair is not null, context.CliLoggedOutSentence));
         }
 
-        if (liveEmail is null && cliLoggedOutSentence is not null)
-        {
-            warnings.Add(cliLoggedOutSentence);
-        }
-
-        if (published.LastReconciliation is { SwitchingBlocked: true } blocked)
-        {
-            warnings.Add(blocked.JournalOutcome);
-        }
-
-        if (published.HandOffBanner is string inTransit)
-        {
-            warnings.Add(inTransit);
-        }
-
+        warnings.AddRange(PublishedWarnings(published));
         warnings.AddRange(QuarantinedFamilies());
+        warnings.AddRange(_quota.RecoveryWarnings());
 
-        warnings.AddRange(quota.RecoveryWarnings());
-
-        ApiKeyAutoRotationView? autoRotationView = null;
-        if (apiKeyAutoRotation is not null)
+        ApiKeyAutoRotationView? autoRotationView = AutoRotationView();
+        if (autoRotationView is { DisabledOrganizations.Count: > 0 })
         {
-            ApiKeyAutoRotationSnapshot autoState = apiKeyAutoRotation.State;
-            List<string> disabledOrgs = [.. autoState.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase)];
-            if (disabledOrgs.Count > 0)
-            {
-                DateTimeOffset? soonestReset = roster.Entries
-                    .Select(entry => ApiCreditPool.NextResetIfExhausted(entry, capturedAt))
-                    .Where(static reset => reset is not null)
-                    .Min();
-                string resetPhrase = soonestReset is DateTimeOffset next
-                    ? $" Next credit reset: {next.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
-                    : string.Empty;
-                ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-                warnings.Add($"All eligible promo API keys are exhausted; {costGate.Name}={costGate.StoppedValueText} set in {string.Join(", ", disabledOrgs)}.{resetPhrase}");
-            }
-
-            autoRotationView = new ApiKeyAutoRotationView(
-                apiKeyAutoRotation.IsEnabled,
-                (int)apiKeyAutoRotation.PollInterval.TotalMinutes,
-                apiKeyAutoRotation.InProgress,
-                disabledOrgs,
-                autoState.LastCheckedAt,
-                autoState.LastSummary,
-                autoState.LastError);
+            warnings.Add(ExhaustedKeysWarning(autoRotationView.DisabledOrganizations, roster, capturedAt));
         }
 
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
-            quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
+            _quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
         List<FleetHolder> activeFleetHolders = CollectActiveFleetHolders(cards, fleet);
-        CiAutomationOptions ciPolicy = fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions();
-        BurnPolicy burnPolicy = new(BurnNowWindowHours: ciPolicy.BurnNowWindowHours);
-        ConflictPolicy conflictPolicy = ciPolicy.AvoidLocalLiveHolders
-            ? ConflictPolicy.AvoidLiveHolders
-            : ConflictPolicy.AllowOverlap;
+        var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
         IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, Limits, capturedAt);
 
         return new DashboardView(
@@ -315,11 +194,11 @@ internal sealed partial class DashboardAssembler(
                 alert.Percent,
                 alert.Threshold,
                 alert.Window,
-                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders, conflictPolicy, burnPolicy, requireStoredCiToken: true)?.Value))],
+                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
             capturedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
-            TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
-            LaneCatalogView.Of(laneCatalog),
+            TokenOnlyPrefixes(_laneCatalog.Snapshot.Catalog),
+            LaneCatalogView.Of(_laneCatalog),
             autoRotationView,
             fleet.LocalMachineLabel,
             AppComposition.Version,
@@ -327,7 +206,7 @@ internal sealed partial class DashboardAssembler(
             fleet.SyncPaused,
             fleet.RemotePeers,
             LocalSide: PeerV2ImportHandler.LocalSideName.Value,
-            CiLaneAttribution: ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt),
+            CiLaneAttribution: _ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt),
             Sides: [.. sides.Select(side => new SideEndpoints.SideLineView(
                 side.Side.Value,
                 side.Online,
@@ -337,6 +216,78 @@ internal sealed partial class DashboardAssembler(
                 side.VersionDrift,
                 fleet.LocalMachineLabel,
                 side.Version))]);
+    }
+
+    private async Task RepairLiveNameAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await _executor.RepairStaleIdentityAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            if (!CliLogoutMonitor.IsTokenAbsence(exception))
+            {
+                WarnUnreadableOnce(_options.LiveConfigDirectory, exception.Message, live: true);
+            }
+        }
+    }
+
+    private static IEnumerable<string> NamelessSeatWarnings(bool holdsPair, string? cliLoggedOutSentence)
+    {
+        if (holdsPair)
+        {
+            yield return "The live directory holds a credential pair but the state file names no account.";
+        }
+
+        if (cliLoggedOutSentence is not null)
+        {
+            yield return cliLoggedOutSentence;
+        }
+    }
+
+    private static IEnumerable<string> PublishedWarnings(DashboardSnapshot published)
+    {
+        if (published.LastReconciliation is { SwitchingBlocked: true } blocked)
+        {
+            yield return blocked.JournalOutcome;
+        }
+
+        if (published.HandOffBanner is string inTransit)
+        {
+            yield return inTransit;
+        }
+    }
+
+    private ApiKeyAutoRotationView? AutoRotationView()
+    {
+        if (_apiKeyAutoRotation is null)
+        {
+            return null;
+        }
+
+        ApiKeyAutoRotationSnapshot autoState = _apiKeyAutoRotation.State;
+        return new ApiKeyAutoRotationView(
+            _apiKeyAutoRotation.IsEnabled,
+            (int)_apiKeyAutoRotation.PollInterval.TotalMinutes,
+            _apiKeyAutoRotation.InProgress,
+            [.. autoState.DisabledOrganizations.Order(StringComparer.OrdinalIgnoreCase)],
+            autoState.LastCheckedAt,
+            autoState.LastSummary,
+            autoState.LastError);
+    }
+
+    private static string ExhaustedKeysWarning(IReadOnlyList<string> disabledOrgs, Roster roster, DateTimeOffset capturedAt)
+    {
+        DateTimeOffset? soonestReset = roster.Entries
+            .Select(entry => ApiCreditPool.NextResetIfExhausted(entry, capturedAt))
+            .Where(static reset => reset is not null)
+            .Min();
+        string resetPhrase = soonestReset is DateTimeOffset next
+            ? $" Next credit reset: {next.UtcDateTime:yyyy-MM-dd HH:mm} UTC."
+            : string.Empty;
+        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
+        return $"All eligible promo API keys are exhausted; {costGate.Name}={costGate.StoppedValueText} set in {string.Join(", ", disabledOrgs)}.{resetPhrase}";
     }
 
     private static IReadOnlyList<string> TokenOnlyPrefixes(LaneCatalog? catalog) => catalog is null
@@ -387,7 +338,7 @@ internal sealed partial class DashboardAssembler(
             return judged.Refused;
         }
 
-        Result<ClaudeAuthStatus, string> status = await authStatus.ReadAsync(options.LiveConfigDirectory, cancellationToken);
+        Result<ClaudeAuthStatus, string> status = await _authStatus.ReadAsync(_options.LiveConfigDirectory, cancellationToken);
         SubscriptionTierVerdict verdict = _tierPolicy.Evaluate(status.IsSuccess ? status.Value : null, liveAccount).Verdict;
         if (verdict == SubscriptionTierVerdict.Unknown)
         {
@@ -395,170 +346,23 @@ internal sealed partial class DashboardAssembler(
         }
 
         bool refused = verdict == SubscriptionTierVerdict.Refused;
-        _liveSeatJudgment = new LiveSeatJudgment(live.Value, liveAccount.OrganizationRateLimitTier, refused, timeProvider.GetUtcNow());
+        _liveSeatJudgment = new LiveSeatJudgment(live.Value, liveAccount.OrganizationRateLimitTier, refused, _timeProvider.GetUtcNow());
         return refused;
     }
 
     private bool JudgmentStillApplies(LiveSeatJudgment judged, AccountEmail live, OAuthAccountBlock liveAccount) =>
         string.Equals(judged.Email, live.Value, StringComparison.Ordinal)
         && string.Equals(judged.RateLimitTier, liveAccount.OrganizationRateLimitTier, StringComparison.Ordinal)
-        && timeProvider.GetUtcNow() - judged.ReadAt < LiveSeatJudgmentLifetime;
+        && _timeProvider.GetUtcNow() - judged.ReadAt < LiveSeatJudgmentLifetime;
 
     private sealed record LiveSeatJudgment(string Email, string? RateLimitTier, bool Refused, DateTimeOffset ReadAt);
-
-    private (AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily) Card(
-        AccountEmail email,
-        bool isLive,
-        bool hasCredentials,
-        string? folder,
-        UsageSnapshot? observed,
-        string? note,
-        Roster roster,
-        DateTimeOffset capturedAt,
-        DateTimeOffset? loginExpiresAt,
-        DateTimeOffset? loggedInAt,
-        CardSessionSummary sessionInfo,
-        IReadOnlyList<WslSideState> sides,
-        FleetDashboardSnapshot fleet,
-        bool cliLoggedOut = false,
-        string? cliLoggedOutSentence = null,
-        bool loginDead = false,
-        bool loginPaused = false)
-    {
-        SlotSnapshot? slot = sessionInfo.PrimarySlot;
-        WslSideState? holder = Holder(slot, sides, fleet);
-        bool heldAway = sessionInfo.AnyFamilyHeldElsewhere;
-        MergedUsage? merged = quota.MergedFor(email, observed);
-
-        if (slot?.State == SlotState.HeldElsewhere && !isLive)
-        {
-            string side = Named(slot, holder, fleet);
-            note = "in use by " + side + "; figures come from " + side + " sessions and from Refresh";
-            loginExpiresAt = holder is { Online: true } && holder.LiveAccount == email
-                ? holder.LoginExpiresAt
-                : null;
-        }
-
-        string? liveOn = isLive ? null : sides.FirstOrDefault(side => side.Online && side.LiveAccount == email)?.Side.Value;
-        RosterEntry? entry = roster.Find(email);
-        RefreshStateView refresh = ApplyRemoteHolderRefreshNote(
-            Refresh(email, folder),
-            sessionInfo.HeldElsewhereRecord ?? slot?.Record,
-            fleet);
-        bool stranded = refresh.State == Kebab(RefreshOutcomeKind.Stranded);
-        if (!stranded)
-        {
-            if (liveOn is not null && loginDead)
-            {
-                refresh = refresh with { Message = RefreshMessages.LoginDeadLiveOn(liveOn) };
-            }
-            else if (liveOn is not null && loginPaused)
-            {
-                refresh = refresh with { Message = RefreshMessages.LoginPausedLiveOn(liveOn) };
-            }
-            else if (loginPaused)
-            {
-                refresh = new RefreshStateView(
-                    Kebab(RefreshOutcomeKind.LoginDead),
-                    entry is { Paused: true } ? RefreshMessages.LoginPausedOnRoster : RefreshMessages.LoginPresumedDead,
-                    RetryAt: null);
-            }
-        }
-
-        bool hasUsableParkedFamily = !cliLoggedOut && sessionInfo.HasUsableParkedFamily;
-        string? loggedOutOn = slot?.State == SlotState.HeldElsewhere && holder is { Online: true, LiveLoginDead: true } && holder.LiveAccount == email
-            ? holder.Side.Value
-            : null;
-        IReadOnlyList<AccountEmail> sharedProfileWith = roster.SharedBrowserProfileWith(email);
-        IReadOnlyList<string>? browserProfileSharedWith = sharedProfileWith.Count > 0
-            ? [.. sharedProfileWith.Select(static other => other.Value)]
-            : null;
-        string? browserProfileWarning = sharedProfileWith.Count > 0 && entry is not { AcknowledgeSharedBrowserProfile: true }
-            ? "Shares browser profile with " + string.Join(", ", sharedProfileWith.Select(static other => other.Value)) + "; change one in Edit roster settings and notes."
-            : null;
-        string? cliLoggedOutText;
-        if (isLive)
-        {
-            cliLoggedOutText = cliLoggedOutSentence;
-        }
-        else
-        {
-            cliLoggedOutText = loggedOutOn is null
-                ? null
-                : "The CLI on " + loggedOutOn + " logged out of this account; log in again.";
-        }
-
-        return (
-            new AccountCardView(
-                email.Value,
-                isLive,
-                hasCredentials,
-                folder,
-                Usage(merged, capturedAt),
-                note,
-                refresh,
-                View(entry, laneCatalog.IsKeyedNow, capturedAt),
-                LoginExpiresAt: loginExpiresAt,
-                LoggedInAt: loggedInAt,
-                LoginDead: loginDead && !stranded,
-                LoginPaused: loginPaused && !stranded,
-                LiveOn: liveOn,
-                Slot: Word(slot),
-                Chip: Chip(slot, holder, fleet),
-                CanSwitchHere: !isLive && hasUsableParkedFamily,
-                HeldAway: heldAway,
-                OfferedTo: [.. sides
-                    .Where(side => slots.Enabled && side.Online && hasUsableParkedFamily && side.LiveAccount != email)
-                    .Select(static side => side.Side.Value)],
-                CliLoggedOut: cliLoggedOutText,
-                LoggedOutOn: loggedOutOn,
-                BrowserProfileWarning: browserProfileWarning,
-                SessionFamilyCount: sessionInfo.SessionFamilyCount,
-                ParkedSessionCount: sessionInfo.ParkedSessionCount,
-                ActiveHolders: sessionInfo.ActiveHolders,
-                IsMultiActive: sessionInfo.IsMultiActive,
-                SessionFamilies: sessionInfo.SessionFamilies,
-                BrowserProfileSharedWith: browserProfileSharedWith),
-            new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily),
-            hasUsableParkedFamily);
-    }
-
-    private static string? Word(SlotSnapshot? slot) => slot?.State switch
-    {
-        null => null,
-        SlotState.Parked => "parked",
-        SlotState.HeldHere => "held-here",
-        SlotState.HeldElsewhere => "held-elsewhere",
-        SlotState.InTransit => "in-transit",
-        _ => "never-logged-in",
-    };
-
-    private async Task<CredentialPair?> ReadParkedPairAsync(ParkedProfile profile, CancellationToken cancellationToken)
-    {
-        if (!profile.HasCredentials)
-        {
-            return null;
-        }
-
-        try
-        {
-            CredentialPair? pair = await pairs.ReadParkedAsync(profile.FolderPath, cancellationToken);
-            ForgetUnreadable(profile.FolderPath);
-            return pair;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            WarnUnreadableOnce(profile.FolderPath, exception.Message, live: false);
-            return null;
-        }
-    }
 
     private async Task<(CredentialPair? Pair, bool Unreadable)> ReadLivePairAsync(CancellationToken cancellationToken)
     {
         try
         {
-            CredentialPair? pair = await pairs.ReadLiveAsync(cancellationToken);
-            ForgetUnreadable(options.LiveConfigDirectory);
+            CredentialPair? pair = await _pairs.ReadLiveAsync(cancellationToken);
+            ForgetUnreadable(_options.LiveConfigDirectory);
             return (pair, false);
         }
         catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
@@ -567,7 +371,7 @@ internal sealed partial class DashboardAssembler(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            WarnUnreadableOnce(options.LiveConfigDirectory, exception.Message, live: true);
+            WarnUnreadableOnce(_options.LiveConfigDirectory, exception.Message, live: true);
             return (null, true);
         }
     }
@@ -601,7 +405,7 @@ internal sealed partial class DashboardAssembler(
 
     private IEnumerable<string> QuarantinedFamilies()
     {
-        string root = options.SupersededQuarantineDirectory;
+        string root = _options.SupersededQuarantineDirectory;
         if (!Directory.Exists(root))
         {
             return [];
@@ -720,18 +524,18 @@ internal sealed partial class DashboardAssembler(
 
     private RefreshStateView Refresh(AccountEmail email, string? folder)
     {
-        if (folder is string stranded && recovery.HasRecoveryFor(stranded))
+        if (folder is string stranded && _recovery.HasRecoveryFor(stranded))
         {
             return new RefreshStateView(
                 Kebab(RefreshOutcomeKind.Stranded),
                 RefreshMessages.Stranded,
                 RetryAt: null,
                 FailureReason: RefreshFailureReasons.ToWireCode(RefreshFailureReason.Stranded),
-                RecordedAt: quota.OutcomeFor(email)?.RecordedAt,
+                RecordedAt: _quota.OutcomeFor(email)?.RecordedAt,
                 RecoveryHint: RefreshMessages.RecoveryHintFor(RefreshFailureReason.Stranded));
         }
 
-        return Refresh(quota.OutcomeFor(email));
+        return Refresh(_quota.OutcomeFor(email));
     }
 
     internal static RefreshStateView Refresh(RefreshOutcome? outcome) => outcome is null
@@ -779,11 +583,11 @@ internal sealed partial class DashboardAssembler(
 
                 if (named == side.LiveAccount)
                 {
-                    state.Publish(current => current.WithoutObservedSidePreSwitchWindows(side.Side, before));
+                    _state.Publish(current => current.WithoutObservedSidePreSwitchWindows(side.Side, before));
                 }
             }
 
-            quota.RecordObservation(UsageSnapshot.FromStatusline(sideTee, named));
+            _quota.RecordObservation(UsageSnapshot.FromStatusline(sideTee, named));
         }
     }
 
@@ -814,7 +618,7 @@ internal sealed partial class DashboardAssembler(
                 return (null, "Pre-switch windows: this snapshot still carries the outgoing account's reset times.");
             }
 
-            state.Publish(current => current.WithoutObservedPreSwitchWindows(before));
+            _state.Publish(current => current.WithoutObservedPreSwitchWindows(before));
         }
 
         return (UsageSnapshot.FromStatusline(snapshot, account), null);

@@ -66,206 +66,35 @@ internal sealed partial class PeerSyncService : IDisposable
     private readonly ConcurrentDictionary<MachineId, SemaphoreSlim> _peerGates = [];
 
     public PeerSyncService(
-        IPeerTransport transport,
-        RemotePeerRegistry peers,
-        FleetRuntimeConfig runtimeConfig,
-        RosterFile rosterFile,
-        QuotaState quota,
-        UsageSnapshotCache usageCache,
-        PeerTelemetryCache telemetryCache,
-        PeerSyncCursorStore cursors,
-        PeerLocalTelemetrySources localSources,
+        PeerMesh mesh,
+        PeerSyncStores stores,
         TimeProvider clock,
         ILogger<PeerSyncService> logger,
         AppTelemetry? telemetry = null,
         AppEventBus? eventBus = null)
     {
-        ArgumentNullException.ThrowIfNull(transport);
-        ArgumentNullException.ThrowIfNull(peers);
-        ArgumentNullException.ThrowIfNull(runtimeConfig);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(quota);
-        ArgumentNullException.ThrowIfNull(usageCache);
-        ArgumentNullException.ThrowIfNull(telemetryCache);
-        ArgumentNullException.ThrowIfNull(cursors);
-        ArgumentNullException.ThrowIfNull(localSources);
+        ArgumentNullException.ThrowIfNull(mesh);
+        ArgumentNullException.ThrowIfNull(stores);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
-        _transport = transport;
-        _peers = peers;
-        _runtimeConfig = runtimeConfig;
-        _rosterFile = rosterFile;
-        _quota = quota;
-        _telemetry = telemetry;
-        _eventBus = eventBus;
-        _usageCache = usageCache;
-        _telemetryCache = telemetryCache;
-        _cursors = cursors;
-        _localSources = localSources;
+        _transport = mesh.Transport;
+        _peers = mesh.Peers;
+        _runtimeConfig = mesh.RuntimeConfig;
+        _telemetryCache = mesh.Telemetry;
+        _rosterFile = stores.RosterFile;
+        _quota = stores.Quota;
+        _usageCache = stores.UsageCache;
+        _cursors = stores.Cursors;
+        _localSources = stores.LocalSources;
         _clock = clock;
         _logger = logger;
+        _telemetry = telemetry;
+        _eventBus = eventBus;
     }
 
     internal int MaxLaneHistoryBatchBytes { get; init; } = MaxSyncPayloadBytes;
 
     internal int MaxSyncPayloadBytesOverride { get; init; } = MaxSyncPayloadBytes;
-
-    public async Task<PeerTelemetrySnapshot> BuildLocalTelemetryAsync(CancellationToken cancellationToken)
-    {
-        DateTimeOffset now = _clock.GetUtcNow();
-        MachineConfiguration machine = _runtimeConfig.Machine;
-        Roster roster = await _rosterFile.ReadAsync(cancellationToken);
-
-        OAuthAccountBlock? stateBlock = await _localSources.StateFile.ReadAccountBlockAsync(cancellationToken);
-        CredentialPair? livePair = await _localSources.Pairs.TryReadLiveAsync(cancellationToken);
-        LiveOwnerRecord ownerRecord = new(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance);
-        LiveOwner? resolvedOwner = livePair is null
-            ? null
-            : await ownerRecord.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
-        AccountEmail? liveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-        WindowsHold liveHold = await WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
-            _localSources.Profiles,
-            ownerRecord,
-            _localSources.Slots.LocalMachine,
-            cancellationToken);
-
-        List<PeerSideTelemetry> sides =
-        [
-            new PeerSideTelemetry(
-                PeerV2ImportHandler.LocalSideName.Value,
-                Online: true,
-                LiveAccount: liveEmail?.Value,
-                AppVersion: AppComposition.Version,
-                Detail: liveEmail is null ? "online, holding nothing" : "online",
-                CanRelease: false),
-        ];
-
-        HashSet<string> loggedIn = new(StringComparer.OrdinalIgnoreCase);
-        if (liveEmail is AccountEmail live && livePair is not null)
-        {
-            loggedIn.Add(live.Value);
-        }
-
-        HashSet<RefreshTokenFingerprint> liveFingerprints = livePair is null ? [] : [livePair.Fingerprint];
-        foreach (Peer child in _localSources.LocalPeers.All)
-        {
-            using var childCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            childCts.CancelAfter(TimeSpan.FromSeconds(2));
-            try
-            {
-                Result<PeerDashboard, string> childView = await child.Instance.ReadDashboardAsync(childCts.Token);
-                if (childView.IsSuccess)
-                {
-                    if (childView.Value.LiveAccount is AccountEmail childLive)
-                    {
-                        loggedIn.Add(childLive.Value);
-                    }
-
-                    if (childView.Value.LiveFingerprint is RefreshTokenFingerprint childFp)
-                    {
-                        liveFingerprints.Add(childFp);
-                    }
-
-                    sides.Add(new PeerSideTelemetry(
-                        child.Side.Value,
-                        Online: true,
-                        LiveAccount: childView.Value.LiveAccount?.Value,
-                        AppVersion: childView.Value.Version,
-                        Detail: childView.Value.LiveAccount is null ? "online, holding nothing" : "online",
-                        CanRelease: true));
-                }
-                else
-                {
-                    sides.Add(new PeerSideTelemetry(
-                        child.Side.Value,
-                        Online: false,
-                        LiveAccount: null,
-                        AppVersion: null,
-                        Detail: "offline: " + childView.Error,
-                        CanRelease: true));
-                }
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                sides.Add(new PeerSideTelemetry(child.Side.Value, Online: false, LiveAccount: null, AppVersion: null, Detail: "offline: timed out", CanRelease: true));
-            }
-        }
-
-        IReadOnlyList<ParkedProfile> parkedProfiles = await _localSources.Profiles.ListAsync(cancellationToken);
-        HashSet<string> parkedPullable = new(StringComparer.OrdinalIgnoreCase);
-
-        HashSet<AccountEmail> candidateEmails = [.. parkedProfiles.Select(static p => p.Email)];
-        foreach (RosterEntry entry in roster.Entries)
-        {
-            candidateEmails.Add(entry.Email);
-        }
-
-        SessionFamilySelector.PullContext context = new(
-            new(_localSources.Pairs, _localSources.Recovery, _localSources.Logins, _quota, now),
-            _localSources.SessionFamilies,
-            liveFingerprints);
-        foreach (AccountEmail email in candidateEmails)
-        {
-            string accountFolder = _localSources.Profiles.FolderPathFor(email);
-            if (!Directory.Exists(accountFolder))
-            {
-                continue;
-            }
-
-            IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilyStore.ReadSlotsAsync(
-                email,
-                accountFolder,
-                liveHold,
-                _localSources.Slots,
-                cancellationToken);
-
-            foreach (SessionFamilySlotDetail slot in slots)
-            {
-                if (slot.HasCredentials || slot.EffectiveState is SlotState.HeldHere or SlotState.HeldElsewhere)
-                {
-                    loggedIn.Add(email.Value);
-                }
-
-                if (await SessionFamilySelector.TryReadPullableAsync(email, slot, context, cancellationToken) is not null)
-                {
-                    parkedPullable.Add(email.Value);
-                }
-            }
-        }
-
-        List<PeerStoredSecretSummary> storedSecrets = [];
-        foreach (RosterEntry entry in roster.Entries.OrderBy(static e => e.Email.Value, StringComparer.Ordinal))
-        {
-            bool hasConsole = entry.ConsoleApiKeySetOn is not null;
-            bool hasAdmin = entry.AdminKeySetOn is not null;
-            bool hasCiToken = entry.CiTokenStoredOn is not null;
-            if (hasConsole || hasAdmin || hasCiToken)
-            {
-                storedSecrets.Add(new PeerStoredSecretSummary(entry.Email.Value, hasConsole, hasAdmin, hasCiToken));
-            }
-        }
-
-        PeerApiKeyAutoRotationSummary autoRotation = new(
-            _runtimeConfig.ApiKeyAutoRotationEnabled,
-            _runtimeConfig.ApiKeyAutoRotationPollIntervalMinutes,
-            _localSources.AutoRotationState.Snapshot.LastCheckedAt);
-
-        return new PeerTelemetrySnapshot(
-            machine.Id,
-            _runtimeConfig.DashboardMachineLabel,
-            Online: true,
-            LastSeenAt: now,
-            LastSyncedAt: now,
-            LastSyncError: null,
-            AppVersion: AppComposition.Version,
-            Sides: sides,
-            LoggedInAccounts: [.. loggedIn.Order(StringComparer.OrdinalIgnoreCase)],
-            StoredSecretAccounts: storedSecrets,
-            ApiKeyAutoRotation: autoRotation,
-            ParkedPullableAccounts: [.. parkedPullable.Order(StringComparer.OrdinalIgnoreCase)]);
-    }
 
     public async Task<IncomingSyncResult> HandleIncomingSyncAsync(
         AuthenticatedPeerContext caller,
@@ -402,85 +231,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: false, Skipped: true, PagesExchanged: 0, DurationMs: stopwatch.ElapsedMilliseconds);
             }
 
-            int pages = 0;
-            for (int page = 0; page < MaxPagesPerSyncPass; page++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                PeerSyncCursor cursor = await _cursors.GetAsync(peer.Machine, cancellationToken);
-                (JsonObject requestObj, LaneHistoryBatch outboundBatch) = await BuildSyncPayloadAsync(
-                    laneHistoryOnly: page > 0,
-                    outboundSince: cursor.OutboundCursor,
-                    outboundAfterKey: cursor.OutboundAfterKey,
-                    wantSince: cursor.InboundCursor,
-                    wantAfterKey: cursor.InboundAfterKey,
-                    cancellationToken);
-
-                if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(requestObj))
-                {
-                    return await RecordSyncFailureAsync(peer, "outbound sync payload failed sanitization check", pages, stopwatch, cancellationToken);
-                }
-
-                byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(requestObj);
-                if (payloadBytes.Length > PeerRequestAuthenticator.MaxBodyBytes)
-                {
-                    return await RecordSyncFailureAsync(peer, "outbound sync payload exceeded 256 KiB cap", pages, stopwatch, cancellationToken);
-                }
-
-                TargetId target = new(peer.Machine, SideName.Windows);
-                DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
-                Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-                    new PeerTransportRequest(target, "POST /api/peer/sync", payloadBytes, _clock.GetUtcNow()),
-                    cancellationToken);
-                if (response.IsFailure)
-                {
-                    return await RecordSyncFailureAsync(peer, response.Error, pages, stopwatch, cancellationToken);
-                }
-
-                if (response.Value.StatusCode is < 200 or >= 300)
-                {
-                    string error = ExtractErrorMessage(response.Value.Payload.Span, response.Value.StatusCode);
-                    return await RecordSyncFailureAsync(peer, error, pages, stopwatch, cancellationToken);
-                }
-
-                JsonObject? responseObj;
-                try
-                {
-                    responseObj = JsonNode.Parse(response.Value.Payload.Span) as JsonObject;
-                }
-                catch (JsonException exception)
-                {
-                    return await RecordSyncFailureAsync(peer, "invalid JSON response from peer: " + exception.Message, pages, stopwatch, cancellationToken);
-                }
-
-                if (responseObj is null || PeerPayloadSanitizer.ContainsForbiddenSecretKey(responseObj))
-                {
-                    return await RecordSyncFailureAsync(peer, "peer sync response was invalid or contained forbidden credential fields", pages, stopwatch, cancellationToken);
-                }
-
-                DateTimeOffset now = _clock.GetUtcNow();
-                await MergeIncomingPayloadAsync(peer, responseObj, now, cancellationToken, observedNotBefore);
-
-                DateTimeOffset? nextInboundCursor = PeerSyncJson.ParseInstant(PeerSyncJson.Text(responseObj, "laneHistoryCursor"));
-                string? nextInboundAfterKey = PeerSyncJson.Text(responseObj, "laneHistoryAfterKey");
-                bool inboundHasMore = PeerSyncJson.Bool(responseObj, "laneHistoryHasMore");
-
-                await _cursors.UpdateAsync(
-                    peer.Machine,
-                    current => new PeerSyncCursor(
-                        OutboundCursor: outboundBatch.NextCursor ?? current.OutboundCursor,
-                        OutboundAfterKey: outboundBatch.NextCursor is null ? current.OutboundAfterKey : outboundBatch.NextAfterKey,
-                        InboundCursor: nextInboundCursor ?? current.InboundCursor,
-                        InboundAfterKey: nextInboundCursor is null ? current.InboundAfterKey : nextInboundAfterKey),
-                    cancellationToken);
-
-                pages++;
-                if (!outboundBatch.HasMore && !inboundHasMore)
-                {
-                    break;
-                }
-            }
-
-            return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: true, Skipped: false, PagesExchanged: pages, DurationMs: stopwatch.ElapsedMilliseconds);
+            return await ExchangePagesAsync(peer, stopwatch, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -497,6 +248,112 @@ internal sealed partial class PeerSyncService : IDisposable
         {
             gate.Release();
         }
+    }
+
+    private async Task<PeerSyncOutcome> ExchangePagesAsync(
+        RemotePeerConfiguration peer,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        int pages = 0;
+        bool hasMore = true;
+        while (hasMore && pages < MaxPagesPerSyncPass)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Result<bool, string> exchanged = await ExchangePageAsync(peer, laneHistoryOnly: pages > 0, cancellationToken);
+            if (exchanged.IsFailure)
+            {
+                return await RecordSyncFailureAsync(peer, exchanged.Error, pages, stopwatch, cancellationToken);
+            }
+
+            hasMore = exchanged.Value;
+            pages++;
+        }
+
+        return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: true, Skipped: false, PagesExchanged: pages, DurationMs: stopwatch.ElapsedMilliseconds);
+    }
+
+    private async Task<Result<bool, string>> ExchangePageAsync(
+        RemotePeerConfiguration peer,
+        bool laneHistoryOnly,
+        CancellationToken cancellationToken)
+    {
+        PeerSyncCursor cursor = await _cursors.GetAsync(peer.Machine, cancellationToken);
+        (JsonObject requestObj, LaneHistoryBatch outboundBatch) = await BuildSyncPayloadAsync(
+            laneHistoryOnly,
+            outboundSince: cursor.OutboundCursor,
+            outboundAfterKey: cursor.OutboundAfterKey,
+            wantSince: cursor.InboundCursor,
+            wantAfterKey: cursor.InboundAfterKey,
+            cancellationToken);
+
+        if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(requestObj))
+        {
+            return Result<bool, string>.Failure("outbound sync payload failed sanitization check");
+        }
+
+        byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(requestObj);
+        if (payloadBytes.Length > PeerRequestAuthenticator.MaxBodyBytes)
+        {
+            return Result<bool, string>.Failure("outbound sync payload exceeded 256 KiB cap");
+        }
+
+        DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
+        Result<JsonObject, string> answered = await PostSyncAsync(peer.Machine, payloadBytes, cancellationToken);
+        if (answered.IsFailure)
+        {
+            return Result<bool, string>.Failure(answered.Error);
+        }
+
+        JsonObject responseObj = answered.Value;
+        await MergeIncomingPayloadAsync(peer, responseObj, _clock.GetUtcNow(), cancellationToken, observedNotBefore);
+        await AdvanceCursorsAsync(peer.Machine, outboundBatch, responseObj, cancellationToken);
+        return Result<bool, string>.Success(outboundBatch.HasMore || PeerSyncJson.Bool(responseObj, "laneHistoryHasMore"));
+    }
+
+    private async Task<Result<JsonObject, string>> PostSyncAsync(MachineId machine, byte[] payload, CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> response = await _transport.SendAsync(
+            new PeerTransportRequest(new TargetId(machine, SideName.Windows), "POST /api/peer/sync", payload, _clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Result<JsonObject, string>.Failure(response.Error);
+        }
+
+        if (response.Value.StatusCode is < 200 or >= 300)
+        {
+            return Result<JsonObject, string>.Failure(ExtractErrorMessage(response.Value.Payload.Span, response.Value.StatusCode));
+        }
+
+        try
+        {
+            return JsonNode.Parse(response.Value.Payload.Span) is JsonObject body && !PeerPayloadSanitizer.ContainsForbiddenSecretKey(body)
+                ? Result<JsonObject, string>.Success(body)
+                : Result<JsonObject, string>.Failure("peer sync response was invalid or contained forbidden credential fields");
+        }
+        catch (JsonException exception)
+        {
+            return Result<JsonObject, string>.Failure("invalid JSON response from peer: " + exception.Message);
+        }
+    }
+
+    private async Task AdvanceCursorsAsync(
+        MachineId machine,
+        LaneHistoryBatch outboundBatch,
+        JsonObject response,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset? nextInboundCursor = PeerSyncJson.ParseInstant(PeerSyncJson.Text(response, "laneHistoryCursor"));
+        string? nextInboundAfterKey = PeerSyncJson.Text(response, "laneHistoryAfterKey");
+        await _cursors.UpdateAsync(
+            machine,
+            current => new PeerSyncCursor(
+                OutboundCursor: outboundBatch.NextCursor ?? current.OutboundCursor,
+                OutboundAfterKey: outboundBatch.NextCursor is null ? current.OutboundAfterKey : outboundBatch.NextAfterKey,
+                InboundCursor: nextInboundCursor ?? current.InboundCursor,
+                InboundAfterKey: nextInboundCursor is null ? current.InboundAfterKey : nextInboundAfterKey),
+            cancellationToken);
     }
 
     public async Task<PeerProbeOutcome> ProbePeerAsync(MachineId machine, CancellationToken cancellationToken)
@@ -700,27 +557,16 @@ internal sealed partial class PeerSyncService : IDisposable
 
         if (payload["usageSnapshots"] is JsonArray usageArray)
         {
-            foreach (JsonNode? item in usageArray)
+            foreach (UsageSnapshot remoteUsage in usageArray.Select(PeerSyncJson.UsageSnapshotFromJson).OfType<UsageSnapshot>())
             {
-                if (PeerSyncJson.UsageSnapshotFromJson(item) is UsageSnapshot remoteUsage)
-                {
-                    UsageSnapshot merged = _quota.MergeSnapshot(remoteUsage);
-                    _ = await _usageCache.MergeAsync(merged, cancellationToken);
-                }
+                UsageSnapshot merged = _quota.MergeSnapshot(remoteUsage);
+                _ = await _usageCache.MergeAsync(merged, cancellationToken);
             }
         }
 
-        if (payload["laneHistory"] is JsonArray historyArray && historyArray.Count > 0)
+        if (payload["laneHistory"] is JsonArray historyArray)
         {
-            List<LaneHistoryEntry> incoming = [];
-            foreach (JsonNode? item in historyArray)
-            {
-                if (LaneHistoryFile.ParseJson(item) is LaneHistoryEntry entry)
-                {
-                    incoming.Add(entry);
-                }
-            }
-
+            List<LaneHistoryEntry> incoming = [.. historyArray.Select(LaneHistoryFile.ParseJson).OfType<LaneHistoryEntry>()];
             if (incoming.Count > 0)
             {
                 _ = await _rosterFile.History.MergeEntriesAsync(incoming, cancellationToken);

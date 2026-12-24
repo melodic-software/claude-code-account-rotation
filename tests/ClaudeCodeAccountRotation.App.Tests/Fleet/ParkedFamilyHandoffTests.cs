@@ -451,24 +451,11 @@ public sealed class ParkedFamilyHandoffTests
         firstAck.StatusCode.ShouldBe(StatusCodes.Status200OK);
 
         ParkedFamilyHandoffService restartedDesktopHandoff = new(
-            mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
-            mesh.Desktop.Services.GetRequiredService<IPeerCrypto>(),
-            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
-            mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>(),
-            mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>(),
-            mesh.Desktop.Services.GetRequiredService<PeerSyncTrigger>(),
-            mesh.Desktop.Services.GetRequiredService<SessionFamilyStore>(),
-            mesh.Desktop.Services.GetRequiredService<ProfileFolderStore>(),
-            mesh.Desktop.Services.GetRequiredService<ClaudeStateFile>(),
+            mesh.Desktop.Services.GetRequiredService<HandoffChannel>(),
             mesh.Desktop.Services.GetRequiredService<ICredentialPairStore>(),
-            mesh.Desktop.Services.GetRequiredService<SharedStoreSlots>(),
-            mesh.Desktop.Services.GetRequiredService<QuotaState>(),
-            mesh.Desktop.Services.GetRequiredService<RecoveryFiles>(),
-            mesh.Desktop.Services.GetRequiredService<ILoginSessionRunner>(),
-            mesh.Desktop.Services.GetRequiredService<CredentialMutationGate>(),
-            mesh.Desktop.Services.GetRequiredService<SwitchOptions>(),
-            mesh.Desktop.Services.GetRequiredService<PeerRegistry>(),
-            mesh.Desktop.Clock,
+            mesh.Desktop.Services.GetRequiredService<SessionFamilyStore>(),
+            mesh.Desktop.Services.GetRequiredService<AccountFiles>(),
+            mesh.Desktop.Services.GetRequiredService<SwitchGuards>(),
             NullLogger<ParkedFamilyHandoffService>.Instance);
 
         HandoffEndpointResult replayedAfterRestart = await restartedDesktopHandoff.HandlePullAckAsync(

@@ -297,37 +297,49 @@ internal sealed partial class RemotePeerSwitch
                 continue;
             }
 
-            bool machineHadOrphans = false;
-            foreach (string sideDir in Directory.EnumerateDirectories(machineDir))
-            {
-                string sideName = Path.GetFileName(sideDir);
-                if (string.IsNullOrWhiteSpace(sideName)
-                    || string.Equals(sideName, SharedStoreSlots.LegacyReserveSideName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                TargetId target = new(machine.Value, new SideName(sideName));
-                (List<string> sideOutcomes, bool sideResolved) =
-                    await ReconcileOrphanMailboxAsync(target, sideDir, cancellationToken);
-                outcomes.AddRange(sideOutcomes);
-                allResolved &= sideResolved;
-                if (sideOutcomes.Count > 0)
-                {
-                    machineHadOrphans = true;
-                    DeleteDirectoryIfEmpty(sideDir);
-                }
-            }
-
-            if (machineHadOrphans)
-            {
-                DeleteDirectoryIfEmpty(machineDir);
-            }
+            (List<string> machineOutcomes, bool machineResolved) =
+                await ReconcileOrphanMachineAsync(machine.Value, machineDir, cancellationToken);
+            outcomes.AddRange(machineOutcomes);
+            allResolved &= machineResolved;
         }
 
         return outcomes.Count == 0
             ? new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true)
             : new RemoteSwitchReconciliation(string.Join("; ", outcomes), allResolved);
+    }
+
+    private async Task<(List<string> Outcomes, bool Resolved)> ReconcileOrphanMachineAsync(
+        MachineId machine,
+        string machineDir,
+        CancellationToken cancellationToken)
+    {
+        List<string> outcomes = [];
+        bool allResolved = true;
+        foreach (string sideDir in Directory.EnumerateDirectories(machineDir))
+        {
+            string sideName = Path.GetFileName(sideDir);
+            if (string.IsNullOrWhiteSpace(sideName)
+                || string.Equals(sideName, SharedStoreSlots.LegacyReserveSideName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            (List<string> sideOutcomes, bool sideResolved) =
+                await ReconcileOrphanMailboxAsync(new TargetId(machine, new SideName(sideName)), sideDir, cancellationToken);
+            outcomes.AddRange(sideOutcomes);
+            allResolved &= sideResolved;
+            if (sideOutcomes.Count > 0)
+            {
+                DeleteDirectoryIfEmpty(sideDir);
+            }
+        }
+
+        if (outcomes.Count > 0)
+        {
+            DeleteDirectoryIfEmpty(machineDir);
+        }
+
+        return (outcomes, allResolved);
     }
 
     private async Task<(List<string> Outcomes, bool Resolved)> ReconcileOrphanMailboxAsync(
@@ -490,67 +502,60 @@ internal sealed partial class RemotePeerSwitch
             ? SessionFamilyStore.ListFamilyIds(accountFolder)
             : [SessionFamilyId.Default];
         SessionFamilySelector.SelectionContext context = new(_storage.Pairs, _storage.Recovery, _storage.Logins, _storage.Quota, now);
-        bool sawLoginInProgress = false;
-        bool sawStranded = false;
-        bool sawExpired = false;
-        bool sawHeld = false;
-
+        HashSet<SwitchRefusal> refusals = [];
         foreach (SessionFamilyId familyId in familyIds)
         {
             string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-            if (_storage.Logins.IsRunningAgainst(slotPath))
+            Result<CredentialPair, SwitchRefusal> read = await ReadIncomingSlotAsync(account, slotPath, context, cancellationToken);
+            if (read.IsSuccess)
             {
-                sawLoginInProgress = true;
-                continue;
+                return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Success((slotPath, read.Value));
             }
 
-            if (await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not null)
-            {
-                sawHeld = true;
-                continue;
-            }
-
-            if (_storage.Recovery.HasRecoveryFor(slotPath))
-            {
-                sawStranded = true;
-                continue;
-            }
-
-            if (await _storage.Pairs.TryReadParkedAsync(slotPath, cancellationToken) is not CredentialPair pair)
-            {
-                continue;
-            }
-
-            if (!await SessionFamilySelector.IsUsableParkedAsync(account, slotPath, context, cancellationToken))
-            {
-                sawExpired = true;
-                continue;
-            }
-
-            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Success((slotPath, pair));
+            refusals.Add(read.Error);
         }
 
-        if (sawLoginInProgress)
+        return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(
+            _incomingSlotRefusalOrder.FirstOrDefault(refusals.Contains, SwitchRefusal.TargetHasNoCredentials));
+    }
+
+    private static readonly SwitchRefusal[] _incomingSlotRefusalOrder =
+    [
+        SwitchRefusal.LoginInProgress,
+        SwitchRefusal.TargetStrandedInRecovery,
+        SwitchRefusal.TargetLoginExpired,
+        SwitchRefusal.HeldByOtherSide,
+    ];
+
+    private async Task<Result<CredentialPair, SwitchRefusal>> ReadIncomingSlotAsync(
+        AccountEmail account,
+        string slotPath,
+        SessionFamilySelector.SelectionContext context,
+        CancellationToken cancellationToken)
+    {
+        if (_storage.Logins.IsRunningAgainst(slotPath))
         {
-            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
+            return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
         }
 
-        if (sawStranded)
+        if (await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not null)
         {
-            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetStrandedInRecovery);
+            return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.HeldByOtherSide);
         }
 
-        if (sawExpired)
+        if (_storage.Recovery.HasRecoveryFor(slotPath))
         {
-            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetLoginExpired);
+            return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetStrandedInRecovery);
         }
 
-        if (sawHeld)
+        if (await _storage.Pairs.TryReadParkedAsync(slotPath, cancellationToken) is not CredentialPair pair)
         {
-            return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.HeldByOtherSide);
+            return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
         }
 
-        return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
+        return await SessionFamilySelector.IsUsableParkedAsync(account, slotPath, context, cancellationToken)
+            ? Result<CredentialPair, SwitchRefusal>.Success(pair)
+            : Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetLoginExpired);
     }
 
     private async Task<string> ResolveOutgoingSlotPathAsync(

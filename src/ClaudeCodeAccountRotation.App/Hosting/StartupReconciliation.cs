@@ -120,8 +120,6 @@ internal sealed partial class StartupReconciliation(
 
     private async Task ReconcileLegacyTravelReserveAsync(CancellationToken cancellationToken)
     {
-        const string legacyReserveLeaseFileName = "reserve-lease.json";
-
         try
         {
             using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
@@ -140,43 +138,12 @@ internal sealed partial class StartupReconciliation(
             (int restoredTransit, HashSet<string> unacknowledgedCheckoutSlots) =
                 await RestoreLegacyReserveTransitFilesAsync(profilesRoot, cancellationToken);
             int cleanedMarkers = 0;
-
             foreach (string folder in Directory.EnumerateDirectories(profilesRoot))
             {
                 string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
-                if (name.StartsWith('.') || DirectoryLinks.ItselfALink(folder))
+                if (!name.StartsWith('.') && !DirectoryLinks.ItselfALink(folder))
                 {
-                    continue;
-                }
-
-                string leasePath = Path.Combine(folder, legacyReserveLeaseFileName);
-                if (File.Exists(leasePath))
-                {
-                    StagedImportCredentialPairStore.DeleteIfPresent(leasePath);
-                    cleanedMarkers++;
-                }
-
-                foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(folder))
-                {
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    string slotLeasePath = Path.Combine(slotPath, legacyReserveLeaseFileName);
-                    if (!string.Equals(slotLeasePath, leasePath, StringComparison.Ordinal) && File.Exists(slotLeasePath))
-                    {
-                        StagedImportCredentialPairStore.DeleteIfPresent(slotLeasePath);
-                        cleanedMarkers++;
-                    }
-
-                    if (unacknowledgedCheckoutSlots.Contains(Path.GetFullPath(slotPath)))
-                    {
-                        continue;
-                    }
-
-                    HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-                    if (holder is not null && string.Equals(holder.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
-                        cleanedMarkers++;
-                    }
+                    cleanedMarkers += await CleanLegacyReserveMarkersAsync(folder, unacknowledgedCheckoutSlots, cancellationToken);
                 }
             }
 
@@ -194,110 +161,154 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
+    private const string LegacyReserveLeaseFileName = "reserve-lease.json";
+
+    private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
+
+    private static async Task<int> CleanLegacyReserveMarkersAsync(
+        string accountFolder,
+        HashSet<string> unacknowledgedCheckoutSlots,
+        CancellationToken cancellationToken)
+    {
+        int cleaned = DeleteLegacyReserveLease(accountFolder);
+        foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(accountFolder))
+        {
+            string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+            cleaned += DeleteLegacyReserveLease(slotPath);
+            if (!unacknowledgedCheckoutSlots.Contains(Path.GetFullPath(slotPath))
+                && IsLegacyReserveHolder(await HolderRecordFile.ReadAsync(slotPath, cancellationToken)))
+            {
+                await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
+                cleaned++;
+            }
+        }
+
+        return cleaned;
+    }
+
+    private static int DeleteLegacyReserveLease(string folder)
+    {
+        string leasePath = Path.Combine(folder, LegacyReserveLeaseFileName);
+        if (!File.Exists(leasePath))
+        {
+            return 0;
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(leasePath);
+        return 1;
+    }
+
+    private static bool IsLegacyReserveHolder(HolderRecord? holder) =>
+        holder is not null && string.Equals(holder.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase);
+
+    private sealed record ReserveSlot(string Folder, AccountEmail Email)
+    {
+        public List<(string Path, bool IsExport)> Files { get; } = [];
+
+        public List<string> TransitFiles(bool exports) =>
+            [.. Files.Where(file => file.IsExport == exports).Select(static file => file.Path)];
+    }
+
     private async Task<(int Restored, HashSet<string> UnacknowledgedCheckoutSlots)> RestoreLegacyReserveTransitFilesAsync(
         string profilesRoot,
         CancellationToken cancellationToken)
     {
-        StringComparer pathComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        HashSet<string> unacknowledgedSlots = new(pathComparer);
-
-        string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot) || DirectoryLinks.ItselfALink(transitRoot))
-        {
-            return (0, unacknowledgedSlots);
-        }
-
-        List<string> reserveDirs = [];
-        IEnumerable<string> machineDirs = Directory.EnumerateDirectories(transitRoot).Where(static dir => !DirectoryLinks.ItselfALink(dir));
-        foreach (string parent in machineDirs.Prepend(transitRoot))
-        {
-            string reserveDir = Path.Combine(parent, LegacyReserveSideName);
-            if (Directory.Exists(reserveDir) && !DirectoryLinks.ItselfALink(reserveDir))
-            {
-                reserveDirs.Add(reserveDir);
-            }
-        }
-
-        Dictionary<string, (AccountEmail Email, List<(string Path, bool IsExport)> Files)> bySlot = new(pathComparer);
-        foreach (string reserveDir in reserveDirs)
-        {
-            foreach (string transitFile in Directory.EnumerateFiles(reserveDir))
-            {
-                string fileName = Path.GetFileName(transitFile);
-                if (!SessionFamilyStore.TryResolveMailboxSlot(profilesRoot, fileName, out string slotFolder, out AccountEmail email, out bool isExport))
-                {
-                    continue;
-                }
-
-                string normalizedSlot = Path.GetFullPath(slotFolder);
-                if (!bySlot.TryGetValue(normalizedSlot, out (AccountEmail Email, List<(string Path, bool IsExport)> Files) bucket))
-                {
-                    bucket = (email, []);
-                    bySlot[normalizedSlot] = bucket;
-                }
-
-                bucket.Files.Add((transitFile, isExport));
-            }
-        }
-
+        HashSet<string> unacknowledgedSlots = new(_pathComparer);
         int restored = 0;
-        foreach ((string slotFolder, (AccountEmail email, List<(string Path, bool IsExport)> files)) in bySlot)
+        foreach (ReserveSlot slot in LegacyReserveSlots(profilesRoot))
         {
-            if (DirectoryLinks.ItselfALink(slotFolder))
+            if (DirectoryLinks.ItselfALink(slot.Folder)
+                || File.Exists(Path.Combine(slot.Folder, FileSystemCredentialPairStore.FileName)))
             {
                 continue;
             }
 
-            string slotPairPath = Path.Combine(slotFolder, FileSystemCredentialPairStore.FileName);
-            if (File.Exists(slotPairPath))
-            {
-                continue;
-            }
-
-            HolderRecord? holder = await HolderRecordFile.ReadAsync(slotFolder, cancellationToken);
-            bool hasReserveHolder = holder is not null
-                && string.Equals(holder.Side.Value, LegacyReserveSideName, StringComparison.OrdinalIgnoreCase);
-
-            List<string> exports = [.. files.Where(static item => item.IsExport).Select(static item => item.Path)];
-            List<string> claims = [.. files.Where(static item => !item.IsExport).Select(static item => item.Path)];
-
-            string? chosenPath = await FindFirstValidTransitFileAsync(exports, cancellationToken);
-
+            bool hasReserveHolder = IsLegacyReserveHolder(await HolderRecordFile.ReadAsync(slot.Folder, cancellationToken));
+            string? chosenPath = await FindFirstValidTransitFileAsync(slot.TransitFiles(exports: true), cancellationToken);
+            List<string> claims = slot.TransitFiles(exports: false);
             if (chosenPath is null && claims.Count > 0)
             {
                 if (hasReserveHolder)
                 {
-                    unacknowledgedSlots.Add(slotFolder);
-                    LogLegacyReserveUnacknowledgedCheckout(email.Value);
+                    unacknowledgedSlots.Add(slot.Folder);
+                    LogLegacyReserveUnacknowledgedCheckout(slot.Email.Value);
                     continue;
                 }
 
                 chosenPath = await FindFirstValidTransitFileAsync(claims, cancellationToken);
             }
 
-            if (chosenPath is null)
+            if (chosenPath is not null && await RestoreReserveSlotAsync(profilesRoot, slot, chosenPath, cancellationToken))
             {
-                continue;
-            }
-
-            Directory.CreateDirectory(slotFolder);
-            if (DirectoryLinks.ItselfALink(slotFolder))
-            {
-                continue;
-            }
-
-            File.Move(chosenPath, slotPairPath);
-            restored++;
-
-            foreach ((string otherPath, _) in files.Where(item => !pathComparer.Equals(item.Path, chosenPath)))
-            {
-                await QuarantineLegacyReserveTransitFileAsync(profilesRoot, otherPath, slotFolder, cancellationToken);
+                restored++;
             }
         }
 
         return (restored, unacknowledgedSlots);
+    }
+
+    private async Task<bool> RestoreReserveSlotAsync(
+        string profilesRoot,
+        ReserveSlot slot,
+        string chosenPath,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(slot.Folder);
+        if (DirectoryLinks.ItselfALink(slot.Folder))
+        {
+            return false;
+        }
+
+        File.Move(chosenPath, Path.Combine(slot.Folder, FileSystemCredentialPairStore.FileName));
+        foreach ((string otherPath, _) in slot.Files.Where(file => !_pathComparer.Equals(file.Path, chosenPath)))
+        {
+            await QuarantineLegacyReserveTransitFileAsync(profilesRoot, otherPath, slot.Folder, cancellationToken);
+        }
+
+        return true;
+    }
+
+    private static List<ReserveSlot> LegacyReserveSlots(string profilesRoot)
+    {
+        Dictionary<string, ReserveSlot> bySlot = new(_pathComparer);
+        foreach (string transitFile in LegacyReserveDirectories(profilesRoot).SelectMany(Directory.EnumerateFiles))
+        {
+            if (!SessionFamilyStore.TryResolveMailboxSlot(profilesRoot, Path.GetFileName(transitFile), out string slotFolder, out AccountEmail email, out bool isExport))
+            {
+                continue;
+            }
+
+            string normalizedSlot = Path.GetFullPath(slotFolder);
+            if (!bySlot.TryGetValue(normalizedSlot, out ReserveSlot? slot))
+            {
+                slot = new ReserveSlot(normalizedSlot, email);
+                bySlot[normalizedSlot] = slot;
+            }
+
+            slot.Files.Add((transitFile, isExport));
+        }
+
+        return [.. bySlot.Values];
+    }
+
+    private static List<string> LegacyReserveDirectories(string profilesRoot)
+    {
+        string transitRoot = Path.Combine(profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName);
+        if (!Directory.Exists(transitRoot) || DirectoryLinks.ItselfALink(transitRoot))
+        {
+            return [];
+        }
+
+        return
+        [
+            .. Directory.EnumerateDirectories(transitRoot)
+                .Where(static machineDir => !DirectoryLinks.ItselfALink(machineDir))
+                .Prepend(transitRoot)
+                .Select(static parent => Path.Combine(parent, LegacyReserveSideName))
+                .Where(static reserveDir => Directory.Exists(reserveDir) && !DirectoryLinks.ItselfALink(reserveDir)),
+        ];
     }
 
     private static async Task<string?> FindFirstValidTransitFileAsync(

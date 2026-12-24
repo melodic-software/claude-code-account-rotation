@@ -64,9 +64,7 @@ internal sealed partial class FollowerImport
             liveRead = await Quota.LiveUsageRead.ReadAsync(
                 cli,
                 usage,
-                live.AccessToken,
-                email,
-                async token => (await _stateFile.ReadAccountBlockAsync(token))?.Email,
+                new Quota.LiveUsageSeat(email, live.AccessToken, async token => (await _stateFile.ReadAccountBlockAsync(token))?.Email),
                 _logger,
                 cancellationToken,
                 allowEndpointFallback: !tokenExpired);

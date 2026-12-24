@@ -125,7 +125,7 @@ internal static class SwitchEndpoints
         StatuslineSnapshot? before = await services.Tee.ReadAsync(cancellationToken);
         Result<SwitchOutcome, SwitchRefusal> outcome = await services.Executor.SwitchToAsync(target, cancellationToken);
         if (outcome.IsFailure
-            && outcome.Error is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide
+            && NeedsCredentials(outcome.Error)
             && (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is not null)
         {
             Result<ParkedFamilyPullResult, string> pulled = await services.HandoffService.TryPullFromFleetAsync(target, cancellationToken);

@@ -91,20 +91,17 @@ public sealed class PeerV2SlotTrackingTests
         ProfileFolderStore profiles = new(harness.Store, NullLogger<ProfileFolderStore>.Instance);
         NoLoginsRunning logins = new();
         SharedStoreSlots slots = new(harness.Store, enabled: true, harness.Gate, logins, NullLogger<SharedStoreSlots>.Instance);
+        ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "managed-settings.json"), static () => null, static () => null);
         LiveDirectorySwitch localSwitch = new(
             pairs,
-            stateFile,
-            profiles,
+            new AccountFiles(
+                profiles,
+                stateFile,
+                slots,
+                new RecoveryFiles(harness.Options, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
+            new SwitchGuards(harness.Gate, logins, policy, harness.Quota, harness.Options, harness.Clock),
             new SwitchJournal(harness.AppData),
-            harness.Gate,
-            logins,
             new StubAuthStatus(Incoming),
-            new ManagedLoginPolicyReader(Path.Combine(harness.Root, "managed-settings.json"), static () => null, static () => null),
-            new RecoveryFiles(harness.Options, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock),
-            harness.Quota,
-            slots,
-            harness.Options,
-            harness.Clock,
             NullLogger<LiveDirectorySwitch>.Instance);
         Result<SwitchOutcome, SwitchRefusal> winSwitched = await localSwitch.SwitchToAsync(new AccountEmail(Incoming), Token);
         winSwitched.IsSuccess.ShouldBeTrue(winSwitched.IsFailure ? winSwitched.Error.ToString() : null);

@@ -371,25 +371,13 @@ public sealed class UnifiedFleetMatrixContractTests
             new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: null)), Token);
 
         DashboardAssembler assembler = new(
-            factory.Services.GetRequiredService<ClaudeStateFile>(),
             factory.Services.GetRequiredService<ClaudeCodeAccountRotation.Core.Ports.ICredentialPairStore>(),
-            factory.Services.GetRequiredService<ProfileFolderStore>(),
-            factory.Services.GetRequiredService<RosterFile>(),
-            factory.Services.GetRequiredService<RateLimitsTeeFileReader>(),
-            factory.Services.GetRequiredService<LiveDirectorySwitch>(),
-            factory.Services.GetRequiredService<DashboardState>(),
-            factory.Services.GetRequiredService<QuotaState>(),
-            factory.Services.GetRequiredService<RecoveryFiles>(),
-            factory.Services.GetRequiredService<SharedStoreSlots>(),
-            factory.Services.GetRequiredService<WslSwitch>(),
-            factory.Services.GetRequiredService<SwitchOptions>(),
-            factory.Clock,
-            factory.Services.GetRequiredService<ClaudeCodeAccountRotation.Core.Ports.IClaudeCliAuthStatus>(),
-            factory.Services.GetRequiredService<CliLogoutMonitor>(),
-            factory.Services.GetRequiredService<LaneCatalogStore>(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<DashboardAssembler>.Instance,
-            peerTelemetryCache: cache,
-            remotePeerRegistry: null);
+            factory.Services.GetRequiredService<AccountFiles>(),
+            factory.Services.GetRequiredService<SwitchGuards>(),
+            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null },
+            factory.Services.GetRequiredService<DashboardSwitches>(),
+            new DashboardFleet(PeerTelemetry: cache),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DashboardAssembler>.Instance);
 
         DashboardView view = await assembler.AssembleAsync(Token);
 

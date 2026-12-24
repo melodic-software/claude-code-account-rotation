@@ -31,45 +31,26 @@ internal sealed class RefreshHarness : IDisposable
         ClaudeStateFile stateFile = new(StateFilePath);
         Recovery = new RecoveryFiles(options, Store, Profiles, State, RecoveryLog, Clock);
         Slots = new SharedStoreSlots(ProfilesRoot, sharedStore, Gate, Logins, NullLogger<SharedStoreSlots>.Instance);
+        AccountFiles files = new(Profiles, stateFile, Slots, Recovery);
+        ManagedLoginPolicyReader policy = new(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null);
         Executor = new LiveDirectorySwitch(
             Store,
-            stateFile,
-            Profiles,
+            files,
+            new SwitchGuards(Gate, Logins, policy, State, options, Clock),
             new SwitchJournal(AppData),
-            Gate,
-            Logins,
             new CannedIdentity(),
-            new ManagedLoginPolicyReader(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null),
-            Recovery,
-            State,
-            Slots,
-            options,
-            Clock,
             NullLogger<LiveDirectorySwitch>.Instance);
         Budget = new RefreshBudget(Clock);
         Cache = new UsageSnapshotCache(options);
         _peers = side is null ? null : new PeerRegistry([new Peer(side, null, ProfilesRoot)]);
         Engine = new QuotaRefresh(
             Store,
-            Profiles,
-            _roster,
-            stateFile,
-            Executor,
-            () => Usage,
-            () => Tokens,
-            Budget,
-            State,
-            Cache,
-            Gate,
-            Logins,
-            Recovery,
-            Slots,
-            Clock,
-            Waits.RecordAsync,
-            RefreshLog,
-            GateWait,
-            _peers,
-            liveUsage: LiveUsage);
+            files,
+            new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage),
+            new RefreshRecords(_roster, State, Cache, Budget),
+            new RefreshGate(Gate, Logins, Executor, Wait: GateWait),
+            new RefreshPeers(_peers),
+            RefreshLog);
     }
 
     public static TimeSpan GateWait => TimeSpan.FromMilliseconds(50);

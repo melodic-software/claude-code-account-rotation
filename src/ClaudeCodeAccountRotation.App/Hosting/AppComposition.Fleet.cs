@@ -106,9 +106,12 @@ internal static partial class AppComposition
             Gate = provider.GetRequiredService<CredentialMutationGate>(),
             RemoteJournal = provider.GetRequiredService<RemoteSwitchJournal>(),
         });
+        services.AddSingleton<PeerMesh>();
+        services.AddSingleton<PeerSyncStores>();
         services.AddSingleton<PeerSyncService>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();
+        services.AddSingleton<HandoffChannel>();
         services.AddSingleton<ParkedFamilyHandoffService>();
         services.AddSingleton<FleetCiDelegationService>();
 

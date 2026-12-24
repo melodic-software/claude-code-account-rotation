@@ -192,18 +192,10 @@ public sealed class MultiSessionSwitchTests
         ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "missing-policy.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(
             pairs,
-            stateFile,
-            profiles,
+            new AccountFiles(profiles, stateFile, slots, recovery),
+            new SwitchGuards(harness.Gate, logins, policy, harness.Quota, options, harness.Clock),
             journal,
-            harness.Gate,
-            logins,
             new CannedIdentity(),
-            policy,
-            recovery,
-            harness.Quota,
-            slots,
-            options,
-            harness.Clock,
             NullLogger<LiveDirectorySwitch>.Instance);
     }
 }

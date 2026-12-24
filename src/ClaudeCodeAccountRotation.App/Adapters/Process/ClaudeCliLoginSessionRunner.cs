@@ -88,39 +88,31 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     private int _disposed;
 
     public ClaudeCliLoginSessionRunner(
-        LoginChildFactory start,
-        ProfileFolderStore profiles,
-        ClaudeStateFile stateFile,
+        LoginCommands commands,
+        LoginFolders folders,
         CredentialMutationGate gate,
-        IClaudeCliAuthStatus authStatus,
-        IClaudeCliLogout logout,
         TimeProvider clock,
         ILogger<ClaudeCliLoginSessionRunner> logger,
-        SubscriptionTierPolicy? tierPolicy = null,
-        ICredentialPairStore? pairs = null,
-        SessionFamilyStore? sessionFamilies = null)
+        SubscriptionTierPolicy? tierPolicy = null)
     {
-        ArgumentNullException.ThrowIfNull(start);
-        ArgumentNullException.ThrowIfNull(profiles);
-        ArgumentNullException.ThrowIfNull(stateFile);
+        ArgumentNullException.ThrowIfNull(commands);
+        ArgumentNullException.ThrowIfNull(folders);
         ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(authStatus);
-        ArgumentNullException.ThrowIfNull(logout);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
-        _start = start;
-        _profiles = profiles;
-        _stateFile = stateFile;
+        _start = commands.Start;
+        _authStatus = commands.AuthStatus;
+        _logout = commands.Logout;
+        _profiles = folders.Profiles;
+        _stateFile = folders.StateFile;
+        _sessionFamilies = folders.SessionFamilies;
         _gate = gate;
-        _authStatus = authStatus;
-        _logout = logout;
         _clock = clock;
         _logger = logger;
         _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
-        _sessionFamilies = sessionFamilies;
-        _sessionFamilyAdmission = sessionFamilies is null
+        _sessionFamilyAdmission = _sessionFamilies is null
             ? null
-            : new SessionFamilyLoginAdmission(profiles, sessionFamilies, pairs, authStatus, logout, _tierPolicy);
+            : new SessionFamilyLoginAdmission(_profiles, _sessionFamilies, folders.Pairs, _authStatus, _logout, _tierPolicy);
     }
 
     public static string[] Arguments(AccountEmail email) => ["auth", "login", "--email", email.Value];
@@ -171,7 +163,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 return Result<LoginSession, string>.Failure(child.Error);
             }
 
-            session = new Session(LoginSessionId.New(), email, folder, child.Value, pairAtStart, accountAtStart, _clock.GetUtcNow() + SessionLifetime, _clock);
+            session = new Session(LoginSessionId.New(), email, new LoginFolder(folder, pairAtStart, accountAtStart), child.Value, _clock);
             Launch(session);
         }
         finally

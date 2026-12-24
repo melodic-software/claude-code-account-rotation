@@ -206,15 +206,8 @@ public sealed class PeerSyncEndToEndTests
 
         const int batchBudget = 4096;
         using PeerSyncService desktopSync = new(
-            mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
-            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
-            mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>(),
-            desktopRoster,
-            mesh.Desktop.Services.GetRequiredService<QuotaState>(),
-            mesh.Desktop.Services.GetRequiredService<UsageSnapshotCache>(),
-            mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>(),
-            mesh.Desktop.Services.GetRequiredService<PeerSyncCursorStore>(),
-            mesh.Desktop.Services.GetRequiredService<PeerLocalTelemetrySources>(),
+            mesh.Desktop.Services.GetRequiredService<PeerMesh>(),
+            mesh.Desktop.Services.GetRequiredService<PeerSyncStores>(),
             mesh.Desktop.Clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
         {
@@ -404,15 +397,8 @@ public sealed class PeerSyncEndToEndTests
 
         const int maxSyncPayloadBytes = 3500;
         using PeerSyncService desktopSync = new(
-            mesh.Desktop.Services.GetRequiredService<IPeerTransport>(),
-            mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>(),
-            mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>(),
-            desktopRoster,
-            mesh.Desktop.Services.GetRequiredService<QuotaState>(),
-            mesh.Desktop.Services.GetRequiredService<UsageSnapshotCache>(),
-            mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>(),
-            mesh.Desktop.Services.GetRequiredService<PeerSyncCursorStore>(),
-            mesh.Desktop.Services.GetRequiredService<PeerLocalTelemetrySources>(),
+            mesh.Desktop.Services.GetRequiredService<PeerMesh>(),
+            mesh.Desktop.Services.GetRequiredService<PeerSyncStores>(),
             mesh.Desktop.Clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
         {

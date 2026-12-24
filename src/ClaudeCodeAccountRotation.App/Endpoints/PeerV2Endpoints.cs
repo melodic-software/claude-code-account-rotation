@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -537,9 +538,6 @@ internal static partial class PeerV2Endpoints
 
         return null;
     }
-
-    private static bool NeedsCredentials(SwitchRefusal refusal) =>
-        refusal is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide;
 
     private static IResult RemoteSwitchRefusal(SwitchRefusal refusal)
     {

@@ -34,9 +34,7 @@ internal sealed partial class CiFailoverCoordinator
             search.Now,
             new BurnPolicy(BurnNowWindowHours: Policy.BurnNowWindowHours),
             search.ConflictPolicy,
-            requireStoredCiToken: search.RequireToken,
-            requireStoredApiKey: search.RequireKey,
-            excludeApiCreditExhausted: search.RequireKey);
+            new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey));
     }
 
     private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
