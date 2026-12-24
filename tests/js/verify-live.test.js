@@ -3,12 +3,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const VALID_HEADERS = new Headers({
-  "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'",
+const VALID_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'";
+const SECURITY_HEADERS = {
+  "content-security-policy": VALID_CSP,
   "x-content-type-options": "nosniff",
-  "cache-control": "no-store",
-});
+};
+const VALID_HEADERS = new Headers({ ...SECURITY_HEADERS, "cache-control": "no-store" });
 
 function loadVerifyLive() {
   return import("../../eng/verify-live.mjs");
@@ -58,12 +58,7 @@ function makeFollowerDashboard() {
 }
 
 function makeResponse(status, body, extraHeaders = {}) {
-  const headers = new Headers({
-    "content-security-policy":
-      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'",
-    "x-content-type-options": "nosniff",
-    ...extraHeaders,
-  });
+  const headers = new Headers({ ...SECURITY_HEADERS, ...extraHeaders });
   const serialized = typeof body === "string" ? body : JSON.stringify(body);
   return {
     status,
@@ -72,6 +67,31 @@ function makeResponse(status, body, extraHeaders = {}) {
       return serialized;
     },
   };
+}
+
+async function followerFetch(url, options = {}) {
+  const pathname = new URL(url).pathname;
+  const auth = options.headers?.Authorization ?? null;
+  if (pathname === "/healthz") {
+    return makeResponse(200, "Healthy", { "cache-control": "no-store" });
+  }
+  if (pathname === "/") {
+    return makeResponse(401, { error: "unauthorized" });
+  }
+  if (!auth) {
+    return makeResponse(401, { error: "unauthorized" });
+  }
+  if (pathname === "/api/dashboard") {
+    return makeResponse(200, makeFollowerDashboard());
+  }
+  if (pathname === "/api/import-status") {
+    return makeResponse(200, {
+      imported: false,
+      journalStep: null,
+      detail: "idle",
+    });
+  }
+  throw new Error(`Unexpected path: ${pathname}`);
 }
 
 test("parseVerifyArgs accepts defaults and overrides and rejects invalid inputs", async () => {
@@ -141,12 +161,7 @@ test("validators catch security header, token leak, host guard, and schema defec
     /unsafe-inline/,
   );
   assert.match(
-    mod.validateSecurityHeaders(
-      new Headers({
-        "content-security-policy":
-          "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'",
-      }),
-    ),
+    mod.validateSecurityHeaders(new Headers({ "content-security-policy": VALID_CSP })),
     /nosniff/,
   );
 
@@ -277,36 +292,11 @@ test("verifyLiveInstance passes full leader contract and checks auth headers cle
 test("verifyLiveInstance reads instance.url file for follower mode and surfaces security regressions", async () => {
   const mod = await loadVerifyLive();
 
-  const healthyFollowerFetch = async (url, options = {}) => {
-    const pathname = new URL(url).pathname;
-    const auth = options.headers?.Authorization ?? null;
-    if (pathname === "/healthz") {
-      return makeResponse(200, "Healthy", { "cache-control": "no-store" });
-    }
-    if (pathname === "/") {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    if (!auth) {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    if (pathname === "/api/dashboard") {
-      return makeResponse(200, makeFollowerDashboard());
-    }
-    if (pathname === "/api/import-status") {
-      return makeResponse(200, {
-        imported: false,
-        journalStep: null,
-        detail: "idle",
-      });
-    }
-    throw new Error(`Unexpected path: ${pathname}`);
-  };
-
   const passResult = await mod.verifyLiveInstance({
     instanceFile: "/mock/instance.url",
     role: "follower",
     readFileImpl: () => "http://127.0.0.1:48299\nfollower-secret\n",
-    fetchImpl: healthyFollowerFetch,
+    fetchImpl: followerFetch,
     hostProbeImpl: async () => ({ status: 400, json: null }),
   });
   assert.equal(passResult.ok, true, mod.formatVerifySummary(passResult));
@@ -321,7 +311,7 @@ test("verifyLiveInstance reads instance.url file for follower mode and surfaces 
       if (pathname === "/api/dashboard") {
         return makeResponse(200, makeFollowerDashboard());
       }
-      return healthyFollowerFetch(url, {
+      return followerFetch(url, {
         headers: { Authorization: "Bearer follower-secret" },
       });
     },
@@ -345,22 +335,11 @@ test("buildInvalidHostRequestOptions strips IPv6 brackets cleanly", async () => 
 
 test("verifyLiveInstance enforces maxLatencyMs on follower and leader read APIs", async () => {
   const mod = await loadVerifyLive();
-  const delayedFetch = async (url, options = {}) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === "/api/import-status") {
+  const delayedFetch = async (url, options) => {
+    if (new URL(url).pathname === "/api/import-status") {
       await new Promise((resolve) => setTimeout(resolve, 40));
-      return makeResponse(200, { imported: false, journalStep: null, detail: "idle" });
     }
-    if (pathname === "/healthz") {
-      return makeResponse(200, "Healthy", { "cache-control": "no-store" });
-    }
-    if (pathname === "/") {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    if (!options.headers?.Authorization) {
-      return makeResponse(401, { error: "unauthorized" });
-    }
-    return makeResponse(200, makeFollowerDashboard());
+    return followerFetch(url, options);
   };
 
   const result = await mod.verifyLiveInstance({

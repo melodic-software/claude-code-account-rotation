@@ -2,207 +2,44 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
+const { WWWROOT, loadMod, withFakeDom } = require("./fleet-test-harness.js");
+const { loadStartShell, withFakeDom: withShellDom } = require("./wave4-test-harness.js");
 
-const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
 const NOW = Date.parse("2026-12-21T12:00:00Z");
 
-function loadMod(rel) {
-  return import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
-function createFakeDom() {
-  let activeElement = null;
-  const byId = {};
-  const docListeners = {};
-
-  class FakeNode {
-    constructor(tagName) {
-      Object.assign(this, {
-        tagName: tagName.toUpperCase(),
-        className: "",
-        id: "",
-        textContent: "",
-        title: "",
-        type: "",
-        value: "",
-        placeholder: "",
-        checked: false,
-        disabled: false,
-        hidden: false,
-        open: false,
-        readOnly: false,
-        dataset: {},
-        style: {},
-        attributes: {},
-        children: [],
-        listeners: {},
-        parentNode: null,
-        returnValue: "",
-      });
-    }
-    appendChild(child) {
-      child.parentNode = this;
-      this.children.push(child);
-      if (child.id) {
-        byId[child.id] = child;
-      }
-      return child;
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      for (const node of nodes) {
-        this.appendChild(node);
-      }
-    }
-    remove() {
-      if (!this.parentNode) {
-        return;
-      }
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx >= 0) {
-        this.parentNode.children.splice(idx, 1);
-      }
-      this.parentNode = null;
-    }
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-      if (name === "id") {
-        this.id = String(value);
-        byId[this.id] = this;
-      }
-      if (name === "class") {
-        this.className = String(value);
-      }
-    }
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    }
-    removeAttribute(name) {
-      delete this.attributes[name];
-    }
-    addEventListener(type, fn) {
-      if (!this.listeners[type]) {
-        this.listeners[type] = [];
-      }
-      this.listeners[type].push(fn);
-    }
-    dispatch(type, event = {}) {
-      const ev = {
-        target: this,
-        stopPropagation() {},
-        preventDefault() {},
-        ...event,
+function supportModalDialogs(doc) {
+  const { createElement } = doc;
+  doc.createElement = (tag) => {
+    const node = createElement(tag);
+    if (tag === "dialog") {
+      node.open = false;
+      node.showModal = () => {
+        node.open = true;
       };
-      for (const fn of this.listeners[type] || []) {
-        fn(ev);
-      }
+      node.close = (value = "") => {
+        node.returnValue = value;
+        node.open = false;
+        node.dispatch("close");
+      };
     }
-    click() {
-      this.dispatch("click");
-    }
-    focus() {
-      activeElement = this;
-    }
-    showModal() {
-      this.open = true;
-    }
-    close(val = "") {
-      this.returnValue = val;
-      this.open = false;
-      this.dispatch("close");
-    }
-    contains(other) {
-      let cur = other;
-      while (cur) {
-        if (cur === this) {
-          return true;
-        }
-        cur = cur.parentNode;
-      }
-      return false;
-    }
-    closest() {
-      return null;
-    }
-    findAll(pred, acc = []) {
-      if (pred(this)) {
-        acc.push(this);
-      }
-      for (const child of this.children) {
-        if (typeof child.findAll === "function") {
-          child.findAll(pred, acc);
-        }
-      }
-      return acc;
-    }
-    querySelector(selector) {
-      if (selector.startsWith("link[href=")) {
-        const href = selector.slice(11, -2);
-        return this.findAll((n) => n.tagName === "LINK" && n.href === href)[0] || null;
-      }
-      if (selector === "dialog[open]") {
-        return this.findAll((n) => n.tagName === "DIALOG" && n.open)[0] || null;
-      }
-      return null;
-    }
-    querySelectorAll() {
-      return [];
-    }
-    collectText() {
-      const nested = this.children
-        .map((c) => (typeof c.collectText === "function" ? c.collectText() : c.textContent || ""))
-        .join(" ");
-      return `${this.textContent || ""} ${nested}`.trim();
-    }
-  }
-
-  const head = new FakeNode("head");
-  const body = new FakeNode("body");
-  const docEl = new FakeNode("html");
-  docEl.appendChild(head);
-  docEl.appendChild(body);
-
-  const fakeDocument = {
-    head,
-    body,
-    documentElement: docEl,
-    get activeElement() {
-      return activeElement;
-    },
-    createElement: (tag) => new FakeNode(tag),
-    createElementNS: (_ns, tag) => new FakeNode(tag),
-    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), children: [] }),
-    getElementById: (id) => byId[id] || docEl.findAll((n) => n.id === id)[0] || null,
-    querySelector: (sel) => docEl.querySelector(sel),
-    querySelectorAll: (sel) => docEl.querySelectorAll(sel),
-    addEventListener(type, fn) {
-      if (!docListeners[type]) {
-        docListeners[type] = [];
-      }
-      docListeners[type].push(fn);
-    },
+    return node;
   };
-  return { fakeDocument, FakeNode, byId };
 }
 
-function withFakeDom(fn) {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = {
-    localStorage: null,
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState() {} },
-    addEventListener() {},
+function fleetViewCtx(dashboard, api, onRerender) {
+  return {
+    dashboard,
+    sides: [],
+    remoteControl: null,
+    state: { showPaceTick: false, showRemotePeersInRail: true },
+    api,
+    onInspect: () => {},
+    onRerender,
   };
-  return Promise.resolve()
-    .then(() => fn(fakeDocument))
-    .finally(() => {
-      globalThis.document = prevDoc;
-      globalThis.window = prevWin;
-    });
 }
 
 function makeAccount(email, overrides = {}) {
@@ -465,20 +302,22 @@ test("ledger-grid renders machine-qualified holder pills, peer-pull badge, and r
     const dashboard = makeDashboard([alpha, beta]);
     const api = { isBusy: () => false };
 
+    const gridState = {
+      page: 1,
+      pageSize: "all",
+      sort: "burn",
+      group: false,
+      showHolder: true,
+      showRemoteHolders: true,
+      showRoles: false,
+      showPaceTick: false,
+    };
+
     const gridAll = renderLedgerGrid({
       items: dashboard.accounts.map((account) => ({ account, hidden: false })),
       dashboard,
       sides: [{ side: "wsl", online: true, liveAccount: null }],
-      state: {
-        page: 1,
-        pageSize: "all",
-        sort: "burn",
-        group: false,
-        showHolder: true,
-        showRemoteHolders: true,
-        showRoles: false,
-        showPaceTick: false,
-      },
+      state: gridState,
       api,
       onStateChange: () => {},
       onInspect: () => {},
@@ -499,16 +338,7 @@ test("ledger-grid renders machine-qualified holder pills, peer-pull badge, and r
       items: [{ account: alpha, hidden: false }],
       dashboard,
       sides: [],
-      state: {
-        page: 1,
-        pageSize: "all",
-        sort: "burn",
-        group: false,
-        showHolder: true,
-        showRemoteHolders: false,
-        showRoles: false,
-        showPaceTick: false,
-      },
+      state: { ...gridState, showRemoteHolders: false },
       api,
       onStateChange: () => {},
       onInspect: () => {},
@@ -588,6 +418,7 @@ test("fleet-strip renders remote peer chips with one-click remote switch and res
 
 test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair dialog", async () => {
   await withFakeDom(async (doc) => {
+    supportModalDialogs(doc);
     const { createFleetView } = await loadMod("views/fleet-view.js");
     const calls = [];
     const fleetConfig = {
@@ -664,19 +495,10 @@ test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair 
       makeAccount("alpha@example.com"),
       makeAccount("beta@example.com"),
     ]);
-    const render = () =>
-      view.render({
-        dashboard,
-        sides: [],
-        remoteControl: null,
-        state: { showPaceTick: false, showRemotePeersInRail: true },
-        api,
-        onInspect: () => {},
-        onRerender: () => {},
-      });
+    const render = () => view.render(fleetViewCtx(dashboard, api, () => {}));
 
     render();
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
     const dom = render();
     const text = dom.collectText();
     assert.match(text, /This machine/);
@@ -707,7 +529,7 @@ test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair 
 
     const removeBtn = dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Remove")[0];
     removeBtn.click();
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
     assert.ok(calls.some((c) => c.url === "/api/fleet/peers/desktop-01" && c.method === "DELETE"));
 
     const pairBtn = dom.findAll(
@@ -735,7 +557,7 @@ test("fleet-view and fleet-peers manage This machine, Paired machines, and Pair 
 
     const form = dialog.findAll((n) => n.tagName === "FORM")[0];
     form.dispatch("submit");
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
     assert.ok(
       calls.some(
         (c) =>
@@ -812,29 +634,17 @@ test("inspector-drawer renders Across fleet section and off-roster cleanup actio
 });
 
 test("boot.js renders nav sync status pill, loads fleet-peers.css, and tracks peer attention cleanly", async () => {
-  await withFakeDom(async (doc) => {
-    const shell = doc.createElement("div");
-    shell.setAttribute("id", "app-shell");
-    const nav = doc.createElement("aside");
-    nav.setAttribute("id", "primary-nav");
-    const bottom = doc.createElement("nav");
-    bottom.setAttribute("id", "bottom-tabs");
-    const viewRoot = doc.createElement("main");
-    viewRoot.setAttribute("id", "view-root");
-    const banner = doc.createElement("div");
-    banner.setAttribute("id", "banner");
-    const status = doc.createElement("p");
-    status.setAttribute("id", "view-status");
-    const inspector = doc.createElement("div");
-    inspector.setAttribute("id", "inspector-host");
-    inspector.hidden = true;
-    for (const node of [nav, viewRoot, banner, status, bottom]) {
-      shell.appendChild(node);
-    }
-    doc.body.appendChild(shell);
-    doc.body.appendChild(inspector);
-
-    const { startApp } = await loadMod("boot.js");
+  const shellDomOptions = {
+    window: {
+      localStorage: null,
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState() {} },
+      addEventListener() {},
+    },
+    matches: (node, selector) =>
+      node.tagName === "LINK" && selector === `link[href="${node.href}"]`,
+  };
+  await withShellDom(shellDomOptions, async (doc) => {
     const dashboard = makeDashboard([makeAccount("alpha@example.com")], {
       remotePeers: [
         {
@@ -858,7 +668,8 @@ test("boot.js renders nav sync status pill, loads fleet-peers.css, and tracks pe
       }),
     };
 
-    startApp({ api, initialDashboard: dashboard, initialSides: [], initialRemoteControl: null });
+    const startShell = await loadStartShell();
+    const { primaryNav: nav, viewRoot } = startShell(doc, { api, dashboard });
 
     assert.ok(doc.head.querySelector('link[href="/modules/fleet-peers.css"]'));
     const syncPill = nav.findAll((n) => n.className.includes("nav-sync-pill"))[0];
@@ -869,8 +680,8 @@ test("boot.js renders nav sync status pill, loads fleet-peers.css, and tracks pe
     const fleetBadge = fleetNav.findAll((n) => n.className === "nav-badge")[0];
     assert.equal(fleetBadge.textContent, "1");
 
-    syncPill.click();
-    await new Promise((resolve) => setImmediate(resolve));
+    syncPill.dispatch("click");
+    await flush();
     assert.match(viewRoot.collectText(), /This machine/);
   });
 });
@@ -886,17 +697,6 @@ test("index.html statically links fleet-peers.css and Wave 3 files respect hygie
 test("fleet-view avoids retry loop on failed config fetch and merges live dashboard telemetry", async () => {
   await withFakeDom(async () => {
     const { createFleetView } = await loadMod("views/fleet-view.js");
-    const flush = () => new Promise((resolve) => setImmediate(resolve));
-    const baseCtx = (dashboard, api, onRerender) => ({
-      dashboard,
-      sides: [],
-      remoteControl: null,
-      state: { showPaceTick: false, showRemotePeersInRail: true },
-      api,
-      onInspect: () => {},
-      onRerender,
-    });
-
     let fetchCount = 0;
     const failApi = {
       isBusy: () => false,
@@ -907,7 +707,7 @@ test("fleet-view avoids retry loop on failed config fetch and merges live dashbo
     };
     const failView = createFleetView();
     const failDash = makeDashboard([makeAccount("alpha@example.com")]);
-    const renderFail = () => failView.render(baseCtx(failDash, failApi, renderFail));
+    const renderFail = () => failView.render(fleetViewCtx(failDash, failApi, renderFail));
     renderFail();
     await flush();
     await flush();
@@ -941,7 +741,7 @@ test("fleet-view avoids retry loop on failed config fetch and merges live dashbo
       send: async () => ({ ok: true, status: 200, body: cachedConfig }),
     };
     const acct = makeAccount("alpha@example.com");
-    mergeView.render(baseCtx(makeDashboard([acct]), mergeApi, () => {}));
+    mergeView.render(fleetViewCtx(makeDashboard([acct]), mergeApi, () => {}));
     await flush();
 
     const updatedDash = makeDashboard([acct], {
@@ -961,7 +761,7 @@ test("fleet-view avoids retry loop on failed config fetch and merges live dashbo
         },
       ],
     });
-    const text = mergeView.render(baseCtx(updatedDash, mergeApi, () => {})).collectText();
+    const text = mergeView.render(fleetViewCtx(updatedDash, mergeApi, () => {})).collectText();
     assert.match(text, /Offline · last seen 5m ago/);
     assert.match(text, /connection timed out/);
     assert.match(text, /Version drift/);

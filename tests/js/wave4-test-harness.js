@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
 const NOW = Date.parse("2026-12-20T12:00:00Z");
@@ -75,17 +76,11 @@ function matchesSimpleSelector(node, selector) {
       node.attributes?.["data-focus-key"] === focusMatch[1]
     );
   }
-  if (selector === "details.settings-flyout[open]") {
+  const detailsMatch = /^details\.(settings-flyout|drawer-accordion)\[open\]$/.exec(selector);
+  if (detailsMatch) {
     return (
       node.tagName === "DETAILS" &&
-      String(node.className || "").includes("settings-flyout") &&
-      Boolean(node.open)
-    );
-  }
-  if (selector === "details.drawer-accordion[open]") {
-    return (
-      node.tagName === "DETAILS" &&
-      String(node.className || "").includes("drawer-accordion") &&
+      String(node.className || "").includes(detailsMatch[1]) &&
       Boolean(node.open)
     );
   }
@@ -437,6 +432,80 @@ function makeSampleDashboard(accounts) {
   };
 }
 
+function loadMod(rel) {
+  return import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
+}
+
+async function withFakeDom({ window, ...domOptions }, run) {
+  const { fakeDocument } = createFakeDom(domOptions);
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = fakeDocument;
+  if (window) {
+    globalThis.window = window;
+  }
+  try {
+    return await run(fakeDocument);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+}
+
+async function loadStartShell() {
+  const { startApp } = await loadMod("boot.js");
+  return (fakeDocument, { api, dashboard }) => {
+    const dom = mountShellDom(fakeDocument);
+    startApp({
+      api,
+      initialDashboard: dashboard,
+      initialSides: [],
+      initialRemoteControl: null,
+    });
+    return dom;
+  };
+}
+
+function openFirstAccount(viewRoot) {
+  viewRoot.findAll((n) => n.className === "account-open-btn")[0].dispatch("click");
+}
+
+function mountInstanceToken(fakeDocument, token) {
+  const meta = fakeDocument.createElement("meta");
+  meta.setAttribute("name", "ccar-instance-token");
+  meta.setAttribute("content", token);
+  fakeDocument.head.appendChild(meta);
+}
+
+function runAppSource({
+  document,
+  fetch,
+  setInterval = () => 1,
+  setTimeout = () => 1,
+  loadBoot = () => loadMod("boot.js"),
+}) {
+  const appSource = fs
+    .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
+    .replace('import("/modules/boot.js")', "loadBoot()");
+  const injected = {
+    document,
+    window: {
+      location: { hash: "", pathname: "/", search: "" },
+      history: { replaceState: () => {} },
+      confirm: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    fetch,
+    setInterval,
+    clearInterval: () => {},
+    setTimeout,
+    clearTimeout: () => {},
+    loadBoot,
+  };
+  new Function(...Object.keys(injected), appSource)(...Object.values(injected));
+}
+
 module.exports = {
   WWWROOT,
   NOW,
@@ -446,4 +515,10 @@ module.exports = {
   makeStubApi,
   mountShellDom,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
+  loadStartShell,
+  openFirstAccount,
+  mountInstanceToken,
+  runAppSource,
 };

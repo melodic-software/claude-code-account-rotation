@@ -1,16 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const {
-  WWWROOT,
   NOW,
   makeAccount,
   createFakeDom,
   makeStubApi,
   mountShellDom,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
+  loadStartShell,
+  openFirstAccount,
+  mountInstanceToken,
+  runAppSource,
 } = require("./wave4-test-harness.js");
 const { DEFAULT_VIEW_V2 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
@@ -22,27 +24,17 @@ function flushTicks(count = 6) {
 }
 
 test("search input focus, selection, and filtered group counts survive input-triggered renders", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { viewRoot, primaryNav } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
-    const { buildArrangedItems } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/ledger-filters.js")).href
-    );
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
+    const { buildArrangedItems } = await loadMod("ledger-filters.js");
     const accounts = [
       makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } }),
       makeAccount("beta@example.com", { roster: { alias: "Beta", ciRoles: [] } }),
     ];
     const api = makeStubApi();
-    startApp({
+    const startShell = await loadStartShell();
+    const { viewRoot, primaryNav } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard(accounts),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard(accounts),
     });
 
     const burnSearch = viewRoot.querySelector('[data-focus-key="burn-search"]');
@@ -93,51 +85,19 @@ test("search input focus, selection, and filtered group counts survive input-tri
     const accountsSearchAfter = viewRoot.querySelector('[data-focus-key="accounts-search"]');
     assert.equal(fakeDocument.activeElement, accountsSearchAfter);
     assert.equal(accountsSearchAfter.selectionStart, 2);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("app.js unhides app-shell after 401 reauthentication and schedules retry on non-401 bootstrap failure", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const { shell, viewRoot } = mountShellDom(fakeDocument);
-    const meta = fakeDocument.createElement("meta");
-    meta.setAttribute("name", "ccar-instance-token");
-    meta.setAttribute("content", "tok-1");
-    fakeDocument.head.appendChild(meta);
+    mountInstanceToken(fakeDocument, "tok-1");
 
     let authMode = "ok";
     let dashboardFetches = 0;
     const scheduledRetries = [];
     const pollCallbacks = [];
 
-    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
-    const appSource = fs
-      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-      .replace('import("/modules/boot.js")', `import(${JSON.stringify(bootHref)})`);
-    const runApp = new Function(
-      "document",
-      "window",
-      "fetch",
-      "setInterval",
-      "clearInterval",
-      "setTimeout",
-      "clearTimeout",
-      appSource,
-    );
-    const fakeWin = {
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      confirm: () => true,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    };
     const fakeFetch = async (url) => {
       if (authMode === "401") {
         return { ok: false, status: 401, json: async () => ({ error: "unauthorized" }) };
@@ -168,15 +128,12 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
       return 1;
     };
 
-    runApp(
-      fakeDocument,
-      fakeWin,
-      fakeFetch,
-      fakeSetInterval,
-      () => {},
-      fakeSetTimeout,
-      () => {},
-    );
+    runAppSource({
+      document: fakeDocument,
+      fetch: fakeFetch,
+      setInterval: fakeSetInterval,
+      setTimeout: fakeSetTimeout,
+    });
     await flushTicks(6);
     const fetchesBeforeReauth = dashboardFetches;
     assert.equal(shell.hidden, false);
@@ -204,37 +161,25 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
     authMode = "500";
     const { fakeDocument: retryDoc } = createFakeDom();
     const retryDom = mountShellDom(retryDoc);
-    const retryMeta = retryDoc.createElement("meta");
-    retryMeta.setAttribute("name", "ccar-instance-token");
-    retryMeta.setAttribute("content", "tok-3");
-    retryDoc.head.appendChild(retryMeta);
-    runApp(
-      retryDoc,
-      fakeWin,
-      fakeFetch,
-      fakeSetInterval,
-      () => {},
-      fakeSetTimeout,
-      () => {},
-    );
+    mountInstanceToken(retryDoc, "tok-3");
+    runAppSource({
+      document: retryDoc,
+      fetch: fakeFetch,
+      setInterval: fakeSetInterval,
+      setTimeout: fakeSetTimeout,
+    });
     await flushTicks(6);
     assert.equal(retryDom.shell.hidden, false);
     assert.match(retryDom.toast.textContent, /Dashboard unavailable/);
     assert.equal(scheduledRetries.length >= 1, true);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("inspector resets subpanel across account switches and quick-assign toasts job summary", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDom({}, async (fakeDocument) => {
     const [{ createInspectorDrawer }, { buildQuickAssignPanel }] = await Promise.all([
-      import(pathToFileURL(path.join(WWWROOT, "modules/inspector-drawer.js")).href),
-      import(pathToFileURL(path.join(WWWROOT, "modules/drawer-secrets.js")).href),
+      loadMod("inspector-drawer.js"),
+      loadMod("drawer-secrets.js"),
     ]);
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
@@ -278,20 +223,11 @@ test("inspector resets subpanel across account switches and quick-assign toasts 
     assert.equal(api.toasts.length, 1);
     assert.match(api.toasts[0].text, /Applied 1 role change/);
     assert.equal(api.toasts[0].kind, "ok");
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("non-forced dashboard polls and forced theme rerenders preserve an active Generate CI token session", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { viewRoot, inspectorHost, primaryNav } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
     });
@@ -306,15 +242,13 @@ test("non-forced dashboard polls and forced theme rerenders preserve an active G
         return { ok: true, body: {} };
       },
     });
-    startApp({
+    const startShell = await loadStartShell();
+    const { viewRoot, inspectorHost, primaryNav } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard([alpha]),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard([alpha]),
     });
 
-    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
-    openBtn.dispatch("click");
+    openFirstAccount(viewRoot);
     const genBtn = inspectorHost.findAll(
       (n) => n.tagName === "BUTTON" && n.textContent === "Generate CI token",
     )[0];
@@ -349,24 +283,14 @@ test("non-forced dashboard polls and forced theme rerenders preserve an active G
     assert.ok(linkAfterForcedRender);
     assert.equal(linkAfterForcedRender.href, "https://example.com/ci-sign-in");
     assert.match(inspectorHost.collectText(), /paste the code that page shows/);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("toggling a kill switch updates cached lastRoleCheck state across subsequent assign-view rerenders", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null, confirm: () => true };
-  try {
+  const window = { localStorage: null, confirm: () => true };
+  await withFakeDom({ window }, async (fakeDocument) => {
     const { viewRoot, primaryNav } = mountShellDom(fakeDocument);
-    const meta = fakeDocument.createElement("meta");
-    meta.setAttribute("name", "ccar-instance-token");
-    meta.setAttribute("content", "tok-ks");
-    fakeDocument.head.appendChild(meta);
+    mountInstanceToken(fakeDocument, "tok-ks");
 
     const runningSwitch = {
       scope: "organization",
@@ -385,27 +309,6 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
       toggleValue: "true",
     };
     const pollCallbacks = [];
-    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
-    const appSource = fs
-      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-      .replace('import("/modules/boot.js")', `import(${JSON.stringify(bootHref)})`);
-    const runApp = new Function(
-      "document",
-      "window",
-      "fetch",
-      "setInterval",
-      "clearInterval",
-      "setTimeout",
-      "clearTimeout",
-      appSource,
-    );
-    const fakeWin = {
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      confirm: () => true,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    };
     const fakeFetch = async (url) => {
       if (url === "/api/dashboard") {
         return { ok: true, status: 200, json: async () => makeSampleDashboard([]) };
@@ -432,18 +335,14 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
       return { ok: true, status: 200, json: async () => [] };
     };
 
-    runApp(
-      fakeDocument,
-      fakeWin,
-      fakeFetch,
-      (fn) => {
+    runAppSource({
+      document: fakeDocument,
+      fetch: fakeFetch,
+      setInterval: (fn) => {
         pollCallbacks.push(fn);
         return 1;
       },
-      () => {},
-      () => 1,
-      () => {},
-    );
+    });
     await flushTicks(6);
 
     const assignTab = primaryNav.findAll((n) => n.dataset?.tab === "assign")[0];
@@ -471,20 +370,12 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
     const textAfterPoll = viewRoot.collectText();
     assert.match(textAfterPoll, /stopped \(false\)/);
     assert.ok(viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Start")[0]);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("assign-view keys pending edits by role identity so role reordering submits for the original role", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
-    const { createAssignView } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/views/assign-view.js")).href
-    );
+  await withFakeDom({}, async () => {
+    const { createAssignView } = await loadMod("views/assign-view.js");
     const alpha = makeAccount("alpha@example.com", {
       roster: {
         alias: "Alpha",
@@ -553,20 +444,11 @@ test("assign-view keys pending edits by role identity so role reordering submits
     assert.equal(submittedPayloads[0].rows.length, 1);
     assert.equal(submittedPayloads[0].rows[0].account, "alpha@example.com");
     assert.equal(submittedPayloads[0].rows[0].role.tokenSecret, "TRIAGE_CLAUDE_CODE_OAUTH_TOKEN");
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("skipped non-forced drawer refresh still updates cached context for subpanel rerender callbacks", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { viewRoot, inspectorHost } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", ciRoles: [], ciTokenStoredOn: "2026-11-01" },
     });
@@ -597,15 +479,13 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
         latestDash.current.laneCatalog = cat;
       },
     });
-    startApp({
+    const startShell = await loadStartShell();
+    const { viewRoot, inspectorHost } = startShell(fakeDocument, {
       api,
-      initialDashboard: initialDash,
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: initialDash,
     });
 
-    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
-    openBtn.dispatch("click");
+    openFirstAccount(viewRoot);
     const genBtn = inspectorHost.findAll(
       (n) => n.tagName === "BUTTON" && n.textContent === "Generate CI token",
     )[0];
@@ -632,34 +512,22 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
     const updatedText = inspectorHost.collectText();
     assert.match(updatedText, /Alpha Fresh/);
     assert.match(updatedText, /fresh_role/i);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("open edit accordion preserves unsaved notes across non-forced dashboard polls after blur", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { viewRoot, inspectorHost } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", notes: "original", ciRoles: [] },
     });
     const api = makeStubApi();
-    startApp({
+    const startShell = await loadStartShell();
+    const { viewRoot, inspectorHost } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard([alpha]),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard([alpha]),
     });
 
-    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
-    openBtn.dispatch("click");
+    openFirstAccount(viewRoot);
     const accordion = inspectorHost.findAll((n) => n.className === "drawer-accordion")[0];
     assert.ok(accordion);
     accordion.open = true;
@@ -677,20 +545,12 @@ test("open edit accordion preserves unsaved notes across non-forced dashboard po
     const notesAfterPoll = inspectorHost.findAll((n) => n.tagName === "TEXTAREA")[0];
     assert.equal(notesAfterPoll, notesArea);
     assert.equal(notesAfterPoll.value, "unsaved draft notes");
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("accounts view honors locationFilter and exposes filter controls with Burn parity", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
-    const { createAccountsView } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/views/accounts-view.js")).href
-    );
+  await withFakeDom({}, async () => {
+    const { createAccountsView } = await loadMod("views/accounts-view.js");
     const liveAcct = makeAccount("live@example.com", {
       isLive: true,
       roster: { alias: "Live One", ciRoles: [] },
@@ -714,55 +574,23 @@ test("accounts view honors locationFilter and exposes filter controls with Burn 
     assert.match(text, /Parked One/);
     assert.match(text, /Location: Parked/);
     assert.match(text, /Machine and readiness/);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("app.js retries boot.js import after an initial dynamic import failure without marking booted", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const { shell, viewRoot } = mountShellDom(fakeDocument);
-    const meta = fakeDocument.createElement("meta");
-    meta.setAttribute("name", "ccar-instance-token");
-    meta.setAttribute("content", "tok-retry-import");
-    fakeDocument.head.appendChild(meta);
+    mountInstanceToken(fakeDocument, "tok-retry-import");
 
-    const bootHref = pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href;
     const importState = { attempts: 0 };
     const loadBoot = async () => {
       importState.attempts += 1;
       if (importState.attempts === 1) {
         throw new Error("transient module load error");
       }
-      return import(bootHref);
+      return loadMod("boot.js");
     };
-    const appSource = fs
-      .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-      .replace('import("/modules/boot.js")', "loadBoot()");
-    const runApp = new Function(
-      "document",
-      "window",
-      "fetch",
-      "setInterval",
-      "clearInterval",
-      "setTimeout",
-      "clearTimeout",
-      "loadBoot",
-      appSource,
-    );
     const retryFns = [];
-    const fakeWin = {
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      confirm: () => true,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    };
     const fakeFetch = async (url) => {
       if (url === "/api/dashboard") {
         const acct = makeAccount("recovered@example.com", {
@@ -776,21 +604,17 @@ test("app.js retries boot.js import after an initial dynamic import failure with
       return { ok: true, status: 200, json: async () => [] };
     };
 
-    runApp(
-      fakeDocument,
-      fakeWin,
-      fakeFetch,
-      () => 1,
-      () => {},
-      (fn, ms) => {
+    runAppSource({
+      document: fakeDocument,
+      fetch: fakeFetch,
+      setTimeout: (fn, ms) => {
         if (ms === 10000) {
           retryFns.push(fn);
         }
         return 1;
       },
-      () => {},
       loadBoot,
-    );
+    });
     await flushTicks(6);
     assert.equal(importState.attempts, 1);
     assert.equal(retryFns.length, 1);
@@ -800,28 +624,17 @@ test("app.js retries boot.js import after an initial dynamic import failure with
     assert.equal(importState.attempts, 2);
     assert.equal(shell.hidden, false);
     assert.match(viewRoot.collectText(), /Recovered/);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("non-forced dashboard polls preserve an open Add Account drawer even when focus moves to body", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { inspectorHost, primaryNav } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const alpha = makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } });
     const api = makeStubApi();
-    startApp({
+    const startShell = await loadStartShell();
+    const { inspectorHost, primaryNav } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard([alpha]),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard([alpha]),
     });
 
     const addBtn = primaryNav.findAll(
@@ -842,8 +655,5 @@ test("non-forced dashboard polls preserve an open Add Account drawer even when f
     const emailAfterPoll = inspectorHost.findAll((n) => n.id === "add-email")[0];
     assert.equal(emailAfterPoll, emailInput);
     assert.equal(emailAfterPoll.value, "draft@example.com");
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
