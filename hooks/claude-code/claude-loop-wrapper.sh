@@ -160,7 +160,7 @@ is_loopback_url() {
 
 current_account_fingerprint() {
   local instance_file url token body acct
-  instance_file="$(resolve_instance_file)"
+  instance_file="$(set -e && resolve_instance_file)"
 
   if [[ -r "$instance_file" ]] && command -v curl >/dev/null 2>&1; then
     if { read -r url && read -r token; } <"$instance_file"; then
@@ -249,7 +249,7 @@ wait_for_account_switch() {
 
   while true; do
     sleep "$poll_interval"
-    current="$(current_account_fingerprint)"
+    current="$(set -e && current_account_fingerprint)"
     if [[ -n "$current" && "$current" != "$previous" ]]; then
       printf '[claude-loop-wrapper] Detected account switch (%s -> %s); resuming session %s.\n' \
         "${previous:-unknown}" "$current" "$session_id" >&2
@@ -264,7 +264,7 @@ wait_for_account_switch() {
   done
 }
 
-[[ -n "$session_id" ]] || session_id="$(generate_uuid)"
+[[ -n "$session_id" ]] || session_id="$(set -e && generate_uuid)"
 
 stderr_log="$(mktemp)"
 cleanup() {
@@ -278,7 +278,7 @@ fi
 
 attempt=0
 while true; do
-  before_account="$(current_account_fingerprint)"
+  before_account="$(set -e && current_account_fingerprint)"
   : >"$stderr_log"
 
   if ((attempt == 0)); then
@@ -303,7 +303,7 @@ while true; do
     cat "$stderr_log" >&2
   fi
 
-  interrupted="$(checkpoint_interrupted_flag)"
+  interrupted="$(set -e && checkpoint_interrupted_flag)"
   if ((exit_code == 0)) && [[ "$interrupted" == "0" ]]; then
     exit 0
   fi
