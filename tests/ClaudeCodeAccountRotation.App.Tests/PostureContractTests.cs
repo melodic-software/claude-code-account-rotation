@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -49,6 +50,25 @@ public sealed partial class PostureContractTests
         typeof(AssignJobs),
         typeof(ICiTokenSessionRunner),
     ];
+
+    [Fact]
+    public void EveryServiceThatTakesTheFleetHolderReaderRequiresIt()
+    {
+        ParameterInfo[] readers = [.. typeof(FleetHolderReader).Assembly.GetTypes()
+            .SelectMany(static type => type.GetConstructors())
+            .SelectMany(static constructor => constructor.GetParameters())
+            .Where(static parameter => parameter.ParameterType == typeof(FleetHolderReader))];
+        readers.ShouldNotBeEmpty();
+
+        string[] optional = [.. readers
+            .Where(static parameter => parameter.HasDefaultValue)
+            .Select(static parameter => parameter.Member.DeclaringType!.FullName!)
+            .Order(StringComparer.Ordinal)];
+
+        optional.ShouldBeEmpty(
+            "these constructors default the FleetHolderReader, so a missing one reads as no live holders. "
+            + "Remove the default value; a null check does not fix it.");
+    }
 
     [Fact]
     public void AnthropicEndpointsExposesOnlyDocumentedNonInferenceUrls()

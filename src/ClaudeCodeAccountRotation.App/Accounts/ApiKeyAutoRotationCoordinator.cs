@@ -35,7 +35,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     ApiKeyAutoRotationStateFile stateFile,
     IDesktopNotifier notifier,
     ILogger<ApiKeyAutoRotationCoordinator> logger,
-    FleetHolderReader? holderReader = null) : IDisposable
+    FleetHolderReader holderReader) : IDisposable
 {
     private const int FailedStopPassesBeforeNotifying = 2;
     private const string ManualStart = " The tool will not turn API keys back on. Once credit is available, do it by hand.";
@@ -250,9 +250,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<FleetHolder> activeHolders = holderReader is not null
-            ? await holderReader.ReadActiveHoldersAsync(cancellationToken)
-            : [];
+        IReadOnlyList<FleetHolder> activeHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
         ConflictPolicy conflictPolicy = CiSpareRules
             .From(settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation)
             .Conflict;

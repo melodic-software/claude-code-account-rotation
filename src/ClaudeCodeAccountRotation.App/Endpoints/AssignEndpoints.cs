@@ -631,7 +631,7 @@ internal static partial class AssignEndpoints
         ILoggerFactory Loggers,
         LaneCatalogStore LaneCatalog,
         QuotaState Quota,
-        FleetHolderReader? Holders = null,
+        FleetHolderReader Holders,
         DiagnosticsRingBuffer? Diagnostics = null)
     {
         public ILogger Logger { get; } = Loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
