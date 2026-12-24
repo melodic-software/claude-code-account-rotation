@@ -4,3 +4,4 @@ M:System.Threading.Thread.Sleep(System.Int32);Use Task.Delay with CancellationTo
 M:System.Threading.Thread.Sleep(System.TimeSpan);Use Task.Delay with CancellationToken instead
 T:System.Runtime.Serialization.Formatters.Binary.BinaryFormatter;BinaryFormatter is obsolete and insecure
 T:System.Net.WebClient;Use HttpClient instead
+T:AutoMapper.IMapper;Avoid reflection-based object mapping; write explicit static mapper methods
