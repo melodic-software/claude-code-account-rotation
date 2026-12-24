@@ -3,15 +3,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-/// <summary>Waits one interval between scheduled API key credit checks.</summary>
 internal delegate Task ApiKeyAutoRotationDelay(TimeSpan interval, CancellationToken cancellationToken);
 
-/// <summary>
-/// Leader-only background timer for opt-in CI Console API key auto-rotation.
-/// Keeps polling on <see cref="ApiKeyAutoRotationCoordinator.PollInterval"/>
-/// and skips passes while <c>apiKeyAutoRotation.enabled</c> is false so
-/// runtime toggles take effect without restarting the host.
-/// </summary>
 internal sealed partial class ApiKeyAutoRotationSchedule(
     ApiKeyAutoRotationCoordinator coordinator,
     ApiKeyAutoRotationDelay delay,

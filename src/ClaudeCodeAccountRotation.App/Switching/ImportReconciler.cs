@@ -5,26 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>What a reconciliation pass found and did, in one line the next caller can report.</summary>
 internal sealed record ImportReconciliation(bool Imported, AccountEmail? Outgoing, string Outcome);
 
-/// <summary>
-/// The follower's crash table (design section 9.3), run at start under the
-/// gate before any request is served.
-/// <para>
-/// <b>The journal is a hint and the fingerprints are the evidence.</b> The row
-/// that makes this matter is a journal reading <see cref="ImportStep.Exported"/>
-/// over a live directory whose staging file is gone: F5 renamed it over the
-/// live pair and the process died before the journal write. Unwinding there
-/// would delete an export whose lineage is no longer live anywhere else, which
-/// is the one way this design could lose a pair rather than strand one.
-/// </para>
-/// <para>
-/// Two facts decide that row, and neither alone would.
-/// <see cref="SwapHasHappenedAsync"/> holds the rule; every unwind path and the
-/// status route ask it rather than deciding for themselves.
-/// </para>
-/// </summary>
 internal sealed partial class ImportReconciler
 {
     private readonly StagedImportCredentialPairStore _pairs;
@@ -56,12 +38,6 @@ internal sealed partial class ImportReconciler
         _logger = logger;
     }
 
-    /// <summary>
-    /// Whether F5 has already run, for a journal entry and the files beside it.
-    /// The single derivation: the reconciler, the status route and every unwind
-    /// path ask this one question, so no caller can decide it differently and
-    /// delete an export whose lineage is no longer live.
-    /// </summary>
     internal static async Task<bool> SwapHasHappenedAsync(
         ImportJournalEntry entry,
         StagedImportCredentialPairStore pairs,
@@ -79,6 +55,8 @@ internal sealed partial class ImportReconciler
             return true;
         }
 
+        // A crash after the swap can leave the journal at Exported, where an unwind would delete the only outgoing pair:
+        // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/cross-os-rotation/design/design-resolution.md#93-crash-matrix
         if (entry.IsRelease)
         {
             return !File.Exists(pairs.LivePath) || await pairs.LiveIsLoggedOutAsync(cancellationToken);
@@ -121,11 +99,6 @@ internal sealed partial class ImportReconciler
         return new ImportReconciliation(true, entry.Outgoing, "the swap had already happened at " + entry.StepReached + "; F6 to F8 were finished");
     }
 
-    /// <summary>
-    /// Before the swap, nothing has changed for a session, so nothing is
-    /// completed on its behalf: the two files this import created go and the
-    /// leader unclaims. The live pair is never touched.
-    /// </summary>
     private async Task<ImportReconciliation> UnwindAsync(ImportJournalEntry entry)
     {
         StagedImportCredentialPairStore.DeleteIfPresent(entry.ExportPath);

@@ -243,7 +243,6 @@ public sealed class RosterCiRoleEndpointTests
     [Fact]
     public async Task AStaleFormThatUnticksOneRoleLeavesTheRoleAnotherAccountTookSinceWithIt()
     {
-        // A backs R and S; B is then assigned R; A's form, drawn before that, unticks S.
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         AccountEmail a = AccountEmail.Parse(NewEmail).Value;
@@ -258,7 +257,6 @@ public sealed class RosterCiRoleEndpointTests
             roster => roster.With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt).ClaimingKey(_automations, new DateOnly(2026, 10, 6), assignedAt)),
             LaneVia.Assign);
 
-        // The older whole-list body, as a stale page drew it, still names R with A's dates.
         using HttpResponseMessage stale = await PatchAsync(
             client,
             """{ "ciRoles": [ { "prefix": "AUTOMATIONS", "organization": "octo", "tokenSetOn": "2026-01-15", "keySetOn": "2026-01-15" } ] }""");
@@ -311,7 +309,6 @@ public sealed class RosterCiRoleEndpointTests
             """{ "removeCiRoles": [ { "prefix": "AUTOMATIONS", "organization": "octo" } ] }""")).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await StoredAsync(factory, TestContext.Current.CancellationToken)).CiTokenGeneratedOn.ShouldBe(new DateOnly(2026, 9, 1));
 
-        // The whole-list body may still drop a half the account holds.
         (await PatchAsync(
             client,
             """{ "ciRoles": [ { "prefix": "REVIEWS", "organization": "octo", "keySetOn": "2026-09-01" } ] }""")).StatusCode.ShouldBe(HttpStatusCode.OK);

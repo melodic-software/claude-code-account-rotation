@@ -6,11 +6,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// Resolves what the Windows live directory holds — account, fingerprint, and
-/// session family — falling back to <see cref="SessionFamilyStore.FindHeldSlotForSideAsync"/>
-/// whenever <c>live-owner.json</c> is absent or stale.
-/// </summary>
 internal static class WindowsHoldResolver
 {
     public static async Task<WindowsHold> ResolveAsync(

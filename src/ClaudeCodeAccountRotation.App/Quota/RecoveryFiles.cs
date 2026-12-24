@@ -10,27 +10,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-/// <summary>
-/// The last resort of a token refresh: an owner-only file under
-/// <c>&lt;appdata&gt;/recovery/</c> holding a rotated credential pair the
-/// write-back could not land.
-/// <para>
-/// The token endpoint kills the old refresh token the moment it answers 200, so
-/// between that answer and a successful write-back the only copy of a working
-/// lineage is in this process's memory. A write-back that exhausts its retries
-/// with nothing on disk would end the account's login for good. Writing the pair
-/// here instead costs the invariant that at most one file holds a lineage (this
-/// file and the folder's dead one both exist for as long as the strand lasts,
-/// which is why the acceptance script lists this directory), and buys the
-/// account back on the next start or the next per-card refresh.
-/// </para>
-/// <para>
-/// Every restore goes through the same compare-and-swap the write-back used: the
-/// folder must still hold the pair the rotation replaced. A folder rewritten
-/// since (a login, a restore that already ran) is not overwritten; its file is
-/// moved aside and named in a warning instead.
-/// </para>
-/// </summary>
 internal sealed partial class RecoveryFiles
 {
     public const string DirectoryName = "recovery";
@@ -66,21 +45,8 @@ internal sealed partial class RecoveryFiles
         _staleDirectory = Path.Combine(_directory, StaleDirectoryName);
     }
 
-    /// <summary>
-    /// Whether this folder's pair is stranded. Read on every dashboard poll and
-    /// under the mutation gate before a switch is planned, so it stays a single
-    /// <c>File.Exists</c> and never parses anything.
-    /// </summary>
     public bool HasRecoveryFor(string folderPath) => File.Exists(PathFor(folderPath));
 
-    /// <summary>
-    /// Parks a rotated pair for <paramref name="folderPath"/>, recording the
-    /// fingerprint the folder must still hold for the restore to apply.
-    /// </summary>
-    /// <returns>
-    /// False when even this could not be written, which is the one path that
-    /// loses a lineage; the caller reports it as such.
-    /// </returns>
     public async Task<bool> WriteAsync(
         string folderPath,
         RefreshTokenFingerprint expected,
@@ -110,14 +76,6 @@ internal sealed partial class RecoveryFiles
         }
     }
 
-    /// <summary>Tries to apply one folder's recovery file, if it has one.</summary>
-    /// <returns>
-    /// True when the folder no longer holds a strand, which covers two different
-    /// endings: the rotated pair went back into the folder, or the file was moved
-    /// aside because the folder had moved on without it. In both the folder's own
-    /// pair is the live lineage again and the account can be read. False only
-    /// while the file is still there waiting.
-    /// </returns>
     public async Task<bool> RestoreAsync(string folderPath, CancellationToken cancellationToken)
     {
         string path = PathFor(folderPath);
@@ -130,11 +88,6 @@ internal sealed partial class RecoveryFiles
         return !File.Exists(path);
     }
 
-    /// <summary>
-    /// Tries every recovery file, at startup and after a pass. Nothing it does
-    /// can fail the caller: each file is attempted inside its own catch, so one
-    /// unreadable envelope costs itself and not the other nine accounts.
-    /// </summary>
     public async Task RestoreAllAsync(CancellationToken cancellationToken)
     {
         if (!Directory.Exists(_directory))
@@ -154,11 +107,6 @@ internal sealed partial class RecoveryFiles
     private string PathFor(string folderPath) =>
         Path.Combine(_directory, FolderName(folderPath) + FileSuffix);
 
-    /// <summary>
-    /// Which folder a recovery file belongs to, read off the file's own name.
-    /// The inverse of <see cref="PathFor"/>, so the key a warning is filed under
-    /// is the same whether it is derived from the file or from the envelope.
-    /// </summary>
     private static string FolderKeyFor(string recoveryFilePath) =>
         Path.GetFileName(recoveryFilePath)[..^FileSuffix.Length];
 
@@ -217,7 +165,6 @@ internal sealed partial class RecoveryFiles
         }
     }
 
-    /// <summary>A warning naming the account when the folder still says who it is, and an account-free sentence when it does not.</summary>
     private static string Warning(AccountEmail? account, Func<AccountEmail, string> named, string anonymous) =>
         account is AccountEmail known ? named(known) : anonymous;
 
@@ -240,14 +187,6 @@ internal sealed partial class RecoveryFiles
         }
     }
 
-    /// <summary>
-    /// Moves one recovery file into <c>stale/</c>, stamped with the instant it
-    /// was moved and never over an earlier one. Two orphans for the same folder
-    /// are two lineages, and overwriting the first to make room for the second
-    /// would destroy exactly what this directory exists to keep. The stamp sits
-    /// before the suffix so the acceptance script's <c>*.credentials.json</c>
-    /// sweep still counts these files.
-    /// </summary>
     private void MoveAside(string path)
     {
         Directory.CreateDirectory(_staleDirectory);
@@ -285,7 +224,6 @@ internal sealed partial class RecoveryFiles
     private static string? Text(JsonObject envelope, string key) =>
         envelope[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) ? text : null;
 
-    /// <summary>The file's three fields: whose folder, what it must still hold, and the pair to put there.</summary>
     private sealed record Envelope(string Folder, RefreshTokenFingerprint Expected, CredentialPair Pair);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "credential pair for {Folder} stranded in recovery (replacing {Expected}, rotated to {Rotated})")]

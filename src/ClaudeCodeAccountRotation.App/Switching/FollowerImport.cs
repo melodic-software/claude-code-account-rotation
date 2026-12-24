@@ -14,39 +14,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// The follower's staged import, held across two calls, and the release that
-/// is the same transaction with its incoming half empty.
-/// <para>
-/// A <b>release</b> is not a second protocol and deliberately not a second
-/// route. The leader asks for one by sending an <see cref="ImportRequest"/>
-/// with no <c>claimedPath</c>: nothing is staged, F4 exports this side's live
-/// pair exactly as it always does, the leader reads that export natively and
-/// gates the commit exactly as it always does, and F5 removes the live pair
-/// rather than renaming a staged one over it. One journal, one crash table,
-/// one commit budget, one heartbeat, one idle self-abort. The only thing that
-/// changes is which half of the entry is null.
-/// </para>
-/// <para>
-/// <c>POST /api/import</c> runs F1 to F4 and <b>stops</b>: the incoming pair is
-/// staged and the outgoing pair is exported, but the live file is untouched and
-/// the answer is <c>Exported {fa}</c> (or <c>Exported {none}</c>). Only
-/// <c>POST /api/import/commit</c> runs F5 to F8, and this class refuses it
-/// unless its own journal reads <see cref="ImportStep.Exported"/>. That refusal
-/// lives here, in the follower, rather than in the caller, so a leader that
-/// forgets to gate cannot skip the one check that stands between a host power
-/// loss and a lost credential lineage.
-/// </para>
-/// <para>
-/// The follower's mutation gate and the WSL live directory's
-/// <c>.oauth_refresh.lock</c> are both held from F2 until the import ends. That
-/// hold outlives the lock's own 60 s stale threshold, so three rules keep it
-/// honest: a commit later than <see cref="CommitBudget"/> is refused and the
-/// import self-aborts; the live file is re-read immediately before F5 and a
-/// rotation aborts instead of swapping; and the lock directory's mtime is
-/// re-stamped every <see cref="HeartbeatInterval"/> while it is held.
-/// </para>
-/// </summary>
 internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 {
     private readonly SwitchOptions _options;
@@ -62,7 +29,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     private readonly ILogger<FollowerImport> _logger;
     private readonly StaleIdentityRepair _repair;
 
-    /// <summary>Guards the hold: two requests never see it half built or half unwound.</summary>
     private readonly SemaphoreSlim _sync = new(1, 1);
 
     private Hold? _hold;
@@ -109,22 +75,9 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             logger);
     }
 
-    /// <summary>
-    /// Restores this side's state file when a session writes an older identity
-    /// back over the one the import put there. The same repair the leader runs,
-    /// with a zero wait so it never delays an import, which patches the file
-    /// itself and wakes the watcher again.
-    /// <para>
-    /// Taken behind the same semaphore every request takes before the gate. This
-    /// side's gate timeout is zero, so a repair holding the gate on its own would
-    /// fail a request that arrived during it; holding the semaphore as well makes
-    /// that request wait its turn instead.
-    /// </para>
-    /// </summary>
     public Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken) =>
         RepairStaleIdentityAsync(TimeSpan.Zero, cancellationToken);
 
-    /// <inheritdoc cref="RepairStaleIdentityAsync(CancellationToken)"/>
     public async Task<IdentityRepair> RepairStaleIdentityAsync(TimeSpan gateWait, CancellationToken cancellationToken)
     {
         if (!await _sync.WaitAsync(gateWait, cancellationToken))
@@ -142,11 +95,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>
-    /// The owner's block for a record written before the record carried one: the
-    /// store slot the account was claimed from keeps its <c>profile.json</c>, and
-    /// the mailbox sits two levels under the store's root.
-    /// </summary>
     private async Task<OAuthAccountBlock?> StoredBlockAsync(AccountEmail owner, CancellationToken cancellationToken)
     {
         string? transit = string.IsNullOrWhiteSpace(_options.Mailbox) ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.Mailbox)));
@@ -161,21 +109,16 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return Directory.Exists(folder) ? await slots.ReadAccountAsync(folder, cancellationToken) : null;
     }
 
+    // Claude Code takes over a refresh lock that is 60 s old, so the commit budget and the heartbeat stay below that:
+    // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/cross-os-rotation/design/design-resolution.md#92-follower-steps-two-calls-under-the-followers-gate-and-the-wsl-live-dirs-oauth_refreshlock-from-f2-on
     internal static readonly TimeSpan DefaultCommitBudget = TimeSpan.FromSeconds(20);
 
-    /// <summary>The window between the <c>Exported</c> answer and the commit. A later commit is refused.</summary>
     public TimeSpan CommitBudget { get; init; } = DefaultCommitBudget;
 
-    /// <summary>How long the hold may sit idle before the follower unwinds it and releases the lock.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(120);
 
-    /// <summary>How often the lock directory's mtime is re-stamped while the hold lasts.</summary>
     public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>
-    /// Shutdown while a hold is open: releases the lock directory and gate
-    /// permit while leaving the journal for the next process's reconciliation.
-    /// </summary>
     public void Dispose()
     {
         _hold?.Dispose();
@@ -183,7 +126,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         _sync.Dispose();
     }
 
-    /// <summary>F1 to F4: idempotency, the lock, the stage, the export, and stop.</summary>
     public async Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -231,7 +173,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>F5 to F8, and only from <see cref="ImportStep.Exported"/>.</summary>
     public async Task<Result<ImportResult, string>> CommitAsync(AccountEmail email, CancellationToken cancellationToken)
     {
         await ReconcileOnceAsync(cancellationToken);
@@ -291,7 +232,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>Unwind from <see cref="ImportStep.Exported"/>: delete the export and the staging file, leave the live pair.</summary>
     public async Task<Result<Unit, string>> AbortAsync(AccountEmail email, CancellationToken cancellationToken)
     {
         await ReconcileOnceAsync(cancellationToken);
@@ -318,19 +258,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>
-    /// The release of a login the CLI here has already given up. Nothing
-    /// crosses: the dead login leaves the live file, and the state file stops
-    /// naming <paramref name="email"/>. A live pair, or a file that is neither a
-    /// pair nor a logout, refuses it with a definite answer, so no refresh token
-    /// of a login is ever removed here.
-    /// <para>
-    /// Every partial state succeeds, because the leader asks again after a
-    /// crash or a lost answer: a file already gone, a state file already
-    /// cleared, or both. A failure is never a "no", so the leader keeps its
-    /// journal open and asks again on its next poll.
-    /// </para>
-    /// </summary>
     public async Task<Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken)
     {
         await ReconcileOnceAsync(cancellationToken);
@@ -381,12 +308,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>
-    /// What the leader's reconciliation asks after a crash on either side. When
-    /// it names an account, the answer is about that account: the leader's
-    /// <c>ExportVerified</c> row turns on a definite "not imported", and a
-    /// completed import of some other account must not read as one.
-    /// </summary>
     public async Task<ImportStatus> StatusAsync(CancellationToken cancellationToken, AccountEmail? about = null)
     {
         await ReconcileOnceAsync(cancellationToken);
@@ -449,12 +370,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return Status(true, null, "the last " + action + " of " + last.Subject.Value + " completed");
     }
 
-    /// <summary>
-    /// The crash table, run once before this process answers anything. It is a
-    /// once-guard rather than a hosted service because a hosted service's order
-    /// against the web host is not this class's to guarantee, and every entry
-    /// point here passes through it.
-    /// </summary>
     private async Task ReconcileOnceAsync(CancellationToken cancellationToken)
     {
         if (_reconciled)
@@ -481,13 +396,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         }
     }
 
-    /// <summary>
-    /// The two paths a request names are the caller's, and this is a loopback
-    /// route a local process can reach. The mailbox is the one directory the
-    /// design allows a follower to touch on the other volume, so both paths must
-    /// sit directly under it: without this, a request could have the follower
-    /// copy any file it can read to any path it can write.
-    /// </summary>
     private Result<Unit, string> InTheMailbox(ImportRequest request)
     {
         if (string.IsNullOrWhiteSpace(_options.Mailbox))
@@ -520,14 +428,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// The incoming account block is what F7 installs, after the swap, and what
-    /// the next import reads to name the pair that leaves. So it is parsed here
-    /// by the same function F7 uses, before anything is staged: an absent block
-    /// would install an empty <c>oauthAccount</c> and refuse every later import,
-    /// and one that makes the parser throw would throw after the swap, on every
-    /// reconciliation pass.
-    /// </summary>
     private static string? AccountBlockRefusal(ImportRequest request)
     {
         AccountEmail? named;
@@ -545,14 +445,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             : "the account block does not name " + request.Email.Value + " as its emailAddress; the state file would name no one, or someone else, for the pair";
     }
 
-    /// <summary>
-    /// Whether this side may give up the pair a release names, or why not.
-    /// Three refusals, all cheaper than a hand-off that moves the wrong account:
-    /// this side holds nothing, it holds a pair the state file cannot name, or
-    /// it is live on an account other than the one the release named. A live
-    /// pair that rotated since the plan is exported as this side holds it. The
-    /// leader parks the fingerprint the gate verified.
-    /// </summary>
     private static string? Releasable(ImportRequest request, CredentialPair? live, OAuthAccountBlock? account) => live switch
     {
         null => "not released: this side holds no live pair, so there is nothing to hand back",
@@ -563,18 +455,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         _ => null,
     };
 
-    /// <summary>
-    /// F1's second half: the transaction is already done when the record says
-    /// so. That record is what answers a leader whose own journal was lost.
-    /// <para>
-    /// The direction is matched as strictly as the account and the fingerprint.
-    /// A release of X leaves a record keyed on X; a later switch of X back to
-    /// this side names X too, and answering it from that record would hand the
-    /// leader an <c>AlreadyImported</c> whose outgoing account its own journal
-    /// never planned to park — which its L3b then refuses, leaving the claim in
-    /// the mailbox and the journal open. The same aliasing runs the other way.
-    /// </para>
-    /// </summary>
     private async Task<ImportResult?> AlreadyImportedAsync(ImportRequest request, CancellationToken cancellationToken)
     {
         LastImportEntry? last = await _journal.ReadLastImportAsync(cancellationToken);
@@ -731,7 +611,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return Result<ImportResult, string>.Success(result);
     }
 
-    /// <summary>One journal write with the crash hook on both sides of it, as the leader's own journal write has.</summary>
     private static async Task JournalAsync(ImportJournal journal, ImportJournalEntry entry, string? failAfterStep, CancellationToken cancellationToken)
     {
         CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: true);
@@ -739,12 +618,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: false);
     }
 
-    /// <summary>
-    /// F6 to F8, shared with the reconciler: whoever gets here has established
-    /// that the swap has happened, and the rest is bookkeeping that is safe to
-    /// repeat. Every step is idempotent, which is what lets a crash between any
-    /// two of them be answered by running from the one the journal names.
-    /// </summary>
     internal static async Task<ImportResult> FinishAsync(
         ImportJournalEntry entry,
         ImportJournal journal,
@@ -811,19 +684,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         return new ImportResult(entry.Outgoing, entry.OutgoingFingerprint, entry.OutgoingAccount, AlreadyImported: false);
     }
 
-    /// <summary>
-    /// Everything an abort, a refusal and a self-abort share: the two files this
-    /// import created go, the journal goes, and the hold is released. The live
-    /// pair is never touched here, which is what makes "the outgoing pair is
-    /// recoverable" true of every path through this method.
-    /// <para>
-    /// Returns null when it unwound, and the result of the import when it found
-    /// the swap had already run and finished it instead. A caller that ignored
-    /// that difference would answer "not imported" for an import that did
-    /// happen, and the leader would unclaim a slot whose claimed file F6 has
-    /// just deleted and never park the outgoing pair's export.
-    /// </para>
-    /// </summary>
     private async Task<ImportResult?> UnwindAsync(Hold hold)
     {
         ImportJournalEntry? entry = await _journal.ReadOpenAsync(CancellationToken.None);
@@ -850,10 +710,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         hold.Dispose();
     }
 
-    /// <summary>
-    /// One tick: re-stamp the lock so the 60 s stale threshold never catches a
-    /// hold that is still alive, and unwind a hold nobody has come back for.
-    /// </summary>
     [SuppressMessage("Usage", "VSTHRD002:Avoid problematic synchronous waits", Justification = "ITimer callback runs on a thread-pool thread with no SynchronizationContext and must complete idle unwind before releasing _sync.")]
     private void Beat()
     {
@@ -933,10 +789,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     [LoggerMessage(Level = LogLevel.Warning, Message = "the usage read the leader asked for of {Account} failed ({Kind})")]
     private partial void LogUsageReadFailed(string account, string kind);
 
-    /// <summary>
-    /// The state that spans the two calls: what was asked, what was exported,
-    /// and the two things that must be given back however the import ends.
-    /// </summary>
     private sealed class Hold(ImportRequest request, IDisposable permit, IAsyncDisposable refreshLock, DateTimeOffset startedAt) : IDisposable
     {
         private ITimer? _heartbeat;
@@ -947,7 +799,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 
         public DateTimeOffset ExportedAt { get; set; } = startedAt;
 
-        /// <summary>Whether the gate permit and the refresh lock have already gone back.</summary>
         public bool Released { get; set; }
 
         public AccountEmail? Outgoing { get; set; }

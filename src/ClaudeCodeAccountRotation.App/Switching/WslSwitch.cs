@@ -16,54 +16,10 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// What a completed hand-off moved: the account now live on that side, and the
-/// one parked back. <c>QuarantinedAt</c> names the file instead when the pair
-/// that came back was a superseded family the store may not hold, which is the
-/// escape hatch's one sanctioned outcome; <c>ParkedAs</c> is then null, because
-/// nothing was parked.
-/// </summary>
-/// <param name="Now">
-/// The account now live on that side, or null after a release, which leaves it
-/// holding nothing.
-/// </param>
-/// <param name="LoggedOut">
-/// The account the CLI on that side had logged out of, which nothing parked
-/// and which now needs a login, or null.
-/// </param>
 internal sealed record WslSwitchOutcome(SideName Side, AccountEmail? Now, AccountEmail? ParkedAs, DateTimeOffset At, string? QuarantinedAt = null, AccountEmail? LoggedOut = null);
 
-/// <summary>
-/// What the leader's own crash table found and did at start, or on a poll.
-/// <see cref="Decided"/> is
-/// false when the pass did not run at all because a hand-off held the gate, or
-/// stopped at a credential gate something else held, so
-/// its null <see cref="Banner"/> means "no answer", not "nothing standing".
-/// </summary>
 internal sealed record WslReconciliation(string Outcome, string? Banner, bool Decided = true);
 
-/// <summary>
-/// One line of side state for the page: is it up, what does it hold, whether
-/// this leader can start it, and the usage its own sessions last observed.
-/// <para>
-/// <see cref="Usage"/> is that side's rate-limits tee: between Refresh
-/// clicks, which ask that side to read (design 12), it is the only new source of
-/// figures for an account it holds. It is null when that side is offline or has
-/// no snapshot to give.
-/// </para>
-/// <para>
-/// <see cref="LoginExpiresAt"/> is when the login behind that side's live pair
-/// runs out, and is the only source for the one number the operator plans the
-/// month around: the 28-day window is fixed, a refresh does not move it, and an
-/// account this side holds has no local file left to read it from. Null on the
-/// same terms as the tee.
-/// </para>
-/// <para>
-/// <see cref="LiveLoginDead"/> is that side answering that the CLI there
-/// logged out: its live file holds no login, whatever account its state file
-/// still names.
-/// </para>
-/// </summary>
 internal sealed record WslSideState(
     SideName Side,
     bool Online,
@@ -76,49 +32,12 @@ internal sealed record WslSideState(
     string? VersionDrift = null,
     string? Version = null);
 
-/// <summary>
-/// The leader's coordinator for a switch of the <b>other</b> side of this
-/// machine: design 9.1's L1 to L4, with the leader half of design 9.3's crash
-/// table.
-/// <para>
-/// The step that earns the class is <b>L3b, the export gate</b>. The follower
-/// stops after F4 with the outgoing pair copied into the mailbox and its own
-/// live pair still in place; before the leader may send the commit that
-/// destroys that last local copy, it reads the exported file <b>natively</b>,
-/// on the store's own volume, and requires the fingerprint the follower named.
-/// A mismatch, a short read, or an absent file aborts the import, unclaims the
-/// slot, and refuses the switch with nothing swapped on either side. This is
-/// the only check in the design that does not go through the 9P layer whose
-/// durability section 3 could not measure.
-/// </para>
-/// <para>
-/// <c>Cancel</c> is never offered blind. Every path that unclaims does so only
-/// after the follower has answered a definite "not imported", because a
-/// follower that has already swapped holds the incoming pair live and the
-/// outgoing pair only as the export: taking the claim back then would create a
-/// second holder of one lineage and strand the other.
-/// </para>
-/// </summary>
 internal sealed partial class WslSwitch : IDisposable
 {
-    /// <summary>How long the leader waits for the follower's F1 to F4. Design 9.1's L3a bound.</summary>
     public static readonly TimeSpan ImportTimeout = TimeSpan.FromSeconds(60);
 
-    /// <summary>
-    /// When an in-transit hand-off stops being a state that is still settling
-    /// and starts being one the operator is asked to decide about. Design 9.4's
-    /// last row. It changes what the banner says and nothing else: no path
-    /// clears, retries differently, or gives up on a hand-off because of it.
-    /// </summary>
     public static readonly TimeSpan StuckAfter = TimeSpan.FromHours(24);
 
-    /// <summary>
-    /// One hand-off at a time. The mutation gate is not enough on its own: it
-    /// is released across L3, deliberately, so the rest of the tool keeps
-    /// working while the other side does its copies — and a dashboard poll
-    /// landing in that window would otherwise run the crash table against a
-    /// journal whose own switch is still using it, and re-issue L3a beside it.
-    /// </summary>
     private readonly SemaphoreSlim _handOff = new(1, 1);
 
     private readonly PeerRegistry _peers;
@@ -193,19 +112,6 @@ internal sealed partial class WslSwitch : IDisposable
 
     public void Dispose() => _handOff.Dispose();
 
-    /// <summary>
-    /// L1 to L4, with the gate taken for L1-L2, released across the hand-off,
-    /// and taken again for L4.
-    /// <para>
-    /// <paramref name="quarantineForeignFamily"/> is the operator's second
-    /// click, and it overrides exactly one refusal: the
-    /// <see cref="SwitchRefusal.ForeignFamily"/> this side raises when the
-    /// account the other side is live on has a superseded family. It grants no
-    /// other permission, and it is deliberately not written into the journal —
-    /// L4 decides what to do with an export from the files, so a hand-off that
-    /// was started before the escape hatch ran still quarantines what it must.
-    /// </para>
-    /// </summary>
     public async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchToAsync(
         SideName side,
         AccountEmail target,
@@ -239,26 +145,6 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    /// <summary>
-    /// The park-back: that side gives up the pair it holds and takes nothing in
-    /// its place, so the account is in the store again and either side may have
-    /// it. It is the same hand-off with its incoming half empty, and it runs the
-    /// same L1 to L4 — the same journal, the same crash table, the same export
-    /// gate with its native read-back, the same 20 s commit budget on the other
-    /// side, the same park by rename.
-    /// <para>
-    /// Three places the direction genuinely differs, each of them because there
-    /// is no incoming pair. <b>Nothing is claimed at L2</b>: the account coming
-    /// back is already that side's and its slot already carries the record that
-    /// says so, so the journal is the only thing L2 writes. <b>Nothing is
-    /// unclaimed</b> when the hand-off is refused or cancelled: the holder
-    /// record is that side's live statement and taking it away would leave a
-    /// pair live over there with nothing in the store saying where it is, so a
-    /// release's unwind clears the journal and no more. And the pair the gate
-    /// verifies is the <i>only</i> pair this hand-off moves, where a switch
-    /// moves one each way.
-    /// </para>
-    /// </summary>
     public async Task<Result<WslSwitchOutcome, SwitchRefusal>> ReleaseAsync(
         SideName side,
         bool quarantineForeignFamily,
@@ -280,11 +166,6 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    /// <summary>
-    /// L1's reads and the dispatch into the hand-off, for both directions. A
-    /// null <paramref name="target"/> is a release: nothing arrives on that
-    /// side.
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchUnderHandOffAsync(
         SideName side,
         AccountEmail? target,
@@ -327,11 +208,6 @@ internal sealed partial class WslSwitch : IDisposable
         return await HandOffAsync(peer, claimed.Value, cancellationToken);
     }
 
-    /// <summary>
-    /// The leader's own crash table, design 9.3's second half. Run at start and
-    /// on every dashboard read, so a hand-off whose follower died while this
-    /// process stayed up is finished by the next poll rather than by a restart.
-    /// </summary>
     public async Task<WslReconciliation> ReconcileAsync(CancellationToken cancellationToken)
     {
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
@@ -397,7 +273,6 @@ internal sealed partial class WslSwitch : IDisposable
             : InTransitBanner(standing, Stalled(resumed.Error, standing));
     }
 
-    /// <summary>Why a refusal left the hand-off standing, in the words the banner needs.</summary>
     private static string Stalled(SwitchRefusal refusal, WslSwitchJournalEntry entry) => refusal switch
     {
         SwitchRefusal.SideOffline => "the side stopped answering mid-hand-off",
@@ -408,27 +283,6 @@ internal sealed partial class WslSwitch : IDisposable
         _ => "the hand-off was refused with " + refusal,
     };
 
-    /// <summary>
-    /// Design 9.3's last leader row: <b>no journal, but a file under the
-    /// mailbox</b>. It is reached when the process died between the claim's
-    /// rename and its own journal write, and it is the one crash point where a
-    /// pair sits in a mailbox with nothing at all pointing at it — so the rule
-    /// is read off the file's own name, which is the slot it came from.
-    /// <para>
-    /// A <i>claim</i> is treated as the <c>Claimed</c> row: the side is asked,
-    /// and only a definite "not imported" puts it back. A journal write is
-    /// what precedes L3a, so a claim with no journal has almost certainly
-    /// never been offered to anyone — but "almost certainly" is not what a
-    /// credential is put back on, and the side answers for itself.
-    /// </para>
-    /// <para>
-    /// An <i>export</i> is treated as the <c>Imported</c> row: the other side
-    /// has already swapped, so this pair exists here and nowhere else, and L4
-    /// parks it by its own fingerprint. There is no journal fingerprint left
-    /// to compare it against, which is why the rename's refusal to overwrite
-    /// an occupied slot is the check that matters here.
-    /// </para>
-    /// </summary>
     private async Task<WslReconciliation> ReconcileOrphansAsync(CancellationToken cancellationToken)
     {
         List<string> acted = [];
@@ -512,21 +366,6 @@ internal sealed partial class WslSwitch : IDisposable
         return ("a claim of " + slotLabel + " with no journal was put back: " + asked.Value.Detail, true);
     }
 
-    /// <summary>
-    /// The operator's <c>Cancel</c> on a hand-off that is standing: takes the
-    /// claim back so the account is usable again.
-    /// <para>
-    /// It is never blind, and this is the whole of its safety. A claim is taken
-    /// back only after that side has answered a definite "not imported" about
-    /// this very account, decided from its files rather than from its journal
-    /// being clear. Every other answer refuses and changes nothing: a side that
-    /// does not answer at all, a side that says it has imported the pair, a side
-    /// still holding the two-call import open, and a hand-off already past the
-    /// commit, which finishes rather than cancels. A cancel granted on silence
-    /// would take back a slot whose pair is live on the other side and strand
-    /// the outgoing account's export.
-    /// </para>
-    /// </summary>
     public async Task<Result<string, string>> CancelAsync(CancellationToken cancellationToken)
     {
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
@@ -593,21 +432,14 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    /// <summary>Whether a hand-off's journal is open, so the crash table may still finish it.</summary>
     public async Task<bool> HandOffInFlightAsync(CancellationToken cancellationToken) =>
         await _journal.ReadOpenAsync(cancellationToken) is not null;
 
-    /// <summary>The one line of side state the page shows. A side that does not answer is offline, not an error.</summary>
     public async Task<WslSideState> ReadSideAsync(SideName side, CancellationToken cancellationToken) =>
         _peers.For(side) is Peer peer
             ? await ReadSideAsync(peer, cancellationToken)
             : new WslSideState(side, Online: false, null, "not configured");
 
-    /// <summary>
-    /// Every configured side, in one pass: what the page's side lines and its
-    /// per-card chips are both built from. Empty when <c>peers[]</c> is, which
-    /// is the lane's rollback.
-    /// </summary>
     public async Task<IReadOnlyList<WslSideState>> ReadSidesAsync(CancellationToken cancellationToken)
     {
         List<WslSideState> sides = [];
@@ -654,17 +486,6 @@ internal sealed partial class WslSwitch : IDisposable
             live.Version);
     }
 
-    /// <summary>
-    /// The other side's dashboard with its live account taken from its pair
-    /// rather than from its state file, where the two disagree. A Claude Code
-    /// session running on that side since before a hand-off writes its older
-    /// identity back over the one the import put there, so the name the side
-    /// reports can be stale while its pair is exactly the one this store handed
-    /// it. A slot whose holder record names that side and that pair's
-    /// fingerprint, and which holds no pair of its own, is the account that is
-    /// really live there: the name and the block are taken from that slot.
-    /// A rotated pair matches no record and the side's own word stands.
-    /// </summary>
     private async Task<PeerDashboard> TrustFingerprintAsync(SideName side, PeerDashboard remote, CancellationToken cancellationToken)
     {
         if (!_slots.Enabled || remote.LiveFingerprint is not RefreshTokenFingerprint fingerprint)
@@ -697,7 +518,6 @@ internal sealed partial class WslSwitch : IDisposable
         return remote;
     }
 
-    /// <summary>Why this leader will not hand a pair to that follower, or null when it will.</summary>
     private static string? Incompatible(PeerDashboard remote)
     {
         ProtocolVersion peerProtocol = remote.EffectiveProtocolVersion;
@@ -708,17 +528,11 @@ internal sealed partial class WslSwitch : IDisposable
                 + " through " + ProtocolVersion.Current;
     }
 
-    /// <summary>
-    /// Non-blocking application version mismatch when the wire protocol is
-    /// compatible: switching keeps working while the status view surfaces the
-    /// release drift.
-    /// </summary>
     private static string? VersionDrift(PeerDashboard remote) =>
         string.Equals(remote.Version, Hosting.AppComposition.Version, StringComparison.Ordinal)
             ? null
             : "the side reports version " + (remote.Version ?? "(none)") + " and this one is " + Hosting.AppComposition.Version;
 
-    /// <summary>L1's guards and L2's claim, both under the leader's mutation gate.</summary>
     private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> ClaimAsync(
         Peer peer,
         PeerDashboard remote,
@@ -769,13 +583,6 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    /// <summary>
-    /// L1. The Core planner is not reused: it decides a switch of <i>this</i>
-    /// side's live directory, and every one of its live-pair comparisons would
-    /// be against the wrong operating system. What is shared is the vocabulary
-    /// — the same <see cref="SwitchRefusal"/> values mean the same things — so
-    /// the page needs no second set of sentences.
-    /// </summary>
     private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> PlanAsync(
         Peer peer,
         PeerDashboard remote,
@@ -942,11 +749,6 @@ internal sealed partial class WslSwitch : IDisposable
             ?? accountFolder;
     }
 
-    /// <summary>
-    /// L3a to L4, entered at whatever step the journal names. One method for
-    /// the first run and for every resumption, so the crash table and the happy
-    /// path cannot drift apart.
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> HandOffAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         switch (entry.StepReached)
@@ -963,7 +765,6 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    /// <summary>L3a, then the gate of L3b, then L3c.</summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> ImportAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         _pairs.EnsureMailbox(peer.Side);
@@ -1037,6 +838,8 @@ internal sealed partial class WslSwitch : IDisposable
             }
 
             CrashInjection.CorruptIfConfigured(_options.CorruptExportBeforeGate, _pairs.ExportPathFor(outgoingFolder, peer.Side));
+            // The commit destroys that side's last copy, and its fsync over 9P proves no durability, so read the export here first:
+            // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/cross-os-rotation/design/design-resolution.md#92-follower-steps-two-calls-under-the-followers-gate-and-the-wsl-live-dirs-oauth_refreshlock-from-f2-on
             Result<RefreshTokenFingerprint, string> native = await _pairs.ReadExportedFingerprintAsync(outgoingFolder, peer.Side, CancellationToken.None);
             if (native.IsFailure || native.Value != exported)
             {
@@ -1059,19 +862,6 @@ internal sealed partial class WslSwitch : IDisposable
         return await CommitAsync(peer, verified, CancellationToken.None);
     }
 
-    /// <summary>
-    /// L3 for a release of a dead login: that side removes the logged-out file
-    /// and forgets the account, then L4 drops the holder record.
-    /// <para>
-    /// Only a definite "not logged out" unwinds: a live pair is here again, or
-    /// a file that is neither a pair nor a logout. It leaves the holder record
-    /// alone, because that side may be using the account again. A
-    /// failure is not an answer: the journal stays at <c>Claimed</c> and the
-    /// next poll asks again, which that side answers the same way from any
-    /// partial state. Clearing it on silence would leave a record naming a side
-    /// that holds nothing, which no later hand-off could clear.
-    /// </para>
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> LogOutAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         Result<LogOutAnswer, string> answered = await peer.Instance.LogOutAsync(entry.Subject, cancellationToken);
@@ -1092,7 +882,6 @@ internal sealed partial class WslSwitch : IDisposable
         return await ParkAsync(peer, imported, CancellationToken.None);
     }
 
-    /// <summary>L3c: the commit the gate has earned, and the park that follows it.</summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> CommitAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         Result<ImportResult, string> committed = await peer.Instance.CommitImportAsync(entry.Subject, cancellationToken);
@@ -1105,12 +894,6 @@ internal sealed partial class WslSwitch : IDisposable
         return await ParkAsync(peer, await ImportedAsync(entry, committed.Value, CancellationToken.None), CancellationToken.None);
     }
 
-    /// <summary>
-    /// The <c>Imported</c> journal write, carrying what the commit's answer
-    /// taught the leader: which pair left the other side and the account block
-    /// that has to go into its <c>profile.json</c>. Written before the park so
-    /// a crash in between leaves the park doable from the journal alone.
-    /// </summary>
     private async Task<WslSwitchJournalEntry> ImportedAsync(WslSwitchJournalEntry entry, ImportResult result, CancellationToken cancellationToken)
     {
         JsonObject? handedBack = result.OutgoingAccount is JsonObject block
@@ -1127,17 +910,6 @@ internal sealed partial class WslSwitch : IDisposable
         return imported;
     }
 
-    /// <summary>
-    /// Design 9.3's three <c>ExportVerified</c> rows, collapsed into the one
-    /// question that separates them: what does the follower say about <i>this
-    /// account's</i> import, decided from its files?
-    /// <para>
-    /// A cleared follower journal is never read as "nothing happened". That is
-    /// the leader-crashed-after-the-commit case, and unclaiming on it would
-    /// take back a slot whose pair is already live on the other side and
-    /// strand the outgoing account's export.
-    /// </para>
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> ResumeAfterVerificationAsync(Peer peer, WslSwitchJournalEntry entry, bool mayCommit, CancellationToken cancellationToken)
     {
         Result<ImportStatus, string> asked = await peer.Instance.ImportStatusAsync(entry.Subject, cancellationToken);
@@ -1162,11 +934,12 @@ internal sealed partial class WslSwitch : IDisposable
                 : RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
+        // Only a definite "not imported" allows this: a side that swapped holds the pair live, and its export is the only outgoing pair:
+        // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/cross-os-rotation/design/design-resolution.md#93-crash-matrix
         LogNotImported(peer.Side.Value, entry.Subject.Value, status.Detail);
         return await UnclaimAsync(peer, entry, SwitchRefusal.PeerDidNotImport, CancellationToken.None);
     }
 
-    /// <summary>L4, under the gate: the export becomes the outgoing account's parked pair.</summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> ParkAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
@@ -1227,23 +1000,6 @@ internal sealed partial class WslSwitch : IDisposable
         return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry));
     }
 
-    /// <summary>
-    /// L4 for a family the store may not take back: the export is moved out of
-    /// the mailbox into <c>quarantine/superseded/</c>, where it is neither
-    /// promoted nor deleted, and the superseded record that sanctioned it goes.
-    /// The switch itself completes — the incoming pair is live on that side and
-    /// nothing is served by refusing it afterwards — and the banner names the
-    /// file the operator has to decide about.
-    /// <para>
-    /// Three things this deliberately does not do. It does not release the
-    /// slot's holder record, which may be this side's own statement that it
-    /// holds the fresh family live. It does not write the outgoing account's
-    /// block over <c>profile.json</c>, which the fresh login wrote and which
-    /// describes the family that is actually in the slot. And it does not leave
-    /// the export in the mailbox, which would leave the account reading
-    /// <c>in-transit</c> for ever.
-    /// </para>
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> QuarantineForeignFamilyAsync(
         Peer peer,
         WslSwitchJournalEntry entry,
@@ -1269,7 +1025,6 @@ internal sealed partial class WslSwitch : IDisposable
         return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry) with { ParkedAs = null, QuarantinedAt = quarantined.Value });
     }
 
-    /// <summary>The gate's refusal: unwind the follower's import first, then take the claim back.</summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> AbortAndUnclaimAsync(
         Peer peer,
         WslSwitchJournalEntry entry,
@@ -1287,19 +1042,6 @@ internal sealed partial class WslSwitch : IDisposable
         return await UnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, cancellationToken);
     }
 
-    /// <summary>
-    /// L2 reversed: the pair goes back into its slot and the record goes with
-    /// it.
-    /// <para>
-    /// A release claimed nothing, so there is nothing to put back and the
-    /// journal is all that goes. Its holder record must <b>stay</b>: it is the
-    /// store's statement that the other side is live on that account, which is
-    /// still true of a release that did not happen, and dropping it would leave
-    /// a pair live over there with nothing here saying where it is — the card
-    /// would read <c>needs login</c> for an account whose only family is on the
-    /// other side.
-    /// </para>
-    /// </summary>
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> UnclaimAsync(
         Peer peer,
         WslSwitchJournalEntry entry,
@@ -1318,14 +1060,6 @@ internal sealed partial class WslSwitch : IDisposable
         return RefuseSwitch(refusal);
     }
 
-    /// <summary>
-    /// The pair parked in the outgoing account's slot when the token endpoint
-    /// has refused its refresh token outright (<c>invalid_grant</c> or a 401,
-    /// never a run of unexplained 400s, which may be the endpoint's own fault)
-    /// and it is not the pair that side reports,
-    /// or null when it is alive, unknown, unreadable, the side's own lineage, or
-    /// a login is writing the folder.
-    /// </summary>
     private async Task<CredentialPair?> DeadParkedPairAsync(
         AccountEmail outgoing,
         string folder,
@@ -1343,12 +1077,6 @@ internal sealed partial class WslSwitch : IDisposable
             : null;
     }
 
-    /// <summary>
-    /// Moves a dead parked pair into the superseded quarantine, named after the
-    /// slot and the lineage with a suffix that says why, where the page names it
-    /// and nothing uses it. False when the quarantine could not take it, and
-    /// nothing has moved then.
-    /// </summary>
     private async Task<bool> SetAsideDeadLoginAsync(
         SideName side,
         AccountEmail outgoing,
@@ -1371,39 +1099,12 @@ internal sealed partial class WslSwitch : IDisposable
         return true;
     }
 
-    /// <summary>
-    /// The suffix on a quarantine directory holding a pair whose login the
-    /// token endpoint refused, so the page can say it is dead rather than a
-    /// second family.
-    /// </summary>
     internal const string DeadLoginSuffix = "-login-rejected";
 
-    /// <summary>
-    /// Where a superseded family of this account ends up, named after the slot
-    /// and the lineage rather than the moment. Deterministic on purpose: it is
-    /// what lets a crash between the move and the journal write be seen
-    /// on the next pass instead of leaving the hand-off open for ever, and it
-    /// says which family it is rather than only when it arrived.
-    /// <para>
-    /// Two different families of one account get two directories. The same
-    /// family arriving twice gets one, and the second move is refused by the
-    /// store's own rename — which is right: an export and a quarantined file
-    /// holding one refresh token is the duplicate nothing here may create.
-    /// </para>
-    /// </summary>
     private string QuarantinePathFor(string folder, RefreshTokenFingerprint fingerprint) => Path.Combine(
         _options.SupersededDirectoryFor(folder, fingerprint),
         FileSystemCredentialPairStore.FileName);
 
-    /// <summary>
-    /// Whether <paramref name="side"/> holds a second token family for this
-    /// account: the slot carries a superseded record naming that side, and the
-    /// files still bear it out. The single derivation, used by L1 to refuse and
-    /// by L4 to decide where the export goes, so the refusal and the quarantine
-    /// can never disagree about what is foreign. A login on the side's own CLI
-    /// reaches it through the same record, which the refresh writes when that
-    /// side releases an account it was handed.
-    /// </summary>
     private async Task<bool> ForeignFamilyAsync(
         AccountEmail account,
         string folderPath,
@@ -1414,11 +1115,6 @@ internal sealed partial class WslSwitch : IDisposable
         await _slots.ReadSupersededAsync(account, folderPath, slotHoldsPair, hold, cancellationToken)
             is { Stale: false } superseded && _slots.IsLocalSideHolder(superseded.Record, side);
 
-    /// <summary>
-    /// Whether a recorded CLI logout still stands, after one live read so a
-    /// pair that has come back clears it first. A file that lacks tokens and
-    /// was never a pair still throws: that is not a logout.
-    /// </summary>
     private async Task<bool> CliLogoutStandsAsync(CancellationToken cancellationToken)
     {
         if (_cliLogout is null)
@@ -1452,12 +1148,6 @@ internal sealed partial class WslSwitch : IDisposable
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>
         _pairs.ExportPathFor(entry.OutgoingFolderPath ?? entry.IncomingFolderPath!, side);
 
-    /// <summary>
-    /// One journal write with the crash hook on both sides of it. The
-    /// before-journal timing is the one that matters: it leaves the step's disk
-    /// effect done and the journal one step behind, which is the torn state
-    /// every row of the crash table has to be decided by the files for.
-    /// </summary>
     private async Task JournalAsync(WslSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
         CrashInjection.KillIfConfigured(_options.FailAfterStep, entry.StepReached, beforeJournal: true);
@@ -1471,14 +1161,6 @@ internal sealed partial class WslSwitch : IDisposable
         await _journal.ClearAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// The line the page carries for a hand-off nothing could finish, and
-    /// design 9.4's last row: past <see cref="StuckAfter"/> it says how long,
-    /// because a state that has stood for a day is one the operator is being
-    /// asked to decide about rather than one that is still settling. Nothing
-    /// clears it on a timer; a later poll that resolves the hand-off writes
-    /// null over it, and until then it stands.
-    /// </summary>
     private WslReconciliation InTransitBanner(WslSwitchJournalEntry entry, string why)
     {
         TimeSpan age = _timeProvider.GetUtcNow() - entry.StartedAt;

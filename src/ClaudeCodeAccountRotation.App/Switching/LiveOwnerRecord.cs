@@ -7,14 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// The account a live pair was put in place for, bound to that pair's
-/// fingerprint, and the account block that went with it. Written by the
-/// leader's switch and by the follower's import, read by both sides' stale
-/// identity repair and by the leader's planner. The one reader and writer of
-/// <c>state/live-owner.json</c>, so the two sides cannot drift apart on what the
-/// record means.
-/// </summary>
 internal sealed partial class LiveOwnerRecord
 {
     public const string FileName = "live-owner.json";
@@ -34,7 +26,6 @@ internal sealed partial class LiveOwnerRecord
         _logger = logger;
     }
 
-    /// <summary>The record at a path already resolved by the caller.</summary>
     public static LiveOwnerRecord At(string path, TimeProvider timeProvider, ILogger logger) => new(timeProvider, logger, path);
 
     public string Path { get; }
@@ -42,13 +33,6 @@ internal sealed partial class LiveOwnerRecord
     public static string PathUnder(string appDataDirectory) =>
         System.IO.Path.Combine(System.IO.Path.GetFullPath(appDataDirectory), "state", FileName);
 
-    /// <summary>
-    /// Records <paramref name="owner"/> as the owner of the pair with
-    /// <paramref name="fingerprint"/>. The account block is kept beside it so a
-    /// side with no profile folder of its own (the follower) can restore the
-    /// state file from the record alone. A null block keeps the one already
-    /// recorded for the same owner, which is what a re-bind after a rotation wants.
-    /// </summary>
     public async Task WriteAsync(
         RefreshTokenFingerprint fingerprint,
         AccountEmail owner,
@@ -87,17 +71,6 @@ internal sealed partial class LiveOwnerRecord
     public Task DeleteAsync(CancellationToken cancellationToken) =>
         AtomicBytesFile.DeleteWithRetryAsync(Path, cancellationToken);
 
-    /// <summary>
-    /// The live pair's recorded owner. The CLI rotates the refresh token on its
-    /// first refresh after every unpark, so a record whose fingerprint no longer
-    /// matches is the normal case within seconds of a switch: while the state
-    /// file still names the recorded owner the record is re-bound to the new
-    /// fingerprint. When the state file names another account, a block the CLI
-    /// stamped after the record was written means a login replaced the pair and
-    /// the record is released; an older block means a session wrote a stale
-    /// identity back, and the recorded owner stands. Every transition is logged;
-    /// the guard never lapses silently.
-    /// </summary>
     public async Task<LiveOwner?> ResolveAsync(RefreshTokenFingerprint? liveFingerprint, OAuthAccountBlock? named, CancellationToken cancellationToken)
     {
         if (liveFingerprint is not RefreshTokenFingerprint live || await ReadAsync(cancellationToken) is not { } record)
@@ -128,22 +101,11 @@ internal sealed partial class LiveOwnerRecord
         return new LiveOwner(record.Email, record.Account, FingerprintMatched: false, record.SessionFamily);
     }
 
-    /// <summary>
-    /// Whether the record names <paramref name="owner"/> for the live pair, by
-    /// the rule <see cref="ResolveAsync"/> applies and without re-binding or
-    /// releasing anything: the record's fingerprint is the live one, or the
-    /// state file still names the recorded owner after the CLI rotated it.
-    /// </summary>
     public async Task<bool> NamesOwnerAsync(AccountEmail owner, RefreshTokenFingerprint liveFingerprint, OAuthAccountBlock? named, CancellationToken cancellationToken) =>
         await ReadAsync(cancellationToken) is { } record
         && record.Email == owner
         && (record.Fingerprint == liveFingerprint || named?.Email == owner);
 
-    /// <summary>
-    /// Whether nothing here still claims <paramref name="owner"/>: no record,
-    /// or a readable one naming another account. A record that cannot be read
-    /// may still name it, so it releases nothing.
-    /// </summary>
     public async Task<bool> ReleasedAsync(AccountEmail owner, CancellationToken cancellationToken) =>
         !File.Exists(Path) || (await ReadAsync(cancellationToken) is { } record && record.Email != owner);
 
@@ -203,12 +165,6 @@ internal sealed partial class LiveOwnerRecord
     private partial void LogOwnerStale(string owner, string named);
 }
 
-/// <summary>
-/// The recorded owner of the live pair. <paramref name="Account"/> is the block
-/// recorded with it, when one was. <paramref name="FingerprintMatched"/> is
-/// false when the record stands only because the state file's block is older
-/// than it: the live pair has rotated since and the name beside it is stale.
-/// </summary>
 internal sealed record LiveOwner(
     AccountEmail Email,
     OAuthAccountBlock? Account,

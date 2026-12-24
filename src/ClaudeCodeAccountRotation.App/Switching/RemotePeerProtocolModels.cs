@@ -8,7 +8,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>Wire DTOs and AAD builders for <c>/api/peer/v2/*</c> protocol exchanges.</summary>
 internal static class PeerV2Protocol
 {
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -24,11 +23,9 @@ internal static class PeerV2Protocol
     public static byte[] ExportAad(string email, string side, string fingerprint) =>
         Encoding.UTF8.GetBytes("peer-v2-export:" + email + ":" + side + ":" + fingerprint);
 
-    /// <summary>The account an optional wire field names, or null when it is blank or not an address.</summary>
     public static AccountEmail? EmailOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : AccountEmail.Parse(value).Match(static parsed => (AccountEmail?)parsed, static _ => null);
 
-    /// <summary>A copy of <paramref name="block"/> when it names <paramref name="expectedEmail"/>, otherwise null.</summary>
     public static JsonObject? AccountBlockNaming(JsonObject? block, AccountEmail? expectedEmail)
     {
         if (block is null || expectedEmail is null)

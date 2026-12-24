@@ -14,11 +14,6 @@ internal sealed partial class PeerV2ImportHandler
 {
     private MachineId? LocalMachineId => (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
 
-    /// <summary>
-    /// Backfills missing local <c>holder.json</c> records for active sides whose
-    /// live account arrived via a recorded peer-v2 import before slot tracking ran.
-    /// Never overwrites an occupied slot or traverses a linked path.
-    /// </summary>
     public async Task<int> ReconcileUntrackedReceiptHoldersAsync(CancellationToken cancellationToken)
     {
         if (!IsSharedStoreEnabled() || string.IsNullOrWhiteSpace(_storage.Options.ProfilesRoot))

@@ -12,14 +12,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// Executes a switch: snapshot the live directory, plan, take Claude Code's own
-/// refresh lock, journal the intent, park, unpark, patch the state file, clear
-/// the journal, then verify with the CLI. Every step that moves a credential
-/// runs under the one mutation gate and inside the refresh lock. Startup
-/// reconciliation quarantines duplicate lineages and finishes or unwinds a
-/// switch a crash left half done.
-/// </summary>
 internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 {
     private static readonly TimeSpan _secondaryLockGuardAge = TimeSpan.FromSeconds(60);
@@ -168,21 +160,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return Result<SwitchOutcome, SwitchRefusal>.Failure(refusal);
     }
 
-    /// <summary>
-    /// Restores the state file's <c>oauthAccount</c> block when a running session has
-    /// written its in-memory block back over the switch's patch (observed on the
-    /// real machine within minutes of a switch). The owner record decides: a block
-    /// naming another account and stamped before the record was written is stale,
-    /// and the owner's block, kept in its profile folder since it was parked, is
-    /// patched in again; a block stamped after the record is a real login and is
-    /// adopted instead. The watcher and the dashboard run it with a zero gate wait
-    /// so it never delays a switch; a refresh pass waits as long as its own gated
-    /// units do, because a repair it loses leaves the live account unread.
-    /// </summary>
     public Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken) =>
         RepairStaleIdentityAsync(TimeSpan.Zero, cancellationToken);
 
-    /// <inheritdoc cref="RepairStaleIdentityAsync(CancellationToken)"/>
     public Task<IdentityRepair> RepairStaleIdentityAsync(TimeSpan gateWait, CancellationToken cancellationToken) =>
         _repair.RepairAsync(gateWait, cancellationToken);
 
@@ -412,14 +392,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return Result<SwitchOutcome, SwitchRefusal>.Success(new SwitchOutcome(plan.Incoming, plan.Outgoing, verification, mismatch, _timeProvider.GetUtcNow()));
     }
 
-    /// <summary>
-    /// Moves the older family out of the slot the live pair is about to be parked
-    /// in, into the superseded quarantine: a second, distinct family of an account
-    /// that is kept and named on the page, never used, and does not stop the
-    /// machine. The directory is named after the slot and the lineage, as a
-    /// hand-off's quarantine is. False when the quarantine could not take it,
-    /// and nothing has moved then.
-    /// </summary>
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
         string lineage = fingerprint.Sha256Hex[..12];
@@ -451,18 +423,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             _pairs.FreshLockFileName(_secondaryLockGuardAge));
     }
 
-    /// <summary>
-    /// Clears this writer's own temporary files, which a crash between the temp
-    /// write and the rename leaves behind. A temp that parses as a credential
-    /// pair is the dangerous one: it holds a refresh token that neither the
-    /// lineage scan nor the single-holder check would ever match, because both
-    /// look only for <c>.credentials.json</c>, and after a write-back it may
-    /// hold the only live token of its lineage. Those move to quarantine, where
-    /// the operator can see them and the lineage scan does not; any other
-    /// leftover temp is deleted. Nothing of this tool's can be in flight here:
-    /// the sweep runs at startup, under the mutation gate, and the instance lock
-    /// rules out a second copy of the tool.
-    /// </summary>
     private async Task<(IReadOnlyList<string> Quarantined, IReadOnlyList<string> Stranded)> SweepTemporariesAsync(CancellationToken cancellationToken)
     {
         List<string> quarantined = [];
@@ -488,11 +448,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return (quarantined, stranded);
     }
 
-    /// <summary>
-    /// Deals with one temporary file: returns its quarantine path when it held a
-    /// credential pair, null when it was deleted as ordinary residue. Refuses,
-    /// by throwing, to move a pair anywhere it would have to be copied.
-    /// </summary>
     private async Task<string?> SweepOneAsync(string path, CancellationToken cancellationToken)
     {
         if (!IsCredentialTemporary(path))
@@ -528,11 +483,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return destination;
     }
 
-    /// <summary>
-    /// This writer's temp names only: <c>.&lt;name&gt;.&lt;32 hex&gt;.tmp</c>, as
-    /// <see cref="AtomicBytesFile"/> forms them. The CLI's own in-flight temps do
-    /// not match that shape and are never touched.
-    /// </summary>
     private IEnumerable<string> TemporaryFiles()
     {
         List<string> roots = [_options.LiveConfigDirectory, .. ProfileFolders()];
@@ -554,13 +504,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
     }
 
-    /// <summary>
-    /// One root's temporaries, materialized under its own guard. Listing is lazy,
-    /// so an unlistable directory would otherwise throw from a <c>foreach</c>
-    /// header far away. Per root rather than per sweep on purpose: a permission
-    /// on one profile folder must not silently cost the live directory its sweep
-    /// and let a switch proceed over a stranded credential temporary.
-    /// </summary>
     private IReadOnlyList<string> ListTemporaries(string root, EnumerationOptions options)
     {
         try
@@ -603,13 +546,8 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     [GeneratedRegex(@"^\..+\.[0-9a-f]{32}\.tmp$", RegexOptions.CultureInvariant)]
     private static partial Regex OwnTemporaryName();
 
-    /// <summary>
-    /// Whether a temporary file was being written as a credential pair, decided
-    /// by the name it was going to take, never by parsing what is in it. A crash
-    /// can stop the write anywhere: a truncated temp holds bytes that are not
-    /// valid JSON and can still be the only copy of a rotated refresh token, so
-    /// parsing would delete exactly the file worth keeping.
-    /// </summary>
+    // Decided by name, never by parsing: a temporary that a crash truncated can be the only copy of a rotated refresh token:
+    // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/CHANGELOG.md?plain=1#L661-L663
     private static bool IsCredentialTemporary(string path)
     {
         string name = Path.GetFileName(path);
@@ -618,10 +556,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             && name[1..^SuffixLength].EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Whether a rename stays on one volume. The store's rename uses the same
-    /// helper, so the two gates cannot drift back to comparing path roots.
-    /// </summary>
     private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, _deviceId);
 
     private async Task<IReadOnlyList<string>> QuarantineDuplicateLineagesAsync(CancellationToken cancellationToken)
@@ -672,13 +606,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return quarantined;
     }
 
-    /// <summary>
-    /// One credential file for the duplicate scan, or null when it is absent or
-    /// unreadable. Quarantine moves a second copy of a fingerprint. A file this
-    /// read cannot parse is not a duplicate that can be proved, and it is not
-    /// disposable, so it stays where it is. Skipping it is what keeps a torn
-    /// parked pair from failing host startup.
-    /// </summary>
     private async Task<CredentialPair?> ReadForLineageScanAsync(string folder, bool live, CancellationToken cancellationToken)
     {
         try
@@ -772,27 +699,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         return ("the live pair matches neither side of the journaled switch to " + entry.Incoming.Value + "; resolve by hand under " + _options.AppDataDirectory, true);
     }
 
-    /// <summary>
-    /// The first credential-bearing temporary still sitting where a crashed write
-    /// left it, or null. The startup sweep moves these to quarantine; one that is
-    /// still here could not be moved, and it holds a refresh token that no
-    /// single-holder check matches, so no switch may run over it.
-    /// </summary>
     private string? StrandedCredentialTemporary() =>
         TemporaryFiles().FirstOrDefault(IsCredentialTemporary);
 
-    /// <summary>
-    /// Whether the quarantine holds a file that has to be resolved before any
-    /// switch may run, which is what a duplicate lineage is: one refresh token
-    /// in two places, and no way to tell which copy a session is using.
-    /// <para>
-    /// The superseded subtree is the one thing under here that is not that. A
-    /// superseded family is a second, distinct family the operator deliberately
-    /// made with the escape hatch and has already been told about on every poll
-    /// since; it violates no invariant this class enforces, so it is kept and
-    /// named but it does not stop the machine switching.
-    /// </para>
-    /// </summary>
     private bool QuarantineHoldsFiles() =>
         Directory.Exists(_quarantineDirectory)
         && Directory.EnumerateFiles(_quarantineDirectory, "*", SearchOption.AllDirectories)

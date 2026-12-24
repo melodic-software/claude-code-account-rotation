@@ -8,11 +8,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// Post-swap state-file reconciliation record held until
-/// <c>oauthAccount</c> and <c>hasCompletedOnboarding</c> have been written.
-/// Contains fingerprints and account metadata only, never raw tokens.
-/// </summary>
 internal sealed record PeerV2PendingPatch(
     AccountEmail Email,
     SideName Side,
@@ -29,11 +24,6 @@ internal sealed record PeerV2PendingPatch(
     public bool Swapped { get; init; }
 }
 
-/// <summary>
-/// Persists <see cref="PeerV2PendingPatch"/> at
-/// <c>&lt;appdata&gt;/state/peer-v2-pending-patch.json</c> so a post-swap
-/// state-file patch survives transient I/O failures and process restarts.
-/// </summary>
 internal sealed class PeerV2PendingPatchStore
 {
     private readonly JournalFile _file;
@@ -104,10 +94,6 @@ internal sealed class PeerV2PendingPatchStore
     }
 }
 
-/// <summary>
-/// Durable completion receipt for a committed peer-v2 credential import.
-/// Contains fingerprints and account metadata only, never raw tokens.
-/// </summary>
 internal sealed record PeerV2ImportReceipt(
     MachineId Caller,
     AccountEmail Email,
@@ -118,11 +104,6 @@ internal sealed record PeerV2ImportReceipt(
     JsonObject? OutgoingAccount,
     DateTimeOffset CompletedAt);
 
-/// <summary>
-/// Persists a bounded log of committed peer-v2 imports at
-/// <c>&lt;appdata&gt;/state/peer-v2-import-receipts.json</c> so reconciliation
-/// still sees a completed hand-off after the target switches away or restarts.
-/// </summary>
 internal sealed class PeerV2ImportReceiptStore
 {
     private const int MaxReceiptsPerCaller = 16;
