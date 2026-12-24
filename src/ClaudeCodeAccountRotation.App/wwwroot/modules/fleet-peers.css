@@ -23,10 +23,12 @@
   .nav-sync-pill .dot {
     flex: none;
   }
-  .nav-sync-pill:hover {
-    background: var(--hover);
-    color: var(--text);
-    border-color: var(--line-strong);
+  @media (hover: hover) and (pointer: fine) {
+    .nav-sync-pill:hover {
+      background: var(--hover);
+      color: var(--text);
+      border-color: var(--line-strong);
+    }
   }
   .nav-sync-pill.ok {
     border-color: color-mix(in oklch, var(--ok-fill) 45%, var(--line-strong));
@@ -138,8 +140,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .lane-account-btn:hover .lane-account-name {
-    text-decoration: underline;
+  @media (hover: hover) and (pointer: fine) {
+    .lane-account-btn:hover .lane-account-name {
+      text-decoration: underline;
+    }
   }
   .lane-account-empty {
     font: var(--text-xs);
@@ -319,6 +323,7 @@
   .fleet-manage-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    align-items: start;
     gap: var(--space-4);
   }
   .fleet-manage-grid > .surface-card {
@@ -410,6 +415,10 @@
     padding: 0;
     display: grid;
     gap: var(--space-3);
+    max-block-size: min(56dvh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   .remote-peer-row {
     display: grid;
@@ -481,6 +490,9 @@
     grid-template-columns: minmax(0, 1fr) 68px 72px;
     align-items: center;
     gap: 6px;
+  }
+  .remote-side-switch.no-release {
+    grid-template-columns: minmax(0, 1fr) 68px;
   }
   .remote-side-select {
     inline-size: 100%;
@@ -608,29 +620,31 @@
   .seg-opt:not(:disabled):active {
     transform: scale(0.96);
   }
-  .seg-opt:not(:disabled):hover {
-    background: var(--surface-2);
-  }
   .seg-opt.active {
     background: color-mix(in oklch, var(--info) 16%, var(--surface));
     color: var(--info);
-  }
-  .seg-opt.active.releasable:not(:disabled):hover {
-    background: color-mix(in oklch, var(--crit-fill) 14%, var(--surface));
-    color: var(--crit);
   }
   .seg-opt.handoff {
     background: color-mix(in oklch, var(--ok-fill) 10%, var(--surface));
     color: var(--ok);
   }
-  .seg-opt.handoff:not(:disabled):hover {
-    background: color-mix(in oklch, var(--ok-fill) 18%, var(--surface));
-  }
   .seg-opt.needs-session {
     color: var(--high);
   }
-  .seg-opt.needs-session:not(:disabled):hover {
-    background: color-mix(in oklch, var(--high-fill) 12%, var(--surface));
+  @media (hover: hover) and (pointer: fine) {
+    .seg-opt:not(:disabled):hover {
+      background: var(--surface-2);
+    }
+    .seg-opt.active.releasable:not(:disabled):hover {
+      background: color-mix(in oklch, var(--crit-fill) 14%, var(--surface));
+      color: var(--crit);
+    }
+    .seg-opt.handoff:not(:disabled):hover {
+      background: color-mix(in oklch, var(--ok-fill) 18%, var(--surface));
+    }
+    .seg-opt.needs-session:not(:disabled):hover {
+      background: color-mix(in oklch, var(--high-fill) 12%, var(--surface));
+    }
   }
   .seg-opt:disabled:not(.active) {
     color: var(--faint);

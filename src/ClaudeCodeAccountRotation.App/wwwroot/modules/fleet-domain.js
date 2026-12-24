@@ -512,7 +512,7 @@ export function isLoggedInOnPeer(account, machineId, machineLabel) {
 }
 
 export function bestRemoteCandidate(options) {
-  const { peer, side, accounts, dashboard, sides, at } = options;
+  const { peer, side, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
   const mId = peerMachineId(peer);
   const eligible = (accounts || []).filter(
     (account) =>
@@ -531,6 +531,7 @@ export function bestRemoteCandidate(options) {
       return isLoggedInOnPeer(account, mId, peer?.label);
     },
     at,
+    staleThresholdMinutes,
   );
   if (peerReady) {
     return peerReady;
@@ -545,6 +546,7 @@ export function bestRemoteCandidate(options) {
       return Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
     },
     at,
+    staleThresholdMinutes,
   );
 }
 

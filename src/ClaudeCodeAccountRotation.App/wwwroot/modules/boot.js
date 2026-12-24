@@ -1,4 +1,21 @@
-import { confirmAction, el, iconTextButton, keepOpenDisclosures, pushToast } from "./dom.js";
+import {
+  captureFocusState,
+  captureScrollState,
+  confirmAction,
+  el,
+  iconTextButton,
+  isEditableControl,
+  keepOpenDisclosures,
+  observeStickyNavHeight,
+  pushToast,
+  readTabFromHash,
+  refreshLiveAgoNodes,
+  restoreFocusState,
+  restoreScrollState,
+  safeStorage,
+  syncMatrixScrollHints,
+  syncTabHash,
+} from "./dom.js";
 import {
   passState,
   pluralize,
@@ -7,6 +24,7 @@ import {
   uniqueName,
   viewAnnouncement,
 } from "./domain.js";
+import { attachViewApi, classifyInvalidationEvents, createEventStream } from "./event-stream.js";
 import { fleetSyncSummary, resolveSelectedMachine } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
@@ -20,11 +38,18 @@ import {
 } from "./store.js";
 import { attachStudioApi, saveServerSettings } from "./studio-api.js";
 import { applyUiPreferences, createStudioDrawer, syncActionButtons } from "./studio-drawer.js";
+import { createChangeTracker } from "./ui/change-tracker.js";
+import {
+  createClientTelemetry,
+  createInspectBridge,
+  mintTraceContext,
+} from "./ui/client-telemetry.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";
 import { renderBurnView } from "./views/burn-view.js";
 import { createFleetView } from "./views/fleet-view.js";
 
+const LIVE_AGO_TICK_MS = 30000;
 const NAV_TABS = [
   { id: "burn", label: "Burn queue", shortLabel: "Burn", iconName: "flame", shortcut: "1" },
   { id: "assign", label: "Assign roles", shortLabel: "Assign", iconName: "layers", shortcut: "2" },
@@ -32,58 +57,6 @@ const NAV_TABS = [
   { id: "accounts", label: "Accounts", shortLabel: "Accounts", iconName: "users", shortcut: "4" },
 ];
 const TAB_IDS = NAV_TABS.map((tab) => tab.id);
-
-function safeStorage() {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function readTabFromHash() {
-  const hash = String(window.location?.hash || "").replace(/^#/, "");
-  if (!hash || hash.startsWith("t=")) {
-    return null;
-  }
-  return TAB_IDS.includes(hash) ? hash : null;
-}
-
-function syncTabHash(tab) {
-  if (!window.location || typeof window.history?.replaceState !== "function") {
-    return;
-  }
-  const current = String(window.location.hash || "");
-  if (current.startsWith("#t=")) {
-    return;
-  }
-  const target = `#${tab}`;
-  if (current !== target) {
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${window.location.search}${target}`,
-    );
-  }
-}
-
-function prefersReducedMotion() {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-function runWithViewTransition(fn) {
-  if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
-    const transition = document.startViewTransition(fn);
-    void transition?.ready?.catch(() => null);
-    void transition?.finished?.catch(() => null);
-    return;
-  }
-  fn();
-}
 
 function buildNavLink(tab, active, badgeCount, compact, onSelect) {
   const btn = el("button", `nav-item${active ? " active" : ""}`);
@@ -157,112 +130,6 @@ function buildViewSettingsPopover(state, onStateChange, wasOpen, onOpenStudio) {
   return details;
 }
 
-function isEditableControl(element) {
-  if (!element) {
-    return false;
-  }
-  return (
-    element.tagName === "INPUT" ||
-    element.tagName === "TEXTAREA" ||
-    element.tagName === "SELECT" ||
-    Boolean(element.isContentEditable)
-  );
-}
-
-const PRESERVED_SCROLL_SELECTORS = [".ledger-scroll-wrap", ".fleet-strip-track"];
-
-function captureScrollState(container) {
-  if (!container || typeof container.querySelector !== "function") {
-    return null;
-  }
-  const saved = [];
-  for (const selector of PRESERVED_SCROLL_SELECTORS) {
-    const node = container.querySelector(selector);
-    if (!node) {
-      continue;
-    }
-    const left = Number(node.scrollLeft || 0);
-    const top = Number(node.scrollTop || 0);
-    if (left > 0 || top > 0) {
-      saved.push({ selector, left, top });
-    }
-  }
-  return saved.length ? saved : null;
-}
-
-function restoreScrollState(container, saved) {
-  if (!saved || !container || typeof container.querySelector !== "function") {
-    return;
-  }
-  for (const entry of saved) {
-    const node = container.querySelector(entry.selector);
-    if (!node) {
-      continue;
-    }
-    if (entry.left > 0) {
-      node.scrollLeft = entry.left;
-    }
-    if (entry.top > 0) {
-      node.scrollTop = entry.top;
-    }
-  }
-}
-
-function syncMatrixScrollHints(container) {
-  if (!container || typeof container.querySelector !== "function") {
-    return;
-  }
-  const hint = container.querySelector(".ledger-scroll-hint");
-  const wrap = container.querySelector(".ledger-scroll-wrap");
-  if (!hint || !wrap) {
-    return;
-  }
-  const clientWidth = Number(wrap.clientWidth || 0);
-  const scrollWidth = Number(wrap.scrollWidth || 0);
-  if (clientWidth > 0) {
-    hint.hidden = scrollWidth <= clientWidth + 2;
-  }
-}
-
-function captureFocusState(container) {
-  const activeEl = document.activeElement;
-  if (!activeEl || !container.contains(activeEl)) {
-    return null;
-  }
-  const focusKey = activeEl.getAttribute("data-focus-key");
-  if (!focusKey) {
-    return null;
-  }
-  return {
-    focusKey,
-    selectionStart: "selectionStart" in activeEl ? activeEl.selectionStart : null,
-    selectionEnd: "selectionEnd" in activeEl ? activeEl.selectionEnd : null,
-    selectionDirection: ("selectionDirection" in activeEl && activeEl.selectionDirection) || "none",
-  };
-}
-
-function restoreFocusState(container, saved) {
-  if (!saved) {
-    return;
-  }
-  const target = container.querySelector(`[data-focus-key="${saved.focusKey}"]`);
-  if (!target) {
-    return;
-  }
-  target.focus({ preventScroll: true });
-  if (
-    typeof target.setSelectionRange === "function" &&
-    saved.selectionStart !== null &&
-    saved.selectionEnd !== null
-  ) {
-    try {
-      target.setSelectionRange(saved.selectionStart, saved.selectionEnd, saved.selectionDirection);
-    } catch {
-      return;
-    }
-  }
-}
-
 function formatPassCaption(dashboard) {
   const pass = passState(dashboard);
   if (pass) {
@@ -291,11 +158,12 @@ export function startApp(runtime) {
     }
   }
   const { api, initialDashboard, initialSides, initialRemoteControl } = runtime;
+  attachViewApi(api);
   attachStudioApi(api);
   const storage = safeStorage();
   const hadStoredView = hasStoredView(storage);
   const store = createStore(storage);
-  const hashTab = readTabFromHash();
+  const hashTab = readTabFromHash(TAB_IDS);
   if (hashTab && hashTab !== store.getState().tab) {
     store.setState({ tab: hashTab });
   }
@@ -304,9 +172,26 @@ export function startApp(runtime) {
   const assignView = createAssignView();
   const fleetView = createFleetView();
   const accountsView = createAccountsView();
+  const changeTracker = createChangeTracker();
+  const telemetry = createClientTelemetry({
+    sendBatch: (body, opts) =>
+      typeof api.send === "function"
+        ? api
+            .send("/api/telemetry/ui", "POST", body, {
+              keepalive: Boolean(opts?.keepalive),
+              silent: true,
+              traceparent: opts?.traceparent,
+              actionKey: "telemetry:ui",
+            })
+            .catch(() => null)
+        : null,
+    getTab: () => store.getState().tab,
+  });
+  telemetry.start();
 
   const shellRoot = document.getElementById("app-shell");
   const navHost = document.getElementById("primary-nav");
+  const stickyNav = observeStickyNavHeight(navHost);
   const bottomNavHost = document.getElementById("bottom-tabs");
   const viewRoot = document.getElementById("view-root");
   const banner = document.getElementById("banner");
@@ -377,6 +262,45 @@ export function startApp(runtime) {
 
   pruneStaleMachineFilter(dashboard);
 
+  function handleDomainInvalidated(eventTypes) {
+    const domains = classifyInvalidationEvents(eventTypes);
+    if (domains.settings) {
+      void reloadAutomationSettings();
+    }
+    if (domains.housekeeping) {
+      void accountsView.invalidateHousekeeping?.();
+    }
+    if (domains.fleetConfig) {
+      fleetView.reloadConfig?.({ background: true });
+    }
+    if (domains.diagnostics) {
+      fleetView.invalidateDiagnostics?.();
+    }
+  }
+
+  const eventStream = createEventStream({
+    onInvalidate(types) {
+      if (typeof api.handleSseInvalidation === "function") {
+        api.handleSseInvalidation(types);
+      } else {
+        void api.refresh?.(false);
+        handleDomainInvalidated(types);
+      }
+    },
+    onConnectionChange(connected, opts) {
+      api.setSseState?.(connected, opts);
+    },
+  });
+
+  const liveAgoTimer = setInterval(() => {
+    if (!document.hidden) {
+      refreshLiveAgoNodes(document);
+    }
+  }, LIVE_AGO_TICK_MS);
+  if (typeof liveAgoTimer === "object") {
+    liveAgoTimer?.unref?.();
+  }
+
   api.setHooks({
     confirmAction,
     pushToast,
@@ -386,6 +310,24 @@ export function startApp(runtime) {
     keptKeyToast,
     formatApiKeyCheck: apiKeyCheckToast,
     formatUniqueName: uniqueName,
+    mintTraceContext,
+    onDomainInvalidated: handleDomainInvalidated,
+    onBootstrapSuccess: () => eventStream.start(),
+    onAuthLost: () => eventStream.stop(),
+    onStopCleanup: () => {
+      clearInterval(liveAgoTimer);
+      eventStream.stop();
+      stickyNav.disconnect();
+      telemetry.flush({ keepalive: true });
+      telemetry.stop();
+    },
+    onToast: (text, kind) => telemetry.recordToast(text, kind),
+    onConfirm: (opts, confirmed) =>
+      telemetry.recordConfirm(
+        typeof opts === "string" ? opts : opts?.title || "Confirm",
+        confirmed,
+      ),
+    onActionComplete: (info) => telemetry.recordAction(info.action, info.target, info),
     onConnectionState(connected, reason) {
       const next = connected ? "" : reason || "connection lost";
       if (next !== connectionError) {
@@ -395,6 +337,7 @@ export function startApp(runtime) {
     },
     onBusyChange(isBusy, activeActions) {
       updateNavBusyButtons(isBusy, activeActions);
+      changeTracker.syncPendingState(viewRoot, api.getInFlightActions?.() || activeActions);
     },
     onDashboard(nextDashboard, nextSides, nextRemote, force = false) {
       dashboard = nextDashboard;
@@ -469,22 +412,23 @@ export function startApp(runtime) {
     store.setState(patch);
     const st = store.getState();
     applyUiPreferences(st);
+    stickyNav.sync();
     if (syncRemoteUi || UI_SYNC_KEYS.some((key) => Object.hasOwn(patch, key))) {
       uiDirty = true;
       scheduleUiSync(st);
     }
     const tabChanged = Boolean(patch.tab && patch.tab !== prevTab);
     if (tabChanged) {
+      telemetry.recordTab(st.tab);
       syncTabHash(st.tab);
-      runWithViewTransition(() => renderAll(true));
-    } else {
-      renderAll(true);
     }
+    renderAll(true);
     if (dashboard && (patch.sort || patch.statusFilter || patch.group !== undefined)) {
       const counts = filterCounts(
         dashboard.accounts,
         new Date(dashboard.capturedAt).getTime(),
         dashboard,
+        studio.getPolicy(),
       );
       const shown = counts[st.statusFilter] ?? dashboard.accounts.length;
       announce(viewAnnouncement(st, shown, dashboard.accounts.length));
@@ -536,13 +480,16 @@ export function startApp(runtime) {
       focusLanes: drawerFocusLanes,
       dashboard,
       sides,
+      policy: studio.getPolicy(),
       api,
       onClose: closeDrawer,
     };
   }
 
   function renderDrawer() {
+    const restoreDrawerDisclosures = keepOpenDisclosures(inspectorHost);
     drawer.render(buildDrawerCtx());
+    restoreDrawerDisclosures();
   }
 
   function attentionBadges() {
@@ -550,7 +497,7 @@ export function startApp(runtime) {
       return {};
     }
     const at = new Date(dashboard.capturedAt).getTime();
-    const counts = filterCounts(dashboard.accounts || [], at, dashboard);
+    const counts = filterCounts(dashboard.accounts || [], at, dashboard, studio.getPolicy());
     const remotePeerIssues = dashboard.syncPaused
       ? 0
       : (dashboard.remotePeers || []).filter(
@@ -724,6 +671,7 @@ export function startApp(runtime) {
 
     if (!navBusy) {
       populatePrimaryNav(state, badges, settingsWasOpen);
+      stickyNav.sync();
     }
 
     const bottomBusy = !force && Boolean(activeEl) && bottomNavHost.contains(activeEl);
@@ -739,6 +687,14 @@ export function startApp(runtime) {
     }
   }
 
+  function hasOpenExplainer(root) {
+    try {
+      return Boolean(root?.querySelector?.(".explainer-popover:popover-open"));
+    } catch {
+      return false;
+    }
+  }
+
   function renderView(force) {
     if (!dashboard) {
       viewRoot.replaceChildren(el("p", "loading", "Loading accounts..."));
@@ -749,6 +705,7 @@ export function startApp(runtime) {
     const isTypingInView =
       !force &&
       (filterWasOpen ||
+        hasOpenExplainer(viewRoot) ||
         (Boolean(activeEl) && viewRoot.contains(activeEl) && isEditableControl(activeEl)));
     if (isTypingInView) {
       return;
@@ -758,6 +715,7 @@ export function startApp(runtime) {
     const tabChanged = renderedTab !== null && renderedTab !== state.tab;
     const savedScroll = renderedTab === state.tab ? captureScrollState(viewRoot) : null;
     const restoreDisclosures = keepOpenDisclosures(viewRoot);
+    const activeTab = state.tab;
     const ctx = {
       dashboard,
       sides,
@@ -769,6 +727,11 @@ export function startApp(runtime) {
       onInspect: openInspector,
       onAddAccount: openAddAccount,
       onRerender: () => renderAll(true),
+      onBackgroundRerender: () => {
+        if (store.getState().tab === activeTab) {
+          renderAll(false);
+        }
+      },
       onAutomationChanged: reloadAutomationSettings,
       filterFlyoutOpen: filterWasOpen,
     };
@@ -780,9 +743,11 @@ export function startApp(runtime) {
       burn: renderBurnView,
     };
     const renderTab = renderers[state.tab] || renderBurnView;
+    const changes = changeTracker.diff(dashboard, sides);
     viewRoot.replaceChildren(renderTab(ctx));
     renderedTab = state.tab;
     restoreDisclosures();
+    changeTracker.applyToRoot(viewRoot, changes, api.getInFlightActions?.());
     if (tabChanged) {
       globalThis.scrollTo?.(0, 0);
     } else {
@@ -790,6 +755,12 @@ export function startApp(runtime) {
     }
     syncMatrixScrollHints(viewRoot);
     restoreFocusState(viewRoot, savedFocus);
+    telemetry.recordState({
+      tab: state.tab,
+      renderedAlerts: (dashboard.alerts || []).map(
+        (alert) => `${alert.account || ""}:${alert.window || ""}:${alert.level || ""}`,
+      ),
+    });
   }
 
   function renderBanner() {
@@ -825,22 +796,21 @@ export function startApp(runtime) {
     if (inspectedMissing) {
       return true;
     }
-    if (drawerMode === "add") {
-      return false;
-    }
-    if (drawer.hasUnsavedState()) {
+    if (drawerMode === "add" || drawer.hasUnsavedState()) {
       return false;
     }
     if (force) {
       return true;
     }
     const activeEl = document.activeElement;
-    const isTypingInDrawer =
+    const isTyping =
       Boolean(activeEl) && inspectorHost.contains(activeEl) && isEditableControl(activeEl);
-    const hasOpenEditAccordion = Boolean(
-      inspectorHost.querySelector("details.drawer-accordion[open]"),
+    return (
+      !isTyping &&
+      !inspectorHost.querySelector("details.drawer-accordion[open]") &&
+      !hasOpenExplainer(inspectorHost) &&
+      !drawer.hasActiveSubpanel()
     );
-    return !isTypingInDrawer && !hasOpenEditAccordion && !drawer.hasActiveSubpanel();
   }
 
   function renderAll(force, options = {}) {
@@ -978,7 +948,7 @@ export function startApp(runtime) {
 
   if (typeof window.addEventListener === "function") {
     window.addEventListener("hashchange", () => {
-      const next = readTabFromHash();
+      const next = readTabFromHash(TAB_IDS);
       if (next && next !== store.getState().tab) {
         onStateChange({ tab: next });
       }
@@ -986,6 +956,39 @@ export function startApp(runtime) {
     window.addEventListener("resize", () => syncMatrixScrollHints(viewRoot));
   }
 
+  globalThis.__CCAR_INSPECT__ = createInspectBridge({
+    getStateSnapshot: () => {
+      const st = store.getState();
+      return {
+        tab: st.tab,
+        filters: {
+          statusFilter: st.statusFilter,
+          locationFilter: st.locationFilter,
+          machineFilter: st.machineFilter,
+          sort: st.sort,
+          search: st.search || "",
+          group: st.group,
+        },
+        drawerMode,
+        inspectorEmail: st.inspector || null,
+        busyActions: api.getInFlightActions?.() || [],
+        lastDashboardCapturedAt: dashboard?.capturedAt || null,
+        renderedAlerts: (dashboard?.alerts || []).map(
+          (alert) =>
+            `${alert.account || ""}:${alert.window || ""}:${alert.level || ""}:${alert.percent ?? ""}`,
+        ),
+        lastToasts: telemetry.getLastToasts(),
+        sseConnected: Boolean(api.isSseConnected?.() || eventStream.isConnected()),
+        jsErrors: telemetry.getJsErrors(),
+      };
+    },
+    getDomRoot: () => viewRoot,
+    getInspectorRoot: () => inspectorHost,
+    getBannerRoot: () => banner,
+    getToastRoot: () => document.getElementById("toast"),
+  });
+
   shellRoot.hidden = false;
   renderAll(true);
+  eventStream.start();
 }

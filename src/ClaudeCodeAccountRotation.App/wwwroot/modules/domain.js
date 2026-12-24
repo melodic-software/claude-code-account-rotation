@@ -11,15 +11,17 @@ import {
   meterTone,
   normalizeKey,
   PERCENT_MAX,
+  peerMachineId,
   pluralize,
   relative,
   resetIn,
   resetLine,
   SECONDS_PER_HOUR,
-  STALE_SECONDS,
+  sameEmail,
   secondsUntil,
   sideLabel,
   span,
+  staleThresholdSeconds,
   toSnakeCode,
   uniqueName,
 } from "./format.js";
@@ -94,9 +96,10 @@ function unknownWindow(account) {
   return missing ? missing[1] : null;
 }
 
-function current(account, at) {
+function current(account, at, staleThresholdMinutes) {
   const age = usageAge(account, at);
-  return age !== null && age <= STALE_SECONDS && unknownWindow(account) === null;
+  const limit = staleThresholdSeconds(staleThresholdMinutes);
+  return age !== null && age <= limit && unknownWindow(account) === null;
 }
 
 function usableFor(accounts, takes) {
@@ -111,15 +114,21 @@ export function takesOn(side) {
   return (account) => (account.offeredTo || []).includes(side);
 }
 
-export function recommended(accounts, takes, at) {
-  return usableFor(accounts, takes).find((account) => current(account, at)) || null;
+export function recommended(accounts, takes, at, staleThresholdMinutes) {
+  return (
+    usableFor(accounts, takes).find((account) => current(account, at, staleThresholdMinutes)) ||
+    null
+  );
 }
 
-function unverified(accounts, takes, at) {
-  return usableFor(accounts, takes).find((account) => !current(account, at)) || null;
+function unverified(accounts, takes, at, staleThresholdMinutes) {
+  return (
+    usableFor(accounts, takes).find((account) => !current(account, at, staleThresholdMinutes)) ||
+    null
+  );
 }
 
-export function switchPrompts(accounts, sides, at) {
+export function switchPrompts(accounts, sides, at, staleThresholdMinutes) {
   function atLimit(email) {
     const account = accounts.find((candidate) => candidate.email === email);
     if (!account) {
@@ -133,8 +142,8 @@ export function switchPrompts(accounts, sides, at) {
     );
   }
   function prompt(side, from, takes) {
-    const to = recommended(accounts, takes, at);
-    const old = to ? null : unverified(accounts, takes, at);
+    const to = recommended(accounts, takes, at, staleThresholdMinutes);
+    const old = to ? null : unverified(accounts, takes, at, staleThresholdMinutes);
     return { side, from, to: to ? to.email : null, unverified: old ? old.email : null };
   }
   const prompts = [];
@@ -150,7 +159,7 @@ export function switchPrompts(accounts, sides, at) {
   return prompts;
 }
 
-function unverifiedLine(account, accounts, at) {
+function unverifiedLine(account, accounts, at, staleThresholdMinutes) {
   const age = usageAge(account, at);
   const gap = unknownWindow(account);
   const detail = gap
@@ -158,10 +167,11 @@ function unverifiedLine(account, accounts, at) {
     : age === null
       ? "with no figures"
       : `figures ${span(age)} old`;
-  return `No account to switch to has usage read in the last ${span(STALE_SECONDS)}. ${uniqueName(account, accounts)} is unverified, ${detail}; refresh before switching.`;
+  const windowText = span(staleThresholdSeconds(staleThresholdMinutes));
+  return `No account to switch to has usage read in the last ${windowText}. ${uniqueName(account, accounts)} is unverified, ${detail}; refresh before switching.`;
 }
 
-export function promptWording(prompt, accounts, at) {
+export function promptWording(prompt, accounts, at, staleThresholdMinutes) {
   function named(email) {
     const account = accounts.find((candidate) => candidate.email === email);
     return account ? uniqueName(account, accounts) : email;
@@ -171,7 +181,9 @@ export function promptWording(prompt, accounts, at) {
   const old = prompt.unverified
     ? accounts.find((candidate) => candidate.email === prompt.unverified)
     : null;
-  const fallback = old ? unverifiedLine(old, accounts, at) : "No other account has headroom.";
+  const fallback = old
+    ? unverifiedLine(old, accounts, at, staleThresholdMinutes)
+    : "No other account has headroom.";
   return {
     text: prompt.to ? line : `${line} ${fallback}`,
     button: prompt.to ? `Switch now to ${named(prompt.to)}` : null,
@@ -237,17 +249,6 @@ export function loginLine(account, at) {
     );
   }
   return parts.length ? parts.join(" \u00b7 ") : null;
-}
-
-export function peerMachineId(peer) {
-  return String(peer?.machineId || peer?.machine || "").trim();
-}
-
-export function sameEmail(left, right) {
-  if (!left || !right) {
-    return false;
-  }
-  return normalizeKey(left) === normalizeKey(right);
 }
 
 export function isOnlineHolder(holder, dashboard) {
@@ -363,10 +364,11 @@ function standingSentence(account, chip, at) {
   return null;
 }
 
-function usageSentence(account, at) {
+function usageSentence(account, at, staleThresholdMinutes) {
   const age = usageAge(account, at);
+  const staleLimit = staleThresholdSeconds(staleThresholdMinutes);
   const outOfDate =
-    age !== null && age > STALE_SECONDS ? `; read ${span(age)} ago, may be out of date` : "";
+    age !== null && age > staleLimit ? `; read ${span(age)} ago, may be out of date` : "";
   const near = nearestLimit(account.usage.limits);
   if (near) {
     const reset = resetLine(near, at);
@@ -385,7 +387,7 @@ function usageSentence(account, at) {
   return { kind: "ok", text: "Usable now" };
 }
 
-export function sentence(account, at, dashboard) {
+export function sentence(account, at, dashboard, staleThresholdMinutes) {
   if (account.cliLoggedOut) {
     const suffix = account.loggedOutOn ? ` on ${sideLabel(account.loggedOutOn)}` : "";
     return { kind: "crit", text: `Logged out${suffix}` };
@@ -400,11 +402,11 @@ export function sentence(account, at, dashboard) {
   if (chip === "needs login") {
     return { kind: "warn", text: "Needs login" };
   }
-  return standingSentence(account, chip, at) || usageSentence(account, at);
+  return standingSentence(account, chip, at) || usageSentence(account, at, staleThresholdMinutes);
 }
 
-export function rowStatus(account, at, dashboard) {
-  const say = sentence(account, at, dashboard);
+export function rowStatus(account, at, dashboard, staleThresholdMinutes) {
+  const say = sentence(account, at, dashboard, staleThresholdMinutes);
   const chip = stateChip(account, at, dashboard);
   if (account.cliLoggedOut || ["login expired", "error", "needs login"].includes(chip)) {
     return say;
@@ -426,7 +428,7 @@ export function rowStatus(account, at, dashboard) {
     return { kind: meterTone(near), text: `Near ${near.label} limit` };
   }
   const age = usageAge(account, at);
-  if (age !== null && age > STALE_SECONDS) {
+  if (age !== null && age > staleThresholdSeconds(staleThresholdMinutes)) {
     return { kind: "warn", text: "May be out of date" };
   }
   if (say.kind !== "ok") {
@@ -855,36 +857,6 @@ export function isBurnNow(account, at, sides, dashboard, burnWindowHours = BURN_
     (remainingHours <= hoursWindow && unused >= BURN_UNUSED_MIN) ||
     elapsed - weekly.percent >= BURN_GAP_MIN
   );
-}
-
-export function paginateItems(items, page, pageSize) {
-  const list = items || [];
-  const totalItems = list.length;
-  if (pageSize === "all" || !Number.isFinite(Number(pageSize))) {
-    return {
-      page: 1,
-      totalPages: 1,
-      pageSize: "all",
-      totalItems,
-      start: totalItems ? 1 : 0,
-      end: totalItems,
-      slice: list.slice(),
-    };
-  }
-  const size = Math.max(1, Number(pageSize));
-  const totalPages = Math.max(1, Math.ceil(totalItems / size));
-  const safePage = Math.max(1, Math.min(totalPages, Number(page) || 1));
-  const offset = (safePage - 1) * size;
-  const slice = list.slice(offset, offset + size);
-  return {
-    page: safePage,
-    totalPages,
-    pageSize: size,
-    totalItems,
-    start: slice.length ? offset + 1 : 0,
-    end: offset + slice.length,
-    slice,
-  };
 }
 
 export function matchesLocation(account, locationFilter, dashboard) {

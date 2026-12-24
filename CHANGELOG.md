@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.18.0] - 2026-12-24
+
+### Added
+
+- **Reactive SSE frontend push, W3C traceparent, and Fleet Action & Trace Timeline:**
+  - Added `modules/event-stream.js` connecting `EventSource("/api/events")` with `Last-Event-ID`
+    resume, backoff reconnection on closed streams, domain-scoped invalidations, and fast polling
+    while refresh passes are running.
+  - Added `modules/ui/client-telemetry.js` minting W3C `traceparent` headers on mutations,
+    batching UI telemetry to `POST /api/telemetry/ui`, exposing read-only `window.__CCAR_INSPECT__`,
+    and rendering `Fleet -> Action & trace timeline` with trace drill-down and `Configured sides`
+    switch controls.
+- **Bounded scrollbars, motion-safe feedback, policy explainers, and shared-profile UX:**
+  - Bounded `Role activity log (last 30 days)` to `420px` with inline search and newest-first
+    cursor pagination (`Load more`), pinned `Old credentials cleanup` actions, prevented sibling
+    card stretching (`align-items: start`), and added thin themed scrollbars across bounded lists.
+  - Added `modules/ui/change-tracker.js` snapshot row/side flash highlights (`[data-flash]`),
+    entering-alert animations, 4-tier staleness decay with a 30s live-ago ticker, and accessible
+    `popover="auto"` policy explainers (`modules/ui/explainer.js`).
+  - Unified usage-alert rendering and `Smart rotate CI` preview (`modules/ui/usage-alerts.js`),
+    added `Reload profiles`, `(used by ...)` profile annotations, `Acknowledge shared browser
+    profile`, proactive Fleet Strip `Rotate`, persisted side-switch dropdown choices across
+    re-renders, and `tests/js/architecture.test.js` guardrails.
+
+### Fixed
+
+- Fixed vertical sidebar mode pushing `.ledger-head` to the bottom via `--sticky-nav-h`, long
+  `<select>` profile labels overflowing the Inspector drawer, tab-switch ghosting, Latin-1 encoding
+  on `X-CCAR-Action` headers, and `needsAttention` threshold parity between badges and visible rows.
+
 ## [3.17.0] - 2026-12-24
 
 ### Added

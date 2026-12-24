@@ -18,10 +18,10 @@ import {
   pluralize,
   refreshState,
   roleWhere,
-  STALE_SECONDS,
   span,
   spent,
   stale,
+  staleThresholdSeconds,
   stateChip,
   uniqueName,
   usageAge,
@@ -681,8 +681,9 @@ export function keyRoleChoices(accounts, catalog, email) {
   return choices;
 }
 
-export function needsAttention(account, at, accounts, dashboard) {
+export function needsAttention(account, at, accounts, dashboard, policy) {
   const age = usageAge(account, at);
+  const staleLimit = staleThresholdSeconds(policy?.staleThresholdMinutes);
   const chip = stateChip(account, at, dashboard);
   const near = account.standing === "usable" ? nearestLimit(account.usage.limits) : null;
   const badChip = ["error", "needs login", "login expired", "login paused"].includes(chip);
@@ -693,7 +694,7 @@ export function needsAttention(account, at, accounts, dashboard) {
     (near && meterTone(near) === "crit") ||
       badChip ||
       loginSoon(account, at) ||
-      (age !== null && age > STALE_SECONDS),
+      (age !== null && age > staleLimit),
   );
   return (
     hasFlag ||
@@ -703,7 +704,7 @@ export function needsAttention(account, at, accounts, dashboard) {
   );
 }
 
-export function shows(account, show, at, accounts, dashboard) {
+export function shows(account, show, ctx = {}) {
   if (show === "usable") {
     return account.standing === "usable";
   }
@@ -714,17 +715,16 @@ export function shows(account, show, at, accounts, dashboard) {
     return account.standing === "paused" || Boolean(account.roster?.paused);
   }
   if (show === "attention") {
-    return needsAttention(account, at, accounts, dashboard);
+    return needsAttention(account, ctx.at, ctx.accounts, ctx.dashboard, ctx.policy);
   }
   return true;
 }
 
-export function filterCounts(accounts, at, dashboard) {
+export function filterCounts(accounts, at, dashboard, policy) {
   const counts = {};
+  const ctx = { at, accounts, dashboard, policy };
   for (const show of viewShowList()) {
-    counts[show] = accounts.filter((account) =>
-      shows(account, show, at, accounts, dashboard),
-    ).length;
+    counts[show] = accounts.filter((account) => shows(account, show, ctx)).length;
   }
   return counts;
 }
@@ -771,7 +771,7 @@ function compareRank(left, right) {
   return left < right ? -1 : 1;
 }
 
-export function arrange(accounts, view, at, dashboard) {
+export function arrange(accounts, view, at, dashboard, policy) {
   const order = view.order || view.sort || "burn";
   const show = view.show || view.statusFilter || "all";
   const group = !(typeof view.group === "boolean" && !view.group);
@@ -783,7 +783,7 @@ export function arrange(accounts, view, at, dashboard) {
     }
     const resetAt = orderResetAt(account, order);
     const rank = orderRank(account, order, resetAt);
-    const hidden = !shows(account, show, at, accounts, dashboard);
+    const hidden = !shows(account, show, { at, accounts, dashboard, policy });
     if (!hidden) {
       runs[runs.length - 1].count += 1;
     }
@@ -808,29 +808,32 @@ export function arrange(accounts, view, at, dashboard) {
   return items;
 }
 
-function staleUsageNotices(account, at) {
+function staleUsageNotices(account, at, staleThresholdMinutes) {
   const age = usageAge(account, at);
-  if (age === null || age <= STALE_SECONDS) {
+  const staleLimit = staleThresholdSeconds(staleThresholdMinutes);
+  if (age === null || age <= staleLimit) {
     return [];
   }
   const dated = [];
-  if (account.usage.source && stale(account.usage.capturedAt, at)) {
-    dated.push(asOf(account.usage.capturedAt, account.usage.source, at));
+  if (account.usage.source && stale(account.usage.capturedAt, at, staleThresholdMinutes)) {
+    dated.push(asOf(account.usage.capturedAt, account.usage.source, at, staleThresholdMinutes));
   }
   for (const limit of account.usage.limits) {
-    if (limit.source && stale(limit.capturedAt, at)) {
-      dated.push(`${limit.label} ${asOf(limit.capturedAt, limit.source, at)}`);
+    if (limit.source && stale(limit.capturedAt, at, staleThresholdMinutes)) {
+      dated.push(
+        `${limit.label} ${asOf(limit.capturedAt, limit.source, at, staleThresholdMinutes)}`,
+      );
     }
   }
   return dated.length ? dated : [`read ${span(age)} ago, may be out of date`];
 }
 
-export function rowNotices(account, dashboard, at, accounts) {
+export function rowNotices(account, dashboard, at, accounts, policy) {
   const notices = [];
   if (account.cliLoggedOut) {
     notices.push(account.cliLoggedOut);
   }
-  notices.push(...staleUsageNotices(account, at));
+  notices.push(...staleUsageNotices(account, at, policy?.staleThresholdMinutes));
   if (isRefreshError(account)) {
     notices.push(refreshState(account, dashboard));
   }

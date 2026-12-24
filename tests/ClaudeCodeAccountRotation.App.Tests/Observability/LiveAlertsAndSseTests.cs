@@ -658,10 +658,100 @@ public sealed class LiveAlertsAndSseTests
         pages.ShouldBe(3);
         collectedAccounts.Count.ShouldBe(5);
         collectedAccounts.Distinct(StringComparer.Ordinal).Count().ShouldBe(5);
+        collectedAccounts.Take(2).ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+        collectedAccounts.Skip(2).ShouldBe(["c@example.com", "d@example.com", "e@example.com"]);
 
         (await client.GetAsync(new Uri("/api/lane-history?limit=0", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await client.GetAsync(new Uri("/api/lane-history?limit=201", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await client.GetAsync(new Uri("/api/lane-history?cursor=not-a-valid-cursor", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.GetAsync(new Uri("/api/lane-history?limit=2&order=invalid", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task LaneHistoryDescendingOrderReturnsNewestEntriesFirstAndPagesBackwards()
+    {
+        await using var factory = new AppFactory();
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        DateTimeOffset t0 = factory.Clock.GetUtcNow();
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
+
+        await rosterFile.History.AppendAsync(
+            [
+                new LaneHistoryEntry(t0, reviews, LaneHistoryEntry.TokenHalf, "a@example.com", null, LaneVia.Assign),
+                new LaneHistoryEntry(t0, evals, LaneHistoryEntry.TokenHalf, "b@example.com", null, LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(1), reviews, LaneHistoryEntry.TokenHalf, "c@example.com", "a@example.com", LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(2), evals, LaneHistoryEntry.TokenHalf, "d@example.com", "b@example.com", LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(3), reviews, LaneHistoryEntry.TokenHalf, "e@example.com", "c@example.com", LaneVia.AutoRotate),
+            ],
+            Token);
+
+        using HttpClient client = factory.CreateClient();
+
+        JsonObject page1 = (await client.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/lane-history?limit=2&order=desc", UriKind.Relative),
+            Token))!;
+        page1["hasMore"]!.GetValue<bool>().ShouldBeTrue();
+        string cursor1 = page1["nextCursor"]!.GetValue<string>();
+        cursor1.ShouldNotBeNullOrWhiteSpace();
+        page1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
+            .ShouldBe(["e@example.com", "d@example.com"]);
+
+        JsonObject page2 = (await client.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/lane-history?limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor1), UriKind.Relative),
+            Token))!;
+        page2["hasMore"]!.GetValue<bool>().ShouldBeTrue();
+        string cursor2 = page2["nextCursor"]!.GetValue<string>();
+        cursor2.ShouldNotBeNullOrWhiteSpace();
+        string[] page2Accounts = [.. page2["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
+        page2Accounts[0].ShouldBe("c@example.com");
+
+        JsonObject page3 = (await client.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/lane-history?limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor2), UriKind.Relative),
+            Token))!;
+        page3["hasMore"]!.GetValue<bool>().ShouldBeFalse();
+        page3["nextCursor"].ShouldBeNull();
+        string[] page3Accounts = [.. page3["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
+        page3Accounts.Length.ShouldBe(1);
+        new[] { page2Accounts[1], page3Accounts[0] }.ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+
+        JsonObject defaultPage1 = (await client.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/lane-history?limit=2", UriKind.Relative),
+            Token))!;
+        defaultPage1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
+            .ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+
+        JsonObject ascPage1 = (await client.GetFromJsonAsync<JsonObject>(
+            new Uri("/api/lane-history?limit=2&order=asc", UriKind.Relative),
+            Token))!;
+        ascPage1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
+            .ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task SettingsAndOldCredentialMutationsPublishSseEvents()
+    {
+        await using var factory = new AppFactory();
+        using HttpClient client = factory.CreateMutatingClient();
+        AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
+
+        (await client.PutAsJsonAsync(new Uri("/api/settings/ui", UriKind.Relative), new { mode = "dark" }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PutAsJsonAsync(new Uri("/api/settings/automation", UriKind.Relative), new { rotateThresholdPercent = 85 }, Token))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        const string staleRelative = "recovery/stale/acct.20260801T000000000Z.credentials.json";
+        string stalePath = Path.Combine(factory.AppData, staleRelative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(stalePath)!);
+        await File.WriteAllTextAsync(stalePath, "{\"refreshToken\":\"old\"}", Token);
+        (await client.PostAsJsonAsync(
+            new Uri("/api/old-credentials/delete", UriKind.Relative),
+            new { paths = new[] { staleRelative }, confirm = true },
+            Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        IReadOnlyList<AppEvent> recent = eventBus.Recent(50);
+        recent.Count(static e => e.Type == AppEventTypes.SettingsChanged).ShouldBe(2);
+        recent.ShouldContain(static e => e.Type == AppEventTypes.CredentialsChanged && e.Payload["deletedCount"]!.GetValue<int>() == 1);
     }
 
     [Fact]

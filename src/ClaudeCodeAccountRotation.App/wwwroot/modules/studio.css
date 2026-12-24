@@ -27,6 +27,10 @@
     display: grid;
     gap: 8px;
     margin-block-end: var(--space-3);
+    max-block-size: min(32dvh, 260px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   .notice-card {
     display: grid;
@@ -92,9 +96,11 @@
     cursor: pointer;
     flex: none;
   }
-  .row-expand-btn:hover {
-    background: var(--surface-2);
-    color: var(--text);
+  @media (hover: hover) and (pointer: fine) {
+    .row-expand-btn:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
   }
   .ledger-row.is-expanded {
     background: color-mix(in oklch, var(--accent) 6%, var(--surface));
@@ -108,6 +114,9 @@
     font: var(--text-xs);
   }
   .diag-grid {
+    position: sticky;
+    inset-inline-start: 0;
+    max-inline-size: min(100cqi, 100%);
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: 12px;
@@ -244,8 +253,10 @@
   }
   .studio-body {
     flex: 1;
+    min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     padding: 16px;
     display: flex;
     flex-direction: column;
@@ -311,7 +322,10 @@
     background: var(--bg);
     color: var(--muted);
     font: 11.5px / 16px var(--mono);
-    overflow-x: auto;
+    max-block-size: 240px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     white-space: pre-wrap;
     word-break: break-word;
   }
@@ -329,6 +343,10 @@
   .ci-attribution-list {
     display: grid;
     gap: 10px;
+    max-block-size: 320px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   .ci-attr-row {
     display: grid;
@@ -349,6 +367,8 @@
     gap: 6px;
     max-block-size: 280px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   .diag-ring-entry {
     display: flex;
@@ -372,8 +392,86 @@
     font: 12.5px / 18px var(--mono);
     max-block-size: 280px;
     overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+  .action-timeline-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+    max-block-size: 280px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .action-timeline-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .action-trace-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-full);
+    background: var(--surface);
+    color: var(--info);
+    font: 500 11.5px / 1 var(--mono);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .action-trace-chip.active {
+    background: color-mix(in oklch, var(--info) 16%, var(--surface));
+    border-color: var(--info);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .action-trace-chip:hover {
+      background: var(--hover);
+    }
+  }
+  .history-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-end: var(--space-2);
+  }
+  .history-toolbar input {
+    flex: 1 1 200px;
+    min-inline-size: 0;
+    block-size: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text);
+    font: var(--text-sm);
+  }
+  .history-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--line);
   }
 
   .ks-panel,
@@ -390,6 +488,10 @@
     padding: 0;
     display: grid;
     gap: var(--space-2);
+    max-block-size: min(40dvh, 360px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   .ks-row {
     display: flex;
@@ -450,8 +552,10 @@
     color: var(--muted);
     padding: 6px 2px;
   }
-  .ks-readonly-details > summary:hover {
-    color: var(--text);
+  @media (hover: hover) and (pointer: fine) {
+    .ks-readonly-details > summary:hover {
+      color: var(--text);
+    }
   }
   .assign-cost {
     display: grid;
@@ -497,7 +601,11 @@
     .switch-btn,
     .notice-card,
     .studio-drawer,
-    .diag-ring-entry {
+    .diag-ring-entry,
+    .action-timeline-row,
+    .action-trace-chip,
+    .explainer-trigger,
+    .explainer-popover {
       border: 1px solid ButtonText;
     }
   }

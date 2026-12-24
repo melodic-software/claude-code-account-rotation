@@ -23,6 +23,7 @@ internal sealed partial class RequestTelemetryMiddleware(
     public const int ClientClosedRequestStatusCode = 499;
     public const double SlowReadThresholdMs = 500.0;
     private const int DurationRoundingDigits = 2;
+    private const int MaxTelemetryFieldLength = 80;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -33,7 +34,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string method = context.Request.Method;
         string rawPath = RollingJsonLogProvider.RedactSecrets(context.Request.Path.Value ?? "/");
         string routePath = ResolveRoutePath(context, rawPath);
-        string? actionKey = ReadOptionalHeader(context.Request, ActionHeaderName);
+        string? actionKey = ReadActionHeader(context.Request);
 
         Activity? priorActivity = Activity.Current;
         Activity? activity = StartRequestActivity(context, method, routePath, actionKey, priorActivity);
@@ -192,7 +193,7 @@ internal sealed partial class RequestTelemetryMiddleware(
 
         string actor = InferActor(request, record.RawPath);
         string action = string.IsNullOrWhiteSpace(record.ActionKey)
-            ? record.Method + " " + record.Path
+            ? ScrubControlCharsAndClamp(record.Method + " " + record.Path, MaxTelemetryFieldLength)
             : record.ActionKey;
         string outcome = ResolveOutcome(record.StatusCode, unhandled, isCancelled);
         string summary = BuildSummary(record.Method, record.Path, record.StatusCode, record.ElapsedMs, unhandled);
@@ -271,11 +272,12 @@ internal sealed partial class RequestTelemetryMiddleware(
         string? routePattern = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
         if (string.IsNullOrWhiteSpace(routePattern))
         {
-            return fallbackPath;
+            string sanitizedFallback = SanitizeTelemetryField(fallbackPath);
+            return string.IsNullOrEmpty(sanitizedFallback) ? "/" : sanitizedFallback;
         }
 
         string normalized = routePattern.StartsWith('/') ? routePattern : "/" + routePattern;
-        return RollingJsonLogProvider.RedactSecrets(normalized);
+        return ScrubControlCharsAndClamp(RollingJsonLogProvider.RedactSecrets(normalized), MaxTelemetryFieldLength);
     }
 
     private static bool IsMutatingMethod(string method) =>
@@ -364,6 +366,44 @@ internal sealed partial class RequestTelemetryMiddleware(
             CultureInfo.InvariantCulture,
             $"{method} {path} -> {statusCode} ({elapsedMs:0.##}ms)");
         return unhandled is null ? baseText : baseText + " [" + unhandled.GetType().Name + "]";
+    }
+
+    private static string? ReadActionHeader(HttpRequest request)
+    {
+        string? raw = ReadOptionalHeader(request, ActionHeaderName);
+        if (raw is null)
+        {
+            return null;
+        }
+
+        string sanitized = SanitizeTelemetryField(raw);
+        return string.IsNullOrEmpty(sanitized) ? null : sanitized;
+    }
+
+    private static string SanitizeTelemetryField(string value)
+    {
+        string decoded = AppEventBus.DecodePercentEncoding(value);
+        string redacted = RollingJsonLogProvider.RedactSecrets(decoded);
+        string hashed = AppEventBus.HashEmailsInText(redacted);
+        return ScrubControlCharsAndClamp(hashed, MaxTelemetryFieldLength);
+    }
+
+    private static string ScrubControlCharsAndClamp(string value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        int len = Math.Min(value.Length, maxLength);
+        Span<char> buffer = len <= 128 ? stackalloc char[len] : new char[len];
+        for (int index = 0; index < len; index++)
+        {
+            char ch = value[index];
+            buffer[index] = char.IsControl(ch) ? ' ' : ch;
+        }
+
+        return new string(buffer).Trim();
     }
 
     private static string? ReadOptionalHeader(HttpRequest request, string headerName)

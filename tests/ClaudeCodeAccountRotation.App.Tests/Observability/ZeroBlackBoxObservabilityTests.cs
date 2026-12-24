@@ -653,6 +653,86 @@ public sealed class ZeroBlackBoxObservabilityTests
     }
 
     [Fact]
+    public async Task DoublePercentEncodedEmailsInActionHeaderAndOtlpAttributesAreHashedBeforeExport()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-otlp-double-enc-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 9, 30, 0, TimeSpan.Zero));
+            var spanRing = new LocalSpanRingBuffer();
+            using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
+            var actionRing = new OperatorActionRing();
+            List<(Uri Uri, string Body)> posted = [];
+            using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
+            using var exporter = new OtlpJsonExporter(
+                new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true),
+                NullLogger<OtlpJsonExporter>.Instance,
+                environment: static _ => null,
+                clientFactory: () => new HttpClient(handler, disposeHandler: false));
+            exporter.StartListeners();
+
+            using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
+            logProvider.AttachOtlpExporter(exporter);
+
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(logProvider);
+            builder.Services.AddSingleton<TimeProvider>(clock);
+            builder.Services.AddSingleton(spanRing);
+            builder.Services.AddSingleton(telemetry);
+            builder.Services.AddSingleton(actionRing);
+            builder.Services.AddSingleton(logProvider);
+
+            await using WebApplication app = builder.Build();
+            app.UseMiddleware<RequestTelemetryMiddleware>();
+            app.MapPost("/api/accounts/{email}/switch", () => Results.Ok(new { switched = true }));
+
+            await app.StartAsync(Token);
+            using HttpClient client = app.GetTestClient();
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/accounts/a%40b.com/switch", UriKind.Relative));
+            request.Headers.Add(RequestTelemetryMiddleware.ActionHeaderName, "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch");
+            using HttpResponseMessage response = await client.SendAsync(request, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            exporter.EnqueueLog(
+                LogLevel.Warning,
+                "DoubleEncodedTest",
+                "Action target a%2540b.com",
+                clock.GetUtcNow(),
+                attributes: [new("ccar.action", "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch")]);
+
+            await exporter.FlushOnceAsync(Token);
+
+            string expectedHash = AppTelemetry.FormatAccountTag("a@b.com", hashAccountEmails: true);
+            string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
+            string logsBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/logs", StringComparison.Ordinal)).Body;
+            OperatorActionEntry actionEntry = actionRing.Snapshot(limit: 5).ShouldHaveSingleItem();
+
+            foreach (string forbidden in (string[])["a@b.com", "a%40b.com", "a%2540b.com"])
+            {
+                tracesBody.ShouldNotContain(forbidden, Case.Insensitive);
+                logsBody.ShouldNotContain(forbidden, Case.Insensitive);
+                actionEntry.Action.ShouldNotContain(forbidden, Case.Insensitive);
+            }
+
+            tracesBody.ShouldContain(expectedHash);
+            logsBody.ShouldContain(expectedHash);
+            actionEntry.Action.ShouldContain(expectedHash);
+
+            await app.StopAsync(Token);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void UiTelemetryStoreGeneratesUniqueChildSpanIdsAndParentsOnlyMatchingTrace()
     {
         var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.Zero));

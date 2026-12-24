@@ -728,7 +728,18 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     private static string ScrubText(string text, bool hashAccountEmails)
     {
         string redacted = RollingJsonLogProvider.RedactSecrets(text);
-        return hashAccountEmails ? AppEventBus.HashEmailsInText(redacted) : redacted;
+        if (!hashAccountEmails)
+        {
+            return redacted;
+        }
+
+        string decoded = AppEventBus.DecodePercentEncoding(redacted);
+        if (!string.Equals(decoded, redacted, StringComparison.Ordinal))
+        {
+            decoded = RollingJsonLogProvider.RedactSecrets(decoded);
+        }
+
+        return AppEventBus.HashEmailsInText(decoded);
     }
 
     private static JsonObject ToAnyValue(object value, bool hashAccountEmails) => value switch

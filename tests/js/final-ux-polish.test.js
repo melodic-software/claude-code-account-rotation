@@ -230,7 +230,8 @@ test("confirmAction renders accessible themed dialog, handles confirm/cancel/Esc
 
 test("labeled uses horizontal check-row for checkboxes, browser labels are capitalized, and auto-reload is not blindly pre-checked", async () => {
   await withDom(async (doc) => {
-    const { accountFields, costQuestions, labeled } = await loadMod("dom.js");
+    const { costQuestions, labeled } = await loadMod("dom.js");
+    const { buildAccountRosterFields } = await loadMod("drawer-forms.js");
     const host = doc.createElement("div");
     const box = doc.createElement("input");
     box.type = "checkbox";
@@ -239,9 +240,15 @@ test("labeled uses horizontal check-row for checkboxes, browser labels are capit
     assert.equal(row.children[0], box);
 
     const fieldsHost = doc.createElement("div");
-    accountFields(fieldsHost, null, [
-      { browser: "chrome", directory: "Profile 1", name: "Work", email: "w@example.com" },
-    ]);
+    buildAccountRosterFields({
+      container: fieldsHost,
+      entry: null,
+      api: {
+        getProfiles: () => [
+          { browser: "chrome", directory: "Profile 1", name: "Work", email: "w@example.com" },
+        ],
+      },
+    });
     const optionTexts = fieldsHost.findAll((n) => n.tagName === "OPTION").map((n) => n.textContent);
     assert.ok(optionTexts.includes("Chrome"));
     assert.ok(optionTexts.includes("Edge"));

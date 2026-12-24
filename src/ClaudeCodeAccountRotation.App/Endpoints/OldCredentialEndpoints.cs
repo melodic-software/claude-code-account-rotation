@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -19,7 +20,11 @@ internal static class OldCredentialEndpoints
         mutations.MapPost("/old-credentials/delete", DeleteAsync);
     }
 
-    private static async Task<IResult> DeleteAsync(JsonObject body, OldCredentialFiles files, CancellationToken cancellationToken)
+    private static async Task<IResult> DeleteAsync(
+        JsonObject body,
+        OldCredentialFiles files,
+        AppEventBus eventBus,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
         if (body["confirm"] is not JsonValue confirm || !confirm.TryGetValue(out bool confirmed) || !confirmed)
@@ -38,6 +43,14 @@ internal static class OldCredentialEndpoints
         Result<OldCredentialDeletion, string> deletion = await files.DeleteAsync(names, cancellationToken);
         if (deletion.IsSuccess)
         {
+            if (deletion.Value.Deleted.Count > 0)
+            {
+                _ = eventBus.Publish(AppEventTypes.CredentialsChanged, new JsonObject
+                {
+                    ["deletedCount"] = deletion.Value.Deleted.Count,
+                });
+            }
+
             return Results.Ok(deletion.Value);
         }
 

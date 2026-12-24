@@ -1,9 +1,10 @@
-import { actionButton, el, iconTextButton } from "../dom.js";
-import { BYTES_PER_KB, passState, sideLabel } from "../domain.js";
+import { actionButton, addOption, el, iconTextButton } from "../dom.js";
+import { BYTES_PER_KB, passState, recommended, sideLabel, takesOn, uniqueName } from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
-import { shortVersion } from "../fleet-domain.js";
+import { sameEmail, shortVersion } from "../fleet-domain.js";
 import { renderActionableNotices } from "../notices.js";
-import { alertLines, alertRole, bestSpareActions, roleTitle } from "../roles.js";
+import { appendActionTimeline } from "../ui/client-telemetry.js";
+import { buildUsageAlertsSection } from "../ui/usage-alerts.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
 
 function remoteControlLabel(remoteControl) {
@@ -68,8 +69,53 @@ function buildServiceCard(dashboard, remoteControl, api) {
   return serviceCard;
 }
 
-function buildPeerRow(side, api) {
+function rankLocalSideCandidates(accounts, side) {
+  const canTake = takesOn(side.side);
+  return (accounts || []).filter(
+    (acct) => !sameEmail(acct.email, side.liveAccount) && !acct.roster?.paused && canTake(acct),
+  );
+}
+
+function appendLocalSideSwitch(ctrl, options) {
+  const { side, accounts, dashboard, policy, at, api, selectedLocalTargets } = options;
+  const candidates = rankLocalSideCandidates(accounts, side);
+  if (!candidates.length) {
+    return;
+  }
+  const select = el("select", "remote-side-select");
+  select.setAttribute("aria-label", `Switch target for ${sideLabel(side.side)}`);
+  for (const candidate of candidates) {
+    addOption(select, candidate.email, uniqueName(candidate, accounts));
+  }
+  const saved = selectedLocalTargets?.get(side.side);
+  const validSaved = saved && candidates.find((c) => sameEmail(c.email, saved))?.email;
+  if (saved && !validSaved) {
+    selectedLocalTargets?.delete(side.side);
+  }
+  const preferred = recommended(candidates, takesOn(side.side), at, policy?.staleThresholdMinutes);
+  select.value = validSaved || preferred?.email || candidates[0].email;
+  const swBtn = actionButton("Switch", "btn secondary sm", () =>
+    api.switchSide(side.side, select.value),
+  );
+  const syncKey = () => {
+    const key = `switch:${side.side}:${select.value}`;
+    swBtn.dataset.actionKey = key;
+    swBtn.disabled = Boolean(dashboard?.banner) || Boolean(api?.isActionInFlight?.(key));
+  };
+  select.addEventListener("change", () => {
+    selectedLocalTargets?.set(side.side, select.value);
+    syncKey();
+  });
+  syncKey();
+  ctrl.appendChild(select);
+  ctrl.appendChild(swBtn);
+}
+
+function buildPeerRow(options) {
+  const { side, accounts, dashboard, policy, at, api, selectedLocalTargets } = options;
   const li = el("li", "peer-row");
+  li.dataset.sideKey = side.side;
+  li.setAttribute("data-side-key", side.side);
   const meta = el("div", "peer-meta");
   const titleLine = el("div", "peer-title-line");
   titleLine.appendChild(el("span", `dot ${side.online ? "ok" : "warn"}`));
@@ -91,12 +137,24 @@ function buildPeerRow(side, api) {
   li.appendChild(meta);
 
   const ctrl = el("div", "peer-actions");
+  if (side.online) {
+    appendLocalSideSwitch(ctrl, {
+      side,
+      accounts,
+      dashboard,
+      policy,
+      at,
+      api,
+      selectedLocalTargets,
+    });
+  }
   if (side.online && side.liveAccount) {
     const btn = actionButton("Release", "btn secondary sm", () =>
       api.releaseSide(side.side, side.liveAccount),
     );
     btn.dataset.actionKey = `release:${side.side}`;
-    btn.disabled = Boolean(api?.isActionInFlight?.(`release:${side.side}`));
+    btn.disabled =
+      Boolean(dashboard?.banner) || Boolean(api?.isActionInFlight?.(`release:${side.side}`));
     ctrl.appendChild(btn);
   } else if (!side.online && side.canStart) {
     const btn = actionButton(`Start ${sideLabel(side.side)}`, "btn primary sm", () =>
@@ -110,90 +168,22 @@ function buildPeerRow(side, api) {
   return li;
 }
 
-function buildPeersCard(sides, api) {
+function buildPeersCard({ sides, dashboard, policy, at, api, selectedLocalTargets }) {
   const peersCard = el("section", "surface-card");
   peersCard.appendChild(el("h2", "card-title", "Configured sides"));
   if (!(sides || []).length) {
     peersCard.appendChild(el("p", "muted", "No peer sides configured on this machine."));
     return peersCard;
   }
+  const accounts = dashboard.accounts || [];
   const list = el("ul", "peer-list");
   for (const side of sides) {
-    list.appendChild(buildPeerRow(side, api));
+    list.appendChild(
+      buildPeerRow({ side, accounts, dashboard, policy, at, api, selectedLocalTargets }),
+    );
   }
   peersCard.appendChild(list);
   return peersCard;
-}
-
-const MAX_INLINE_FLEET_ALERT_ROLES = 2;
-
-function buildFleetMoveRoleBtn(action, api) {
-  const key = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
-  const btn = actionButton(`Move ${roleTitle(alertRole(action.label))}`, "btn secondary sm", () =>
-    api.assignToBestSpare(action),
-  );
-  btn.dataset.actionKey = key;
-  btn.disabled = Boolean(api?.isActionInFlight?.(key));
-  return btn;
-}
-
-function buildFleetAlertRow(alert, alertEmail, acts, api) {
-  const li = el("li", `notice-row ${alert.kind}`);
-  const main = el("div", "alert-item-main");
-  main.appendChild(el("p", `say ${alert.kind}`, alert.text));
-  const primary = el("div", "alert-roles");
-  if (typeof api?.smartRotateCi === "function") {
-    const smartKey = alertEmail ? `ci:smart-rotate:${alertEmail}` : "ci:smart-rotate";
-    const smartBtn = actionButton("Smart rotate CI", "btn primary sm", () => {
-      void api.smartRotateCi(
-        alertEmail
-          ? { sourceAccount: alertEmail, expectedCurrentAccount: alertEmail, force: true }
-          : { force: true },
-      );
-    });
-    smartBtn.dataset.actionKey = smartKey;
-    smartBtn.disabled = Boolean(api?.isActionInFlight?.(smartKey));
-    primary.appendChild(smartBtn);
-  }
-  if (acts.length <= MAX_INLINE_FLEET_ALERT_ROLES) {
-    for (const action of acts) {
-      primary.appendChild(buildFleetMoveRoleBtn(action, api));
-    }
-  }
-  if (primary.children.length) {
-    main.appendChild(primary);
-  }
-  li.appendChild(main);
-  if (acts.length > MAX_INLINE_FLEET_ALERT_ROLES) {
-    const details = el("details", "alert-individual-roles");
-    details.dataset.disclosureKey = `alert-roles:${alertEmail || alert.first}:${alert.kind}`;
-    details.appendChild(el("summary", null, `Move individual roles (${acts.length})`));
-    const row = el("div", "alert-roles");
-    for (const action of acts) {
-      row.appendChild(buildFleetMoveRoleBtn(action, api));
-    }
-    details.appendChild(row);
-    li.appendChild(details);
-  }
-  return li;
-}
-
-function buildFleetAlertsCard(dashboard, api) {
-  const alerts = alertLines(dashboard.alerts, dashboard.accounts);
-  if (!alerts.length) {
-    return null;
-  }
-  const spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
-  const alertCard = el("section", "surface-card");
-  alertCard.appendChild(el("h2", "card-title", `Usage alerts \u00b7 ${alerts.length}`));
-  const list = el("ul", "notice-list");
-  for (const alert of alerts) {
-    const alertEmail = dashboard.alerts?.[alert.first]?.account || null;
-    const acts = spareActions[alert.first] || [];
-    list.appendChild(buildFleetAlertRow(alert, alertEmail, acts, api));
-  }
-  alertCard.appendChild(list);
-  return alertCard;
 }
 
 const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
@@ -202,6 +192,7 @@ const DEFAULT_LOG_CAP_BYTES = DEFAULT_LOG_CAP_MB * BYTES_PER_MB;
 const ISO_TIME_START = 11;
 const ISO_TIME_END = 19;
 const DIAG_RING_MAX_ENTRIES = 40;
+const TIMELINE_LIMIT = 30;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
 
@@ -288,6 +279,8 @@ function appendDiagnosticsBody(card, data) {
     return;
   }
   const list = el("ul", "diag-ring-list");
+  list.dataset.scrollKey = "fleet-diag-ring";
+  list.setAttribute("data-scroll-key", "fleet-diag-ring");
   for (const entry of entries.slice(0, DIAG_RING_MAX_ENTRIES)) {
     list.appendChild(buildDiagRingEntry(entry));
   }
@@ -317,10 +310,12 @@ function buildDiagnosticsCard(diagState) {
       el(
         "p",
         "muted",
-        "Inspect bounded rolling JSONL logs, recent warnings, and 409 refusal diagnostics.",
+        "Inspect bounded rolling JSONL logs, recent warnings, correlated actions, and trace spans.",
       ),
     );
   }
+
+  appendActionTimeline(card, diagState, buildDiagRingEntry);
 
   if (statusError) {
     card.appendChild(el("p", "say warn", statusError));
@@ -332,7 +327,7 @@ function buildDiagnosticsCard(diagState) {
 }
 
 function renderFleetRoot(ctx, peerState) {
-  const { dashboard, sides, api, remoteControl } = ctx;
+  const { dashboard, sides, api, remoteControl, policy } = ctx;
   const at = new Date(dashboard.capturedAt).getTime();
   const root = el("div", "view-fleet");
 
@@ -365,9 +360,11 @@ function renderFleetRoot(ctx, peerState) {
       config: peerState.config,
       dashboard,
       sides,
+      policy,
       api,
       at,
       testResults: peerState.testResults,
+      selectedRemoteTargets: peerState.selectedRemoteTargets,
       onTestResult: peerState.setTestResult,
       onConfigChanged: peerState.reloadConfig,
     }),
@@ -376,12 +373,21 @@ function renderFleetRoot(ctx, peerState) {
 
   const healthGrid = el("div", "fleet-health-grid");
   healthGrid.appendChild(buildServiceCard(dashboard, remoteControl, api));
-  healthGrid.appendChild(buildPeersCard(sides, api));
+  healthGrid.appendChild(
+    buildPeersCard({
+      sides,
+      dashboard,
+      policy,
+      at,
+      api,
+      selectedLocalTargets: peerState.selectedLocalTargets,
+    }),
+  );
   root.appendChild(healthGrid);
 
   root.appendChild(buildDiagnosticsCard(peerState.diagState));
 
-  const alertsCard = buildFleetAlertsCard(dashboard, api);
+  const alertsCard = buildUsageAlertsSection({ variant: "card", dashboard, api, policy });
   if (alertsCard) {
     root.appendChild(alertsCard);
   }
@@ -408,30 +414,55 @@ function renderFleetRoot(ctx, peerState) {
 
 const CONFIG_RETRY_COOLDOWN_MS = 15000;
 
+function readOptionalEndpoint(api, path) {
+  if (!api || typeof api.send !== "function") {
+    return Promise.resolve({ ok: false, status: 0 });
+  }
+  return api
+    .send(path, "GET", null)
+    .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
+    .catch(() => ({ ok: false, status: 0 }));
+}
+
 export function createFleetView() {
   let config = null;
   let configError = "";
   let loading = false;
   let reloadQueued = false;
+  let reloadQueuedBackground = true;
   let nextRetryAt = 0;
   let bundlePreviewOpen = false;
   let lastRerender = null;
+  let lastBackgroundRerender = null;
   let lastOnAutomationChanged = null;
   let lastApi = null;
   let diagData = null;
   let diagError = "";
   let diagLoading = false;
+  let diagReloadQueued = false;
+  let diagReloadBackground = true;
+  let actionsData = null;
+  let tracesData = null;
+  let selectedTraceId = null;
+  let traceDetail = null;
   let statusData = null;
   let statusError = "";
   const testResults = {};
   const expandedNoticeIds = new Set();
+  const selectedLocalTargets = new Map();
+  const selectedRemoteTargets = new Map();
 
-  function reloadConfig() {
+  const notifyRerender = (background) =>
+    background ? lastBackgroundRerender?.() : lastRerender?.();
+
+  function reloadConfig(options = {}) {
+    const background = Boolean(options?.background);
     if (!lastApi || typeof lastApi.send !== "function") {
       return;
     }
     if (loading) {
       reloadQueued = true;
+      reloadQueuedBackground = reloadQueuedBackground && background;
       return;
     }
     loading = true;
@@ -451,24 +482,71 @@ export function createFleetView() {
         loading = false;
         nextRetryAt = Date.now() + CONFIG_RETRY_COOLDOWN_MS;
         if (reloadQueued) {
+          const nextBg = reloadQueuedBackground;
           reloadQueued = false;
-          reloadConfig();
+          reloadQueuedBackground = true;
+          reloadConfig({ background: nextBg });
           return;
         }
-        lastRerender?.();
+        notifyRerender(background);
       });
   }
 
-  function loadDiagnostics() {
-    if (!lastApi || typeof lastApi.fetchDiagnostics !== "function" || diagLoading) {
+  function loadTraceDetail(traceId, options = {}) {
+    const background = Boolean(options?.background);
+    if (!traceId || !lastApi) {
+      return;
+    }
+    const q = encodeURIComponent(traceId);
+    traceDetail = { traceId, spans: null, logs: null, loading: true };
+    notifyRerender(background);
+    void Promise.all([
+      readOptionalEndpoint(lastApi, `/api/traces?limit=${TIMELINE_LIMIT}&traceId=${q}`),
+      readOptionalEndpoint(lastApi, `/api/logs/recent?limit=${TIMELINE_LIMIT}&traceId=${q}`),
+    ]).then(([tracesRes, logsRes]) => {
+      if (selectedTraceId !== traceId) {
+        return;
+      }
+      traceDetail = {
+        traceId,
+        spans: tracesRes.ok && Array.isArray(tracesRes.data?.spans) ? tracesRes.data.spans : [],
+        logs: logsRes.ok && Array.isArray(logsRes.data?.entries) ? logsRes.data.entries : [],
+        loading: false,
+      };
+      notifyRerender(background);
+    });
+  }
+
+  function selectTrace(traceId) {
+    if (!traceId || selectedTraceId === traceId) {
+      selectedTraceId = null;
+      traceDetail = null;
+      lastRerender?.();
+      return;
+    }
+    selectedTraceId = traceId;
+    loadTraceDetail(traceId);
+  }
+
+  function loadDiagnostics(options = {}) {
+    const background = Boolean(options?.background);
+    if (!lastApi || typeof lastApi.fetchDiagnostics !== "function") {
+      return;
+    }
+    if (diagLoading) {
+      diagReloadQueued = true;
+      diagReloadBackground = diagReloadBackground && background;
       return;
     }
     diagLoading = true;
     diagError = "";
-    lastRerender?.();
-    void lastApi
-      .fetchDiagnostics()
-      .then((res) => {
+    notifyRerender(background);
+    void Promise.all([
+      lastApi.fetchDiagnostics(),
+      readOptionalEndpoint(lastApi, `/api/actions?limit=${TIMELINE_LIMIT}`),
+      readOptionalEndpoint(lastApi, `/api/traces?limit=${TIMELINE_LIMIT}`),
+    ])
+      .then(([res, actionsRes, tracesRes]) => {
         if (res?.ok) {
           diagData = res.data;
           diagError = "";
@@ -477,14 +555,38 @@ export function createFleetView() {
         } else {
           diagError = `Could not load diagnostics (HTTP ${res?.status || "error"}).`;
         }
+        if (actionsRes.ok && Array.isArray(actionsRes.data?.entries)) {
+          actionsData = actionsRes.data.entries;
+        }
+        if (tracesRes.ok && Array.isArray(tracesRes.data?.spans)) {
+          tracesData = tracesRes.data.spans;
+        }
       })
       .catch((error) => {
         diagError = `Could not load diagnostics (${error?.message || error}).`;
       })
       .finally(() => {
         diagLoading = false;
-        lastRerender?.();
+        if (diagReloadQueued) {
+          const nextBg = diagReloadBackground;
+          diagReloadQueued = false;
+          diagReloadBackground = true;
+          loadDiagnostics({ background: nextBg });
+          return;
+        }
+        if (selectedTraceId) {
+          loadTraceDetail(selectedTraceId, { background });
+        } else {
+          notifyRerender(background);
+        }
       });
+  }
+
+  function invalidateDiagnostics() {
+    if (diagData === null && !diagLoading) {
+      return;
+    }
+    loadDiagnostics({ background: true });
   }
 
   function loadCompactStatus() {
@@ -514,9 +616,10 @@ export function createFleetView() {
   function render(ctx) {
     lastApi = ctx.api;
     lastRerender = ctx.onRerender;
+    lastBackgroundRerender = ctx.onBackgroundRerender || ctx.onRerender;
     lastOnAutomationChanged = ctx.onAutomationChanged || null;
     if (!config && !loading && Date.now() >= nextRetryAt) {
-      reloadConfig();
+      reloadConfig({ background: true });
     }
     return renderFleetRoot(ctx, {
       config,
@@ -524,7 +627,9 @@ export function createFleetView() {
       bundlePreviewOpen,
       testResults,
       expandedNoticeIds,
-      reloadConfig,
+      selectedLocalTargets,
+      selectedRemoteTargets,
+      reloadConfig: () => reloadConfig({ background: false }),
       onAutomationChanged: () => lastOnAutomationChanged?.(),
       toggleNoticeExpand(id) {
         if (expandedNoticeIds.has(id)) {
@@ -546,13 +651,19 @@ export function createFleetView() {
         data: diagData,
         error: diagError,
         loading: diagLoading,
+        actionsData,
+        tracesData,
+        selectedTraceId,
+        traceDetail,
         statusData,
         statusError,
-        onReload: loadDiagnostics,
+        onReload: () => loadDiagnostics({ background: false }),
         onLoadStatus: loadCompactStatus,
+        onSelectTrace: selectTrace,
+        onClearTrace: () => selectTrace(null),
       },
     });
   }
 
-  return { render, reloadConfig };
+  return { render, reloadConfig, invalidateDiagnostics };
 }

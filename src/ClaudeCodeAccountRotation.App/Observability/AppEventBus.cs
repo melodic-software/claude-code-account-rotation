@@ -300,6 +300,41 @@ internal sealed partial class AppEventBus : IDisposable
         return root;
     }
 
+    internal static string DecodePercentEncoding(string text, int maxPasses = 2)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('%', StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        string current = text;
+        for (int pass = 0; pass < maxPasses; pass++)
+        {
+            string decoded;
+            try
+            {
+                decoded = Uri.UnescapeDataString(current);
+            }
+            catch (UriFormatException)
+            {
+                break;
+            }
+
+            if (string.Equals(decoded, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            current = decoded;
+            if (!current.Contains('%', StringComparison.Ordinal))
+            {
+                break;
+            }
+        }
+
+        return current;
+    }
+
     internal static string HashEmailsInText(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -307,8 +342,9 @@ internal sealed partial class AppEventBus : IDisposable
             return text;
         }
 
+        string decoded = DecodePercentEncoding(text);
         return EmailAddressPattern().Replace(
-            text,
+            decoded,
             static match =>
             {
                 string raw = match.Value.Replace("%40", "@", StringComparison.OrdinalIgnoreCase);

@@ -2,6 +2,7 @@ import { actionButton, confirmAction, el } from "./dom.js";
 import { localStamps, unbroken } from "./format.js";
 import { icon } from "./icons.js";
 import { refused } from "./roles.js";
+import { noticeAlertKey } from "./ui/change-tracker.js";
 
 const WIN_PATH_PATTERN = /[A-Za-z]:\\[^\s"'<>|]+/;
 const POSIX_PATH_PATTERN = /\/(?:home|Users|tmp|var|opt|root)\/[^\s"'<>|]+/;
@@ -24,7 +25,8 @@ function extractNoticePath(text) {
 }
 
 export function parseNotice(warning, index = 0) {
-  const rawText = unbroken(localStamps(String(warning || "").trim()));
+  const warningText = String(warning || "").trim();
+  const rawText = unbroken(localStamps(warningText));
   const path = extractNoticePath(rawText);
   const emailMatch = EMAIL_PATTERN.exec(rawText);
   const email = emailMatch ? emailMatch[0] : null;
@@ -46,6 +48,7 @@ export function parseNotice(warning, index = 0) {
       summary: rawText,
       hint: "",
       rawText,
+      warningText,
     };
   }
 
@@ -69,6 +72,7 @@ export function parseNotice(warning, index = 0) {
     summary,
     hint,
     rawText,
+    warningText,
   };
 }
 
@@ -222,6 +226,7 @@ function buildNoticeCard(notice, index, totalCount, ctx) {
   const isExpanded = Boolean(expandedIds?.has?.(notice.id));
   const card = el("div", `notice-card${notice.isQuarantine ? " actionable" : ""}`);
   card.setAttribute("role", "status");
+  card.dataset.alertKey = noticeAlertKey(notice.warningText);
 
   const head = el("div", "notice-card-head");
   const left = el("div", "notice-card-title");
@@ -253,6 +258,7 @@ export function renderActionableNotices(options) {
   const parsed = warnings.map((warning, index) => parseNotice(warning, index));
   const section = el("section", "notices-stack");
   section.setAttribute("aria-label", "Service notices");
+  section.dataset.scrollKey = "notices-stack";
   parsed.forEach((notice, index) => {
     section.appendChild(
       buildNoticeCard(notice, index, parsed.length, { api, expandedIds, onToggleExpand }),
