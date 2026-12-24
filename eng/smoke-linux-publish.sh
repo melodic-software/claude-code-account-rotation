@@ -8,8 +8,6 @@ work="$(mktemp -d)"
 follower_pid=""
 cleanup() {
   if [[ -n "$follower_pid" ]]; then
-    # The follower may already be gone, and its exit status after the signal is
-    # not the smoke's result. Wait for it: it writes under $work while it stops.
     kill "$follower_pid" 2>/dev/null || true
     wait "$follower_pid" 2>/dev/null || true
   fi
