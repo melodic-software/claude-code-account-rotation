@@ -112,7 +112,8 @@ internal sealed class McpStdioServer(
             return ErrorResponse(id, InvalidParamsCode, built.Error);
         }
 
-        Result<CliCommands.CliResponse, string> answer = await CliCommands.SendAsync(client, url, token, built.Value, cancellationToken);
+        CliCommands.CliRequest mcpRequest = built.Value with { Actor = AssignEndpoints.McpClientHeaderValue };
+        Result<CliCommands.CliResponse, string> answer = await CliCommands.SendAsync(client, url, token, mcpRequest, cancellationToken);
         if (answer.IsFailure)
         {
             return SuccessResponse(id, ToolResult(

@@ -29,6 +29,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
 
     private const int DefaultRecentLimit = 100;
     private const int MaxRecentLimit = 500;
+    private const long MaxReadScanBytes = 2 * 1024 * 1024;
 
     private readonly Lock _writeLock = new();
     private readonly string _logDirectory;
@@ -84,6 +85,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         string? normalizedTraceId = string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim();
         string? normalizedCategory = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
 
+        string[] filePaths;
         lock (_writeLock)
         {
             FileInfo[] files = EnumerateLogFiles();
@@ -93,19 +95,29 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
             }
 
             Array.Sort(files, CompareNewestFirst);
-            List<JsonObject> matches = new(boundedLimit);
-            foreach (FileInfo file in files)
-            {
-                if (matches.Count >= boundedLimit)
-                {
-                    break;
-                }
+            filePaths = [.. files.Select(static file => file.FullName)];
+        }
 
-                CollectMatchingLines(file.FullName, boundedLimit, normalizedLevel, normalizedTraceId, normalizedCategory, matches);
+        List<JsonObject> matches = new(boundedLimit);
+        long remainingBudget = MaxReadScanBytes;
+        foreach (string filePath in filePaths)
+        {
+            if (matches.Count >= boundedLimit || remainingBudget <= 0)
+            {
+                break;
             }
 
-            return matches;
+            remainingBudget -= CollectMatchingLines(
+                filePath,
+                boundedLimit,
+                remainingBudget,
+                normalizedLevel,
+                normalizedTraceId,
+                normalizedCategory,
+                matches);
         }
+
+        return matches;
     }
 
     public ILogger CreateLogger(string categoryName) =>
@@ -249,22 +261,24 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         return byTime != 0 ? byTime : StringComparer.Ordinal.Compare(left.Name, right.Name);
     }
 
-    private static void CollectMatchingLines(
+    private static long CollectMatchingLines(
         string path,
         int limit,
+        long maxBytesToScan,
         string? level,
         string? traceId,
         string? category,
         List<JsonObject> matches)
     {
         List<string> lines;
+        long bytesScanned;
         try
         {
-            lines = ReadAllLinesShared(path);
+            lines = ReadTailLinesShared(path, maxBytesToScan, out bytesScanned);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return;
+            return 0;
         }
 
         for (int index = lines.Count - 1; index >= 0 && matches.Count < limit; index--)
@@ -275,13 +289,38 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
                 matches.Add(parsed);
             }
         }
+
+        return bytesScanned;
     }
 
-    private static List<string> ReadAllLinesShared(string path)
+    private static List<string> ReadTailLinesShared(string path, long maxBytesToScan, out long bytesScanned)
     {
         List<string> lines = [];
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long length = stream.Length;
+        if (length <= 0 || maxBytesToScan <= 0)
+        {
+            bytesScanned = 0;
+            return lines;
+        }
+
+        bool truncated = length > maxBytesToScan;
+        if (truncated)
+        {
+            _ = stream.Seek(length - maxBytesToScan, SeekOrigin.Begin);
+            bytesScanned = maxBytesToScan;
+        }
+        else
+        {
+            bytesScanned = length;
+        }
+
         using var reader = new StreamReader(stream, Encoding.UTF8);
+        if (truncated)
+        {
+            _ = reader.ReadLine();
+        }
+
         while (reader.ReadLine() is string line)
         {
             if (!string.IsNullOrWhiteSpace(line))

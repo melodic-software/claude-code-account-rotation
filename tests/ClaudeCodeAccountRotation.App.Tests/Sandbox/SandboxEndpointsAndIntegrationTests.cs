@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Sandbox;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -117,7 +118,11 @@ public sealed class SandboxEndpointsAndIntegrationTests
         runtime.Faults.UsageRateLimited.ShouldBeFalse();
         runtime.GetSideEffects().Count.ShouldBe(0);
     }
+}
 
+[Collection(StandInScripts.Name)]
+public sealed class SandboxEgressIsolationTests
+{
     [Fact]
     public async Task SandboxModeDisablesEnvBackedWebhookAndOtlpEgress()
     {
@@ -125,6 +130,8 @@ public sealed class SandboxEndpointsAndIntegrationTests
         string sandboxRoot = Path.Combine(Path.GetTempPath(), "ccar-sandbox-egress-" + Guid.NewGuid().ToString("N"));
         string? priorWebhook = Environment.GetEnvironmentVariable(AppEventBus.WebhookEnvVariable);
         string? priorOtlp = Environment.GetEnvironmentVariable(OtlpJsonExporter.EnvironmentVariableName);
+        WebApplication? app = null;
+        InstanceLock? instanceLock = null;
         try
         {
             Environment.SetEnvironmentVariable(AppEventBus.WebhookEnvVariable, "https://hooks.example.com/should-never-resolve");
@@ -142,7 +149,8 @@ public sealed class SandboxEndpointsAndIntegrationTests
             composed.IsSuccess.ShouldBeTrue(composed.IsFailure ? composed.Error : string.Empty);
             composed.Value.ShouldBeTrue();
 
-            await using WebApplication app = builder.Build();
+            app = builder.Build();
+            instanceLock = app.Services.GetService<InstanceLock>();
             AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
             OtlpJsonExporter otlp = app.Services.GetRequiredService<OtlpJsonExporter>();
             RollingJsonLogProvider logProvider = app.Services.GetRequiredService<RollingJsonLogProvider>();
@@ -208,6 +216,12 @@ public sealed class SandboxEndpointsAndIntegrationTests
         }
         finally
         {
+            instanceLock?.Dispose();
+            if (app is not null)
+            {
+                await app.DisposeAsync();
+            }
+
             Environment.SetEnvironmentVariable(AppEventBus.WebhookEnvVariable, priorWebhook);
             Environment.SetEnvironmentVariable(OtlpJsonExporter.EnvironmentVariableName, priorOtlp);
             if (Directory.Exists(sandboxRoot))

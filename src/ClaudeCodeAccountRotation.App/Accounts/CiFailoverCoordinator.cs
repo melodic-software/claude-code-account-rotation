@@ -157,7 +157,7 @@ internal sealed partial class CiFailoverCoordinator(
             && !result.RateLimited;
         if (succeeded)
         {
-            Roster postRotationRoster = await rosterFile.ReadAsync(cancellationToken);
+            Roster postRotationRoster = await ci.RosterFile.ReadAsync(cancellationToken);
             RosterEntry? postEntry = postRotationRoster.Find(account);
             bool stillHoldsRotatedHalves = postEntry is not null && autoEligibleRoles.Any(role =>
             {
@@ -169,7 +169,7 @@ internal sealed partial class CiFailoverCoordinator(
 
                 bool holdsEligibleToken = allowToken && assignment.HasToken;
                 bool holdsEligibleKey = allowKey
-                    && laneCatalog.IsKeyedNow(assignment.Role)
+                    && ci.LaneCatalog.IsKeyedNow(assignment.Role)
                     && assignment.Role.KeySecret is not null
                     && assignment.HasKey;
                 return holdsEligibleToken || holdsEligibleKey;

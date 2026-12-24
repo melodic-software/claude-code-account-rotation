@@ -4,7 +4,7 @@ set -euo pipefail
 ui_port="${ASPIRE_UI_PORT:-18888}"
 otlp_http_port="${ASPIRE_OTLP_HTTP_PORT:-4318}"
 container_name="${ASPIRE_CONTAINER_NAME:-ccar-aspire-dashboard}"
-image="${ASPIRE_IMAGE:-mcr.microsoft.com/dotnet/aspire-dashboard:9.1}"
+image="${ASPIRE_IMAGE:-mcr.microsoft.com/dotnet/aspire-dashboard:9.1@sha256:bd9d365a596747a7d5eaf68f3d755a527cde4b0be0bc0547894566c16fa204c5}"
 detach=0
 
 for arg in "$@"; do

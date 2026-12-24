@@ -179,4 +179,24 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
             Environment.ExitCode = priorExitCode;
         }
     }
+
+    [Fact]
+    public void ParseReturnsCleanFailureWhenStringArraysContainNonStringElements()
+    {
+        Result<SandboxScenario, string> badRepos = SandboxScenario.Parse("""{"laneRepositories":["org/repo", 123]}""");
+        badRepos.IsFailure.ShouldBeTrue();
+        badRepos.Error.ShouldContain("laneRepositories");
+
+        Result<SandboxScenario, string> badSelected = SandboxScenario.Parse("""
+            {"orgSecrets":[{"name":"REVIEWS_CLAUDE_CODE_OAUTH_TOKEN","selectedRepositories":["org/repo", {"nested":true}]}]}
+            """);
+        badSelected.IsFailure.ShouldBeTrue();
+        badSelected.Error.ShouldContain("selectedRepositories");
+
+        Result<SandboxScenario, string> badHolders = SandboxScenario.Parse("""
+            {"accounts":[{"email":"a@sandbox.test","secondaryHolders":["wsl", 42]}]}
+            """);
+        badHolders.IsFailure.ShouldBeTrue();
+        badHolders.Error.ShouldContain("secondaryHolders");
+    }
 }

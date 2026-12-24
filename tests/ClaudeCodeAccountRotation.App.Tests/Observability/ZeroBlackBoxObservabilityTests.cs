@@ -21,7 +21,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Observability;
 public sealed class ZeroBlackBoxObservabilityTests
 {
     private const int TestPort = 48211;
-    private const int SmallRingCapacity = 16;
+    private const int SmallRingCapacity = 500;
     private const int OversizedBodyLength = 17 * 1024;
     private const int ExpectedTraceIdLength = 32;
     private const int ExpectedSpanIdLength = 16;
@@ -810,7 +810,7 @@ public sealed class ZeroBlackBoxObservabilityTests
         string scriptPath = Path.Combine(repoRoot, "eng", "dev-otel-dashboard.sh");
         File.Exists(scriptPath).ShouldBeTrue();
         string content = File.ReadAllText(scriptPath);
-        content.ShouldContain("mcr.microsoft.com/dotnet/aspire-dashboard:9.1");
+        content.ShouldContain("mcr.microsoft.com/dotnet/aspire-dashboard:9.1@sha256:");
         content.ShouldNotContain(":latest");
         content.ShouldNotContain("DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS");
         content.ShouldContain("127.0.0.1:${ui_port}:18888");

@@ -87,6 +87,18 @@ internal static class CliCommands
             }
         }
 
+        string actor = "cli";
+        if (!string.IsNullOrWhiteSpace(spec.Actor))
+        {
+            actor = spec.Actor;
+        }
+        else if (!string.IsNullOrWhiteSpace(spec.ClientSource))
+        {
+            actor = spec.ClientSource;
+        }
+
+        request.Headers.TryAddWithoutValidation(Observability.RequestTelemetryMiddleware.ActorHeaderName, actor);
+
         if (!string.IsNullOrWhiteSpace(spec.IfNoneMatch))
         {
             request.Headers.TryAddWithoutValidation("If-None-Match", spec.IfNoneMatch);
@@ -326,7 +338,8 @@ internal static class CliCommands
         string PathAndQuery,
         JsonObject? Body,
         string? IfNoneMatch = null,
-        string? ClientSource = null);
+        string? ClientSource = null,
+        string? Actor = null);
 
     internal sealed record CliResponse(int StatusCode, bool IsSuccess, string Body, string? ETag);
 }

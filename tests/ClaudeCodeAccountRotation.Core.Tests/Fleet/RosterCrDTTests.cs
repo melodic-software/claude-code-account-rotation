@@ -570,4 +570,39 @@ public sealed class RosterCrDTTests
         acceptedWithinSkew.Merged.Roster.Find(alice).ShouldBeNull();
         acceptedWithinSkew.Merged.Metadata.Tombstones[alice].DeletedAt.ShouldBe(withinSkew);
     }
+
+    [Fact]
+    public void MergePreservesMachineLocalAcknowledgeSharedBrowserProfile()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+
+        RosterEntry localAlice = new(alice, Alias: "Alice", Browser: BrowserFamily.Chrome, BrowserProfileDirectory: "Profile 1", AcknowledgeSharedBrowserProfile: true);
+        RosterEntry localBob = new(bob, Alias: "Bob", Browser: BrowserFamily.Chrome, BrowserProfileDirectory: "Profile 1", AcknowledgeSharedBrowserProfile: false);
+        RosterSnapshot local = Seed(Roster.Empty.With(localAlice).With(localBob));
+
+        RosterEntry strippedAlice = RosterCrDT.StripMachineLocalFields(localAlice);
+        strippedAlice.AcknowledgeSharedBrowserProfile.ShouldBeFalse();
+        strippedAlice.Browser.ShouldBeNull();
+        strippedAlice.BrowserProfileDirectory.ShouldBeNull();
+
+        RosterSnapshot remote = Edit(
+            local,
+            local.Roster
+                .With(localAlice with { Alias = "Alice Remote", AcknowledgeSharedBrowserProfile = false })
+                .With(localBob with { Notes = "updated-remotely", AcknowledgeSharedBrowserProfile = true }),
+            _t0.AddMinutes(5),
+            _laptop);
+
+        RosterMergeResult merged = RosterCrDT.Merge(local, remote, _t0.AddHours(1));
+        RosterEntry mergedAlice = merged.Merged.Roster.Find(alice)!;
+        mergedAlice.Alias.ShouldBe("Alice Remote");
+        mergedAlice.Browser.ShouldBe(BrowserFamily.Chrome);
+        mergedAlice.BrowserProfileDirectory.ShouldBe("Profile 1");
+        mergedAlice.AcknowledgeSharedBrowserProfile.ShouldBeTrue();
+
+        RosterEntry mergedBob = merged.Merged.Roster.Find(bob)!;
+        mergedBob.Notes.ShouldBe("updated-remotely");
+        mergedBob.AcknowledgeSharedBrowserProfile.ShouldBeFalse();
+    }
 }

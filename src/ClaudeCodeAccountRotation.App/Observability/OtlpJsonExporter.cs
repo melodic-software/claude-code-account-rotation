@@ -297,7 +297,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         Activity? current = Activity.Current;
         string? effectiveTraceId = ResolveActiveTraceId(traceId, current);
-        string? effectiveSpanId = ResolveActiveSpanId(spanId, current);
+        string? effectiveSpanId = ResolveActiveSpanId(spanId, effectiveTraceId, current);
 
         List<KeyValuePair<string, object?>> combinedAttributes =
         [
@@ -674,14 +674,19 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             : null;
     }
 
-    private static string? ResolveActiveSpanId(string? supplied, Activity? current)
+    private static string? ResolveActiveSpanId(string? supplied, string? effectiveTraceId, Activity? current)
     {
         if (!string.IsNullOrWhiteSpace(supplied))
         {
             return supplied.Trim();
         }
 
-        return current is not null && current.SpanId != default
+        if (current is null || current.SpanId == default || current.TraceId == default)
+        {
+            return null;
+        }
+
+        return string.Equals(effectiveTraceId, current.TraceId.ToString(), StringComparison.OrdinalIgnoreCase)
             ? current.SpanId.ToString()
             : null;
     }

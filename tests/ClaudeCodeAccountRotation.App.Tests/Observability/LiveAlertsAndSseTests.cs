@@ -17,6 +17,7 @@ using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -96,7 +97,9 @@ public sealed class LiveAlertsAndSseTests
                 .With(new RosterEntry(spare)),
             Token);
 
+        TaskCompletionSource requestStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Outbound.RequestReceived = requestStarted;
         factory.Outbound.Hold = hold.Task;
         factory.Outbound.EnqueueJson(
             HttpStatusCode.OK,
@@ -109,6 +112,7 @@ public sealed class LiveAlertsAndSseTests
         QuotaRefresh refresh = factory.Services.GetRequiredService<QuotaRefresh>();
         QuotaState state = factory.Services.GetRequiredService<QuotaState>();
         Task run = refresh.RunAsync(RefreshRequest.CiRoleAccounts, Token);
+        await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
 
         await rosterFile.UpdateAsync(
             roster => roster.With(roster.Find(spare)!.ClaimingToken(reviews, today, now.AddSeconds(1))),
@@ -117,6 +121,7 @@ public sealed class LiveAlertsAndSseTests
         hold.SetResult();
         await run;
 
+        factory.Outbound.Requests.Count.ShouldBe(1);
         state.Alerts.ShouldNotBeNull();
         state.Alerts.Alerts.ShouldBeEmpty();
         factory.Desktop.Shown.ShouldBeEmpty();
@@ -529,6 +534,80 @@ public sealed class LiveAlertsAndSseTests
     }
 
     [Fact]
+    public async Task LiveSseSubscriberDetectsChannelOverflowGapAndReplaysOrEmitsResyncRequired()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+        var lifetime = new StubHostLifetime();
+
+        using (var bus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null))
+        {
+            const int recoverableBurst = 75;
+            string sseBody = await CaptureSlowSubscriberSseAsync(bus, clock, lifetime, recoverableBurst, recoverableBurst, Token);
+            List<long> receivedSequences = ParseSseSequences(sseBody, bus.Epoch);
+            receivedSequences.ShouldBe(Enumerable.Range(1, recoverableBurst).Select(static i => (long)i));
+        }
+
+        using (var overflowBus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null))
+        {
+            const int overflowBurst = 120;
+            string body = await CaptureSlowSubscriberSseAsync(overflowBus, clock, lifetime, overflowBurst, expectedDataLines: 1, Token);
+            body.ShouldContain("event: resync_required");
+            body.ShouldContain("event_buffer_overflow");
+            body.ShouldContain($"id: {overflowBus.Epoch}-{overflowBurst}");
+        }
+    }
+
+    private static async Task<string> CaptureSlowSubscriberSseAsync(
+        AppEventBus bus,
+        TimeProvider clock,
+        Microsoft.Extensions.Hosting.IHostApplicationLifetime lifetime,
+        int publishCount,
+        int expectedDataLines,
+        CancellationToken cancellationToken)
+    {
+        using var stream = new GatedSseStream(expectedDataLines);
+        var http = new DefaultHttpContext();
+        http.Response.Body = stream;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        await Task.WhenAll(
+            ClaudeCodeAccountRotation.App.Endpoints.AutomationEndpoints.HandleEventsSseAsync(
+                http,
+                replay: null,
+                bus,
+                clock,
+                lifetime,
+                cts.Token),
+            PublishBurstAndStopAsync(bus, stream, cts, publishCount, cancellationToken));
+
+        return stream.ReadText();
+    }
+
+    private static async Task PublishBurstAndStopAsync(
+        AppEventBus bus,
+        GatedSseStream stream,
+        CancellationTokenSource cts,
+        int publishCount,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await stream.WaitConnectedAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            for (int index = 1; index <= publishCount; index++)
+            {
+                _ = bus.Publish(AppEventTypes.QuotaUpdated, new JsonObject { ["seq"] = index });
+            }
+
+            stream.ReleaseConnectedFlush();
+            await stream.WaitTargetFramesAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        }
+        finally
+        {
+            await cts.CancelAsync();
+        }
+    }
+
+    [Fact]
     public async Task LaneHistorySupportsCursorPaginationAndValidatesQueryParameters()
     {
         await using var factory = new AppFactory();
@@ -669,6 +748,109 @@ public sealed class LiveAlertsAndSseTests
 
     private static UsageLimit Session(double percent, DateTimeOffset resetsAt) =>
         new("session", LimitKind.Session, "session", percent, null, resetsAt, null, IsActive: true);
+
+    private static List<long> ParseSseSequences(string sseBody, string expectedEpoch)
+    {
+        List<long> sequences = [];
+        string prefix = "id: " + expectedEpoch + "-";
+        foreach (string line in sseBody.Split('\n'))
+        {
+            string trimmed = line.Trim();
+            if (trimmed.StartsWith(prefix, StringComparison.Ordinal)
+                && long.TryParse(trimmed[prefix.Length..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long seq))
+            {
+                sequences.Add(seq);
+            }
+        }
+
+        return sequences;
+    }
+
+    private sealed class GatedSseStream(int expectedDataLines) : Stream
+    {
+        private readonly MemoryStream _buffer = new();
+        private readonly SemaphoreSlim _connectedFlushed = new(0, 1);
+        private readonly SemaphoreSlim _releaseGate = new(0, 1);
+        private readonly SemaphoreSlim _targetFramesWritten = new(0, 1);
+        private int _flushCount;
+        private int _dataLineCount;
+        private int _targetSignaled;
+
+        public async Task WaitConnectedAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+            (await _connectedFlushed.WaitAsync(timeout, cancellationToken)).ShouldBeTrue();
+
+        public async Task WaitTargetFramesAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+            (await _targetFramesWritten.WaitAsync(timeout, cancellationToken)).ShouldBeTrue();
+
+        public void ReleaseConnectedFlush() => _releaseGate.Release();
+
+        public string ReadText() => Encoding.UTF8.GetString(_buffer.ToArray());
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _buffer.Length;
+        public override long Position { get => _buffer.Position; set => _buffer.Position = value; }
+
+        public override void Flush() => _buffer.Flush();
+
+        public override async Task FlushAsync(CancellationToken cancellationToken)
+        {
+            await _buffer.FlushAsync(cancellationToken);
+            if (Interlocked.Increment(ref _flushCount) == 1)
+            {
+                _connectedFlushed.Release();
+                await _releaseGate.WaitAsync(cancellationToken);
+            }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            _buffer.Write(buffer, offset, count);
+            TrackDataLines(Encoding.UTF8.GetString(buffer, offset, count));
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _buffer.Write(buffer.Span);
+            TrackDataLines(Encoding.UTF8.GetString(buffer.Span));
+            return ValueTask.CompletedTask;
+        }
+
+        private void TrackDataLines(string chunk)
+        {
+            bool hasData = chunk.Contains("\ndata:", StringComparison.Ordinal) || chunk.StartsWith("data:", StringComparison.Ordinal);
+            if (hasData && Interlocked.Increment(ref _dataLineCount) >= expectedDataLines && Interlocked.Exchange(ref _targetSignaled, 1) == 0)
+            {
+                _targetFramesWritten.Release();
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _connectedFlushed.Dispose();
+                _releaseGate.Dispose();
+                _targetFramesWritten.Dispose();
+                _buffer.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    private sealed class StubHostLifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
+    }
 
     private sealed class RecordingHttpHandler(Action<string> onBody) : HttpMessageHandler
     {

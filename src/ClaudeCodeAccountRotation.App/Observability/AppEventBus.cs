@@ -236,8 +236,14 @@ internal sealed partial class AppEventBus : IDisposable
                 SingleReader = true,
                 SingleWriter = false,
             });
-        _subscribers[id] = channel;
-        return new EventSubscription(this, id, channel.Reader);
+        long startSequence;
+        lock (_historyLock)
+        {
+            startSequence = _nextSequence;
+            _subscribers[id] = channel;
+        }
+
+        return new EventSubscription(this, id, channel.Reader, startSequence);
     }
 
     public void RegisterHandler(Func<AppEvent, CancellationToken, Task> handler)
@@ -501,9 +507,11 @@ internal sealed partial class AppEventBus : IDisposable
         long LatestSequence,
         string? Reason = null);
 
-    internal sealed class EventSubscription(AppEventBus bus, Guid id, ChannelReader<AppEvent> reader) : IDisposable
+    internal sealed class EventSubscription(AppEventBus bus, Guid id, ChannelReader<AppEvent> reader, long startSequence) : IDisposable
     {
         public ChannelReader<AppEvent> Reader => reader;
+
+        public long StartSequence => startSequence;
 
         public void Dispose() => bus.Unsubscribe(id);
     }

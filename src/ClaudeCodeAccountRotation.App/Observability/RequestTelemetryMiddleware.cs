@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -19,6 +20,7 @@ internal sealed partial class RequestTelemetryMiddleware(
     public const string TraceParentHeaderName = "traceparent";
     public const string ActionHeaderName = "X-CCAR-Action";
     public const string ActorHeaderName = "X-CCAR-Actor";
+    public const int ClientClosedRequestStatusCode = 499;
     public const double SlowReadThresholdMs = 500.0;
     private const int DurationRoundingDigits = 2;
 
@@ -33,76 +35,99 @@ internal sealed partial class RequestTelemetryMiddleware(
         string routePath = ResolveRoutePath(context, rawPath);
         string? actionKey = ReadOptionalHeader(context.Request, ActionHeaderName);
 
-        using Activity? activity = StartRequestActivity(context, method, routePath, actionKey);
-        string traceId = ResolveTraceId(activity);
-        string spanId = ResolveSpanId(activity);
-        string traceParent = FormatTraceParent(activity, traceId, spanId);
-
-        if (!string.IsNullOrEmpty(traceId))
-        {
-            context.Response.Headers[TraceIdHeaderName] = traceId;
-        }
-
-        if (!string.IsNullOrEmpty(traceParent))
-        {
-            context.Response.Headers[TraceParentHeaderName] = traceParent;
-        }
+        Activity? priorActivity = Activity.Current;
+        Activity? activity = StartRequestActivity(context, method, routePath, actionKey, priorActivity);
 
         bool useMonotonicClock = ReferenceEquals(_clock, TimeProvider.System);
         long startStamp = useMonotonicClock ? Stopwatch.GetTimestamp() : 0L;
         DateTimeOffset startedAt = _clock.GetUtcNow();
         Exception? unhandled = null;
+        bool clientAborted = false;
 
         try
         {
-            await next(context);
-        }
-        catch (Exception ex)
-        {
-            unhandled = ex;
-            activity?.SetStatus(ActivityStatusCode.Error, RollingJsonLogProvider.RedactSecrets(ex.Message));
-            throw;
+            string traceId = ResolveTraceId(activity);
+            string spanId = ResolveSpanId(activity);
+            string traceParent = FormatTraceParent(activity, traceId, spanId);
+
+            if (!string.IsNullOrEmpty(traceId))
+            {
+                context.Response.Headers[TraceIdHeaderName] = traceId;
+            }
+
+            if (!string.IsNullOrEmpty(traceParent))
+            {
+                context.Response.Headers[TraceParentHeaderName] = traceParent;
+            }
+
+            try
+            {
+                await next(context);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                clientAborted = true;
+                throw;
+            }
+            catch (Exception ex)
+            {
+                unhandled = ex;
+                activity?.SetStatus(ActivityStatusCode.Error, RollingJsonLogProvider.RedactSecrets(ex.Message));
+                throw;
+            }
+            finally
+            {
+                string finalRoutePath = ResolveRoutePath(context, rawPath);
+                if (activity is not null && !string.Equals(finalRoutePath, routePath, StringComparison.Ordinal))
+                {
+                    activity.DisplayName = method + " " + finalRoutePath;
+                    activity.SetTag("url.path", finalRoutePath);
+                }
+
+                double elapsedMs = useMonotonicClock
+                    ? Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds
+                    : Math.Max(0.0, (_clock.GetUtcNow() - startedAt).TotalMilliseconds);
+                double roundedMs = Math.Round(elapsedMs, DurationRoundingDigits);
+                int statusCode = ResolveStatusCode(context.Response.StatusCode, unhandled, clientAborted);
+
+                CompleteActivity(activity, statusCode, unhandled, clientAborted);
+                RequestOutcome outcome = new(
+                    method,
+                    finalRoutePath,
+                    rawPath,
+                    statusCode,
+                    roundedMs,
+                    traceId,
+                    spanId,
+                    actionKey,
+                    IsStreamingResponse(context.Response, rawPath),
+                    clientAborted);
+                RecordStructuredTelemetry(context.Request, outcome, unhandled, startedAt);
+            }
         }
         finally
         {
-            string finalRoutePath = ResolveRoutePath(context, rawPath);
-            if (activity is not null && !string.Equals(finalRoutePath, routePath, StringComparison.Ordinal))
+            activity?.Dispose();
+            if (!ReferenceEquals(Activity.Current, priorActivity))
             {
-                activity.DisplayName = method + " " + finalRoutePath;
-                activity.SetTag("url.path", finalRoutePath);
+                Activity.Current = priorActivity;
             }
-
-            double elapsedMs = useMonotonicClock
-                ? Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds
-                : Math.Max(0.0, (_clock.GetUtcNow() - startedAt).TotalMilliseconds);
-            double roundedMs = Math.Round(elapsedMs, DurationRoundingDigits);
-            int statusCode = unhandled is not null
-                ? StatusCodes.Status500InternalServerError
-                : context.Response.StatusCode;
-
-            CompleteActivity(activity, statusCode, unhandled);
-            RequestOutcome outcome = new(
-                method,
-                finalRoutePath,
-                rawPath,
-                statusCode,
-                roundedMs,
-                traceId,
-                spanId,
-                actionKey);
-            RecordStructuredTelemetry(context.Request, outcome, unhandled, startedAt);
         }
     }
 
-    private Activity? StartRequestActivity(HttpContext context, string method, string path, string? actionKey)
+    private Activity? StartRequestActivity(
+        HttpContext context,
+        string method,
+        string path,
+        string? actionKey,
+        Activity? priorActivity)
     {
         string spanName = method + " " + path;
-        Activity? activity = ShouldParentToExistingActivity(context)
-            ? telemetry.StartActivity(spanName, ActivityKind.Server)
-            : telemetry.StartActivityFromRequest(context, spanName, ActivityKind.Server);
-
+        Activity.Current = null;
+        Activity? activity = telemetry.StartActivityFromRequest(context, spanName, ActivityKind.Server);
         if (activity is null)
         {
+            Activity.Current = priorActivity;
             return null;
         }
 
@@ -116,24 +141,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         return activity;
     }
 
-    private static bool ShouldParentToExistingActivity(HttpContext context)
-    {
-        Activity? current = Activity.Current;
-        if (current is null || current.TraceId == default)
-        {
-            return false;
-        }
-
-        if (!context.Request.Headers.TryGetValue(TraceParentHeaderName, out StringValues incoming) || incoming.Count == 0)
-        {
-            return true;
-        }
-
-        return ActivityContext.TryParse(incoming.ToString(), context.Request.Headers["tracestate"].ToString(), out ActivityContext parsed)
-            && current.TraceId == parsed.TraceId;
-    }
-
-    private static void CompleteActivity(Activity? activity, int statusCode, Exception? unhandled)
+    private static void CompleteActivity(Activity? activity, int statusCode, Exception? unhandled, bool clientAborted)
     {
         if (activity is null)
         {
@@ -141,7 +149,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         }
 
         activity.SetTag("http.response.status_code", statusCode);
-        if (unhandled is not null)
+        if (unhandled is not null || clientAborted)
         {
             return;
         }
@@ -163,20 +171,21 @@ internal sealed partial class RequestTelemetryMiddleware(
         DateTimeOffset startedAt)
     {
         bool isMutating = IsMutatingMethod(record.Method);
-        bool isFailed = record.StatusCode >= StatusCodes.Status400BadRequest || unhandled is not null;
-        bool isSlowRead = !isMutating && !isFailed && record.ElapsedMs > SlowReadThresholdMs;
+        bool isCancelled = record.ClientAborted;
+        bool isFailed = !isCancelled && (record.StatusCode >= StatusCodes.Status400BadRequest || unhandled is not null);
+        bool isSlowRead = !isMutating && !isFailed && !isCancelled && !record.IsStreaming && record.ElapsedMs > SlowReadThresholdMs;
 
-        if (isMutating || isFailed || isSlowRead)
+        if (isMutating || isFailed || isCancelled || isSlowRead)
         {
             EmitRequestLog(record, isFailed, isSlowRead);
         }
 
-        if (!isMutating && !isFailed)
+        if (!isMutating && !isFailed && !isCancelled)
         {
             return;
         }
 
-        if (!isFailed && string.Equals(record.RawPath, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
+        if (!isFailed && !isCancelled && string.Equals(record.RawPath, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -185,7 +194,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string action = string.IsNullOrWhiteSpace(record.ActionKey)
             ? record.Method + " " + record.Path
             : record.ActionKey;
-        string outcome = ResolveOutcome(record.StatusCode, unhandled);
+        string outcome = ResolveOutcome(record.StatusCode, unhandled, isCancelled);
         string summary = BuildSummary(record.Method, record.Path, record.StatusCode, record.ElapsedMs, unhandled);
 
         _ = actionRing.Record(new OperatorActionEntry
@@ -206,6 +215,12 @@ internal sealed partial class RequestTelemetryMiddleware(
     private void EmitRequestLog(RequestOutcome record, bool isFailed, bool isSlowRead)
     {
         string actionText = record.ActionKey ?? "-";
+        if (record.ClientAborted)
+        {
+            LogClientAbortedRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            return;
+        }
+
         if (record.StatusCode >= StatusCodes.Status500InternalServerError)
         {
             LogServerErrorRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
@@ -235,7 +250,21 @@ internal sealed partial class RequestTelemetryMiddleware(
         double ElapsedMs,
         string TraceId,
         string SpanId,
-        string? ActionKey);
+        string? ActionKey,
+        bool IsStreaming,
+        bool ClientAborted);
+
+    private static bool IsStreamingResponse(HttpResponse response, string rawPath)
+    {
+        if (string.Equals(rawPath, "/api/events", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string? contentType = response.ContentType;
+        return !string.IsNullOrWhiteSpace(contentType)
+            && contentType.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string ResolveRoutePath(HttpContext context, string fallbackPath)
     {
@@ -269,6 +298,12 @@ internal sealed partial class RequestTelemetryMiddleware(
             return OperatorActionRing.NormalizeActor(explicitActor);
         }
 
+        string? clientSource = ReadOptionalHeader(request, AssignEndpoints.McpClientHeaderName);
+        if (!string.IsNullOrWhiteSpace(clientSource))
+        {
+            return OperatorActionRing.NormalizeActor(clientSource);
+        }
+
         string userAgent = request.Headers.UserAgent.ToString();
         if (userAgent.Contains("mcp", StringComparison.OrdinalIgnoreCase))
         {
@@ -291,8 +326,25 @@ internal sealed partial class RequestTelemetryMiddleware(
         return "auto";
     }
 
-    private static string ResolveOutcome(int statusCode, Exception? unhandled)
+    private static int ResolveStatusCode(int responseStatusCode, Exception? unhandled, bool clientAborted)
     {
+        if (clientAborted)
+        {
+            return ClientClosedRequestStatusCode;
+        }
+
+        return unhandled is not null
+            ? StatusCodes.Status500InternalServerError
+            : responseStatusCode;
+    }
+
+    private static string ResolveOutcome(int statusCode, Exception? unhandled, bool clientAborted)
+    {
+        if (clientAborted)
+        {
+            return "cancelled";
+        }
+
         if (unhandled is not null || statusCode >= StatusCodes.Status500InternalServerError)
         {
             return "error";
@@ -388,6 +440,18 @@ internal sealed partial class RequestTelemetryMiddleware(
         Level = LogLevel.Warning,
         Message = "HTTP client error method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
     private partial void LogClientErrorRequest(
+        string method,
+        string path,
+        int status,
+        double elapsedMs,
+        string traceId,
+        string spanId,
+        string actionKey);
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "HTTP client aborted method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
+    private partial void LogClientAbortedRequest(
         string method,
         string path,
         int status,

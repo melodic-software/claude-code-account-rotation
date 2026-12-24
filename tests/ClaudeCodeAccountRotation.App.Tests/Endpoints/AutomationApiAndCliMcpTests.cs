@@ -236,6 +236,17 @@ public sealed class AutomationApiAndCliMcpTests
         exitCode.ShouldBe(0, stderr.ToString());
         JsonNode.Parse(stdout.ToString())!["activeSides"].ShouldNotBeNull();
 
+        using var rotateOut = new StringWriter();
+        int rotateExitCode = await CliCommands.ExecuteAsync(
+            "rotate-ci",
+            ["--dry-run"],
+            client,
+            (baseUrl, token),
+            rotateOut,
+            stderr,
+            TestContext.Current.CancellationToken);
+        rotateExitCode.ShouldBe(0, stderr.ToString());
+
         var mcp = new McpStdioServer(client, () => (baseUrl, token));
         string inputScript = string.Join(
             '\n',
@@ -246,7 +257,7 @@ public sealed class AutomationApiAndCliMcpTests
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_burn_plan\",\"arguments\":{}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_diagnostics\",\"arguments\":{\"limit\":5}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"smart_rotate_ci\",\"arguments\":{\"dryRun\":true}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_actions\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_actions\",\"arguments\":{\"limit\":10}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"get_traces\",\"arguments\":{\"limit\":5}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_logs\",\"arguments\":{\"limit\":5}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_events\",\"arguments\":{\"limit\":5}}}",
@@ -288,7 +299,11 @@ public sealed class AutomationApiAndCliMcpTests
 
         JsonNode actionsResp = JsonNode.Parse(responses[6])!;
         actionsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(actionsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"].ShouldNotBeNull();
+        JsonArray actionEntries = JsonNode.Parse(actionsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"]!.AsArray();
+        actionEntries.OfType<JsonObject>().ShouldContain(static e =>
+            e["path"]!.GetValue<string>() == "/api/ci/smart-rotate" && e["actor"]!.GetValue<string>() == "mcp");
+        actionEntries.OfType<JsonObject>().ShouldContain(static e =>
+            e["path"]!.GetValue<string>() == "/api/ci/smart-rotate" && e["actor"]!.GetValue<string>() == "cli");
 
         JsonNode tracesResp = JsonNode.Parse(responses[7])!;
         tracesResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();

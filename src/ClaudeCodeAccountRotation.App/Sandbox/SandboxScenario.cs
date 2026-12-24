@@ -386,18 +386,39 @@ internal sealed record SandboxScenario(
         string machineLabel = JsonText.NonBlank(root, "machineLabel") ?? DefaultMachineLabel;
         DateTimeOffset generatedAt = ReadInstant(root, "generatedAt") ?? DateTimeOffset.UtcNow;
 
-        List<string> laneRepos = root["laneRepositories"] is JsonArray repoArray
-            ? [.. repoArray.Select(static n => n?.GetValue<string>()).Where(static s => !string.IsNullOrWhiteSpace(s)).Select(static s => s!.Trim())]
-            : [.. DefaultLaneRepositories(organization)];
+        List<string> laneRepos;
+        if (root["laneRepositories"] is JsonArray repoArray)
+        {
+            Result<List<string>, string> parsedRepos = ReadStringArray(repoArray, "laneRepositories", trimNonBlank: true);
+            if (parsedRepos.IsFailure)
+            {
+                return Result<SandboxScenario, string>.Failure(parsedRepos.Error);
+            }
+
+            laneRepos = parsedRepos.Value;
+        }
+        else
+        {
+            laneRepos = [.. DefaultLaneRepositories(organization)];
+        }
 
         List<SandboxAccountScenario> accounts = [];
         if (root["accounts"] is JsonArray accountsArray)
         {
             foreach (JsonNode? item in accountsArray)
             {
-                if (item is JsonObject obj && ParseAccount(obj, organization) is SandboxAccountScenario account)
+                if (item is JsonObject obj)
                 {
-                    accounts.Add(account);
+                    Result<SandboxAccountScenario?, string> parsedAccount = ParseAccount(obj, organization);
+                    if (parsedAccount.IsFailure)
+                    {
+                        return Result<SandboxScenario, string>.Failure(parsedAccount.Error);
+                    }
+
+                    if (parsedAccount.Value is SandboxAccountScenario account)
+                    {
+                        accounts.Add(account);
+                    }
                 }
             }
         }
@@ -442,9 +463,18 @@ internal sealed record SandboxScenario(
             {
                 if (item is JsonObject obj && JsonText.NonBlank(obj, "name") is string name)
                 {
-                    List<string>? selected = obj["selectedRepositories"] is JsonArray sel
-                        ? [.. sel.Select(static s => s?.GetValue<string>()).OfType<string>()]
-                        : null;
+                    List<string>? selected = null;
+                    if (obj["selectedRepositories"] is JsonArray sel)
+                    {
+                        Result<List<string>, string> parsedSelected = ReadStringArray(sel, "selectedRepositories", trimNonBlank: false);
+                        if (parsedSelected.IsFailure)
+                        {
+                            return Result<SandboxScenario, string>.Failure(parsedSelected.Error);
+                        }
+
+                        selected = parsedSelected.Value;
+                    }
+
                     orgSecrets.Add(new SandboxOrgSecretScenario(
                         JsonText.NonBlank(obj, "organization") ?? organization,
                         name,
@@ -620,11 +650,11 @@ internal sealed record SandboxScenario(
         })]),
     };
 
-    private static SandboxAccountScenario? ParseAccount(JsonObject obj, string defaultOrg)
+    private static Result<SandboxAccountScenario?, string> ParseAccount(JsonObject obj, string defaultOrg)
     {
         if (JsonText.NonBlank(obj, "email") is not string email)
         {
-            return null;
+            return Result<SandboxAccountScenario?, string>.Success(null);
         }
 
         List<SandboxUsageWindowScenario> windows = [];
@@ -667,11 +697,19 @@ internal sealed record SandboxScenario(
             }
         }
 
-        List<string>? holders = obj["secondaryHolders"] is JsonArray holderArray
-            ? [.. holderArray.Select(static h => h?.GetValue<string>()).Where(static s => !string.IsNullOrWhiteSpace(s)).Select(static s => s!)]
-            : null;
+        List<string>? holders = null;
+        if (obj["secondaryHolders"] is JsonArray holderArray)
+        {
+            Result<List<string>, string> parsedHolders = ReadStringArray(holderArray, "secondaryHolders", trimNonBlank: true);
+            if (parsedHolders.IsFailure)
+            {
+                return Result<SandboxAccountScenario?, string>.Failure(parsedHolders.Error);
+            }
 
-        return new SandboxAccountScenario(
+            holders = parsedHolders.Value;
+        }
+
+        return Result<SandboxAccountScenario?, string>.Success(new SandboxAccountScenario(
             email,
             JsonText.NonBlank(obj, "alias"),
             ReadBool(obj, "isLive"),
@@ -685,7 +723,30 @@ internal sealed record SandboxScenario(
             ReadBool(obj, "hasCiToken"),
             ReadBool(obj, "costSettingsConfirmed"),
             ReadInt(obj, "apiCreditResetDay"),
-            holders);
+            holders));
+    }
+
+    private static Result<List<string>, string> ReadStringArray(JsonArray array, string fieldName, bool trimNonBlank)
+    {
+        List<string> values = new(array.Count);
+        foreach (JsonNode? node in array)
+        {
+            if (node is not JsonValue value || !value.TryGetValue(out string? text))
+            {
+                return Result<List<string>, string>.Failure(fieldName + " must contain only strings");
+            }
+
+            if (!trimNonBlank)
+            {
+                values.Add(text);
+            }
+            else if (!string.IsNullOrWhiteSpace(text))
+            {
+                values.Add(text.Trim());
+            }
+        }
+
+        return Result<List<string>, string>.Success(values);
     }
 
     private static JsonObject BuildLaneCatalogJson(
