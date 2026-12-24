@@ -159,7 +159,7 @@ is_loopback_url() {
 }
 
 current_account_fingerprint() {
-  local instance_file url token body acct
+  local instance_file url token route body acct
   instance_file="$(set -e && resolve_instance_file)"
 
   if [[ -r "$instance_file" ]] && command -v curl >/dev/null 2>&1; then
@@ -168,20 +168,15 @@ current_account_fingerprint() {
       token="${token%$'\r'}"
       is_loopback_url "$url"
       if [[ -n "$url" && -n "$token" && "$REPLY" == "1" ]]; then
-        body="$(printf 'Authorization: Bearer %s\n' "$token" | curl -fsS \
-          --noproxy '*' \
-          --connect-timeout 1 \
-          --max-time 3 \
-          -H @- \
-          "${url%/}/api/status" 2>/dev/null || true)"
-        if [[ -z "$body" ]]; then
+        for route in /api/status /api/dashboard; do
           body="$(printf 'Authorization: Bearer %s\n' "$token" | curl -fsS \
             --noproxy '*' \
             --connect-timeout 1 \
             --max-time 3 \
             -H @- \
-            "${url%/}/api/dashboard" 2>/dev/null || true)"
-        fi
+            "${url%/}$route" 2>/dev/null || true)"
+          [[ -z "$body" ]] || break
+        done
         if [[ -n "$body" ]]; then
           if command -v jq >/dev/null 2>&1; then
             acct="$(printf '%s' "$body" | jq -r -f "$script_dir/resolve-active-account.jq" --arg target_side "$target_side" 2>/dev/null | head -n 1 || true)"
@@ -283,17 +278,15 @@ while true; do
 
   if ((attempt == 0)); then
     cmd=("$claude_bin" -p --session-id "$session_id")
-    if ((${#claude_flags[@]} > 0)); then
-      cmd+=("${claude_flags[@]}")
-    fi
-    cmd+=(-- "$initial_prompt")
+    prompt="$initial_prompt"
   else
     cmd=("$claude_bin" -p --resume "$session_id" --allow-account-switch)
-    if ((${#claude_flags[@]} > 0)); then
-      cmd+=("${claude_flags[@]}")
-    fi
-    cmd+=(-- "$resume_prompt")
+    prompt="$resume_prompt"
   fi
+  if ((${#claude_flags[@]} > 0)); then
+    cmd+=("${claude_flags[@]}")
+  fi
+  cmd+=(-- "$prompt")
 
   set +e
   "${cmd[@]}" 2>"$stderr_log"
@@ -312,22 +305,16 @@ while true; do
     exit "$exit_code"
   fi
 
+  ((exit_code != 0)) || exit_code=1
+
   if ((attempt >= max_retries)); then
     printf '[claude-loop-wrapper] Reached max retries (%d) for session %s.\n' "$max_retries" "$session_id" >&2
-    if ((exit_code != 0)); then
-      exit "$exit_code"
-    else
-      exit 1
-    fi
+    exit "$exit_code"
   fi
 
   wait_for_account_switch "$before_account"
   if [[ "$REPLY" != "1" ]]; then
-    if ((exit_code != 0)); then
-      exit "$exit_code"
-    else
-      exit 1
-    fi
+    exit "$exit_code"
   fi
   attempt=$((attempt + 1))
 done

@@ -73,9 +73,6 @@ function Invoke-WithSessionLock {
 function Write-JsonAtomic {
     param([string]$Path, [string]$Json)
     $dir = Split-Path -Parent $Path
-    if (-not (Test-Path -LiteralPath $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    }
     $tmp = Join-Path $dir ('.' + (Split-Path -Leaf $Path) + '.tmp.' + $PID)
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($tmp, $Json, $utf8NoBom)
@@ -170,7 +167,7 @@ try {
             }
             $json = $doc | ConvertTo-Json -Depth 6 -Compress
             Write-JsonAtomic -Path $checkpoint -Json $json
-        } elseif ($eventName -eq 'SubagentStop') {
+        } else {
             if (-not (Test-Path -LiteralPath $checkpoint)) {
                 return
             }

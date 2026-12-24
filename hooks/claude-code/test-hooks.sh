@@ -9,14 +9,19 @@ loop_wrapper="$script_dir/claude-loop-wrapper.sh"
 
 work_dir="$(mktemp -d)"
 server_pids=()
+stop_mock_leader() {
+  local pid="$1"
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+
 cleanup() {
   local pid
   if ((${#server_pids[@]} > 0)); then
     for pid in "${server_pids[@]}"; do
-      if [[ -n "$pid" ]]; then
-        kill "$pid" 2>/dev/null || true
-        wait "$pid" 2>/dev/null || true
-      fi
+      stop_mock_leader "$pid"
     done
   fi
   rm -rf "$work_dir"
@@ -76,12 +81,10 @@ start_mock_leader() {
   return 0
 }
 
-stop_mock_leader() {
-  local pid="$1"
-  if [[ -n "$pid" ]]; then
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
+write_instance_file() {
+  local port_file="$1"
+  local instance_file="$2"
+  printf 'http://127.0.0.1:%s\n%s\n' "$(cat "$port_file")" "$test_token" >"$instance_file"
 }
 
 out="$(printf '{"hook_event_name":"SubagentStart","session_id":"sess-clean-1","agent_id":"agent-a","agent_type":"Explore"}' |
@@ -136,10 +139,8 @@ start_mock_leader "$mock_req_file" "$mock_port_file"
 if [[ -n "$REPLY" ]]; then
   mock_leader_running=1
   mock_pid="$REPLY"
-  mock_port="$(cat "$mock_port_file")"
   mkdir -p "$XDG_DATA_HOME/claude-code-account-rotation"
-  printf 'http://127.0.0.1:%s\n%s\n' "$mock_port" "$test_token" \
-    >"$XDG_DATA_HOME/claude-code-account-rotation/instance.url"
+  write_instance_file "$mock_port_file" "$XDG_DATA_HOME/claude-code-account-rotation/instance.url"
 fi
 
 printf '{"hook_event_name":"SubagentStart","session_id":"sess-int-1","agent_id":"agent-01","agent_type":"Explore","agent_transcript_path":"/tmp/sessions/agent-01.jsonl"}' |
@@ -199,9 +200,8 @@ if ((mock_leader_running == 1)); then
     start_mock_leader "$direct_req_file" "$direct_port_file"
     if [[ -n "$REPLY" ]]; then
       direct_pid="$REPLY"
-      direct_port="$(cat "$direct_port_file")"
       direct_instance="$work_dir/direct-instance.url"
-      printf 'http://127.0.0.1:%s\n%s\n' "$direct_port" "$test_token" >"$direct_instance"
+      write_instance_file "$direct_port_file" "$direct_instance"
       out="$(http_proxy="$proxy_url" HTTP_PROXY="$proxy_url" CCAR_INSTANCE_URL_FILE="$direct_instance" \
         bash "$stop_failure_hook" <<<'{"hook_event_name":"StopFailure","session_id":"sess-noproxy","error_type":"rate_limit"}')"
       assert_zero_bytes "StopFailure loopback with http_proxy set" "$out"
@@ -390,9 +390,8 @@ JSON
   start_mock_leader "$status_req_file" "$status_port_file" --status-file "$status_json" --max-requests 0
   if [[ -n "$REPLY" ]]; then
     status_pid="$REPLY"
-    status_port="$(cat "$status_port_file")"
     status_instance="$work_dir/status-instance.url"
-    printf 'http://127.0.0.1:%s\n%s\n' "$status_port" "$test_token" >"$status_instance"
+    write_instance_file "$status_port_file" "$status_instance"
     status_args_log="$work_dir/status-args.log"
 
     switch_script="$work_dir/switch-status.sh"
@@ -460,9 +459,8 @@ SH
     --max-requests 0
   if [[ -n "$REPLY" ]]; then
     winonly_pid="$REPLY"
-    winonly_port="$(cat "$winonly_port_file")"
     winonly_instance="$work_dir/winonly-instance.url"
-    printf 'http://127.0.0.1:%s\n%s\n' "$winonly_port" "$test_token" >"$winonly_instance"
+    write_instance_file "$winonly_port_file" "$winonly_instance"
     printf 'wsl-auth-one@example.test\n' >"$mock_acct_file"
     winonly_args_log="$work_dir/winonly-args.log"
 
@@ -491,9 +489,8 @@ SH
   start_mock_leader "$dash_req_file" "$dash_port_file" --dashboard-file "$dash_json" --max-requests 0
   if [[ -n "$REPLY" ]]; then
     dash_pid="$REPLY"
-    dash_port="$(cat "$dash_port_file")"
     dash_instance="$work_dir/dash-instance.url"
-    printf 'http://127.0.0.1:%s\n%s\n' "$dash_port" "$test_token" >"$dash_instance"
+    write_instance_file "$dash_port_file" "$dash_instance"
     dash_args_log="$work_dir/dash-args.log"
     dash_switch_cmd="sleep 0.2; printf '{\"localSide\":\"windows\",\"liveAccount\":{\"email\":\"dash-two@example.test\"}}\n' >'$dash_json.tmp' && mv -f '$dash_json.tmp' '$dash_json'"
 
@@ -599,5 +596,65 @@ for pid in "${pids[@]}"; do
 done
 [[ ! -e "$state_dir/sess-concurrent.json" ]] || fail "concurrent checkpoint not deleted after all 20 stops"
 pass "20-way concurrent SubagentStart and SubagentStop serialize cleanly without lost updates"
+
+printf 'not json\n' >"$state_dir/sess-corrupt.json"
+printf '{"hook_event_name":"SubagentStart","session_id":"sess-corrupt","agent_id":"c-1","agent_type":"Explore","agent_transcript_path":"/tmp/c-1.jsonl"}' |
+  bash "$checkpoint_hook" >/dev/null
+corrupt_doc="$(jq -c 'del(.active_subagents[].started_at)' "$state_dir/sess-corrupt.json")"
+[[ "$corrupt_doc" == '{"session_id":"sess-corrupt","interrupted":false,"error_type":null,"interrupted_at":null,"active_subagents":[{"agent_id":"c-1","agent_type":"Explore","agent_transcript_path":"/tmp/c-1.jsonl"}]}' ]] ||
+  fail "corrupt checkpoint was not replaced by a new one: $corrupt_doc"
+rm -f "$state_dir/sess-corrupt.json"
+pass "SubagentStart replaces a corrupt checkpoint"
+
+expected_recovery() {
+  local header='[ccar-recovery] Previous turn stopped (rate_limit at 2026-01-02T03:04:05Z);'
+  local line_one='- r-1 (Explore) transcript=/tmp/r-1.jsonl'
+  local many_footer='Verify partial results or re-run interrupted subagents before continuing.'
+  case "$1" in
+    1) printf '%s\n' "$header 1 interrupted subagent:" "$line_one" 'Verify partial results or re-run the interrupted subagent before continuing.' ;;
+    2) printf '%s\n' "$header 2 interrupted subagents:" "$line_one" '- r-2 (unknown)' "$many_footer" ;;
+    *) printf '%s\n' "$header 4 interrupted subagents:" "$line_one" '- r-2 (unknown) (+2 more: r-3(worker):/tmp/r-3.jsonl, unknown(worker))' "$many_footer" ;;
+  esac
+}
+
+for recovery_path in "$PATH" "$no_jq_bin"; do
+  for recovery_count in 1 2 4; do
+    jq -nc --argjson count "$recovery_count" '{
+      session_id: "sess-text", interrupted: true, error_type: "rate_limit", interrupted_at: "2026-01-02T03:04:05Z",
+      active_subagents: [
+        {agent_id: "r-1", agent_type: "Explore", agent_transcript_path: "/tmp/r-1.jsonl"},
+        {agent_id: "r-2"},
+        {agent_id: "r-3", agent_type: "worker", agent_transcript_path: "/tmp/r-3.jsonl"},
+        {agent_type: "worker", agent_transcript_path: ""}
+      ][:$count]
+    }' >"$state_dir/sess-text.json"
+    recovery_text="$(PATH="$recovery_path" bash "$resume_hook" <<<'{"source":"resume","session_id":"sess-text"}')"
+    expected_text="$(set -e && expected_recovery "$recovery_count")"
+    [[ "$recovery_text" == "$expected_text" ]] ||
+      fail "unexpected recovery text for $recovery_count subagents: $recovery_text"
+    [[ ! -e "$state_dir/sess-text.json" ]] || fail "recovery for $recovery_count subagents kept the checkpoint"
+  done
+done
+pass "Recovery text is identical with jq and with the python3 fallback for 1, 2, and 4 subagents"
+
+for agent in py-a py-b; do
+  PATH="$no_jq_bin" bash "$checkpoint_hook" \
+    <<<"{\"hook_event_name\":\"SubagentStart\",\"session_id\":\"sess-py-stop\",\"agent_id\":\"$agent\"}"
+done
+PATH="$no_jq_bin" bash "$checkpoint_hook" \
+  <<<'{"hook_event_name":"SubagentStop","session_id":"sess-py-stop","agent_id":"py-a"}'
+py_remaining="$(jq -r '[.active_subagents[].agent_id] | join(",")' "$state_dir/sess-py-stop.json")"
+[[ "$py_remaining" == "py-b" ]] || fail "python3 fallback kept the wrong subagents after a stop: $py_remaining"
+PATH="$no_jq_bin" bash "$checkpoint_hook" \
+  <<<'{"hook_event_name":"SubagentStop","session_id":"sess-py-stop","agent_id":"py-b"}'
+[[ ! -e "$state_dir/sess-py-stop.json" ]] || fail "python3 fallback kept the checkpoint after the last stop"
+pass "Python3 fallback removes stopped subagents and the empty checkpoint"
+
+sides_json='{"localSide":"windows","sides":[{"side":"windows","account":"remote@example.test"},{"side":"wsl","current":true,"account":"wsl@example.test"},{"side":"windows","isLocal":true,"account":"","email":"local@example.test"}]}'
+py_sides="$(python3 "$script_dir/resolve-active-account.py" <<<"$sides_json")"
+[[ "$py_sides" == "local@example.test" ]] || fail "resolve-active-account.py sides expected local@example.test, got: $py_sides"
+py_sides_wsl="$(python3 "$script_dir/resolve-active-account.py" --side wsl <<<"$sides_json")"
+[[ "$py_sides_wsl" == "wsl@example.test" ]] || fail "resolve-active-account.py sides --side wsl expected wsl@example.test, got: $py_sides_wsl"
+pass "resolve-active-account.py reads the local entry from sides"
 
 printf '\nAll %d hook smoke tests passed.\n' "$passed"

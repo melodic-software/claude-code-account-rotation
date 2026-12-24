@@ -25,11 +25,8 @@ internal sealed record DiagnosticEntry(
 internal sealed class DiagnosticsRingBuffer
 {
     private readonly Lock _mutex = new();
-    private readonly DiagnosticEntry[] _buffer;
+    private readonly RingBuffer<DiagnosticEntry> _entries;
     private readonly TimeProvider _clock;
-    private int _head;
-    private int _count;
-    private long _totalRecorded;
 
     public DiagnosticsRingBuffer(ObservabilityOptions? options = null, TimeProvider? clock = null)
     {
@@ -38,11 +35,22 @@ internal sealed class DiagnosticsRingBuffer
             effective.DiagnosticsRingCapacity,
             ObservabilityOptions.MinDiagnosticsRingCapacity,
             ObservabilityOptions.MaxDiagnosticsRingCapacity);
-        _buffer = new DiagnosticEntry[capacity];
+        _entries = new RingBuffer<DiagnosticEntry>(capacity);
         _clock = clock ?? TimeProvider.System;
     }
 
-    public int Capacity => _buffer.Length;
+    public int Capacity => _entries.Capacity;
+
+    public int Count
+    {
+        get
+        {
+            lock (_mutex)
+            {
+                return _entries.Count;
+            }
+        }
+    }
 
     public long TotalRecorded
     {
@@ -50,7 +58,7 @@ internal sealed class DiagnosticsRingBuffer
         {
             lock (_mutex)
             {
-                return _totalRecorded;
+                return _entries.TotalAdded;
             }
         }
     }
@@ -59,25 +67,16 @@ internal sealed class DiagnosticsRingBuffer
     {
         ArgumentNullException.ThrowIfNull(entry);
         Activity? current = Activity.Current;
-        string? traceId = entry.TraceId ?? (current is not null && current.TraceId != default ? current.TraceId.ToString() : null);
-        string? spanId = entry.SpanId ?? (current is not null && current.SpanId != default ? current.SpanId.ToString() : null);
         DiagnosticEntry scrubbed = entry with
         {
             Message = RollingJsonLogProvider.RedactSecrets(entry.Message),
             Detail = entry.Detail is null ? null : RollingJsonLogProvider.RedactSecrets(entry.Detail),
-            TraceId = traceId,
-            SpanId = spanId,
+            TraceId = entry.TraceId ?? ActivityIds.TraceIdOf(current),
+            SpanId = entry.SpanId ?? ActivityIds.SpanIdOf(current),
         };
         lock (_mutex)
         {
-            _buffer[_head] = scrubbed;
-            _head = (_head + 1) % _buffer.Length;
-            if (_count < _buffer.Length)
-            {
-                _count++;
-            }
-
-            _totalRecorded++;
+            _entries.Add(scrubbed);
         }
     }
 
@@ -112,15 +111,7 @@ internal sealed class DiagnosticsRingBuffer
     {
         lock (_mutex)
         {
-            int take = limit is int requested && requested > 0 ? Math.Min(requested, _count) : _count;
-            var result = new DiagnosticEntry[take];
-            for (int index = 0; index < take; index++)
-            {
-                int slot = (_head - 1 - index + _buffer.Length) % _buffer.Length;
-                result[index] = _buffer[slot];
-            }
-
-            return result;
+            return _entries.Newest(limit);
         }
     }
 
@@ -129,23 +120,9 @@ internal sealed class DiagnosticsRingBuffer
         DateTimeOffset cutoff = _clock.GetUtcNow() - window;
         lock (_mutex)
         {
-            int errors = 0;
-            for (int index = 0; index < _count; index++)
-            {
-                int slot = (_head - 1 - index + _buffer.Length) % _buffer.Length;
-                DiagnosticEntry entry = _buffer[slot];
-                if (entry.Timestamp < cutoff)
-                {
-                    break;
-                }
-
-                if (string.Equals(entry.Level, "error", StringComparison.OrdinalIgnoreCase))
-                {
-                    errors++;
-                }
-            }
-
-            return errors;
+            return _entries.NewestFirst()
+                .TakeWhile(entry => entry.Timestamp >= cutoff)
+                .Count(static entry => string.Equals(entry.Level, "error", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -202,7 +179,7 @@ internal sealed class DiagnosticsHealthCheck(
         int recentErrors = ringBuffer.CountRecentErrors(TimeSpan.FromMinutes(15));
         Dictionary<string, object> data = new(StringComparer.Ordinal)
         {
-            ["ringBufferCount"] = ringBuffer.Snapshot().Count,
+            ["ringBufferCount"] = ringBuffer.Count,
             ["ringBufferCapacity"] = ringBuffer.Capacity,
             ["recentErrors15m"] = recentErrors,
         };

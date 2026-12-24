@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Endpoints;
@@ -25,6 +26,8 @@ internal sealed partial class RequestTelemetryMiddleware(
     private const int DurationRoundingDigits = 2;
     private const int MaxTelemetryFieldLength = 80;
 
+    private static readonly ConcurrentDictionary<string, string> _routeTemplates = new(StringComparer.Ordinal);
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task InvokeAsync(HttpContext context)
@@ -47,9 +50,10 @@ internal sealed partial class RequestTelemetryMiddleware(
 
         try
         {
-            string traceId = ResolveTraceId(activity);
-            string spanId = ResolveSpanId(activity);
-            string traceParent = FormatTraceParent(activity, traceId, spanId);
+            Activity? effective = activity ?? Activity.Current;
+            string traceId = ActivityIds.TraceIdOf(effective) ?? string.Empty;
+            string spanId = ActivityIds.SpanIdOf(effective) ?? string.Empty;
+            string traceParent = FormatTraceParent(effective);
 
             if (!string.IsNullOrEmpty(traceId))
             {
@@ -237,7 +241,7 @@ internal sealed partial class RequestTelemetryMiddleware(
 
         string actor = InferActor(request, record.RawPath);
         string action = string.IsNullOrWhiteSpace(record.ActionKey)
-            ? ScrubControlCharsAndClamp(record.Method + " " + record.Path, MaxTelemetryFieldLength)
+            ? ScrubControlCharsAndClamp(record.Method + " " + record.Path)
             : record.ActionKey;
         string outcome = ResolveOutcome(record.StatusCode, unhandled, isCancelled);
         string summary = BuildSummary(record.Method, record.Path, record.StatusCode, record.ElapsedMs, unhandled);
@@ -326,8 +330,8 @@ internal sealed partial class RequestTelemetryMiddleware(
             return null;
         }
 
-        string normalized = routePattern.StartsWith('/') ? routePattern : "/" + routePattern;
-        return ScrubControlCharsAndClamp(RollingJsonLogProvider.RedactSecrets(normalized), MaxTelemetryFieldLength);
+        return _routeTemplates.GetOrAdd(routePattern, static pattern =>
+            ScrubControlCharsAndClamp(RollingJsonLogProvider.RedactSecrets(pattern.StartsWith('/') ? pattern : "/" + pattern)));
     }
 
     private static string ResolveRoutePath(HttpContext context, string fallbackPath)
@@ -373,8 +377,7 @@ internal sealed partial class RequestTelemetryMiddleware(
             return "mcp";
         }
 
-        if (userAgent.Contains("ccar-cli", StringComparison.OrdinalIgnoreCase)
-            || userAgent.Contains("cli", StringComparison.OrdinalIgnoreCase))
+        if (userAgent.Contains("cli", StringComparison.OrdinalIgnoreCase))
         {
             return "cli";
         }
@@ -446,18 +449,18 @@ internal sealed partial class RequestTelemetryMiddleware(
         string decoded = AppEventBus.DecodePercentEncoding(value);
         string redacted = RollingJsonLogProvider.RedactSecrets(decoded);
         string hashed = AppEventBus.HashEmailsInText(redacted);
-        return ScrubControlCharsAndClamp(hashed, MaxTelemetryFieldLength);
+        return ScrubControlCharsAndClamp(hashed);
     }
 
-    private static string ScrubControlCharsAndClamp(string value, int maxLength)
+    private static string ScrubControlCharsAndClamp(string value)
     {
         if (string.IsNullOrEmpty(value))
         {
             return string.Empty;
         }
 
-        int len = Math.Min(value.Length, maxLength);
-        Span<char> buffer = len <= 128 ? stackalloc char[len] : new char[len];
+        int len = Math.Min(value.Length, MaxTelemetryFieldLength);
+        Span<char> buffer = stackalloc char[len];
         for (int index = 0; index < len; index++)
         {
             char ch = value[index];
@@ -478,40 +481,8 @@ internal sealed partial class RequestTelemetryMiddleware(
         return string.IsNullOrEmpty(raw) ? null : RollingJsonLogProvider.RedactSecrets(raw);
     }
 
-    private static string ResolveTraceId(Activity? activity)
-    {
-        Activity? effective = activity ?? Activity.Current;
-        return effective is not null && effective.TraceId != default
-            ? effective.TraceId.ToString()
-            : string.Empty;
-    }
-
-    private static string ResolveSpanId(Activity? activity)
-    {
-        Activity? effective = activity ?? Activity.Current;
-        return effective is not null && effective.SpanId != default
-            ? effective.SpanId.ToString()
-            : string.Empty;
-    }
-
-    private static string FormatTraceParent(Activity? activity, string traceId, string spanId)
-    {
-        Activity? effective = activity ?? Activity.Current;
-        if (effective is not null
-            && !string.IsNullOrEmpty(effective.Id)
-            && effective.Id.StartsWith("00-", StringComparison.Ordinal))
-        {
-            return effective.Id;
-        }
-
-        if (string.IsNullOrEmpty(traceId) || string.IsNullOrEmpty(spanId))
-        {
-            return string.Empty;
-        }
-
-        string flags = effective is { Recorded: true } ? "01" : "00";
-        return "00-" + traceId + "-" + spanId + "-" + flags;
-    }
+    private static string FormatTraceParent(Activity? activity) =>
+        activity?.Id is string id && id.StartsWith("00-", StringComparison.Ordinal) ? id : string.Empty;
 
     [LoggerMessage(
         Level = LogLevel.Information,

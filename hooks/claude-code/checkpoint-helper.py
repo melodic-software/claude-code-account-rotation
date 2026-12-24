@@ -20,18 +20,17 @@ class CheckpointUpdate:
 def load_json_dict(raw: str) -> dict[str, object] | None:
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
+    except ValueError:
         return None
     return data if isinstance(data, dict) else None
 
 
 def load_json_file(path: pathlib.Path) -> dict[str, object] | None:
     try:
-        with path.open(encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, json.JSONDecodeError, ValueError):
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    return load_json_dict(raw)
 
 
 def parse_checkpoint(raw: str) -> int:
@@ -74,6 +73,15 @@ def write_atomic(checkpoint: pathlib.Path, doc: dict[str, object]) -> None:
     tmp_file.replace(checkpoint)
 
 
+def other_subagents(doc: dict[str, object], agent_id: str) -> list[dict[str, object]]:
+    subs = doc.get("active_subagents")
+    return [
+        item
+        for item in (subs if isinstance(subs, list) else [])
+        if isinstance(item, dict) and item.get("agent_id") != agent_id
+    ]
+
+
 def update_checkpoint(req: CheckpointUpdate) -> int:
     if req.event == "SubagentStart":
         now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -84,16 +92,10 @@ def update_checkpoint(req: CheckpointUpdate) -> int:
             "interrupted_at": None,
             "active_subagents": [],
         }
-        if req.checkpoint.is_file():
-            loaded = load_json_file(req.checkpoint)
-            if loaded is not None:
-                doc.update(loaded)
-        raw_subs = doc.get("active_subagents")
-        existing = [
-            item
-            for item in (raw_subs if isinstance(raw_subs, list) else [])
-            if isinstance(item, dict) and item.get("agent_id") != req.agent_id
-        ]
+        loaded = load_json_file(req.checkpoint)
+        if loaded is not None:
+            doc.update(loaded)
+        existing = other_subagents(doc, req.agent_id)
         existing.append(
             {
                 "agent_id": req.agent_id,
@@ -106,17 +108,10 @@ def update_checkpoint(req: CheckpointUpdate) -> int:
         doc["active_subagents"] = existing
         write_atomic(req.checkpoint, doc)
     elif req.event == "SubagentStop":
-        if not req.checkpoint.is_file():
-            return 0
         loaded = load_json_file(req.checkpoint)
         if loaded is None:
             return 0
-        raw_subs = loaded.get("active_subagents")
-        remaining = [
-            item
-            for item in (raw_subs if isinstance(raw_subs, list) else [])
-            if isinstance(item, dict) and item.get("agent_id") != req.agent_id
-        ]
+        remaining = other_subagents(loaded, req.agent_id)
         if not remaining:
             with contextlib.suppress(OSError):
                 req.checkpoint.unlink()
@@ -127,9 +122,6 @@ def update_checkpoint(req: CheckpointUpdate) -> int:
 
 
 def mark_interrupted(checkpoint: pathlib.Path, error_type: str, now: str) -> int:
-    if not checkpoint.is_file():
-        print(0)
-        return 0
     doc = load_json_file(checkpoint)
     if doc is None:
         print(0)
@@ -175,9 +167,19 @@ def format_line(item: dict[str, object]) -> str:
     return f"- {aid} ({atype}){suffix}"
 
 
+def format_overflow(items: list[object]) -> str:
+    extra = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        aid = str(item.get("agent_id") or "unknown")
+        atype = str(item.get("agent_type") or "unknown")
+        tp = str(item.get("agent_transcript_path") or "")
+        extra.append(f"{aid}({atype}):{tp}" if tp else f"{aid}({atype})")
+    return f" (+{len(items)} more: {', '.join(extra)})"
+
+
 def recover_resume(checkpoint: pathlib.Path) -> int:
-    if not checkpoint.is_file():
-        return 0
     doc = load_json_file(checkpoint)
     if doc is None:
         return 0
@@ -191,44 +193,18 @@ def recover_resume(checkpoint: pathlib.Path) -> int:
         checkpoint.unlink()
 
     count = len(subs)
-    if count == 1:
-        print(
-            f"[ccar-recovery] Previous turn stopped ({error_type} at {interrupted_at}); "
-            "1 interrupted subagent:"
-        )
-        print(format_line(subs[0]))
-        print(
-            "Verify partial results or re-run the interrupted subagent before continuing."
-        )
-    elif count == 2:
-        print(
-            f"[ccar-recovery] Previous turn stopped ({error_type} at {interrupted_at}); "
-            "2 interrupted subagents:"
-        )
-        print(format_line(subs[0]))
-        print(format_line(subs[1]))
-        print(
-            "Verify partial results or re-run interrupted subagents before continuing."
-        )
-    else:
-        extra = []
-        for item in subs[2:]:
-            if not isinstance(item, dict):
-                continue
-            aid = str(item.get("agent_id") or "unknown")
-            atype = str(item.get("agent_type") or "unknown")
-            tp = str(item.get("agent_transcript_path") or "")
-            extra.append(f"{aid}({atype}):{tp}" if tp else f"{aid}({atype})")
-        extra_str = ", ".join(extra)
-        print(
-            f"[ccar-recovery] Previous turn stopped ({error_type} at {interrupted_at}); "
-            f"{count} interrupted subagents:"
-        )
-        print(format_line(subs[0]))
-        print(f"{format_line(subs[1])} (+{count - 2} more: {extra_str})")
-        print(
-            "Verify partial results or re-run interrupted subagents before continuing."
-        )
+    noun = "subagent" if count == 1 else "subagents"
+    target = "the interrupted subagent" if count == 1 else "interrupted subagents"
+    print(
+        f"[ccar-recovery] Previous turn stopped ({error_type} at {interrupted_at}); "
+        f"{count} interrupted {noun}:"
+    )
+    print(format_line(subs[0]))
+    if count > 1:
+        rest = subs[2:]
+        overflow = format_overflow(rest) if rest else ""
+        print(f"{format_line(subs[1])}{overflow}")
+    print(f"Verify partial results or re-run {target} before continuing.")
     return 0
 
 

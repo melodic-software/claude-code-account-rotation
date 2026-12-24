@@ -45,18 +45,15 @@ internal sealed class OperatorActionRing
     };
 
     private readonly Lock _mutex = new();
-    private readonly OperatorActionEntry[] _buffer;
-    private int _head;
-    private int _count;
-    private long _totalRecorded;
+    private readonly RingBuffer<OperatorActionEntry> _entries;
 
     public OperatorActionRing(int capacity = DefaultCapacity)
     {
         int bounded = Math.Clamp(capacity, MinCapacity, MaxCapacity);
-        _buffer = new OperatorActionEntry[bounded];
+        _entries = new RingBuffer<OperatorActionEntry>(bounded);
     }
 
-    public int Capacity => _buffer.Length;
+    public int Capacity => _entries.Capacity;
 
     public long TotalRecorded
     {
@@ -64,7 +61,7 @@ internal sealed class OperatorActionRing
         {
             lock (_mutex)
             {
-                return _totalRecorded;
+                return _entries.TotalAdded;
             }
         }
     }
@@ -83,77 +80,41 @@ internal sealed class OperatorActionRing
     public OperatorActionEntry Record(OperatorActionEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        string? traceId = ResolveTraceId(entry.TraceId);
+        bool needsId = string.IsNullOrWhiteSpace(entry.ActionId);
+        OperatorActionEntry scrubbed = entry with
+        {
+            ActionId = needsId ? string.Empty : RollingJsonLogProvider.RedactSecrets(entry.ActionId.Trim()),
+            TraceId = ActivityIds.ResolveTraceId(entry.TraceId, Activity.Current),
+            Actor = NormalizeActor(entry.Actor),
+            Action = RollingJsonLogProvider.RedactSecrets(entry.Action),
+            Method = entry.Method.Trim().ToUpperInvariant(),
+            Path = RollingJsonLogProvider.RedactSecrets(entry.Path),
+            DurationMs = Math.Round(Math.Max(0.0, entry.DurationMs), DurationRoundingDigits),
+            Outcome = RollingJsonLogProvider.RedactSecrets(entry.Outcome),
+            Summary = RollingJsonLogProvider.RedactSecrets(entry.Summary),
+        };
 
         lock (_mutex)
         {
-            long nextId = _totalRecorded + 1;
-            string actionId = string.IsNullOrWhiteSpace(entry.ActionId)
-                ? "act-" + nextId.ToString(CultureInfo.InvariantCulture)
-                : RollingJsonLogProvider.RedactSecrets(entry.ActionId.Trim());
-
-            OperatorActionEntry scrubbed = entry with
+            if (needsId)
             {
-                ActionId = actionId,
-                TraceId = traceId,
-                Actor = NormalizeActor(entry.Actor),
-                Action = RollingJsonLogProvider.RedactSecrets(entry.Action),
-                Method = entry.Method.Trim().ToUpperInvariant(),
-                Path = RollingJsonLogProvider.RedactSecrets(entry.Path),
-                DurationMs = Math.Round(Math.Max(0.0, entry.DurationMs), DurationRoundingDigits),
-                Outcome = RollingJsonLogProvider.RedactSecrets(entry.Outcome),
-                Summary = RollingJsonLogProvider.RedactSecrets(entry.Summary),
-            };
-
-            _buffer[_head] = scrubbed;
-            _head = (_head + 1) % _buffer.Length;
-            if (_count < _buffer.Length)
-            {
-                _count++;
+                long nextId = _entries.TotalAdded + 1;
+                scrubbed = scrubbed with { ActionId = "act-" + nextId.ToString(CultureInfo.InvariantCulture) };
             }
 
-            _totalRecorded = nextId;
+            _entries.Add(scrubbed);
             return scrubbed;
         }
     }
 
     public IReadOnlyList<OperatorActionEntry> Snapshot(int? limit = null, string? traceId = null)
     {
-        string? normalizedTraceId = string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim();
+        string? wanted = string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim();
         lock (_mutex)
         {
-            int maxItems = limit is int requested && requested > 0
-                ? Math.Min(requested, _count)
-                : _count;
-            List<OperatorActionEntry> result = new(maxItems);
-
-            for (int index = 0; index < _count && result.Count < maxItems; index++)
-            {
-                int slot = (_head - 1 - index + _buffer.Length) % _buffer.Length;
-                OperatorActionEntry item = _buffer[slot];
-                if (normalizedTraceId is not null
-                    && !string.Equals(item.TraceId, normalizedTraceId, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                result.Add(item);
-            }
-
-            return result;
+            return _entries.Newest(
+                limit,
+                wanted is null ? null : item => string.Equals(item.TraceId, wanted, StringComparison.OrdinalIgnoreCase));
         }
-    }
-
-    private static string? ResolveTraceId(string? supplied)
-    {
-        if (!string.IsNullOrWhiteSpace(supplied))
-        {
-            return supplied.Trim();
-        }
-
-        Activity? current = Activity.Current;
-        return current is not null && current.TraceId != default
-            ? current.TraceId.ToString()
-            : null;
     }
 }

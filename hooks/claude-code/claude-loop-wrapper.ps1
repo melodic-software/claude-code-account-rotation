@@ -117,6 +117,15 @@ function Test-SideMatch {
     return $true
 }
 
+function Get-SideAccount {
+    param($Item)
+    $account = Get-NonEmptyStringProperty -Obj $Item -Name 'account'
+    if ($null -ne $account) {
+        return $account
+    }
+    return (Get-NonEmptyStringProperty -Obj $Item -Name 'email')
+}
+
 function Resolve-LeaderAccount {
     param(
         $Resp,
@@ -135,10 +144,7 @@ function Resolve-LeaderAccount {
                 -or ($sideMid -eq 'local')
             if (-not $isLocalSide) { continue }
             if (-not (Test-SideMatch -Item $item -WantSide $wantSide -LocalSide $localSide)) { continue }
-            $val = Get-NonEmptyStringProperty -Obj $item -Name 'account'
-            if ($null -eq $val) {
-                $val = Get-NonEmptyStringProperty -Obj $item -Name 'email'
-            }
+            $val = Get-SideAccount -Item $item
             if ($null -ne $val) { return $val }
         }
     }
@@ -149,10 +155,7 @@ function Resolve-LeaderAccount {
             $isCurrent = $item.PSObject.Properties['current'] -and [bool]$item.current
             if (-not ($isLocal -or $isCurrent)) { continue }
             if (-not (Test-SideMatch -Item $item -WantSide $wantSide -LocalSide $localSide)) { continue }
-            $val = Get-NonEmptyStringProperty -Obj $item -Name 'account'
-            if ($null -eq $val) {
-                $val = Get-NonEmptyStringProperty -Obj $item -Name 'email'
-            }
+            $val = Get-SideAccount -Item $item
             if ($null -ne $val) { return $val }
         }
     }

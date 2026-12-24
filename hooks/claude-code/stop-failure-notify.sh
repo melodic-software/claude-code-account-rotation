@@ -8,7 +8,6 @@ umask 077
 IFS= read -r -d '' payload || true
 [[ -n "$payload" ]] || exit 0
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state_dir="${CCAR_HOOK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ccar-claude-hooks}"
 lock_mode=""
 lock_dir=""
@@ -79,19 +78,26 @@ error_type=""
 interrupted_count=0
 TZ=UTC printf -v now '%(%Y-%m-%dT%H:%M:%SZ)T' -1
 
+use_jq=0
 if command -v jq >/dev/null 2>&1; then
+  use_jq=1
+elif command -v python3 >/dev/null 2>&1; then
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
+  exit 0
+fi
+
+if ((use_jq == 1)); then
   IFS=$'\t' read -r session_id error_type < <(
     jq -r '[
       (.session_id // ""),
       (.error_type // .error // "unknown")
     ] | @tsv' <<<"$payload" 2>/dev/null
   ) || exit 0
-elif command -v python3 >/dev/null 2>&1; then
+else
   IFS=$'\t' read -r session_id error_type < <(
     python3 "$script_dir/checkpoint-helper.py" parse-stop-failure <<<"$payload" 2>/dev/null
   ) || exit 0
-else
-  exit 0
 fi
 
 [[ -n "$error_type" ]] || error_type="unknown"
@@ -102,7 +108,7 @@ if [[ -n "$session_id" ]] && sanitize_session_id "$session_id"; then
   if [[ -f "$checkpoint" ]] && acquire_session_lock "$state_dir/.$safe_id"; then
     if [[ -f "$checkpoint" ]]; then
       tmp_file="$state_dir/.$safe_id.tmp.$$"
-      if command -v jq >/dev/null 2>&1; then
+      if ((use_jq == 1)); then
         interrupted_count="$(jq -r '(.active_subagents // []) | length' "$checkpoint" 2>/dev/null || echo 0)"
         if [[ "$interrupted_count" =~ ^[0-9]+$ ]] && ((interrupted_count > 0)); then
           if jq \
@@ -126,7 +132,7 @@ if [[ -n "$session_id" ]] && sanitize_session_id "$session_id"; then
         else
           interrupted_count=0
         fi
-      elif command -v python3 >/dev/null 2>&1; then
+      else
         interrupted_count="$(
           python3 "$script_dir/checkpoint-helper.py" mark-interrupted "$checkpoint" "$error_type" "$now" 2>/dev/null || echo 0
         )"
@@ -144,7 +150,7 @@ token="${token%$'\r'}"
 [[ -n "$url" && -n "$token" ]] || exit 0
 is_loopback_url "$url" || exit 0
 
-if command -v jq >/dev/null 2>&1; then
+if ((use_jq == 1)); then
   body="$(jq -nc \
     --arg sid "$session_id" \
     --arg err "$error_type" \
@@ -157,13 +163,11 @@ if command -v jq >/dev/null 2>&1; then
       timestamp: $ts,
       interrupted_subagents: $count
     }' 2>/dev/null)" || exit 0
-elif command -v python3 >/dev/null 2>&1; then
+else
   body="$(
     python3 "$script_dir/checkpoint-helper.py" \
       stop-failure-body "$session_id" "$error_type" "$now" "${interrupted_count:-0}" 2>/dev/null
   )" || exit 0
-else
-  exit 0
 fi
 
 # The token goes on stdin, not argv: other processes can read /proc/<pid>/cmdline.

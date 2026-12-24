@@ -196,15 +196,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             return;
         }
 
-        _activityListener = new ActivityListener
-        {
-            ShouldListenTo = static source =>
-                string.Equals(source.Name, AppTelemetry.SourceName, StringComparison.Ordinal)
-                || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = EnqueueSpan,
-        };
+        _activityListener = AppTelemetry.CreateListener(EnqueueSpan);
         ActivitySource.AddActivityListener(_activityListener);
 
         _meterListener = new MeterListener
@@ -243,17 +235,17 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         using HttpClient client = _clientFactory();
         if (spans.Count > 0)
         {
-            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/traces"), WrapTracesPayload(spans), cancellationToken);
+            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/traces"), WrapPayload("resourceSpans", "scopeSpans", "spans", spans), cancellationToken);
         }
 
         if (metrics.Count > 0)
         {
-            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/metrics"), WrapMetricsPayload(metrics), cancellationToken);
+            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/metrics"), WrapPayload("resourceMetrics", "scopeMetrics", "metrics", metrics), cancellationToken);
         }
 
         if (logs.Count > 0)
         {
-            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/logs"), WrapLogsPayload(logs), cancellationToken);
+            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/logs"), WrapPayload("resourceLogs", "scopeLogs", "logRecords", logs), cancellationToken);
         }
     }
 
@@ -299,7 +291,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
 
         Activity? current = Activity.Current;
-        string? effectiveTraceId = ResolveActiveTraceId(traceId, current);
+        string? effectiveTraceId = ActivityIds.ResolveTraceId(traceId, current);
         string? effectiveSpanId = ResolveActiveSpanId(spanId, effectiveTraceId, current);
 
         List<KeyValuePair<string, object?>> combinedAttributes =
@@ -403,51 +395,38 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         {
             if (IsCounterInstrument(instrument))
             {
-                if (!_sums.TryGetValue(key, out SumSeries? series))
-                {
-                    if (TotalSeriesCount() >= MaxBufferedMetrics)
-                    {
-                        return;
-                    }
-
-                    series = new SumSeries(scrubbed, isIntegral, nowUnixNano);
-                    _sums[key] = series;
-                }
-
-                series.Add(integralValue, doubleValue, nowUnixNano);
-                return;
+                GetOrAddSeries(_sums, key, () => new SumSeries(scrubbed, isIntegral, nowUnixNano))
+                    ?.Add(integralValue, doubleValue, nowUnixNano);
             }
-
-            if (IsHistogramInstrument(instrument))
+            else if (IsHistogramInstrument(instrument))
             {
-                if (!_histograms.TryGetValue(key, out HistogramSeries? series))
-                {
-                    if (TotalSeriesCount() >= MaxBufferedMetrics)
-                    {
-                        return;
-                    }
-
-                    series = new HistogramSeries(scrubbed, nowUnixNano);
-                    _histograms[key] = series;
-                }
-
-                series.Record(doubleValue, nowUnixNano);
-                return;
+                GetOrAddSeries(_histograms, key, () => new HistogramSeries(scrubbed, nowUnixNano))
+                    ?.Record(doubleValue, nowUnixNano);
             }
-
-            if (!_gauges.TryGetValue(key, out GaugeSeries? gauge))
+            else
             {
-                if (TotalSeriesCount() >= MaxBufferedMetrics)
-                {
-                    return;
-                }
-
-                gauge = new GaugeSeries(scrubbed, isIntegral);
-                _gauges[key] = gauge;
+                GetOrAddSeries(_gauges, key, () => new GaugeSeries(scrubbed, isIntegral))
+                    ?.Set(integralValue, doubleValue, nowUnixNano);
             }
-
-            gauge.Set(integralValue, doubleValue, nowUnixNano);
         }
+    }
+
+    private TSeries? GetOrAddSeries<TSeries>(Dictionary<SeriesKey, TSeries> known, SeriesKey key, Func<TSeries> create)
+        where TSeries : class
+    {
+        if (known.TryGetValue(key, out TSeries? series))
+        {
+            return series;
+        }
+
+        if (TotalSeriesCount() >= MaxBufferedMetrics)
+        {
+            return null;
+        }
+
+        series = create();
+        known[key] = series;
+        return series;
     }
 
     private List<JsonObject> CollectDirtyMetrics()
@@ -459,19 +438,19 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
                 metrics,
                 _sums.Where(static pair => pair.Value.Dirty),
                 series => series.ConsumeDataPoint(_hashAccountEmails),
-                static (name, description, unit, dataPoints) => BuildSumMetric(name, description, unit, dataPoints));
+                BuildSumData);
 
             AppendGroupedMetrics(
                 metrics,
                 _histograms.Where(static pair => pair.Value.Dirty),
                 series => series.ConsumeDataPoint(_hashAccountEmails),
-                static (name, description, unit, dataPoints) => BuildHistogramMetric(name, description, unit, dataPoints));
+                BuildHistogramData);
 
             AppendGroupedMetrics(
                 metrics,
                 _gauges.Where(static pair => pair.Value.Dirty),
                 series => series.ConsumeDataPoint(_hashAccountEmails),
-                static (name, description, unit, dataPoints) => BuildGaugeMetric(name, description, unit, dataPoints));
+                BuildGaugeData);
         }
 
         return metrics;
@@ -483,7 +462,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         List<JsonObject> output,
         IEnumerable<KeyValuePair<SeriesKey, TSeries>> dirtySeries,
         Func<TSeries, JsonObject> toDataPoint,
-        Func<string, string, string, JsonArray, JsonObject> buildMetric)
+        Func<JsonArray, KeyValuePair<string, JsonNode?>> buildData)
     {
         Dictionary<(string Name, string Description, string Unit), JsonArray> grouped = [];
         foreach ((SeriesKey key, TSeries series) in dirtySeries)
@@ -500,45 +479,34 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         foreach (((string name, string description, string unit), JsonArray points) in grouped)
         {
-            output.Add(buildMetric(name, description, unit, points));
+            JsonObject metric = new()
+            {
+                ["name"] = name,
+                ["description"] = description,
+                ["unit"] = unit,
+            };
+            metric.Add(buildData(points));
+            output.Add(metric);
         }
     }
 
-    private static JsonObject BuildSumMetric(string name, string description, string unit, JsonArray dataPoints) => new()
+    private static KeyValuePair<string, JsonNode?> BuildSumData(JsonArray dataPoints) => new("sum", new JsonObject
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["unit"] = unit,
-        ["sum"] = new JsonObject
-        {
-            ["dataPoints"] = dataPoints,
-            ["aggregationTemporality"] = AggregationTemporalityCumulative,
-            ["isMonotonic"] = true,
-        },
-    };
+        ["dataPoints"] = dataPoints,
+        ["aggregationTemporality"] = AggregationTemporalityCumulative,
+        ["isMonotonic"] = true,
+    });
 
-    private static JsonObject BuildHistogramMetric(string name, string description, string unit, JsonArray dataPoints) => new()
+    private static KeyValuePair<string, JsonNode?> BuildHistogramData(JsonArray dataPoints) => new("histogram", new JsonObject
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["unit"] = unit,
-        ["histogram"] = new JsonObject
-        {
-            ["dataPoints"] = dataPoints,
-            ["aggregationTemporality"] = AggregationTemporalityCumulative,
-        },
-    };
+        ["dataPoints"] = dataPoints,
+        ["aggregationTemporality"] = AggregationTemporalityCumulative,
+    });
 
-    private static JsonObject BuildGaugeMetric(string name, string description, string unit, JsonArray dataPoints) => new()
+    private static KeyValuePair<string, JsonNode?> BuildGaugeData(JsonArray dataPoints) => new("gauge", new JsonObject
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["unit"] = unit,
-        ["gauge"] = new JsonObject
-        {
-            ["dataPoints"] = dataPoints,
-        },
-    };
+        ["dataPoints"] = dataPoints,
+    });
 
     private static bool IsCounterInstrument(Instrument instrument) =>
         instrument is Counter<long> or Counter<int> or Counter<double>;
@@ -615,41 +583,15 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
     }
 
-    private static JsonObject WrapTracesPayload(List<JsonObject> spans) => new()
+    private static JsonObject WrapPayload(string resourceKey, string scopeKey, string itemsKey, List<JsonObject> items) => new()
     {
-        ["resourceSpans"] = new JsonArray(new JsonObject
+        [resourceKey] = new JsonArray(new JsonObject
         {
             ["resource"] = ResourceObject(),
-            ["scopeSpans"] = new JsonArray(new JsonObject
+            [scopeKey] = new JsonArray(new JsonObject
             {
                 ["scope"] = ScopeObject(),
-                ["spans"] = new JsonArray([.. spans]),
-            }),
-        }),
-    };
-
-    private static JsonObject WrapMetricsPayload(List<JsonObject> metrics) => new()
-    {
-        ["resourceMetrics"] = new JsonArray(new JsonObject
-        {
-            ["resource"] = ResourceObject(),
-            ["scopeMetrics"] = new JsonArray(new JsonObject
-            {
-                ["scope"] = ScopeObject(),
-                ["metrics"] = new JsonArray([.. metrics]),
-            }),
-        }),
-    };
-
-    private static JsonObject WrapLogsPayload(List<JsonObject> logs) => new()
-    {
-        ["resourceLogs"] = new JsonArray(new JsonObject
-        {
-            ["resource"] = ResourceObject(),
-            ["scopeLogs"] = new JsonArray(new JsonObject
-            {
-                ["scope"] = ScopeObject(),
-                ["logRecords"] = new JsonArray([.. logs]),
+                [itemsKey] = new JsonArray([.. items]),
             }),
         }),
     };
@@ -664,18 +606,6 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         LogLevel.Critical => (SeverityFatal, "FATAL"),
         _ => (SeverityInfo, "INFO"),
     };
-
-    private static string? ResolveActiveTraceId(string? supplied, Activity? current)
-    {
-        if (!string.IsNullOrWhiteSpace(supplied))
-        {
-            return supplied.Trim();
-        }
-
-        return current is not null && current.TraceId != default
-            ? current.TraceId.ToString()
-            : null;
-    }
 
     private static string? ResolveActiveSpanId(string? supplied, string? effectiveTraceId, Activity? current)
     {
@@ -795,10 +725,9 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
     private sealed class SumSeries(KeyValuePair<string, object?>[] tags, bool isIntegral, long startUnixNano)
     {
-        private readonly long _startUnixNano = startUnixNano;
         private long _intTotal;
         private double _doubleTotal;
-        private long _lastUnixNano = startUnixNano;
+        private long _lastUnixNano;
 
         public bool Dirty { get; private set; }
 
@@ -822,7 +751,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             Dirty = false;
             JsonObject point = new()
             {
-                ["startTimeUnixNano"] = _startUnixNano.ToString(CultureInfo.InvariantCulture),
+                ["startTimeUnixNano"] = startUnixNano.ToString(CultureInfo.InvariantCulture),
                 ["timeUnixNano"] = _lastUnixNano.ToString(CultureInfo.InvariantCulture),
                 ["attributes"] = ScrubAttributes(tags, hashAccountEmails),
             };
@@ -841,13 +770,12 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
     private sealed class HistogramSeries(KeyValuePair<string, object?>[] tags, long startUnixNano)
     {
-        private readonly long _startUnixNano = startUnixNano;
         private readonly long[] _buckets = new long[_histogramBounds.Length + 1];
         private long _count;
         private double _sum;
         private double _min;
         private double _max;
-        private long _lastUnixNano = startUnixNano;
+        private long _lastUnixNano;
 
         public bool Dirty { get; private set; }
 
@@ -890,7 +818,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
             return new JsonObject
             {
-                ["startTimeUnixNano"] = _startUnixNano.ToString(CultureInfo.InvariantCulture),
+                ["startTimeUnixNano"] = startUnixNano.ToString(CultureInfo.InvariantCulture),
                 ["timeUnixNano"] = _lastUnixNano.ToString(CultureInfo.InvariantCulture),
                 ["count"] = _count.ToString(CultureInfo.InvariantCulture),
                 ["sum"] = _sum,
