@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -15,17 +16,42 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Sandbox;
 
 internal static class SandboxComposition
 {
+    public const string MarkerFileName = ".ccar-sandbox";
+
     public static void ApplySandboxServices(IServiceCollection services, SandboxRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(runtime);
 
+        ObservabilityOptions obs = runtime.Configuration.EffectiveObservability;
         services.Replace(ServiceDescriptor.Singleton(runtime));
+        services.Replace(ServiceDescriptor.Singleton(provider => new RollingJsonLogProvider(
+            runtime.Configuration.AppDataDirectory,
+            obs,
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            filePrefix: "leader",
+            environment: static _ => null)));
+        services.Replace(ServiceDescriptor.Singleton(provider => new AppEventBus(
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<AppEventBus>>(),
+            webhookUrlResolver: static () => null,
+            hashWebhookEmailsResolver: () => obs.HashAccountEmailsInMetrics)));
+        services.Replace(ServiceDescriptor.Singleton(provider =>
+        {
+            OtlpJsonExporter exporter = new(
+                obs,
+                provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
+                environment: static _ => null);
+            provider.GetRequiredService<RollingJsonLogProvider>().AttachOtlpExporter(exporter);
+            provider.GetService<UiTelemetryStore>()?.AttachOtlpExporter(exporter);
+            return exporter;
+        }));
         services.Replace(ServiceDescriptor.Singleton<ISecretStore>(static provider => new SandboxSecretStore(provider.GetRequiredService<SandboxRuntime>())));
         services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(static provider => new SandboxCiSecretWriter(provider.GetRequiredService<SandboxRuntime>())));
         services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(static provider => new SandboxGhVariableWriter(provider.GetRequiredService<SandboxRuntime>())));
@@ -58,6 +84,54 @@ internal static class SandboxComposition
         services.AddHostedService<SandboxBootstrapHostedService>();
     }
 
+    public static Result<Unit, string> ValidateSandboxRootForSeeding(string sandboxRoot)
+    {
+        Result<string, string> guarded = SandboxPathGuard.Validate(sandboxRoot);
+        if (guarded.IsFailure)
+        {
+            return Result<Unit, string>.Failure(guarded.Error);
+        }
+
+        string root = guarded.Value;
+        if (!Directory.Exists(root))
+        {
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        string markerPath = Path.Combine(root, MarkerFileName);
+        if (File.Exists(markerPath))
+        {
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        if (!Directory.EnumerateFileSystemEntries(root).Any())
+        {
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        return Result<Unit, string>.Failure(
+            $"refusing to seed or modify non-empty directory '{root}' because it lacks the '{MarkerFileName}' marker");
+    }
+
+    public static void WriteSandboxMarker(string sandboxRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sandboxRoot);
+        Directory.CreateDirectory(sandboxRoot);
+        string markerPath = Path.Combine(sandboxRoot, MarkerFileName);
+        if (!File.Exists(markerPath))
+        {
+            File.WriteAllText(markerPath, "claude-code-account-rotation sandbox\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+    }
+
+    internal static string ResolveSandboxRoot(ClaudeCodeAccountRotationConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        string fullAppData = Path.TrimEndingDirectorySeparator(Path.GetFullPath(config.AppDataDirectory));
+        return Path.GetDirectoryName(fullAppData)
+            ?? throw new InvalidOperationException("Cannot determine sandbox root directory from appDataDirectory: " + config.AppDataDirectory);
+    }
+
     public static async Task SeedSandboxFilesAsync(
         ClaudeCodeAccountRotationConfiguration config,
         SandboxScenario scenario,
@@ -66,10 +140,18 @@ internal static class SandboxComposition
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(scenario);
 
+        string sandboxRoot = ResolveSandboxRoot(config);
+        Result<Unit, string> rootCheck = ValidateSandboxRootForSeeding(sandboxRoot);
+        if (rootCheck.IsFailure)
+        {
+            throw new InvalidOperationException("Refusing to seed sandbox root: " + rootCheck.Error);
+        }
+
         EnsureGuardedPath(config.AppDataDirectory, "appDataDirectory");
         EnsureGuardedPath(config.LiveConfigDirectory, "liveConfigDirectory");
         EnsureGuardedPath(config.ProfilesRoot, "profilesRoot");
 
+        WriteSandboxMarker(sandboxRoot);
         Directory.CreateDirectory(config.AppDataDirectory);
         Directory.CreateDirectory(Path.Combine(config.AppDataDirectory, "state"));
         RecreateDirectory(config.LiveConfigDirectory);
@@ -79,10 +161,15 @@ internal static class SandboxComposition
             File.Delete(config.StateFilePath);
         }
 
+        string legacySecretsFile = Path.Combine(config.AppDataDirectory, "sandbox-secrets.json");
+        if (File.Exists(legacySecretsFile))
+        {
+            File.Delete(legacySecretsFile);
+        }
+
         var today = DateOnly.FromDateTime(scenario.GeneratedAt.UtcDateTime);
         JsonArray rosterAccounts = [];
         JsonObject usageCache = [];
-        JsonObject secretsStore = [];
 
         foreach (SandboxAccountScenario account in scenario.Accounts)
         {
@@ -152,16 +239,6 @@ internal static class SandboxComposition
 
             rosterAccounts.Add(BuildRosterAccountJson(account, email, today));
             usageCache[email.Value] = BuildUsageCacheEntryJson(account, scenario.GeneratedAt);
-
-            if (account.HasConsoleApiKey)
-            {
-                secretsStore[SecretNames.Target(SecretKind.ConsoleApiKey, email)] = "sk-ant-api03-sandbox-" + ProfileFolderName.FromEmail(email);
-            }
-
-            if (account.HasCiToken)
-            {
-                secretsStore[SecretNames.Target(SecretKind.CiToken, email)] = "sk-ant-oat01-sandbox-" + ProfileFolderName.FromEmail(email) + "-0123456789abcdef";
-            }
         }
 
         await AtomicJsonFile.WriteAsync(
@@ -172,11 +249,6 @@ internal static class SandboxComposition
         await AtomicJsonFile.WriteAsync(
             Path.Combine(config.AppDataDirectory, "state", UsageSnapshotCache.FileName),
             usageCache,
-            cancellationToken);
-
-        await AtomicJsonFile.WriteAsync(
-            Path.Combine(config.AppDataDirectory, "sandbox-secrets.json"),
-            secretsStore,
             cancellationToken);
 
         await SeedLaneHistoryAsync(config.AppDataDirectory, scenario.LaneHistory, cancellationToken);

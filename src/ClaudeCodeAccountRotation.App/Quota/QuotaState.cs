@@ -201,7 +201,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
 
         if (updated)
         {
-            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.QuotaUpdated, new JsonObject
+            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.QuotaMerged, new JsonObject
             {
                 ["account"] = incoming.Account.Value,
             });

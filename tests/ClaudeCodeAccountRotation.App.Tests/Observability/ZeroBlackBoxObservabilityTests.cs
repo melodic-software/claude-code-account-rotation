@@ -255,6 +255,7 @@ public sealed class ZeroBlackBoxObservabilityTests
         var failContext = new DefaultHttpContext();
         failContext.Request.Method = HttpMethods.Get;
         failContext.Request.Path = "/api/peer/sync";
+        failContext.Request.Headers["X-CCAR-Actor"] = "ui";
         await failureMiddleware.InvokeAsync(failContext);
 
         logs.Lines.Count.ShouldBe(3);
@@ -267,28 +268,28 @@ public sealed class ZeroBlackBoxObservabilityTests
     }
 
     [Fact]
-    public async Task OtlpJsonExporterSupportsStandardEnvAliasExportsSpanStatusEventsAndV1Logs()
+    public async Task OtlpJsonExporterIgnoresAmbientStandardEnvAndExportsSpanStatusEventsAndV1Logs()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-otlp-logs-" + Guid.NewGuid().ToString("N"));
         try
         {
-            (Uri? fallbackUri, string? fallbackSource) = OtlpJsonExporter.ResolveEndpointWithSource(
+            (Uri? loopbackStandardUri, string? loopbackStandardSource) = OtlpJsonExporter.ResolveEndpointWithSource(
                 new ObservabilityOptions(OtlpEndpoint: null),
-                name => name == OtlpJsonExporter.StandardEnvironmentVariableName ? "http://127.0.0.1:4318" : null);
-            fallbackUri.ShouldBe(new Uri("http://127.0.0.1:4318"));
-            fallbackSource.ShouldBe("env:OTEL_EXPORTER_OTLP_ENDPOINT");
+                static name => name == "OTEL_EXPORTER_OTLP_ENDPOINT" ? "http://127.0.0.1:4318" : null);
+            loopbackStandardUri.ShouldBeNull();
+            loopbackStandardSource.ShouldBeNull();
 
             OtlpJsonExporter.ResolveEndpoint(
                 new ObservabilityOptions(OtlpEndpoint: null),
-                name => name == OtlpJsonExporter.StandardEnvironmentVariableName ? "https://ambient.example.com:4318" : null)
+                static name => name == "OTEL_EXPORTER_OTLP_ENDPOINT" ? "https://ambient.example.com:4318" : null)
                 .ShouldBeNull();
 
             (Uri? primaryUri, string? primarySource) = OtlpJsonExporter.ResolveEndpointWithSource(
                 new ObservabilityOptions(OtlpEndpoint: null),
-                name => name switch
+                static name => name switch
                 {
                     OtlpJsonExporter.EnvironmentVariableName => "http://127.0.0.1:4319",
-                    OtlpJsonExporter.StandardEnvironmentVariableName => "http://127.0.0.1:4318",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT" => "http://127.0.0.1:4318",
                     _ => null,
                 });
             primaryUri.ShouldBe(new Uri("http://127.0.0.1:4319"));
@@ -299,7 +300,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             using var exporter = new OtlpJsonExporter(
                 new ObservabilityOptions(OtlpEndpoint: null),
                 NullLogger<OtlpJsonExporter>.Instance,
-                environment: name => name == OtlpJsonExporter.StandardEnvironmentVariableName ? "http://127.0.0.1:4318" : null,
+                environment: static name => name == OtlpJsonExporter.EnvironmentVariableName ? "http://127.0.0.1:4318" : null,
                 clientFactory: () => new HttpClient(handler, disposeHandler: false));
             exporter.StartListeners();
 
@@ -535,13 +536,132 @@ public sealed class ZeroBlackBoxObservabilityTests
     }
 
     [Fact]
+    public async Task OtlpExporterHashesAccountEmailsInLogsAndTracesAndUsesRouteTemplates()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-otlp-email-hash-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero));
+            var spanRing = new LocalSpanRingBuffer();
+            using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
+            var actionRing = new OperatorActionRing();
+            List<(Uri Uri, string Body)> posted = [];
+            using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
+            using var exporter = new OtlpJsonExporter(
+                new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true),
+                NullLogger<OtlpJsonExporter>.Instance,
+                environment: static _ => null,
+                clientFactory: () => new HttpClient(handler, disposeHandler: false));
+            exporter.StartListeners();
+
+            using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
+            logProvider.AttachOtlpExporter(exporter);
+
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(logProvider);
+            builder.Services.AddSingleton<TimeProvider>(clock);
+            builder.Services.AddSingleton(spanRing);
+            builder.Services.AddSingleton(telemetry);
+            builder.Services.AddSingleton(actionRing);
+            builder.Services.AddSingleton(logProvider);
+
+            await using WebApplication app = builder.Build();
+            app.UseMiddleware<RequestTelemetryMiddleware>();
+            app.MapPost("/api/accounts/{email}/switch", (string email, ILogger<ZeroBlackBoxObservabilityTests> logger) =>
+            {
+                logger.Log(LogLevel.Information, default, email, null, static (addr, _) => "Switching account " + addr + " via /api/accounts/bob%40example.com/switch");
+                return Results.Ok(new { switched = true });
+            });
+
+            await app.StartAsync(Token);
+            using HttpClient client = app.GetTestClient();
+
+            using HttpResponseMessage rawEmailResp = await client.PostAsync(
+                new Uri("/api/accounts/alice@example.com/switch", UriKind.Relative),
+                content: null,
+                Token);
+            rawEmailResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            using HttpResponseMessage encodedEmailResp = await client.PostAsync(
+                new Uri("/api/accounts/bob%40example.com/switch", UriKind.Relative),
+                content: null,
+                Token);
+            encodedEmailResp.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            using (Activity? directSpan = telemetry.StartActivity("POST /api/accounts/charlie@example.com/switch"))
+            {
+                directSpan.ShouldNotBeNull();
+                directSpan.SetTag("account.raw", "charlie@example.com");
+                directSpan.SetTag("account.encoded", "/api/accounts/dana%40example.com/switch");
+                directSpan.SetStatus(ActivityStatusCode.Error, "failed for charlie@example.com and dana%40example.com");
+                directSpan.AddEvent(new ActivityEvent(
+                    "failover charlie@example.com",
+                    tags: new ActivityTagsCollection
+                    {
+                        ["target"] = "dana%40example.com",
+                    }));
+            }
+
+            exporter.EnqueueLog(
+                LogLevel.Warning,
+                "EmailHashTest",
+                "Log mentioning alice@example.com and dana%40example.com",
+                clock.GetUtcNow(),
+                attributes: [new("account", "charlie@example.com"), new("encoded", "bob%40example.com")]);
+
+            await exporter.FlushOnceAsync(Token);
+
+            string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
+            string logsBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/logs", StringComparison.Ordinal)).Body;
+
+            foreach (string forbidden in (string[])
+            [
+                "alice@example.com",
+                "alice%40example.com",
+                "bob@example.com",
+                "bob%40example.com",
+                "charlie@example.com",
+                "charlie%40example.com",
+                "dana@example.com",
+                "dana%40example.com",
+            ])
+            {
+                tracesBody.ShouldNotContain(forbidden, Case.Insensitive);
+                logsBody.ShouldNotContain(forbidden, Case.Insensitive);
+            }
+
+            tracesBody.ShouldContain("POST /api/accounts/{email}/switch");
+            tracesBody.ShouldContain("/api/accounts/{email}/switch");
+            tracesBody.ShouldContain(AppTelemetry.FormatAccountTag("charlie@example.com", hashAccountEmails: true));
+            tracesBody.ShouldContain(AppTelemetry.FormatAccountTag("dana@example.com", hashAccountEmails: true));
+            logsBody.ShouldContain(AppTelemetry.FormatAccountTag("alice@example.com", hashAccountEmails: true));
+            logsBody.ShouldContain(AppTelemetry.FormatAccountTag("bob@example.com", hashAccountEmails: true));
+            logsBody.ShouldContain(AppTelemetry.FormatAccountTag("charlie@example.com", hashAccountEmails: true));
+            logsBody.ShouldContain(AppTelemetry.FormatAccountTag("dana@example.com", hashAccountEmails: true));
+
+            await app.StopAsync(Token);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void DevOtelDashboardScriptExistsWithLoopbackAspireDefaults()
     {
         string repoRoot = LocateRepositoryRoot();
         string scriptPath = Path.Combine(repoRoot, "eng", "dev-otel-dashboard.sh");
         File.Exists(scriptPath).ShouldBeTrue();
         string content = File.ReadAllText(scriptPath);
-        content.ShouldContain("mcr.microsoft.com/aspire/dashboard:latest");
+        content.ShouldContain("mcr.microsoft.com/dotnet/aspire-dashboard:9.1");
+        content.ShouldNotContain(":latest");
+        content.ShouldNotContain("DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS");
         content.ShouldContain("127.0.0.1:${ui_port}:18888");
         content.ShouldContain("127.0.0.1:${otlp_http_port}:18890");
         content.ShouldContain("CCAR_OTLP_ENDPOINT=http://127.0.0.1:");

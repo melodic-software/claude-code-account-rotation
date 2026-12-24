@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.Core;
@@ -6,6 +8,14 @@ namespace ClaudeCodeAccountRotation.App.Sandbox;
 
 internal static class SandboxPathGuard
 {
+    private static readonly string[] _protectedConfigKeys =
+    [
+        "liveConfigDirectory",
+        "profilesRoot",
+        "stateFilePath",
+        "appDataDirectory",
+    ];
+
     public static Result<string, string> Validate(string? sandboxDir) =>
         Validate(
             sandboxDir,
@@ -19,7 +29,8 @@ internal static class SandboxPathGuard
         string homeDirectory,
         string localAppDataDirectory,
         string? roamingAppDataDirectory,
-        string? claudeConfigDirectory)
+        string? claudeConfigDirectory,
+        string? realConfigPath = null)
     {
         if (string.IsNullOrWhiteSpace(sandboxDir))
         {
@@ -92,6 +103,8 @@ internal static class SandboxPathGuard
             protectedTargets.Add(("configured CLAUDE_CONFIG_DIR/.claude.json", Path.Combine(claudeConfigDirectory, ".claude.json")));
         }
 
+        AddConfiguredProtectedTargets(protectedTargets, localAppDataDirectory, roamingAppDataDirectory, realConfigPath);
+
         foreach ((string label, string rawProtected) in protectedTargets)
         {
             string lexical = Normalize(rawProtected);
@@ -108,6 +121,68 @@ internal static class SandboxPathGuard
         }
 
         return Result<string, string>.Success(candidate);
+    }
+
+    private static void AddConfiguredProtectedTargets(
+        List<(string Label, string Path)> protectedTargets,
+        string localAppDataDirectory,
+        string? roamingAppDataDirectory,
+        string? explicitConfigPath)
+    {
+        HashSet<string> configPaths = new(Comparison == StringComparison.OrdinalIgnoreCase
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal);
+
+        if (!string.IsNullOrWhiteSpace(explicitConfigPath))
+        {
+            _ = configPaths.Add(Path.GetFullPath(explicitConfigPath));
+        }
+
+        if (!string.IsNullOrWhiteSpace(localAppDataDirectory))
+        {
+            _ = configPaths.Add(Path.GetFullPath(Path.Combine(localAppDataDirectory, ConfigurationDefaults.ProductToken, "config.json")));
+        }
+
+        if (!string.IsNullOrWhiteSpace(roamingAppDataDirectory))
+        {
+            _ = configPaths.Add(Path.GetFullPath(Path.Combine(roamingAppDataDirectory, ConfigurationDefaults.ProductToken, "config.json")));
+        }
+
+        foreach (string configPath in configPaths)
+        {
+            if (!File.Exists(configPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(configPath);
+                var parsed = JsonNode.Parse(
+                    bytes,
+                    documentOptions: new JsonDocumentOptions
+                    {
+                        AllowTrailingCommas = true,
+                        CommentHandling = JsonCommentHandling.Skip,
+                    });
+                if (parsed is not JsonObject obj)
+                {
+                    continue;
+                }
+
+                foreach (string key in _protectedConfigKeys)
+                {
+                    if (obj[key] is JsonValue value && value.TryGetValue(out string? configuredPath) && !string.IsNullOrWhiteSpace(configuredPath))
+                    {
+                        protectedTargets.Add(("real config.json " + key, configuredPath.Trim()));
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _ = exception;
+            }
+        }
     }
 
     private static Result<string, string> ResolveCanonical(string path)

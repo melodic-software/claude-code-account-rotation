@@ -170,18 +170,24 @@ internal sealed partial class CiFailoverCoordinator(
         activity?.SetTag("ci.dry_run", request.DryRun);
 
         long startStamp = Stopwatch.GetTimestamp();
-        LogSmartRotateStarted(trigger, request.DryRun, request.Force, request.ExplicitTargetAccount?.Value ?? "-");
+        string requestedTarget = request.ExplicitTargetAccount is AccountEmail explicitTarget
+            ? signals.Telemetry.AccountTag(explicitTarget.Value)
+            : "-";
+        LogSmartRotateStarted(trigger, request.DryRun, request.Force, requestedTarget);
 
         await _rotationGate.WaitAsync(cancellationToken);
         try
         {
             SmartRotateResult result = await RotateUnderGateAsync(request, trigger, cancellationToken);
             double elapsedMs = Math.Round(Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds, 2);
+            string resolvedTarget = !string.IsNullOrWhiteSpace(result.TargetAccount)
+                ? signals.Telemetry.AccountTag(result.TargetAccount)
+                : "-";
             LogSmartRotateCompleted(
                 trigger,
                 request.DryRun,
                 request.Force,
-                result.TargetAccount ?? "-",
+                resolvedTarget,
                 result.RotatedCount,
                 result.SkippedRoles.Count,
                 result.Failed,

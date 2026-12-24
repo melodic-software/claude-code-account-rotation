@@ -95,4 +95,43 @@ public sealed class StartupArgumentsSandboxTests
         parsed.Value.Subcommand.ShouldBe("snapshot-redacted");
         parsed.Value.SubcommandArgs.ShouldBe(["--output", "out.json"]);
     }
+
+    [Fact]
+    public void RefreshSubcommandWithSandboxEntersSandboxModeCleanly()
+    {
+        Result<StartupArguments, string> parsed = StartupArguments.Parse([
+            "refresh",
+            "--sandbox", "/tmp/my-sandbox",
+            "--wait",
+            "--account", "burn-one@sandbox.test",
+        ]);
+
+        parsed.IsSuccess.ShouldBeTrue(parsed.IsFailure ? parsed.Error : string.Empty);
+        parsed.Value.Subcommand.ShouldBe("refresh");
+        parsed.Value.IsSandbox.ShouldBeTrue();
+        parsed.Value.SandboxDirectory.ShouldBe("/tmp/my-sandbox");
+        parsed.Value.Provider.ShouldBe(SandboxProvider.Fake);
+        parsed.Value.SubcommandArgs.ShouldBe(["--wait", "--account", "burn-one@sandbox.test"]);
+    }
+
+    [Fact]
+    public void McpSubcommandWithSandboxProviderAndPortEntersSandboxModeCleanly()
+    {
+        Result<StartupArguments, string> parsed = StartupArguments.Parse([
+            "mcp",
+            "--sandbox", "/tmp/my-sandbox",
+            "--provider", "replay",
+            "--scenario", "/tmp/scenario.json",
+            "--port", "49123",
+        ]);
+
+        parsed.IsSuccess.ShouldBeTrue(parsed.IsFailure ? parsed.Error : string.Empty);
+        parsed.Value.Subcommand.ShouldBe("mcp");
+        parsed.Value.IsSandbox.ShouldBeTrue();
+        parsed.Value.SandboxDirectory.ShouldBe("/tmp/my-sandbox");
+        parsed.Value.Provider.ShouldBe(SandboxProvider.Replay);
+        parsed.Value.ScenarioPath.ShouldBe("/tmp/scenario.json");
+        parsed.Value.Port.ShouldBe(49123);
+        parsed.Value.SubcommandArgs.ShouldBeNull();
+    }
 }

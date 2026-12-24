@@ -35,19 +35,20 @@ public sealed class SandboxAdaptersTests : IDisposable
     }
 
     [Fact]
-    public async Task SecretStoreReadsWritesDeletesInSandboxFileAndRecordsRedactedSideEffects()
+    public async Task SecretStoreStaysPurelyInMemoryAndRecordsRedactedSideEffects()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         AccountEmail email = AccountEmail.Parse("burn-one@sandbox.test").Value;
-        using SandboxSecretStore store = new(_runtime);
+        SandboxSecretStore store = new(_runtime);
 
         (await store.ProbeAsync(ct)).IsSuccess.ShouldBeTrue();
+        (await store.ReadAsync(SecretKind.CiToken, email, ct)).Value.ShouldNotBeNullOrWhiteSpace();
         (await store.WriteAsync(SecretKind.ConsoleApiKey, email, "sk-ant-api03-super-secret-value", ct)).IsSuccess.ShouldBeTrue();
         (await store.ReadAsync(SecretKind.ConsoleApiKey, email, ct)).Value.ShouldBe("sk-ant-api03-super-secret-value");
         (await store.DeleteAsync(SecretKind.ConsoleApiKey, email, ct)).IsSuccess.ShouldBeTrue();
         (await store.ReadAsync(SecretKind.ConsoleApiKey, email, ct)).Value.ShouldBeNull();
 
-        File.Exists(_runtime.SecretsFilePath).ShouldBeTrue();
+        File.Exists(_runtime.SecretsFilePath).ShouldBeFalse();
         IReadOnlyList<SandboxSideEffect> effects = _runtime.GetSideEffects();
         effects.ShouldContain(static e => e.Kind == "secret.write");
         effects.ShouldContain(static e => e.Kind == "secret.delete");

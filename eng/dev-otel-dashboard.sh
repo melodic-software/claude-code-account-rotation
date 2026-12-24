@@ -4,7 +4,7 @@ set -euo pipefail
 ui_port="${ASPIRE_UI_PORT:-18888}"
 otlp_http_port="${ASPIRE_OTLP_HTTP_PORT:-4318}"
 container_name="${ASPIRE_CONTAINER_NAME:-ccar-aspire-dashboard}"
-image="${ASPIRE_IMAGE:-mcr.microsoft.com/aspire/dashboard:latest}"
+image="${ASPIRE_IMAGE:-mcr.microsoft.com/dotnet/aspire-dashboard:9.1}"
 detach=0
 
 for arg in "$@"; do
@@ -40,6 +40,7 @@ fi
 printf 'Starting Aspire Dashboard (%s) via %s...\n' "$image" "$runtime"
 printf 'Aspire Dashboard UI: http://127.0.0.1:%s\n' "$ui_port"
 printf 'OTLP/HTTP JSON port: http://127.0.0.1:%s\n' "$otlp_http_port"
+printf 'Browser login token prints to container logs (e.g. %s logs %s).\n' "$runtime" "$container_name"
 printf '\nExport before launching CCAR:\n'
 printf '  CCAR_OTLP_ENDPOINT=http://127.0.0.1:%s\n\n' "$otlp_http_port"
 
@@ -48,7 +49,6 @@ run_args=(
   --name "$container_name"
   -p "127.0.0.1:${ui_port}:18888"
   -p "127.0.0.1:${otlp_http_port}:18890"
-  -e "DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS=true"
   -e "DOTNET_DASHBOARD_OTLP_HTTP_ENDPOINT_URL=http://+:18890"
 )
 

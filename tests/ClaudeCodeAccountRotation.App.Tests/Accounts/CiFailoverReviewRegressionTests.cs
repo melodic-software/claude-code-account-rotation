@@ -575,6 +575,85 @@ public sealed class CiFailoverReviewRegressionTests
         CliCommands.BuildRequest("rotate-ci", ["--account"]).IsFailure.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task PeerMergedExhaustedSnapshotPublishesQuotaMergedAndNeverTriggersAutoFailover()
+    {
+        await using var factory = new AppFactory();
+        var reader = new ScriptedGhApiReader();
+        var store = new InMemorySecretStore();
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+        };
+
+        reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+        reader.Respond("orgs/octo/actions/variables/METERED_API_KEYS_ENABLED", new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["value"] = "true" });
+
+        using HttpClient client = factory.CreateMutatingClient();
+        await AddAndStoreTokenAsync(client, "ci-peer@example.com", _tokenA);
+        await AddAndStoreTokenAsync(client, "spare-peer@example.com", _tokenB);
+
+        AccountEmail curr = AccountEmail.Parse("ci-peer@example.com").Value;
+        AccountEmail spare = AccountEmail.Parse("spare-peer@example.com").Value;
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        var today = new DateOnly(2026, 9, 1);
+
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            r => r
+                .With(r.Find(curr)!.ClaimingToken(reviews, today, now))
+                .With(r.Find(spare)!),
+            Token);
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(3))], null));
+
+        FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        _ = await runtimeConfig.UpdateCiAutomationAsync(
+            runtimeConfig.CiAutomation with
+            {
+                OAuthCiAutoRotationEnabled = true,
+                ApiKeyAutoRotationEnabled = true,
+                RequeueLimitFailedRuns = false,
+            },
+            Token);
+
+        AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
+        TaskCompletionSource barrierReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        eventBus.RegisterHandler((evt, _) =>
+        {
+            if (string.Equals(evt.Type, "test_barrier", StringComparison.Ordinal))
+            {
+                barrierReached.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        });
+
+        _ = quota.MergeSnapshot(new UsageSnapshot(
+            curr,
+            now.AddMinutes(1),
+            QuotaSource.OnDemandRefresh,
+            [Weekly(100.0, now.AddDays(2))],
+            null));
+
+        _ = eventBus.Publish("test_barrier", new JsonObject());
+        await barrierReached.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+
+        IReadOnlyList<AppEvent> recent = eventBus.Recent(50);
+        recent.ShouldContain(evt =>
+            evt.Type == AppEventTypes.QuotaMerged
+            && evt.Payload["account"] != null
+            && evt.Payload["account"]!.GetValue<string>() == curr.Value);
+        recent.ShouldNotContain(static evt => evt.Type == AppEventTypes.QuotaUpdated);
+        recent.ShouldNotContain(static evt => evt.Type == AppEventTypes.CiThresholdHit);
+        recent.ShouldNotContain(static evt => evt.Type == AppEventTypes.CiExhausted);
+        recent.ShouldNotContain(static evt => evt.Type == AppEventTypes.CiRotated);
+        factory.Secrets.Sets.ShouldBeEmpty();
+    }
+
     private static async Task AddAndStoreTokenAsync(HttpClient client, string email, string token)
     {
         using HttpResponseMessage add = await client.PostAsJsonAsync(

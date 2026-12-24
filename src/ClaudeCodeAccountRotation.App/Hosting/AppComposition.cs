@@ -93,6 +93,18 @@ internal static partial class AppComposition
             return await ReadCiUsageAsync(arguments, configuration, cancellationToken);
         }
 
+        bool needsSandboxMarker = false;
+        if (sandboxRuntime is not null)
+        {
+            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(sandboxRuntime.Options.RootDirectory);
+            if (rootCheck.IsFailure)
+            {
+                return Result<bool, string>.Failure(rootCheck.Error);
+            }
+
+            needsSandboxMarker = !File.Exists(Path.Combine(sandboxRuntime.Options.RootDirectory, SandboxComposition.MarkerFileName));
+        }
+
         int bindPort = arguments.Port == 0 || (arguments.IsSandbox && arguments.Port is null) ? 0 : configuration.ListenPort;
         string listenUrl = Uri.UriSchemeHttp + "://" + IPAddress.Loopback + ":" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Result<InstanceLock, string> instance = InstanceLock.TryAcquire(configuration.AppDataDirectory, listenUrl);
@@ -101,16 +113,26 @@ internal static partial class AppComposition
             return OpenRunningInstance(arguments, configuration) ? Result<bool, string>.Success(false) : Result<bool, string>.Failure(instance.Error);
         }
 
+        if (sandboxRuntime is not null && needsSandboxMarker)
+        {
+            SandboxComposition.WriteSandboxMarker(sandboxRuntime.Options.RootDirectory);
+        }
+
         if (DetachedLeader.Applies(arguments.Open, OperatingSystem.IsWindows(), configuration.Role))
         {
             instance.Value.Dispose();
             return await StartDetachedLeaderAsync(configuration, commandLine, bindPort, cancellationToken);
         }
 
+        if (sandboxRuntime is not null)
+        {
+            await SandboxComposition.SeedSandboxFilesAsync(configuration, sandboxRuntime.Scenario, cancellationToken);
+        }
+
         AddSharedServices(builder.Services, configuration, instance.Value);
         if (configuration.Role == RotationRole.Follower)
         {
-            ComposeObservability(builder, configuration, isFollower: true);
+            ComposeObservability(builder, configuration, isFollower: true, isSandbox: sandboxRuntime is not null);
             ComposeFollower(builder.Services, configuration);
             ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
             builder.Services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
@@ -199,7 +221,6 @@ internal static partial class AppComposition
         }
 
         string fullConfigPath = Path.Combine(sbConfig.Value.AppDataDirectory, ConfigFileName);
-        await SandboxComposition.SeedSandboxFilesAsync(sbConfig.Value, sbScenario.Value, cancellationToken);
         SandboxRuntime sandboxRuntime = new(sbOpts.Value, sbConfig.Value, sbScenario.Value);
         return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Success((sbConfig.Value, fullConfigPath, sandboxRuntime));
     }
@@ -284,7 +305,7 @@ internal static partial class AppComposition
         SandboxRuntime? sandboxRuntime)
     {
         IServiceCollection services = builder.Services;
-        ComposeObservability(builder, configuration, isFollower: false);
+        ComposeObservability(builder, configuration, isFollower: false, isSandbox: sandboxRuntime is not null);
 
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CliLogoutMonitor>();
@@ -401,7 +422,7 @@ internal static partial class AppComposition
             return Result<bool, string>.Failure(peerKeyCheck.Error);
         }
 
-        ComposeLeaderAutomationAndFailover(services, configuration, gh);
+        ComposeLeaderAutomationAndFailover(services, configuration, gh, isSandbox: sandboxRuntime is not null);
         services.AddSingleton<DashboardState>();
         services.AddSingleton<DashboardAssembler>();
         AddRefresh(services);

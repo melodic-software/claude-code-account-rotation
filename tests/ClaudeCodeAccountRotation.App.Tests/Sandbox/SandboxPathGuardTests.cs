@@ -72,6 +72,35 @@ public sealed class SandboxPathGuardTests : IDisposable
     }
 
     [Fact]
+    public void RefusesCustomPathsDeclaredInRealConfigJson()
+    {
+        string customLive = Path.Combine(_root, "custom-live");
+        string customProfiles = Path.Combine(_root, "custom-profiles");
+        string customState = Path.Combine(_root, "custom-state", ".claude.json");
+        string customAppData = Path.Combine(_root, "custom-appdata");
+        string defaultAppData = Path.Combine(_localAppData, ConfigurationDefaults.ProductToken);
+        Directory.CreateDirectory(defaultAppData);
+
+        string configJson = $$"""
+            {
+              "liveConfigDirectory": "{{customLive.Replace("\\", "\\\\", StringComparison.Ordinal)}}",
+              "profilesRoot": "{{customProfiles.Replace("\\", "\\\\", StringComparison.Ordinal)}}",
+              "stateFilePath": "{{customState.Replace("\\", "\\\\", StringComparison.Ordinal)}}",
+              "appDataDirectory": "{{customAppData.Replace("\\", "\\\\", StringComparison.Ordinal)}}"
+            }
+            """;
+        File.WriteAllText(Path.Combine(defaultAppData, "config.json"), configJson);
+
+        SandboxPathGuard.Validate(customLive, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.Combine(customLive, "nested"), _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customProfiles, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customState, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.GetDirectoryName(customState)!, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customAppData, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.Combine(_root, "unrelated-sandbox"), _home, _localAppData, _roamingAppData, null).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
     public void RefusesExistingFileAndSymlinkToProtectedPath()
     {
         string existingFile = Path.Combine(_root, "not-a-dir.txt");

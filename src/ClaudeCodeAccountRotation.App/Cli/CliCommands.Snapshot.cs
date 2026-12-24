@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
@@ -9,11 +10,23 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Cli;
 
-internal static class CliSnapshotCommand
+internal static partial class CliSnapshotCommand
 {
     public const string SubcommandName = "snapshot-redacted";
 
     private static readonly JsonSerializerOptions _indentedOptions = new() { WriteIndented = true };
+
+    private static readonly HashSet<string> _knownRolePrefixes = new(
+        ["INTAKE", "PR_UNBLOCK", "PR_VERIFY", "AUTOMATIONS", "REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> _knownSides = new(
+        ["windows", "wsl", "local"],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> _knownLaneCategories = new(
+        ["intake", "pr-pipeline", "maintenance", "review"],
+        StringComparer.OrdinalIgnoreCase);
 
     public static async Task<int> RunSnapshotRedactedAsync(
         IReadOnlyList<string> args,
@@ -125,6 +138,8 @@ internal static class CliSnapshotCommand
         DateTimeOffset capturedAt = ReadInstant(dashboard, "capturedAt") ?? DateTimeOffset.UtcNow;
         Dictionary<string, string> emailMap = BuildEmailMap(dashboard, status);
         Dictionary<string, string> orgMap = BuildOrganizationMap(dashboard);
+        Dictionary<string, string> rolePrefixMap = BuildRolePrefixMap(dashboard);
+        Dictionary<string, string> customProfileMap = new(StringComparer.OrdinalIgnoreCase);
         string primaryOrg = orgMap.Values.FirstOrDefault() ?? SandboxScenario.DefaultOrganization;
 
         string localMachineId = "machine-01";
@@ -151,7 +166,7 @@ internal static class CliSnapshotCommand
                 bool hasCredentials = ReadBool(card, "hasCredentials");
                 var rosterObj = card["roster"] as JsonObject;
                 string? browser = SanitizeBrowserFamily(rosterObj is null ? null : JsonText.NonBlank(rosterObj, "browser"));
-                string? profileDir = SanitizeProfileDirectory(rosterObj is null ? null : JsonText.NonBlank(rosterObj, "browserProfileDirectory"));
+                string? profileDir = SanitizeProfileDirectory(rosterObj is null ? null : JsonText.NonBlank(rosterObj, "browserProfileDirectory"), customProfileMap);
                 bool paused = rosterObj is not null && ReadBool(rosterObj, "paused");
                 bool hasConsoleKey = rosterObj is not null && JsonText.NonBlank(rosterObj, "consoleApiKeySetOn") is not null;
                 bool hasCiToken = rosterObj is not null && JsonText.NonBlank(rosterObj, "ciTokenStoredOn") is not null;
@@ -159,7 +174,7 @@ internal static class CliSnapshotCommand
                 int? resetDay = rosterObj is null ? null : ReadInt(rosterObj, "apiCreditResetDay");
 
                 List<SandboxUsageWindowScenario> windows = ExtractUsageWindows(card["usage"] as JsonObject);
-                List<SandboxCiRoleScenario> ciRoles = ExtractCiRoles(rosterObj?["ciRoles"] as JsonArray, orgMap, primaryOrg);
+                List<SandboxCiRoleScenario> ciRoles = ExtractCiRoles(rosterObj?["ciRoles"] as JsonArray, orgMap, rolePrefixMap, primaryOrg);
                 List<string>? extraHolders = secondaryHoldersByEmail.TryGetValue(rawEmail, out List<string>? foundHolders) && foundHolders.Count > 0
                     ? foundHolders
                     : null;
@@ -205,7 +220,7 @@ internal static class CliSnapshotCommand
             new(laneRepos[1], "PR_REVIEW_DISABLED", "true"),
         ];
 
-        JsonObject laneCatalog = BuildRedactedLaneCatalog(dashboard["laneCatalog"] as JsonObject, accounts, primaryOrg);
+        JsonObject laneCatalog = BuildRedactedLaneCatalog(dashboard["laneCatalog"] as JsonObject, accounts, rolePrefixMap, primaryOrg);
 
         return new SandboxScenario(
             SandboxScenario.CurrentVersion,
@@ -331,6 +346,55 @@ internal static class CliSnapshotCommand
         return map;
     }
 
+    private static Dictionary<string, string> BuildRolePrefixMap(JsonObject dashboard)
+    {
+        SortedSet<string> prefixes = new(StringComparer.OrdinalIgnoreCase);
+        if (dashboard["laneCatalog"] is JsonObject catalog && catalog["roles"] is JsonArray catalogRoles)
+        {
+            foreach (JsonObject role in catalogRoles.OfType<JsonObject>())
+            {
+                if (JsonText.NonBlank(role, "prefix") is string prefix)
+                {
+                    prefixes.Add(prefix.Trim());
+                }
+            }
+        }
+
+        if (dashboard["accounts"] is JsonArray accounts)
+        {
+            foreach (JsonObject card in accounts.OfType<JsonObject>())
+            {
+                if (card["roster"] is JsonObject roster && roster["ciRoles"] is JsonArray roles)
+                {
+                    foreach (JsonObject role in roles.OfType<JsonObject>())
+                    {
+                        if (JsonText.NonBlank(role, "prefix") is string prefix)
+                        {
+                            prefixes.Add(prefix.Trim());
+                        }
+                    }
+                }
+            }
+        }
+
+        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        int unknownSequence = 1;
+        foreach (string raw in prefixes)
+        {
+            if (_knownRolePrefixes.Contains(raw))
+            {
+                map[raw] = raw.ToUpperInvariant();
+            }
+            else
+            {
+                map[raw] = "ROLE_" + unknownSequence.ToString("D2", CultureInfo.InvariantCulture);
+                unknownSequence++;
+            }
+        }
+
+        return map;
+    }
+
     private static Dictionary<string, List<string>> CollectSecondaryHolders(JsonObject status, string localSide)
     {
         Dictionary<string, List<string>> result = new(StringComparer.OrdinalIgnoreCase);
@@ -348,13 +412,18 @@ internal static class CliSnapshotCommand
                 continue;
             }
 
+            string normalizedSide = side.Trim().ToLowerInvariant();
+            if (!_knownSides.Contains(normalizedSide))
+            {
+                continue;
+            }
+
             if (!result.TryGetValue(account, out List<string>? list))
             {
                 list = [];
                 result[account] = list;
             }
 
-            string normalizedSide = side.ToLowerInvariant();
             if (!list.Contains(normalizedSide, StringComparer.OrdinalIgnoreCase))
             {
                 list.Add(normalizedSide);
@@ -397,6 +466,7 @@ internal static class CliSnapshotCommand
     private static List<SandboxCiRoleScenario> ExtractCiRoles(
         JsonArray? rawRoles,
         Dictionary<string, string> orgMap,
+        Dictionary<string, string> rolePrefixMap,
         string fallbackOrg)
     {
         List<SandboxCiRoleScenario> roles = [];
@@ -407,7 +477,12 @@ internal static class CliSnapshotCommand
 
         foreach (JsonObject role in rawRoles.OfType<JsonObject>())
         {
-            string prefix = JsonText.NonBlank(role, "prefix") ?? string.Empty;
+            string rawPrefix = JsonText.NonBlank(role, "prefix")?.Trim() ?? string.Empty;
+            string prefix = string.Empty;
+            if (rawPrefix.Length > 0)
+            {
+                prefix = rolePrefixMap.TryGetValue(rawPrefix, out string? mappedPrefix) ? mappedPrefix : "ROLE_00";
+            }
             string? rawOrg = JsonText.NonBlank(role, "organization");
             string anonOrg = rawOrg is not null && orgMap.TryGetValue(rawOrg, out string? mapped) ? mapped : fallbackOrg;
             bool keyed = JsonText.NonBlank(role, "keySecret") is not null;
@@ -460,6 +535,7 @@ internal static class CliSnapshotCommand
     private static JsonObject BuildRedactedLaneCatalog(
         JsonObject? rawCatalog,
         IReadOnlyList<SandboxAccountScenario> accounts,
+        Dictionary<string, string> rolePrefixMap,
         string primaryOrg)
     {
         JsonArray roles = [];
@@ -469,14 +545,26 @@ internal static class CliSnapshotCommand
         {
             foreach (JsonObject role in rawRoles.OfType<JsonObject>())
             {
-                string? prefix = JsonText.NonBlank(role, "prefix");
-                if (prefix is null || !added.Add(prefix))
+                string? rawPrefix = JsonText.NonBlank(role, "prefix")?.Trim();
+                if (rawPrefix is null)
+                {
+                    continue;
+                }
+
+                string prefix = rolePrefixMap.TryGetValue(rawPrefix, out string? mappedPrefix)
+                    ? mappedPrefix
+                    : "ROLE_00";
+                if (!added.Add(prefix))
                 {
                     continue;
                 }
 
                 bool keyed = ReadBool(role, "keyed");
-                string category = JsonText.NonBlank(role, "category") ?? (keyed ? "pr-pipeline" : "review");
+                string? rawCategory = JsonText.NonBlank(role, "category")?.Trim();
+                string defaultCategory = keyed ? "pr-pipeline" : "review";
+                string category = rawCategory is not null && _knownLaneCategories.Contains(rawCategory)
+                    ? rawCategory.ToLowerInvariant()
+                    : defaultCategory;
                 string id = prefix.ToLowerInvariant().Replace('_', '-');
                 string tokenSecret = prefix + "_" + CiRole.TokenSuffix;
                 string keySecret = prefix + "_" + CiRole.KeySuffix;
@@ -541,7 +629,7 @@ internal static class CliSnapshotCommand
             ? parsed.ToString().ToLowerInvariant()
             : null;
 
-    private static string? SanitizeProfileDirectory(string? directory)
+    private static string? SanitizeProfileDirectory(string? directory, Dictionary<string, string> customProfileMap)
     {
         if (string.IsNullOrWhiteSpace(directory))
         {
@@ -557,8 +645,27 @@ internal static class CliSnapshotCommand
             return null;
         }
 
-        return trimmed;
+        if (string.Equals(trimmed, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Default";
+        }
+
+        if (StandardProfileDirectoryPattern().IsMatch(trimmed))
+        {
+            return "Profile " + trimmed["Profile ".Length..];
+        }
+
+        if (!customProfileMap.TryGetValue(trimmed, out string? mapped))
+        {
+            mapped = "Profile " + (customProfileMap.Count + 1).ToString("D2", CultureInfo.InvariantCulture);
+            customProfileMap[trimmed] = mapped;
+        }
+
+        return mapped;
     }
+
+    [GeneratedRegex(@"^Profile [0-9]+$", RegexOptions.IgnoreCase)]
+    private static partial Regex StandardProfileDirectoryPattern();
 
     private static bool ReadBool(JsonObject obj, string key) =>
         obj[key] is JsonValue v && v.TryGetValue(out bool parsed) && parsed;

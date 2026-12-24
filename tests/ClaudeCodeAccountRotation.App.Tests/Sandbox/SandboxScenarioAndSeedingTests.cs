@@ -1,4 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -6,6 +8,7 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.AspNetCore.Builder;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Sandbox;
 
@@ -89,6 +92,91 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
         string wslHolderPath = Path.Combine(config.ProfilesRoot, "live-desktop@sandbox.test", "sessions", "s2", HolderRecordFile.FileName);
         File.Exists(wslHolderPath).ShouldBeTrue();
         File.Exists(Path.Combine(config.LiveConfigDirectory, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
-        File.Exists(Path.Combine(config.AppDataDirectory, "sandbox-secrets.json")).ShouldBeTrue();
+        File.Exists(Path.Combine(sandboxDir, SandboxComposition.MarkerFileName)).ShouldBeTrue();
+        File.Exists(Path.Combine(config.AppDataDirectory, "sandbox-secrets.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefusesNonEmptyDirectoryWithProfilesLackingSandboxMarker()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string realLikeDir = Path.Combine(_root, "non-empty-unmarked");
+        string realProfileFile = Path.Combine(realLikeDir, "profiles", "alice@realcorp.com", "credentials.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(realProfileFile)!);
+        await File.WriteAllTextAsync(realProfileFile, "{\"real\":true}", ct);
+
+        SandboxComposition.ValidateSandboxRootForSeeding(realLikeDir).IsFailure.ShouldBeTrue();
+
+        var scenario = SandboxScenario.CreateDefault(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
+        ClaudeCodeAccountRotationConfiguration config = SandboxOptions.BuildConfiguration(realLikeDir, 0, scenario);
+
+        _ = await Should.ThrowAsync<InvalidOperationException>(() => SandboxComposition.SeedSandboxFilesAsync(config, scenario, ct));
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        Result<StartupArguments, string> parsed = StartupArguments.Parse(["--sandbox", realLikeDir, "--port", "0"]);
+        parsed.IsSuccess.ShouldBeTrue();
+        Result<bool, string> composed = await AppComposition.ComposeAsync(builder, parsed.Value, ["--sandbox", realLikeDir, "--port", "0"], ct);
+        composed.IsFailure.ShouldBeTrue();
+        composed.Error.ShouldContain(SandboxComposition.MarkerFileName);
+
+        File.Exists(realProfileFile).ShouldBeTrue();
+        (await File.ReadAllTextAsync(realProfileFile, ct)).ShouldBe("{\"real\":true}");
+        File.Exists(Path.Combine(realLikeDir, SandboxComposition.MarkerFileName)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SubcommandAndSecondLaunchAgainstExistingSandboxLeaveFilesUntouched()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string sandboxDir = Path.Combine(_root, "existing-sb");
+        var scenario = SandboxScenario.CreateDefault(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
+        ClaudeCodeAccountRotationConfiguration config = SandboxOptions.BuildConfiguration(sandboxDir, 0, scenario);
+
+        await SandboxComposition.SeedSandboxFilesAsync(config, scenario, ct);
+        string sentinelPath = Path.Combine(config.ProfilesRoot, "sentinel.txt");
+        await File.WriteAllTextAsync(sentinelPath, "preserve-me", ct);
+        string rosterPath = Path.Combine(config.AppDataDirectory, RosterFile.FileName);
+        await File.WriteAllTextAsync(rosterPath, "{\"accounts\":[],\"sentinel\":true}", ct);
+
+        Result<InstanceLock, string> heldLock = InstanceLock.TryAcquire(config.AppDataDirectory, "http://127.0.0.1:49999");
+        heldLock.IsSuccess.ShouldBeTrue();
+        int priorExitCode = Environment.ExitCode;
+        try
+        {
+            using (heldLock.Value)
+            {
+                WebApplicationBuilder subcommandBuilder = WebApplication.CreateBuilder();
+                Result<StartupArguments, string> subArgs = StartupArguments.Parse(["status", "--sandbox", sandboxDir]);
+                subArgs.IsSuccess.ShouldBeTrue();
+                Result<bool, string> subResult = await AppComposition.ComposeAsync(
+                    subcommandBuilder,
+                    subArgs.Value,
+                    ["status", "--sandbox", sandboxDir],
+                    ct);
+                subResult.IsSuccess.ShouldBeTrue();
+                subResult.Value.ShouldBeFalse();
+
+                File.Exists(sentinelPath).ShouldBeTrue();
+                (await File.ReadAllTextAsync(rosterPath, ct)).ShouldBe("{\"accounts\":[],\"sentinel\":true}");
+
+                WebApplicationBuilder secondBuilder = WebApplication.CreateBuilder();
+                Result<StartupArguments, string> launchArgs = StartupArguments.Parse(["--sandbox", sandboxDir, "--port", "0"]);
+                launchArgs.IsSuccess.ShouldBeTrue();
+                Result<bool, string> secondResult = await AppComposition.ComposeAsync(
+                    secondBuilder,
+                    launchArgs.Value,
+                    ["--sandbox", sandboxDir, "--port", "0"],
+                    ct);
+                secondResult.IsFailure.ShouldBeTrue();
+
+                File.Exists(sentinelPath).ShouldBeTrue();
+                (await File.ReadAllTextAsync(sentinelPath, ct)).ShouldBe("preserve-me");
+                (await File.ReadAllTextAsync(rosterPath, ct)).ShouldBe("{\"accounts\":[],\"sentinel\":true}");
+            }
+        }
+        finally
+        {
+            Environment.ExitCode = priorExitCode;
+        }
     }
 }

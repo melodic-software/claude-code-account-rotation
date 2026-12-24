@@ -37,6 +37,7 @@ internal static class AppEventTypes
 
     public const string RosterChanged = "roster_changed";
     public const string QuotaUpdated = "quota_updated";
+    public const string QuotaMerged = "quota_merged";
     public const string RefreshState = "refresh_state";
     public const string AlertsChanged = "alerts_changed";
     public const string PeerSynced = "peer_synced";
@@ -127,6 +128,8 @@ internal sealed partial class AppEventBus : IDisposable
         _ = Task.Run(() => RunHandlerDispatcherAsync(_shutdown.Token), CancellationToken.None);
         _ = Task.Run(() => RunWebhookDispatcherAsync(_shutdown.Token), CancellationToken.None);
     }
+
+    internal Uri? ResolvedWebhookEndpoint => _webhookUrlResolver();
 
     public AppEvent Publish(string type, JsonObject payload)
     {
@@ -275,6 +278,22 @@ internal sealed partial class AppEventBus : IDisposable
         return root;
     }
 
+    internal static string HashEmailsInText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        return EmailAddressPattern().Replace(
+            text,
+            static match =>
+            {
+                string raw = match.Value.Replace("%40", "@", StringComparison.OrdinalIgnoreCase);
+                return AppTelemetry.FormatAccountTag(raw, hashAccountEmails: true);
+            });
+    }
+
     private static void HashEmailsRecursively(JsonNode node)
     {
         if (node is JsonObject obj)
@@ -307,9 +326,7 @@ internal sealed partial class AppEventBus : IDisposable
             return;
         }
 
-        string hashed = EmailAddressPattern().Replace(
-            text,
-            static match => AppTelemetry.FormatAccountTag(match.Value, hashAccountEmails: true));
+        string hashed = HashEmailsInText(text);
         if (!string.Equals(hashed, text, StringComparison.Ordinal))
         {
             replace(hashed);
@@ -450,7 +467,7 @@ internal sealed partial class AppEventBus : IDisposable
     private HttpClient CreateDefaultClient() =>
         new(_defaultHandler, disposeHandler: false) { Timeout = _webhookTimeout };
 
-    [GeneratedRegex(@"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")]
+    [GeneratedRegex(@"\b[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")]
     private static partial Regex EmailAddressPattern();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event bus handler failed for {EventType} ({ExceptionType})")]

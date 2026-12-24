@@ -257,6 +257,7 @@ public sealed class LiveAlertsAndSseTests
         [
             AppEventTypes.RosterChanged,
             AppEventTypes.QuotaUpdated,
+            AppEventTypes.QuotaMerged,
             AppEventTypes.RefreshState,
             AppEventTypes.AlertsChanged,
             AppEventTypes.PeerSynced,

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Security;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
@@ -28,10 +29,11 @@ internal sealed partial class RequestTelemetryMiddleware(
         ArgumentNullException.ThrowIfNull(context);
 
         string method = context.Request.Method;
-        string path = RollingJsonLogProvider.RedactSecrets(context.Request.Path.Value ?? "/");
+        string rawPath = RollingJsonLogProvider.RedactSecrets(context.Request.Path.Value ?? "/");
+        string routePath = ResolveRoutePath(context, rawPath);
         string? actionKey = ReadOptionalHeader(context.Request, ActionHeaderName);
 
-        using Activity? activity = StartRequestActivity(context, method, path, actionKey);
+        using Activity? activity = StartRequestActivity(context, method, routePath, actionKey);
         string traceId = ResolveTraceId(activity);
         string spanId = ResolveSpanId(activity);
         string traceParent = FormatTraceParent(activity, traceId, spanId);
@@ -63,6 +65,13 @@ internal sealed partial class RequestTelemetryMiddleware(
         }
         finally
         {
+            string finalRoutePath = ResolveRoutePath(context, rawPath);
+            if (activity is not null && !string.Equals(finalRoutePath, routePath, StringComparison.Ordinal))
+            {
+                activity.DisplayName = method + " " + finalRoutePath;
+                activity.SetTag("url.path", finalRoutePath);
+            }
+
             double elapsedMs = useMonotonicClock
                 ? Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds
                 : Math.Max(0.0, (_clock.GetUtcNow() - startedAt).TotalMilliseconds);
@@ -74,7 +83,8 @@ internal sealed partial class RequestTelemetryMiddleware(
             CompleteActivity(activity, statusCode, unhandled);
             RequestOutcome outcome = new(
                 method,
-                path,
+                finalRoutePath,
+                rawPath,
                 statusCode,
                 roundedMs,
                 traceId,
@@ -166,12 +176,12 @@ internal sealed partial class RequestTelemetryMiddleware(
             return;
         }
 
-        if (!isFailed && string.Equals(record.Path, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
+        if (!isFailed && string.Equals(record.RawPath, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        string actor = InferActor(request, record.Path);
+        string actor = InferActor(request, record.RawPath);
         string action = string.IsNullOrWhiteSpace(record.ActionKey)
             ? record.Method + " " + record.Path
             : record.ActionKey;
@@ -220,11 +230,24 @@ internal sealed partial class RequestTelemetryMiddleware(
     private readonly record struct RequestOutcome(
         string Method,
         string Path,
+        string RawPath,
         int StatusCode,
         double ElapsedMs,
         string TraceId,
         string SpanId,
         string? ActionKey);
+
+    private static string ResolveRoutePath(HttpContext context, string fallbackPath)
+    {
+        string? routePattern = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+        if (string.IsNullOrWhiteSpace(routePattern))
+        {
+            return fallbackPath;
+        }
+
+        string normalized = routePattern.StartsWith('/') ? routePattern : "/" + routePattern;
+        return RollingJsonLogProvider.RedactSecrets(normalized);
+    }
 
     private static bool IsMutatingMethod(string method) =>
         HttpMethods.IsPost(method)
@@ -234,15 +257,16 @@ internal sealed partial class RequestTelemetryMiddleware(
 
     private static string InferActor(HttpRequest request, string path)
     {
+        if (string.Equals(path, "/api/peer", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/peer/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "peer";
+        }
+
         string? explicitActor = ReadOptionalHeader(request, ActorHeaderName);
         if (!string.IsNullOrWhiteSpace(explicitActor))
         {
             return OperatorActionRing.NormalizeActor(explicitActor);
-        }
-
-        if (path.StartsWith("/api/peer", StringComparison.OrdinalIgnoreCase))
-        {
-            return "peer";
         }
 
         string userAgent = request.Headers.UserAgent.ToString();

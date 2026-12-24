@@ -57,17 +57,20 @@ internal static partial class AppComposition
     private static void ComposeObservability(
         WebApplicationBuilder builder,
         ClaudeCodeAccountRotationConfiguration configuration,
-        bool isFollower)
+        bool isFollower,
+        bool isSandbox = false)
     {
         ObservabilityOptions obs = configuration.EffectiveObservability;
         string logPrefix = isFollower ? "follower" : "leader";
+        Func<string, string?>? environment = isSandbox ? static _ => null : null;
 
         IServiceCollection services = builder.Services;
         services.AddSingleton(sp => new RollingJsonLogProvider(
             configuration.AppDataDirectory,
             obs,
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            filePrefix: logPrefix));
+            filePrefix: logPrefix,
+            environment: environment));
         services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<RollingJsonLogProvider>());
         services.AddSingleton(sp => new DiagnosticsRingBuffer(obs, sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ILoggerProvider>(sp => new DiagnosticsRingLoggerProvider(sp.GetRequiredService<DiagnosticsRingBuffer>()));
@@ -84,22 +87,26 @@ internal static partial class AppComposition
     private static void ComposeLeaderAutomationAndFailover(
         IServiceCollection services,
         ClaudeCodeAccountRotationConfiguration configuration,
-        Result<string, string> gh)
+        Result<string, string> gh,
+        bool isSandbox = false)
     {
         services.AddSingleton(provider => new AppEventBus(
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<AppEventBus>>(),
-            webhookUrlResolver: () =>
-            {
-                FleetRuntimeConfig runtime = provider.GetRequiredService<FleetRuntimeConfig>();
-                return AppEventBus.ResolveWebhookWithSource(runtime.CiAutomation, Environment.GetEnvironmentVariable).Endpoint;
-            },
+            webhookUrlResolver: isSandbox
+                ? static () => null
+                : () =>
+                {
+                    FleetRuntimeConfig runtime = provider.GetRequiredService<FleetRuntimeConfig>();
+                    return AppEventBus.ResolveWebhookWithSource(runtime.CiAutomation, Environment.GetEnvironmentVariable).Endpoint;
+                },
             hashWebhookEmailsResolver: () => configuration.EffectiveObservability.HashAccountEmailsInMetrics));
         services.AddSingleton(provider =>
         {
             OtlpJsonExporter exporter = new(
                 configuration.EffectiveObservability,
                 provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
+                environment: isSandbox ? static _ => null : null,
                 clock: provider.GetRequiredService<TimeProvider>());
             provider.GetRequiredService<RollingJsonLogProvider>().AttachOtlpExporter(exporter);
             provider.GetRequiredService<UiTelemetryStore>().AttachOtlpExporter(exporter);
@@ -143,7 +150,7 @@ internal static partial class AppComposition
         CiFailoverCoordinator failover = app.Services.GetRequiredService<CiFailoverCoordinator>();
         eventBus.RegisterHandler(async (evt, ct) =>
         {
-            if (!string.Equals(evt.Type, "quota_updated", StringComparison.Ordinal))
+            if (!string.Equals(evt.Type, AppEventTypes.QuotaUpdated, StringComparison.Ordinal))
             {
                 return;
             }

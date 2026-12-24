@@ -1,8 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Sandbox;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Sandbox;
 
@@ -42,6 +48,7 @@ public sealed class SandboxEndpointsAndIntegrationTests
             };
         });
 
+        SandboxComposition.WriteSandboxMarker(factory.Root);
         await SandboxComposition.SeedSandboxFilesAsync(sandboxConfig, scenario, ct);
 
         SandboxRuntime runtime = new(
@@ -106,5 +113,86 @@ public sealed class SandboxEndpointsAndIntegrationTests
         resetResp.StatusCode.ShouldBe(HttpStatusCode.OK);
         runtime.Faults.UsageRateLimited.ShouldBeFalse();
         runtime.GetSideEffects().Count.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task SandboxModeDisablesEnvBackedWebhookAndOtlpEgress()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string sandboxRoot = Path.Combine(Path.GetTempPath(), "ccar-sandbox-egress-" + Guid.NewGuid().ToString("N"));
+        string? priorWebhook = Environment.GetEnvironmentVariable(AppEventBus.WebhookEnvVariable);
+        string? priorOtlp = Environment.GetEnvironmentVariable(OtlpJsonExporter.EnvironmentVariableName);
+        try
+        {
+            Environment.SetEnvironmentVariable(AppEventBus.WebhookEnvVariable, "https://hooks.example.com/should-never-resolve");
+            Environment.SetEnvironmentVariable(OtlpJsonExporter.EnvironmentVariableName, "http://127.0.0.1:4318");
+
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            Result<StartupArguments, string> parsed = StartupArguments.Parse(["--sandbox", sandboxRoot, "--port", "0"]);
+            parsed.IsSuccess.ShouldBeTrue();
+
+            Result<bool, string> composed = await AppComposition.ComposeAsync(
+                builder,
+                parsed.Value,
+                ["--sandbox", sandboxRoot, "--port", "0"],
+                ct);
+            composed.IsSuccess.ShouldBeTrue(composed.IsFailure ? composed.Error : string.Empty);
+            composed.Value.ShouldBeTrue();
+
+            await using WebApplication app = builder.Build();
+            AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
+            OtlpJsonExporter otlp = app.Services.GetRequiredService<OtlpJsonExporter>();
+            RollingJsonLogProvider logProvider = app.Services.GetRequiredService<RollingJsonLogProvider>();
+
+            eventBus.ResolvedWebhookEndpoint.ShouldBeNull();
+            otlp.Endpoint.ShouldBeNull();
+            otlp.EndpointSource.ShouldBeNull();
+            otlp.IsEnabled.ShouldBeFalse();
+
+            LogRetentionStats logStats = logProvider.GetRetentionStats();
+            logStats.OtlpEndpoint.ShouldBeNull();
+            logStats.OtlpEndpointSource.ShouldBeNull();
+
+            await using AppFactory factory = new(sharedStore: true);
+            var scenario = SandboxScenario.CreateDefault(factory.Clock.GetUtcNow());
+            ClaudeCodeAccountRotationConfiguration sandboxConfig = new(
+                LiveConfigDirectory: factory.LiveDirectory,
+                StateFilePath: factory.StateFilePath,
+                ProfilesRoot: factory.ProfilesRoot,
+                AppDataDirectory: factory.AppData,
+                StatuslineTeePath: Path.Combine(factory.LiveDirectory, "rate-limits", "rate-limits.json"),
+                ListenPort: 48211,
+                RefreshLockWaitBound: TimeSpan.FromMilliseconds(300),
+                ClaudeExecutable: null,
+                UserAgentProductToken: "claude-code-account-rotation",
+                BrowserExecutables: new Dictionary<string, string>(),
+                SharedStore: true,
+                LaneRepositories: scenario.LaneRepositories,
+                LaneCatalog: new LaneCatalogSource(scenario.Organization + "/lane-catalog", "lane-funding.json", "main"));
+            SandboxComposition.WriteSandboxMarker(factory.Root);
+            await SandboxComposition.SeedSandboxFilesAsync(sandboxConfig, scenario, ct);
+            SandboxRuntime runtime = new(
+                new SandboxOptions(factory.Root, SandboxProviderKind.Fake, null, 0),
+                sandboxConfig,
+                scenario,
+                factory.Clock);
+            factory.Overrides = services => SandboxComposition.ApplySandboxServices(services, runtime);
+
+            using HttpClient client = factory.CreateClient();
+            JsonObject diagnostics = (await client.GetFromJsonAsync<JsonObject>("/api/diagnostics", ct))!;
+            diagnostics["webhookConfigured"]!.GetValue<bool>().ShouldBeFalse();
+            diagnostics["webhookSource"].ShouldBeNull();
+            diagnostics["logs"]!["otlpEndpoint"].ShouldBeNull();
+            diagnostics["logs"]!["otlpEndpointSource"].ShouldBeNull();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppEventBus.WebhookEnvVariable, priorWebhook);
+            Environment.SetEnvironmentVariable(OtlpJsonExporter.EnvironmentVariableName, priorOtlp);
+            if (Directory.Exists(sandboxRoot))
+            {
+                Directory.Delete(sandboxRoot, recursive: true);
+            }
+        }
     }
 }

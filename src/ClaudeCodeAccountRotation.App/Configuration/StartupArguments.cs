@@ -67,10 +67,6 @@ internal sealed record StartupArguments(
                 parsed = parsed with { ConfigPath = next };
                 index++;
             }
-            else if (parsed.Subcommand is not null && !IsHelp(current))
-            {
-                subcommandArgs.Add(current);
-            }
             else if (current == "--port")
             {
                 if (next is null || ParsePort(next) is not int port)
@@ -116,6 +112,10 @@ internal sealed record StartupArguments(
 
                 parsed = parsed with { ScenarioPath = next };
                 index++;
+            }
+            else if (parsed.Subcommand is not null && !IsHelp(current))
+            {
+                subcommandArgs.Add(current);
             }
             else
             {

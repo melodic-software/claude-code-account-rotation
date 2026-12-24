@@ -1,7 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -40,6 +37,7 @@ internal sealed class SandboxRuntime
     private readonly Dictionary<string, SandboxMutableSecret> _orgSecrets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SandboxMutableOrgVariable> _orgVariables = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _repoVariables = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _secrets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _loggedOutDirectories = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly TimeProvider _clock;
 
@@ -320,6 +318,34 @@ internal sealed class SandboxRuntime
         }
     }
 
+    public void WriteSecret(string key, string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentException.ThrowIfNullOrEmpty(value);
+        lock (_gate)
+        {
+            _secrets[key] = value;
+        }
+    }
+
+    public string? ReadSecret(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        lock (_gate)
+        {
+            return _secrets.GetValueOrDefault(key);
+        }
+    }
+
+    public bool DeleteSecret(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        lock (_gate)
+        {
+            return _secrets.Remove(key);
+        }
+    }
+
     public static string InitialAccessToken(string email) => "sandbox-access-" + email;
 
     public static string InitialRefreshToken(string email) => "sandbox-refresh-" + email;
@@ -333,6 +359,7 @@ internal sealed class SandboxRuntime
         _orgSecrets.Clear();
         _orgVariables.Clear();
         _repoVariables.Clear();
+        _secrets.Clear();
         _loggedOutDirectories.Clear();
         if (clearSideEffects)
         {
@@ -344,6 +371,21 @@ internal sealed class SandboxRuntime
             _accountsByEmail[account.Email] = account;
             _tokenToEmail[InitialAccessToken(account.Email)] = account.Email;
             _tokenToEmail[InitialRefreshToken(account.Email)] = account.Email;
+            if (AccountEmail.Parse(account.Email) is { IsSuccess: true } parsed)
+            {
+                AccountEmail email = parsed.Value;
+                if (account.HasConsoleApiKey)
+                {
+                    _secrets[SecretNames.Target(SecretKind.ConsoleApiKey, email)] =
+                        "sk-ant-api03-sandbox-" + ProfileFolderName.FromEmail(email);
+                }
+
+                if (account.HasCiToken)
+                {
+                    _secrets[SecretNames.Target(SecretKind.CiToken, email)] =
+                        "sk-ant-oat01-sandbox-" + ProfileFolderName.FromEmail(email) + "-0123456789abcdef";
+                }
+            }
         }
 
         foreach (SandboxOrgSecretScenario secret in scenario.OrgSecrets)
@@ -375,118 +417,49 @@ internal sealed class SandboxRuntime
     private static string ScopedKey(string scopeOwner, string name) => scopeOwner + "::" + name;
 }
 
-internal sealed class SandboxSecretStore(SandboxRuntime runtime) : ISecretStore, IDisposable
+internal sealed class SandboxSecretStore(SandboxRuntime runtime) : ISecretStore
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
-
-    public string DisplayName => "the sandbox secret store";
+    public string DisplayName => "the in-memory sandbox secret store";
 
     public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
-    public async Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
+    public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            JsonObject store = await ReadStoreUnguardedAsync(cancellationToken);
-            string key = SecretNames.Target(kind, email);
-            store[key] = value;
-            Directory.CreateDirectory(Path.GetDirectoryName(runtime.SecretsFilePath)!);
-            await AtomicJsonFile.WriteAsync(runtime.SecretsFilePath, store, cancellationToken);
-            runtime.RecordSideEffect(
-                "secret.write",
-                key,
-                new Dictionary<string, string?>(StringComparer.Ordinal)
-                {
-                    ["kind"] = SecretNames.Kind(kind),
-                    ["email"] = email.Value,
-                    ["length"] = value.Length.ToString(CultureInfo.InvariantCulture),
-                });
-            return Result<Unit, string>.Success(Unit.Value);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return Result<Unit, string>.Failure("sandbox secret store write failed: " + exception.Message);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-    {
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            JsonObject store = await ReadStoreUnguardedAsync(cancellationToken);
-            string key = SecretNames.Target(kind, email);
-            string? value = store[key] is JsonValue node && node.TryGetValue(out string? text) ? text : null;
-            return Result<string?, string>.Success(value);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return Result<string?, string>.Failure("sandbox secret store read failed: " + exception.Message);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-    {
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            JsonObject store = await ReadStoreUnguardedAsync(cancellationToken);
-            string key = SecretNames.Target(kind, email);
-            if (store.Remove(key))
+        string key = SecretNames.Target(kind, email);
+        runtime.WriteSecret(key, value);
+        runtime.RecordSideEffect(
+            "secret.write",
+            key,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(runtime.SecretsFilePath)!);
-                await AtomicJsonFile.WriteAsync(runtime.SecretsFilePath, store, cancellationToken);
-            }
-
-            runtime.RecordSideEffect(
-                "secret.delete",
-                key,
-                new Dictionary<string, string?>(StringComparer.Ordinal)
-                {
-                    ["kind"] = SecretNames.Kind(kind),
-                    ["email"] = email.Value,
-                });
-            return Result<Unit, string>.Success(Unit.Value);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return Result<Unit, string>.Failure("sandbox secret store delete failed: " + exception.Message);
-        }
-        finally
-        {
-            _gate.Release();
-        }
+                ["kind"] = SecretNames.Kind(kind),
+                ["email"] = email.Value,
+                ["length"] = value.Length.ToString(CultureInfo.InvariantCulture),
+            });
+        return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 
-    public void Dispose() => _gate.Dispose();
-
-    private async Task<JsonObject> ReadStoreUnguardedAsync(CancellationToken cancellationToken)
+    public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
     {
-        if (!File.Exists(runtime.SecretsFilePath))
-        {
-            return [];
-        }
+        string key = SecretNames.Target(kind, email);
+        return Task.FromResult(Result<string?, string>.Success(runtime.ReadSecret(key)));
+    }
 
-        try
-        {
-            byte[] bytes = await SharedFileReader.ReadAllBytesAsync(runtime.SecretsFilePath, cancellationToken);
-            return JsonNode.Parse(bytes) as JsonObject ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+    public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+    {
+        string key = SecretNames.Target(kind, email);
+        _ = runtime.DeleteSecret(key);
+        runtime.RecordSideEffect(
+            "secret.delete",
+            key,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["kind"] = SecretNames.Kind(kind),
+                ["email"] = email.Value,
+            });
+        return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }
 

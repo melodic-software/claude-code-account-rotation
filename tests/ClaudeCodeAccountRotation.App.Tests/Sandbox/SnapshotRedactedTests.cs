@@ -223,6 +223,149 @@ public sealed class SnapshotRedactedTests : IDisposable
         bad.ShouldBe(2);
     }
 
+    [Fact]
+    public void SnapshotRedactedAllowlistsProfileDirectoriesRolePrefixesAndSideNames()
+    {
+        JsonObject dashboard = new()
+        {
+            ["capturedAt"] = "2026-09-07T12:00:00Z",
+            ["localSide"] = "windows",
+            ["laneCatalog"] = new JsonObject
+            {
+                ["configured"] = true,
+                ["organization"] = "acme-secret-org",
+                ["roles"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["id"] = "intake",
+                        ["prefix"] = "INTAKE",
+                        ["organization"] = "acme-secret-org",
+                        ["keyed"] = true,
+                        ["category"] = "intake",
+                    },
+                    new JsonObject
+                    {
+                        ["id"] = "acme-payroll",
+                        ["prefix"] = "ACME_PAYROLL",
+                        ["organization"] = "acme-secret-org",
+                        ["keyed"] = true,
+                        ["category"] = "secret-billing-team",
+                    },
+                    new JsonObject
+                    {
+                        ["id"] = "zeta-ops",
+                        ["prefix"] = "ZETA_OPS",
+                        ["organization"] = "acme-secret-org",
+                        ["keyed"] = false,
+                        ["category"] = "review",
+                    }),
+            },
+            ["accounts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["email"] = "a@realcorp.com",
+                    ["isLive"] = true,
+                    ["hasCredentials"] = true,
+                    ["roster"] = new JsonObject
+                    {
+                        ["email"] = "a@realcorp.com",
+                        ["browser"] = "chrome",
+                        ["browserProfileDirectory"] = "Default",
+                        ["ciRoles"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["prefix"] = "INTAKE",
+                                ["organization"] = "acme-secret-org",
+                                ["keySecret"] = "INTAKE_CLAUDE_API_KEY",
+                            },
+                            new JsonObject
+                            {
+                                ["prefix"] = "ACME_PAYROLL",
+                                ["organization"] = "acme-secret-org",
+                                ["keySecret"] = "ACME_PAYROLL_CLAUDE_API_KEY",
+                            }),
+                    },
+                },
+                new JsonObject
+                {
+                    ["email"] = "b@realcorp.com",
+                    ["isLive"] = false,
+                    ["hasCredentials"] = true,
+                    ["roster"] = new JsonObject
+                    {
+                        ["email"] = "b@realcorp.com",
+                        ["browser"] = "chrome",
+                        ["browserProfileDirectory"] = "AliceCorp-Work",
+                        ["ciRoles"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["prefix"] = "ZETA_OPS",
+                                ["organization"] = "acme-secret-org",
+                            }),
+                    },
+                },
+                new JsonObject
+                {
+                    ["email"] = "c@realcorp.com",
+                    ["isLive"] = false,
+                    ["hasCredentials"] = true,
+                    ["roster"] = new JsonObject
+                    {
+                        ["email"] = "c@realcorp.com",
+                        ["browser"] = "chrome",
+                        ["browserProfileDirectory"] = "AliceCorp-Work",
+                    },
+                },
+                new JsonObject
+                {
+                    ["email"] = "d@realcorp.com",
+                    ["isLive"] = false,
+                    ["hasCredentials"] = true,
+                    ["roster"] = new JsonObject
+                    {
+                        ["email"] = "d@realcorp.com",
+                        ["browser"] = "edge",
+                        ["browserProfileDirectory"] = "BobPersonal",
+                    },
+                }),
+        };
+
+        JsonObject status = new()
+        {
+            ["localSide"] = "windows",
+            ["activeSides"] = new JsonArray(
+                new JsonObject { ["side"] = "windows", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["side"] = "wsl", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["side"] = "alice-ubuntu-corp", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["side"] = "bob-macbook-pro", ["account"] = "b@realcorp.com" }),
+        };
+
+        SandboxScenario redacted = CliSnapshotCommand.RedactToScenario(dashboard, status);
+        string json = redacted.ToJson().ToJsonString();
+
+        json.ShouldNotContain("AliceCorp", Case.Insensitive);
+        json.ShouldNotContain("BobPersonal", Case.Insensitive);
+        json.ShouldNotContain("ACME_PAYROLL", Case.Insensitive);
+        json.ShouldNotContain("ZETA_OPS", Case.Insensitive);
+        json.ShouldNotContain("secret-billing-team", Case.Insensitive);
+        json.ShouldNotContain("alice-ubuntu-corp", Case.Insensitive);
+        json.ShouldNotContain("bob-macbook-pro", Case.Insensitive);
+
+        redacted.Accounts[0].BrowserProfileDirectory.ShouldBe("Default");
+        redacted.Accounts[1].BrowserProfileDirectory.ShouldBe("Profile 01");
+        redacted.Accounts[2].BrowserProfileDirectory.ShouldBe("Profile 01");
+        redacted.Accounts[3].BrowserProfileDirectory.ShouldBe("Profile 02");
+
+        redacted.Accounts[0].CiRoles.Select(static r => r.Prefix).ShouldBe(["INTAKE", "ROLE_01"]);
+        redacted.Accounts[1].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_02"]);
+        redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_CODE_OAUTH_TOKEN");
+        redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_API_KEY");
+        redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_02_CLAUDE_CODE_OAUTH_TOKEN");
+
+        redacted.Accounts[0].SecondaryHolders.ShouldBe(["wsl"]);
+        redacted.Accounts[1].SecondaryHolders.ShouldBeNull();
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
