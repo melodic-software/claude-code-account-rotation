@@ -19,21 +19,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// "Assign to role" and "Assign roles": send stored CI tokens, stored Console
-/// keys, or both, to roles' secrets, with no sign-in and no new token.
-/// <para>
-/// Every row is checked before anything is sent to GitHub, and the first
-/// refusal answers the whole request. The writes then run one at a time, and
-/// a rate limit, or a row the roster cannot record, stops every write after it.
-/// Both routes refuse a role another assign is still sending to, and Assign
-/// roles refuses once a stop has closed admission (<see cref="AssignRefusal"/>).
-/// Assign roles answers 202 once the checks pass and sends in the background
-/// (<see cref="AssignJobs"/>); Assign to role waits for its one row. Neither
-/// waits for the KEY_CREDIT_RESET_AT mark (<see cref="KeyCreditMarks"/>).
-/// No value reaches a response, a job's state or a log.
-/// </para>
-/// </summary>
 internal static partial class AssignEndpoints
 {
     private const string RowShape = "{ account, role, halves }";
@@ -271,11 +256,6 @@ internal static partial class AssignEndpoints
             : Results.Accepted("/api/assign/" + accepted.Value.Id, new AssignAcceptedView(accepted.Value.Id, accepted.Value.Rows));
     }
 
-    /// <summary>
-    /// The <c>costSettings</c> object keyed by account, each key read as an
-    /// account e-mail is, so case and surrounding spaces do not matter. A key
-    /// that is no e-mail, or a value that is no object, answers nothing.
-    /// </summary>
     private static Dictionary<AccountEmail, JsonObject> CostSettingsByAccount(JsonObject? settings)
     {
         Dictionary<AccountEmail, JsonObject> byAccount = [];
@@ -344,7 +324,6 @@ internal static partial class AssignEndpoints
             : Result<AssignRow, IResult>.Success(new AssignRow(account, named.Value![0], wantToken, wantKey, hasExpectedCurrent, expectedCurrent));
     }
 
-    /// <summary>Every check for every row, in row order, before any write: the first refusal, else each row's writes with the values read.</summary>
     private static async Task<Result<IReadOnlyList<PreparedRow>, IResult>> PrepareAsync(
         IReadOnlyList<AssignRow> rows,
         Func<AccountEmail, CostSettingsAnswer> costAnswer,
@@ -471,13 +450,6 @@ internal static partial class AssignEndpoints
         return Result<PreparedRow, IResult>.Success(new PreparedRow(account, target, entry.CiTokenStoredOn, writes));
     }
 
-    /// <summary>
-    /// An Assign roles job's writes: the rows in order, each moved through its
-    /// states on <paramref name="job"/>. A rate limit, or a row the roster
-    /// cannot record, leaves every later row not sent. The KEY_CREDIT_RESET_AT
-    /// mark starts once, after the last row, unless a rate limit stopped the
-    /// writes, and the job is done without waiting for it.
-    /// </summary>
     private static async Task SendJobAsync(AssignJob job, IReadOnlyList<PreparedRow> rows, Services services)
     {
         List<CiTokenSecret> keysSet = [];
@@ -519,10 +491,6 @@ internal static partial class AssignEndpoints
         services.Marks.Start(keysSet, rateLimited);
     }
 
-    /// <summary>
-    /// Sends one prepared row's secrets one at a time, then records the row on
-    /// the roster. A rate limit leaves the row's later secrets not sent.
-    /// </summary>
     private static async Task<SentRow> SendRowAsync(PreparedRow row, Services services)
     {
         SecretWriteBatch<bool> batch = await SecretWrites.SendAsync(
@@ -598,7 +566,6 @@ internal static partial class AssignEndpoints
     [LoggerMessage(Level = LogLevel.Warning, Message = "the roster could not record {Account} on role {Role} after assigning")]
     private static partial void LogUnrecorded(ILogger logger, Exception exception, string account, string role);
 
-    /// <summary>One request row: which account's halves go to which role.</summary>
     private sealed record AssignRow(
         AccountEmail Account,
         CiRole Role,
@@ -607,24 +574,10 @@ internal static partial class AssignEndpoints
         bool HasExpectedCurrent = false,
         string? ExpectedCurrentAccount = null);
 
-    /// <summary>A row that passed every check, with the secret targets read back and the values to send.</summary>
     private sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
 
-    /// <summary>
-    /// A row after its writes. <c>Message</c>: what was set and what was not,
-    /// as the page shows it. <c>Failed</c>: how many of the row's secrets were
-    /// not set. <c>Updated</c>: the account's roster entry afterwards, null when
-    /// it is gone or was not recorded. <c>Unrecorded</c>: the roster could not
-    /// record the row. <c>RateLimited</c>: one of its writes hit GitHub's rate
-    /// limit. <c>KeySet</c>: its key secret was set.
-    /// </summary>
     private sealed record SentRow(string Message, int Failed, RosterEntry? Updated, bool Unrecorded, bool RateLimited, bool KeySet);
 
-    /// <summary>
-    /// What every row's checks in one request share: the roster and lane
-    /// catalog read once, each account's cost answer, and which accounts have
-    /// already been through the cost gate.
-    /// </summary>
     private sealed class RowChecks(Roster roster, WriteKeying keying, LaneCatalog? catalog, Func<AccountEmail, CostSettingsAnswer> costAnswer)
     {
         private readonly HashSet<AccountEmail> _gated = [];
@@ -639,11 +592,9 @@ internal static partial class AssignEndpoints
 
         public Func<AccountEmail, CostSettingsAnswer> CostAnswer => costAnswer;
 
-        /// <summary>True the first time a key row of <paramref name="account"/> asks, so the cost gate runs once per account.</summary>
         public bool FirstKeyRowOf(AccountEmail account) => _gated.Add(account);
     }
 
-    /// <summary>The services both routes take, bound from the container.</summary>
     internal sealed record Services(
         RosterFile RosterFile,
         ISecretStore Store,
@@ -662,9 +613,4 @@ internal static partial class AssignEndpoints
     }
 }
 
-/// <summary>
-/// The answer to Assign to role. <c>Roster</c>: the account's roster entry
-/// afterwards. <c>Message</c>: what was set and what was not. <c>Failed</c>:
-/// how many of the role's secrets were not set.
-/// </summary>
 internal sealed record AssignView(RosterEntryView? Roster, string Message, int Failed);

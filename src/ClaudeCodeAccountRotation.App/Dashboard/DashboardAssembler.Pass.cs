@@ -5,12 +5,6 @@ namespace ClaudeCodeAccountRotation.App.Dashboard;
 
 internal sealed partial class DashboardAssembler
 {
-    /// <summary>
-    /// The pass as a whole: running or not, the lockout that is still standing,
-    /// and what the last one came to. Cooldown skips on accounts that already
-    /// hold fresh usage ("read N s ago") are reported as up to date rather than
-    /// inflating budget-refused errors.
-    /// </summary>
     private RefreshView Pass(DateTimeOffset capturedAt, IReadOnlyList<AccountCardView> cards)
     {
         DateTimeOffset? lockedUntil = quota.LockedUntil(capturedAt);

@@ -379,10 +379,6 @@ internal sealed partial class DashboardAssembler
         return refresh;
     }
 
-    /// <summary>
-    /// The side a slot's pair has gone to, as that side last answered, or null
-    /// when the slot names none, is held by a remote machine, or none is configured.
-    /// </summary>
     private static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides, FleetDashboardSnapshot fleet)
     {
         if (slot?.Record is HolderRecord record)
@@ -395,10 +391,6 @@ internal sealed partial class DashboardAssembler
         return sides.Count == 1 ? sides[0] : null;
     }
 
-    /// <summary>
-    /// The side or remote target a slot's pair is with, named: remote peer label
-    /// plus side display label when held on another machine, else the local side.
-    /// </summary>
     private static string Named(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
     {
         if (slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet))
@@ -409,9 +401,6 @@ internal sealed partial class DashboardAssembler
         return slot?.Record?.Side.Value ?? holder?.Side.Value ?? PeerV2ImportHandler.LocalSideName.Value;
     }
 
-    /// <summary>
-    /// One account's chip, or null when there is nothing for it to add.
-    /// </summary>
     private static string? Chip(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
     {
         (string side, bool online) = slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet)

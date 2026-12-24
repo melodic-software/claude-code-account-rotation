@@ -11,10 +11,6 @@ internal enum KillSwitchScope
     Repository,
 }
 
-/// <summary>
-/// One Actions variable surfaced by Check roles, derived from the canonical
-/// <c>switches.json</c> catalog.
-/// </summary>
 internal sealed record KillSwitch(
     string Name,
     KillSwitchScope Scope,
@@ -26,10 +22,6 @@ internal sealed record KillSwitch(
     public bool IsCostGate =>
         string.Equals(Name, KillSwitches.CostGate.Name, StringComparison.Ordinal);
 
-    /// <summary>
-    /// Whether a missing variable is shown as its own state, because the naming rule
-    /// requires an explicit value.
-    /// </summary>
     public bool NeedsExplicitValue =>
         string.Equals(Name, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
 
@@ -44,9 +36,6 @@ internal sealed record KillSwitch(
     public string PathIn(string owner) => ActionsScopePath.Variable(TargetIn(owner), Name);
 }
 
-/// <summary>
-/// Canonical switch definitions projected from <see cref="ConfigurationSwitchCatalog.Default"/>.
-/// </summary>
 internal static class KillSwitches
 {
     public static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
@@ -56,7 +45,6 @@ internal static class KillSwitches
     public static IEnumerable<KillSwitch> ForScope(KillSwitchScope scope) =>
         All.Where(kill => kill.Scope == scope);
 
-    /// <summary>The writable organization switch named exactly <paramref name="name"/>, or null.</summary>
     public static KillSwitch? Writable(string? name) =>
         All.FirstOrDefault(kill => kill.Writable && kill.Scope == KillSwitchScope.Organization && string.Equals(kill.Name, name, StringComparison.Ordinal));
 
@@ -86,14 +74,6 @@ internal static class KillSwitches
         new(entry.Name, scope, entry.IsRunning, writable, entry.RunningValue, entry.Kind);
 }
 
-/// <summary>
-/// One switch as read: its value (null when the variable does not exist),
-/// its state, the value a toggle sends (null when read-only, missing,
-/// or unreadable), or the reason it could not be read, when
-/// <paramref name="State"/> is null. The state is running or stopped, not set for a
-/// missing <see cref="KillSwitch.NeedsExplicitValue"/> switch, or unexpected value
-/// for one that holds neither <c>true</c> nor <c>false</c>, whose toggle only stops.
-/// </summary>
 internal sealed record KillSwitchView(
     string Name,
     string Scope,

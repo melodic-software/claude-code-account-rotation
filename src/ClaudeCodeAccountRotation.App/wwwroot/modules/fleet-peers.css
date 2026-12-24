@@ -441,51 +441,57 @@
   }
   .remote-peer-scope {
     block-size: 28px;
-    padding: 0 8px;
+    min-inline-size: 124px;
+    padding: 5px 12px 5px 9px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background-color: var(--surface);
     color: var(--text);
-    font: 500 12px / 1 var(--sans);
+    font: 500 12px / 16px var(--sans);
   }
   .remote-sides-list {
     display: grid;
-    gap: 6px;
+    gap: 8px;
   }
   .remote-side-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
+    display: grid;
     gap: 8px;
-    padding: 6px 10px;
+    padding: 10px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--surface);
-    font: var(--text-xs);
+    font: var(--text-sm);
   }
   .remote-side-info {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-inline-size: 0;
+    overflow: hidden;
+  }
+  .remote-side-info > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     min-inline-size: 0;
   }
   .remote-side-switch {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 68px 72px;
     align-items: center;
-    flex-wrap: wrap;
     gap: 6px;
   }
   .remote-side-select {
-    block-size: 26px;
-    max-inline-size: 180px;
-    padding: 0 6px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    block-size: 28px;
+    padding: 5px 8px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
-    background: var(--surface);
+    background-color: var(--surface);
     color: var(--text);
-    font: var(--text-xs);
+    font: 400 12px / 16px var(--sans);
   }
 
   .confirm-dialog.pair-dialog {
@@ -498,9 +504,14 @@
     padding: 8px 10px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background-color: var(--surface);
     color: var(--text);
     font: var(--text-sm);
+  }
+  .pair-dialog select {
+    block-size: 36px;
+    padding: 7px 11px;
+    line-height: 20px;
   }
   .pair-dialog textarea.mono {
     font: 12px / 17px var(--mono);

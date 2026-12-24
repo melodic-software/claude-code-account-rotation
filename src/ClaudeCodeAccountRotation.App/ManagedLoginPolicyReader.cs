@@ -7,18 +7,6 @@ using Microsoft.Win32;
 
 namespace ClaudeCodeAccountRotation.App;
 
-/// <summary>
-/// Reads the device's managed login policy the way Claude Code ranks its
-/// local admin sources (docs, "Deploy managed settings"): the HKLM policy
-/// value, then the managed settings file, then the user-writable HKCU value
-/// when nothing above it exists. <c>forceLoginOrgUUID</c> is read from the
-/// highest-ranked present source only, exactly as the CLI reads it. A source
-/// that is present but cannot be read (a value of the wrong registry type, an
-/// access denial, malformed JSON) is reported as unreadable and never skipped:
-/// skipping it would let a lower-ranked, user-writable source stand in for the
-/// enterprise pin. Remote (server-managed) settings are not visible locally
-/// and are not consulted.
-/// </summary>
 internal sealed class ManagedLoginPolicyReader
 {
     private const string ForceLoginOrgUuidKey = "forceLoginOrgUUID";
@@ -31,10 +19,6 @@ internal sealed class ManagedLoginPolicyReader
     private readonly Func<Result<string?, string>> _machinePolicyJson;
     private readonly Func<Result<string?, string>> _userPolicyJson;
 
-    /// <summary>
-    /// Each source delegate yields the source's JSON text, null when the source is
-    /// absent, or a failure naming why a present source could not be read.
-    /// </summary>
     public ManagedLoginPolicyReader(string managedSettingsPath, Func<Result<string?, string>> machinePolicyJson, Func<Result<string?, string>> userPolicyJson)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(managedSettingsPath);
@@ -45,7 +29,6 @@ internal sealed class ManagedLoginPolicyReader
         _userPolicyJson = userPolicyJson;
     }
 
-    /// <summary>The two-state form for sources that are either present or absent, never unreadable.</summary>
     public ManagedLoginPolicyReader(string managedSettingsPath, Func<string?> machinePolicyJson, Func<string?> userPolicyJson)
         : this(
             managedSettingsPath,
@@ -65,6 +48,8 @@ internal sealed class ManagedLoginPolicyReader
 
     public async Task<ManagedLoginPolicy> ReadAsync(CancellationToken cancellationToken)
     {
+        // The order in which Claude Code ranks its managed sources; the user-writable HKCU value comes last:
+        // https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources
         Result<string?, string> machine = _machinePolicyJson();
         if (machine.IsFailure)
         {
@@ -141,10 +126,6 @@ internal sealed class ManagedLoginPolicyReader
             : "/etc/claude-code/managed-settings.json";
     }
 
-    /// <summary>
-    /// Null when the key or value is absent; a failure when the value exists but is
-    /// not a string (the policy is a REG_SZ of JSON) or the key cannot be opened.
-    /// </summary>
     [SupportedOSPlatform("windows")]
     private static Result<string?, string> ReadRegistry(RegistryHive hive)
     {

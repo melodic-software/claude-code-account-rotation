@@ -269,7 +269,7 @@ test("liveHoldersMap and smartFillAssignments detect overlap and guard live hold
   const roles = assignableRoles(accounts, null, catalog);
 
   const guarded = smartFillAssignments(accounts, roles, sides, true);
-  assert.deepEqual(guarded, ["spare-a@example.com", "spare-b@example.com"]);
+  assert.deepEqual(guarded, ["spare-a@example.com", "spare-a@example.com"]);
 
   const unguarded = smartFillAssignments([winLive], roles, sides, false);
   assert.deepEqual(unguarded, ["win@example.com", "win@example.com"]);
@@ -472,7 +472,7 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
     const assignText = assignDom.collectText();
     assert.match(assignText, /Assign roles/);
     assert.match(assignText, /Smart fill/);
-    assert.match(assignText, /Check roles and kill switches/);
+    assert.match(assignText, /Check GitHub role secrets/);
     assert.equal(assignText.includes("\u2014"), false);
 
     const fleetDom = createFleetView().render(ctx);

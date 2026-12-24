@@ -5,16 +5,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>
-/// Refuses a configuration the credential-move contract cannot honor: a
-/// profiles root on another volume than the live directory (a move would be a
-/// copy), a profiles root that equals, contains, or sits inside the live
-/// directory or the home root, or one under a sync folder (Files On-Demand
-/// dehydrates a credential file into a placeholder and a synced folder uploads
-/// refresh tokens, a second holder by another name). Junctions and symbolic
-/// links are followed before those comparisons. A profiles root or app data
-/// directory that is itself a link is refused even when its target would pass.
-/// </summary>
 internal static class ConfigurationValidator
 {
     private static readonly string[] _syncEnvironmentVariables = ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"];
@@ -187,24 +177,6 @@ internal static class ConfigurationValidator
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// The follower's rules, which are not the leader's. It has no profiles root
-    /// and never parks a pair, so the same-volume rule that protects park and
-    /// unpark does not apply to one; what does apply is that the only path it
-    /// may reach on the other volume is its mailbox.
-    /// <list type="bullet">
-    /// <item>The live directory must not sit under <c>/mnt/</c>. A live pair on
-    /// DrvFs would put the CLI's own writes and its <c>.oauth_refresh.lock</c>
-    /// on the mount whose durability section 3 could not measure, and the
-    /// atomic replace F5 depends on would no longer be atomic.</item>
-    /// <item>App data must share the live directory's volume: the journal is
-    /// what decides, after a crash, whether a swap happened, and a journal on
-    /// the other volume can disagree with the files it describes.</item>
-    /// <item><c>mailbox</c> must be configured, exist, and be writable, since
-    /// the export is the outgoing account's only copy between F4 and the
-    /// leader's park.</item>
-    /// </list>
-    /// </summary>
     private static Result<Unit, string> ValidateFollower(
         ClaudeCodeAccountRotationConfiguration configuration,
         Func<string, string?> volumeOf)
@@ -263,11 +235,9 @@ internal static class ConfigurationValidator
             : Failure("the follower's mailbox " + mailbox + " is not writable; the export is the outgoing account's only copy until the leader parks it");
     }
 
-    /// <summary>Whether a path is spelled as a WSL view of a Windows volume, before any normalization.</summary>
     private static bool UnderWindowsMount(string path) =>
         path.Replace('\\', '/').TrimStart().StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Writability asked of the file system rather than inferred from a mode or an ACL.</summary>
     private static bool IsWritable(string directory)
     {
         string probe = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".probe");
@@ -283,12 +253,6 @@ internal static class ConfigurationValidator
         }
     }
 
-    /// <summary>
-    /// The volume that owns a path: the drive root on Windows, and elsewhere the
-    /// longest mount point that contains the path. <see cref="DriveInfo"/> built
-    /// from a path reports the path itself as its name on Unix, which would make
-    /// every two directories look like two volumes.
-    /// </summary>
     public static string? VolumeOf(string path)
     {
         try
@@ -306,6 +270,8 @@ internal static class ConfigurationValidator
             }
 
             string? owner = null;
+            // On Unix, new DriveInfo(path).Name is the path itself, not its mount point:
+            // https://github.com/dotnet/runtime/blob/main/src/libraries/System.IO.FileSystem.DriveInfo/src/System/IO/DriveInfo.UnixOrDefault.cs
             foreach (DriveInfo drive in DriveInfo.GetDrives())
             {
                 string mount = Path.TrimEndingDirectorySeparator(drive.Name);
@@ -326,7 +292,6 @@ internal static class ConfigurationValidator
         }
     }
 
-    /// <summary>The name of the sync folder directly under the home directory that owns <paramref name="path"/>, or null.</summary>
     private static string? SyncFolderUnderHome(string path, string home)
     {
         if (!Contains(home, path))
@@ -340,10 +305,6 @@ internal static class ConfigurationValidator
             : null;
     }
 
-    /// <summary>
-    /// The path comparisons use, with links followed. A missing link target is a
-    /// refusal that names no path: the unresolved spelling is not a usable root.
-    /// </summary>
     private static Result<string, string> ForComparison(string label, string path)
     {
         Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(path);
@@ -357,7 +318,6 @@ internal static class ConfigurationValidator
             : Result<string, string>.Success(canonical.Value.Path);
     }
 
-    /// <summary>Whether <paramref name="root"/> is the sync folder or sits inside it, in either spelling.</summary>
     private static bool UnderSyncRoot(string root, string syncRoot)
     {
         string lexical = Normalize(syncRoot);
@@ -385,7 +345,6 @@ internal static class ConfigurationValidator
         CiTokenSecret.Parse(CiTokenSecret.DefaultName, repository, null).IsSuccess
         && repository.Split('/')[1] is not ("." or "..");
 
-    /// <summary>Slash-separated parts of letters, digits, '.', '_' and '-', none empty, . or ..</summary>
     private static bool SafeSegments(string value) =>
         value.Split('/').All(static part => part.Length > 0 && part is not "." and not ".." && part.All(static c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'));
 

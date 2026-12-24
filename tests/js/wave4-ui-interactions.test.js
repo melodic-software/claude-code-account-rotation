@@ -453,6 +453,13 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
     checkForm.dispatch("submit", { preventDefault: () => {} });
     await flushTicks(6);
 
+    const ksToggle = viewRoot.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Kill switches"),
+    )[0];
+    assert.ok(ksToggle);
+    ksToggle.dispatch("click");
+    await flushTicks(2);
+
     const stopBtn = viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Stop")[0];
     assert.ok(stopBtn);
     stopBtn.dispatch("click");

@@ -262,11 +262,9 @@ internal static class PeerV2Endpoints
         }).WithMetadata(new RequiredPeerCapability(PeerCapability.ExchangeSingleSlot));
     }
 
-    /// <summary>The peer the group filter authenticated for this request.</summary>
     private static AuthenticatedPeerContext Caller(HttpContext http) =>
         (AuthenticatedPeerContext)http.Items[typeof(AuthenticatedPeerContext)]!;
 
-    /// <summary>403 when the open import belongs to another peer, or <paramref name="otherwise"/> for any other failure.</summary>
     private static IResult ImportFailure(string error, int otherwise) =>
         Results.Json(
             new { error },
@@ -841,5 +839,4 @@ internal static class PeerV2Endpoints
     }
 }
 
-/// <summary>Declares the peer capability enforced by the group-level fail-closed filter.</summary>
 internal sealed record RequiredPeerCapability(PeerCapability Capability);

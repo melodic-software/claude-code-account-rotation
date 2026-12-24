@@ -7,10 +7,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Persists this machine's P-256 peer identity keypair in an owner-only JSON
-/// file under app data. Private keys are never logged.
-/// </summary>
 internal static class PeerKeyStore
 {
     public const string FileName = "peer-identity.json";

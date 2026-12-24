@@ -489,6 +489,7 @@ test("notices show index of total, burn alerts scope Smart rotate CI per account
         sourceAccount: "ci-hot@example.com",
         roles: ["REVIEWS"],
         expectedCurrentAccount: "ci-hot@example.com",
+        force: true,
       },
     ]);
   });
@@ -663,4 +664,235 @@ test("studio drawer omits webhookUrl and exports only webhookConfigured in JSON 
       });
     }
   });
+});
+
+function makeSimpleAccount(email, rosterOverrides = {}) {
+  return {
+    email,
+    isLive: false,
+    hasCredentials: true,
+    standing: "usable",
+    holders: [],
+    roster: {
+      email,
+      paused: false,
+      ciRoles: [],
+      ciTokenStoredOn: "2026-12-01",
+      consoleApiKeySetOn: "2026-12-01",
+      ...rosterOverrides,
+    },
+    refresh: { state: "read", message: null },
+    usage: {
+      limits: [
+        {
+          kind: "weekly_all",
+          label: "7-day",
+          known: true,
+          percent: 0,
+          resetsAt: "2026-12-25T00:00:00Z",
+        },
+      ],
+    },
+  };
+}
+
+test("smartFillAssignments packs all keyed and token-only CI roles onto the single top burn-order account", async () => {
+  const { smartFillAssignments } = await loadMod("assign-logic.js");
+  const burnFirst = makeSimpleAccount("burn-first@example.com");
+  const second = makeSimpleAccount("second@example.com");
+  const third = makeSimpleAccount("third@example.com");
+  const roles = [
+    { name: "REVIEWS", keyed: true, where: "org octo", item: { tokenSecret: "A" } },
+    { name: "ISSUE_LANE", keyed: true, where: "org octo", item: { tokenSecret: "B" } },
+    { name: "AUTOMATIONS", keyed: true, where: "org octo", item: { tokenSecret: "C" } },
+    { name: "EVALS", keyed: true, where: "org octo", item: { tokenSecret: "D" } },
+    {
+      name: "CLAUDE_CODE_OAUTH_TOKEN",
+      keyed: false,
+      where: "org octo",
+      item: { tokenSecret: "E" },
+    },
+    { name: "FALLBACK", keyed: false, where: "org octo", item: { tokenSecret: "F" } },
+  ];
+  const picks = smartFillAssignments([burnFirst, second, third], roles, [], true);
+  assert.deepEqual(picks, [
+    "burn-first@example.com",
+    "burn-first@example.com",
+    "burn-first@example.com",
+    "burn-first@example.com",
+    "burn-first@example.com",
+    "burn-first@example.com",
+  ]);
+});
+
+test("assign-view toggles Kill switches in place without duplicating them in Check GitHub role secrets", async () => {
+  await withFakeDom(async () => {
+    const { createAssignView } = await loadMod("views/assign-view.js");
+    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+    const lastCheck = {
+      checkedAt: "2026-12-23T22:00:00Z",
+      roles: [
+        {
+          prefix: "REVIEWS",
+          name: "reviews",
+          organization: "octo",
+          tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN",
+          keySecret: "REVIEWS_CLAUDE_API_KEY",
+          hasToken: true,
+          hasKey: true,
+          holder: "ci@example.com",
+          token: "ok",
+          key: "ok",
+        },
+      ],
+      killSwitches: [
+        {
+          name: "AUTOMATION_LANES_ENABLED",
+          owner: "octo",
+          scope: "organization",
+          exists: true,
+          value: "true",
+          state: "running",
+          writable: true,
+          toggleValue: "false",
+        },
+        {
+          name: "PR_REVIEW_DISABLED",
+          owner: "octo/repo",
+          scope: "repository",
+          exists: false,
+          state: "running",
+          writable: false,
+        },
+      ],
+    };
+    const assignView = createAssignView();
+    const ctx = {
+      dashboard: {
+        accounts: [makeSimpleAccount("ci@example.com")],
+        laneCatalog: { configured: false, roles: [] },
+        remotePeers: [],
+      },
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      api: {
+        getLastRoleCheck: () => lastCheck,
+        checkRoles: async () => ({ ok: true, body: lastCheck }),
+        showToast: () => {},
+        isBusy: () => false,
+      },
+      onStateChange: () => {},
+      onRerender: () => {},
+    };
+
+    const closedDom = assignView.render(ctx);
+    assert.equal(closedDom.findAll((n) => n.className.includes("ks-panel")).length, 0);
+    assert.equal(closedDom.findAll((n) => n.className.includes("ks-row")).length, 0);
+    const checkCard = closedDom.findAll((n) => n.className.includes("role-check-card"))[0];
+    assert.equal(checkCard.findAll((n) => n.className.includes("role-check-row")).length, 1);
+    assert.equal(checkCard.findAll((n) => n.className.includes("ks-row")).length, 0);
+
+    const ksBtn = closedDom.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Kill switches"),
+    )[0];
+    assert.ok(ksBtn, "Kill switches toggle button must exist");
+    ksBtn.click();
+
+    const openDom = assignView.render(ctx);
+    assert.equal(openDom.findAll((n) => n.className.includes("ks-panel")).length, 1);
+    assert.equal(openDom.findAll((n) => n.className.includes("ks-readonly-details")).length, 1);
+    const openCheckCard = openDom.findAll((n) => n.className.includes("role-check-card"))[0];
+    assert.equal(openCheckCard.findAll((n) => n.className.includes("ks-row")).length, 0);
+  });
+});
+
+async function clickSmartRotate({ replies, confirmAnswer = true }) {
+  const calls = { previews: [], rotations: [], prompts: [], toasts: [], keys: [] };
+  await withFakeDom(async () => {
+    const { createAssignView } = await loadMod("views/assign-view.js");
+    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+    const api = {
+      getLastRoleCheck: () => null,
+      isBusy: () => false,
+      showToast: (text, kind) => calls.toasts.push({ text, kind }),
+      runAction: (key, work) => {
+        calls.keys.push(key);
+        return work().catch((error) => api.showToast(`Request failed: ${error.message}`, "error"));
+      },
+      send: async (_path, _method, body) => {
+        calls.previews.push(body);
+        return replies(body);
+      },
+      confirm: async (options) => {
+        calls.prompts.push(options.body);
+        return confirmAnswer;
+      },
+      smartRotateCi: async (body) => calls.rotations.push(body),
+    };
+    const dom = createAssignView().render({
+      dashboard: { accounts: [], laneCatalog: { configured: false, roles: [] }, remotePeers: [] },
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      api,
+      onStateChange: () => {},
+      onRerender: () => {},
+    });
+    dom
+      .findAll((n) => n.tagName === "BUTTON" && n.collectText().includes("Smart rotate CI"))[0]
+      .click();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  return calls;
+}
+
+const forcedPreviewReplies = (body) => ({
+  ok: true,
+  body: body.force
+    ? { rotatedCount: 2, targetAccount: "next@example.com" }
+    : { rotatedCount: 0, targetAccount: "current@example.com" },
+});
+
+test("smart rotate prompt names the forced preview target and confirming rotates onto it", async () => {
+  const calls = await clickSmartRotate({ replies: forcedPreviewReplies });
+
+  assert.equal(calls.prompts.length, 1);
+  assert.match(calls.prompts[0], /2 CI roles now onto next@example\.com/);
+  assert.equal(calls.prompts[0].includes("current@example.com"), false);
+  assert.equal(calls.rotations.length, 1);
+  assert.equal(calls.rotations[0].force, true);
+  assert.equal(calls.rotations[0].targetAccount, "next@example.com");
+  assert.deepEqual(calls.keys, ["ci:smart-rotate:preview"]);
+});
+
+test("smart rotate sends no rotation when the prompt is cancelled", async () => {
+  const calls = await clickSmartRotate({ replies: forcedPreviewReplies, confirmAnswer: false });
+
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.rotations.length, 0);
+});
+
+test("smart rotate shows a refused forced preview instead of prompting", async () => {
+  const calls = await clickSmartRotate({
+    replies: (body) =>
+      body.force
+        ? { ok: false, body: { message: "No eligible account." } }
+        : { ok: true, body: { rotatedCount: 0 } },
+  });
+
+  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.rotations.length, 0);
+  assert.deepEqual(calls.toasts, [{ text: "Refused: No eligible account.", kind: "error" }]);
+});
+
+test("smart rotate shows a toast when the preview request rejects", async () => {
+  const calls = await clickSmartRotate({
+    replies: () => {
+      throw new Error("Request timed out after 90 s");
+    },
+  });
+
+  assert.equal(calls.rotations.length, 0);
+  assert.deepEqual(calls.toasts, [
+    { text: "Request failed: Request timed out after 90 s", kind: "error" },
+  ]);
 });

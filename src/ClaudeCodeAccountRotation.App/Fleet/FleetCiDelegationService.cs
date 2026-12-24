@@ -20,14 +20,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
-/// <summary>
-/// Smart hybrid CI routing: forwards assign, batch assign, role-check, and
-/// kill-switch requests to an online <see cref="PeerScope.FullOperator"/> peer
-/// holding the required stored secrets when the local host lacks them (or lacks
-/// <c>gh</c>), then triggers an immediate sync so roster and history converge.
-/// Always falls back to local execution when local secrets are present or peers
-/// are offline — never returning HTTP 503.
-/// </summary>
 internal sealed partial class FleetCiDelegationService(
     IPeerTransport transport,
     RemotePeerRegistry peers,
@@ -227,7 +219,6 @@ internal sealed partial class FleetCiDelegationService(
         return await ForwardToFirstAsync(targets, "POST /api/peer/kill-switches", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
     }
 
-    /// <summary>The first target's answer, trying the next when one gives none; null when none answers.</summary>
     private async Task<IResult?> ForwardToFirstAsync(
         IEnumerable<RemotePeerConfiguration> targets,
         string operation,

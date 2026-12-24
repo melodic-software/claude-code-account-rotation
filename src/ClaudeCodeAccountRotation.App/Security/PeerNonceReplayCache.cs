@@ -1,10 +1,5 @@
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Bounded in-memory replay-nonce cache for authenticated peer requests.
-/// Expired nonces are evicted before each insert; when full after eviction,
-/// new entries are refused fail-closed.
-/// </summary>
 internal sealed class PeerNonceReplayCache
 {
     public const int DefaultMaxEntries = 10_000;

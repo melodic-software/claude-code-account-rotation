@@ -18,25 +18,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// "Generate CI token": <c>claude setup-token</c> for one account, signed in
-/// through the browser profile the roster maps to it, with the token handed to
-/// <c>gh secret set</c> and never to the page.
-/// <para>
-/// The request names either <c>roles</c>, each written whole (the token, and
-/// the account's stored Console key for a <see cref="CiRole.Keyed"/> role), with every
-/// organization secret's visibility read back first so setting it keeps it;
-/// or, as release 2.1.0 did, one <c>secretName</c> with its owner and
-/// visibility, set as named. Neither writes a secret in one repository
-/// (<see cref="CiTokenSecret.RepositorySecretRefusal"/>).
-/// </para>
-/// <para>
-/// The same shape as a login: start returns the sign-in URL and opens it, and
-/// the code call hands the one-time code to the child. What the page gets back
-/// is the session's state and a message from a fixed vocabulary, never the
-/// token and never anything the child printed.
-/// </para>
-/// </summary>
 internal static partial class CiTokenEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -212,11 +193,6 @@ internal static partial class CiTokenEndpoints
                 : Results.NotFound(new { error = "no CI token session with that id is running" }));
     }
 
-    /// <summary>
-    /// The <c>roles</c> list, or null when the body names none. Each item names
-    /// <c>prefix</c> (empty for the legacy role) or <c>tokenSecret</c> for a
-    /// token-only role, then <c>repository</c> or <c>organization</c>.
-    /// </summary>
     internal static Result<IReadOnlyList<CiRole>?, string> ParseRoles(JsonObject body)
     {
         if (!body.TryGetPropertyValue("roles", out JsonNode? node))
@@ -259,11 +235,6 @@ internal static partial class CiTokenEndpoints
         return Result<IReadOnlyList<CiRole>?, string>.Success(roles);
     }
 
-    /// <summary>
-    /// Each role's secrets with who may read them now (see
-    /// <see cref="GhApiReads.ReadAccessAsync"/>). The first read that fails
-    /// ends it, before any token is made.
-    /// </summary>
     private static async Task<Result<CiTokenRequest, string>> ResolveAsync(
         AccountEmail email,
         IReadOnlyList<CiRole> roles,
@@ -298,7 +269,6 @@ internal static partial class CiTokenEndpoints
         return Result<CiTokenRequest, string>.Success(new CiTokenRequest(email, targets));
     }
 
-    /// <summary>Why a read of who may see a secret failed, as a write that never started says it.</summary>
     internal static string Describe(GhApiFailure failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
@@ -307,11 +277,6 @@ internal static partial class CiTokenEndpoints
             : failure.Message;
     }
 
-    /// <summary>
-    /// Who may read an organization secret. One named with neither field keeps
-    /// what GitHub has (null here), and <c>selected</c> needs the repositories,
-    /// by name, that may read it.
-    /// </summary>
     private static Result<(OrgSecretVisibility?, IReadOnlyList<string>), string> ParseAccess(JsonObject body)
     {
         string? visibility = Text(body, "visibility");

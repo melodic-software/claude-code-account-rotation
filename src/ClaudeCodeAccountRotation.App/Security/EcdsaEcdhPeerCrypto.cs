@@ -7,10 +7,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Native .NET BCL peer cryptography: NIST P-256 ECDSA request signing and
-/// ephemeral NIST P-256 ECDH + HKDF-SHA256 + AES-256-GCM payload sealing.
-/// </summary>
 internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
 {
     private const int NonceSize = 12;

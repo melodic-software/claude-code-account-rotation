@@ -8,11 +8,6 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// <c>GET /api/old-credentials</c> lists the set-aside credential files by name,
-/// size and age; <c>POST /api/old-credentials/delete</c> deletes the ones the
-/// body names, and only with <c>"confirm": true</c>.
-/// </summary>
 internal static class OldCredentialEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)

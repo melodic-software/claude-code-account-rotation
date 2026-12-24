@@ -64,7 +64,7 @@
     flex-wrap: nowrap;
     gap: var(--space-3);
     inline-size: 100%;
-    max-inline-size: 1680px;
+    max-inline-size: 1440px;
     margin-inline: auto;
   }
   .app-shell[data-shell="topbar"] .nav-links {
@@ -162,8 +162,8 @@
     container-type: inline-size;
     container-name: stage;
     min-inline-size: 0;
-    padding: var(--space-4) clamp(16px, 2.5vw, 36px) 24px;
-    max-inline-size: 1680px;
+    padding: var(--space-5) clamp(16px, 2.5vw, 32px) 28px;
+    max-inline-size: 1440px;
     inline-size: 100%;
     margin-inline: auto;
   }
@@ -341,11 +341,12 @@
   }
   .inline-select select {
     block-size: 30px;
-    padding: 0 10px;
+    padding: 5px 10px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--surface);
+    background-color: var(--surface);
     color: var(--text);
+    font: 400 13px / 18px var(--sans);
     cursor: pointer;
   }
   .filter-flyout,
@@ -808,114 +809,12 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-    font: var(--text-sm);
-  }
-
-  .assign-workspace {
-    display: grid;
-    gap: var(--space-4);
-  }
-  .assign-toolbar {
-    display: grid;
-    gap: var(--space-3);
-  }
-  .assign-fill-group,
-  .assign-filters {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
-  }
-  .inline-form {
-    display: flex;
-    align-items: flex-end;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-    margin-block-start: var(--space-3);
-  }
-  .inline-form .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .inline-form .field > span {
-    font: var(--text-xs);
-    color: var(--muted);
-  }
-  .inline-form input {
-    min-inline-size: 220px;
-    block-size: 32px;
-    padding: 0 11px;
-    border: 1px solid var(--line-strong);
+    padding: 10px 14px;
+    border: 1px solid var(--line);
     border-radius: var(--radius-md);
-    background: var(--surface);
-    color: var(--text);
-    font: var(--text-sm);
-  }
-  .assign-fill-group select,
-  .assign-search {
-    inline-size: auto;
-    min-inline-size: 160px;
-  }
-  .assign-table-wrap {
-    padding: 0;
-    max-block-size: min(72dvh, 720px);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  .assign-table {
-    inline-size: 100%;
-    border-collapse: collapse;
-    font: var(--text-sm);
-  }
-  .assign-table th,
-  .assign-table td {
-    padding: 10px var(--space-4);
-    text-align: start;
-    vertical-align: top;
-    border-block-end: 1px solid var(--line);
-  }
-  .assign-table thead th {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 4;
     background: var(--surface-2);
-    font: 500 12px / 16px var(--sans);
-    color: var(--muted);
-  }
-  .assign-table .assign-group > th {
-    background: color-mix(in oklch, var(--text) 3%, var(--bg));
-    font: 500 12px / 16px var(--sans);
-  }
-  .assign-count {
-    margin-inline-start: 6px;
-    padding: 1px 7px;
-    border-radius: var(--radius-full);
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-  .assign-row.changed > :is(th, td) {
-    background: color-mix(in oklch, var(--info) 8%, transparent);
-  }
-  .assign-note {
-    display: block;
-    margin-block-start: 4px;
-    font: var(--text-xs);
-  }
-  .assign-costs {
-    display: grid;
-    gap: var(--space-3);
-  }
-  .assign-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-3);
+    font: var(--text-sm);
   }
 
   @container stage (max-width: 940px) {

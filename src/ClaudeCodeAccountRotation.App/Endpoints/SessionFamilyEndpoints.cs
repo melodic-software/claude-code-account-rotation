@@ -14,11 +14,6 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Endpoints for minting and removing secondary single-holder OAuth session
-/// families on an account so the same account can run simultaneously across
-/// Windows and WSL (or multiple targets) with zero copied tokens.
-/// </summary>
 internal static class SessionFamilyEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)

@@ -2,7 +2,6 @@ using System.Reflection;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>The shipped <c>config.template.json</c>, read once from the executable's resources.</summary>
 internal static class EmbeddedConfigTemplate
 {
     private const string ResourceName = "ClaudeCodeAccountRotation.App.config.template.json";
