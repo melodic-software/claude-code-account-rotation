@@ -19,6 +19,22 @@ public sealed class PeerSyncRemoteHolderCleanupTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    private static async Task<string> HoldMusicOnLaptopAsync(InProcessPeerMesh mesh, string refreshToken)
+    {
+        string folder = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        await HolderRecordFile.WriteAsync(
+            folder,
+            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair(refreshToken).Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
+            Token);
+        return folder;
+    }
+
+    private static async Task LaptopLiveAsync(InProcessPeerMesh mesh, string email, string refreshToken)
+    {
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, refreshToken, Token);
+        await mesh.Laptop.WriteStateFileAsync(email, Token);
+    }
+
     [Fact]
     public async Task SyncDropsStaleRemoteHoldersAndPrunesEmptySecondarySlotWhenPeerMovesOn()
     {
@@ -33,15 +49,11 @@ public sealed class PeerSyncRemoteHolderCleanupTests
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-local-desk").Fingerprint, mesh.Desktop.Clock.GetUtcNow()),
             Token);
 
-        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
+        string deskMusicDefault = await HoldMusicOnLaptopAsync(mesh, "refresh-music-win");
         string deskMusicS2 = Path.Combine(deskMusicDefault, SessionFamilyStore.SessionsDirectoryName, "s2");
         string deskMusicS3 = Path.Combine(deskMusicDefault, SessionFamilyStore.SessionsDirectoryName, "s3");
         Directory.CreateDirectory(deskMusicS2);
         Directory.CreateDirectory(deskMusicS3);
-        await HolderRecordFile.WriteAsync(
-            deskMusicDefault,
-            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-win").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
-            Token);
         await HolderRecordFile.WriteAsync(
             deskMusicS2,
             new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-win-2").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId, SessionFamilyId.Parse("s2").Value),
@@ -51,8 +63,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-music-wsl").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId, SessionFamilyId.Parse("s3").Value),
             Token);
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-lap");
         mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
 
         PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
@@ -71,22 +82,15 @@ public sealed class PeerSyncRemoteHolderCleanupTests
     {
         await using var mesh = InProcessPeerMesh.Create();
 
-        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
-        Directory.CreateDirectory(deskMusicDefault);
-        await HolderRecordFile.WriteAsync(
-            deskMusicDefault,
-            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-lap").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
-            Token);
+        string deskMusicDefault = await HoldMusicOnLaptopAsync(mesh, "refresh-music-lap");
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-music-lap", Token);
-        await mesh.Laptop.WriteStateFileAsync(MusicEmail, Token);
+        await LaptopLiveAsync(mesh, MusicEmail, "refresh-music-lap");
 
         PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
         (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-lap");
 
         RemoteSwitchJournal journal = mesh.Desktop.Services.GetRequiredService<RemoteSwitchJournal>();
         await journal.WriteAsync(
@@ -112,16 +116,9 @@ public sealed class PeerSyncRemoteHolderCleanupTests
     {
         await using var mesh = InProcessPeerMesh.Create();
 
-        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
-        Directory.CreateDirectory(deskMusicDefault);
-        DateTimeOffset holderSince = mesh.Desktop.Clock.GetUtcNow();
-        await HolderRecordFile.WriteAsync(
-            deskMusicDefault,
-            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-lap").Fingerprint, holderSince, InProcessPeerMesh.LaptopId),
-            Token);
+        string deskMusicDefault = await HoldMusicOnLaptopAsync(mesh, "refresh-music-lap");
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-lap", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-lap");
 
         PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
@@ -141,16 +138,10 @@ public sealed class PeerSyncRemoteHolderCleanupTests
     {
         await using var mesh = InProcessPeerMesh.Create();
 
-        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
-        Directory.CreateDirectory(deskMusicDefault);
         DateTimeOffset claimTime = mesh.Desktop.Clock.GetUtcNow();
-        await HolderRecordFile.WriteAsync(
-            deskMusicDefault,
-            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-claimed").Fingerprint, claimTime, InProcessPeerMesh.LaptopId),
-            Token);
+        string deskMusicDefault = await HoldMusicOnLaptopAsync(mesh, "refresh-music-claimed");
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-precommit", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-precommit");
 
         RemoteSwitchJournal journal = mesh.Desktop.Services.GetRequiredService<RemoteSwitchJournal>();
         await journal.WriteAsync(
@@ -190,15 +181,9 @@ public sealed class PeerSyncRemoteHolderCleanupTests
     {
         await using var mesh = InProcessPeerMesh.Create();
 
-        string deskMusicDefault = Path.Combine(mesh.Desktop.ProfilesRoot, MusicEmail);
-        Directory.CreateDirectory(deskMusicDefault);
-        await HolderRecordFile.WriteAsync(
-            deskMusicDefault,
-            new HolderRecord(PeerV2ImportHandler.LocalSideName, CredentialFiles.Pair("refresh-music-held").Fingerprint, mesh.Desktop.Clock.GetUtcNow(), InProcessPeerMesh.LaptopId),
-            Token);
+        string deskMusicDefault = await HoldMusicOnLaptopAsync(mesh, "refresh-music-held");
 
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-live", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-live");
 
         mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
         string stateDir = Path.Combine(mesh.Desktop.AppData, "state");
@@ -219,8 +204,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         await using var mesh = InProcessPeerMesh.Create();
 
         await mesh.Desktop.ParkedProfileAsync(MusicEmail, "refresh-music-parked", Token);
-        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-loops-live", Token);
-        await mesh.Laptop.WriteStateFileAsync(LoopsEmail, Token);
+        await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-live");
 
         DateTimeOffset claimTime = mesh.Desktop.Clock.GetUtcNow();
         DateTimeOffset? completionTime = null;

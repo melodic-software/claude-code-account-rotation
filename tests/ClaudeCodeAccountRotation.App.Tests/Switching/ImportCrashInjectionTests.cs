@@ -32,12 +32,11 @@ public sealed class ImportCrashInjectionTests
         RefreshTokenFingerprint fa = await roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
         string configPath = WriteFollowerConfig(roots);
-        int port = FollowerProcess.FreePort();
 
-        bool killed = await RunUntilTheCrashAsync(roots, configPath, port, injection, fb);
+        bool killed = await RunUntilTheCrashAsync(roots, configPath, injection, fb);
         killed.ShouldBeTrue("the injected step never killed the process");
 
-        await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
+        await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, failAfterStep: null, Token);
         using HttpClient client = restarted.Client();
         using HttpResponseMessage status = await client.GetAsync(new Uri("/api/import-status", UriKind.Relative), Token);
         status.IsSuccessStatusCode.ShouldBeTrue();
@@ -76,11 +75,10 @@ public sealed class ImportCrashInjectionTests
     private static async Task<bool> RunUntilTheCrashAsync(
         FollowerRoots roots,
         string configPath,
-        int port,
         string injection,
         RefreshTokenFingerprint incoming)
     {
-        await using FollowerProcess follower = await FollowerProcess.StartAsync(configPath, port, injection, Token);
+        await using FollowerProcess follower = await FollowerProcess.StartAsync(configPath, injection, Token);
         using HttpClient client = follower.Client();
         JsonObject request = new()
         {

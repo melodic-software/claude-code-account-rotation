@@ -9,6 +9,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -743,7 +744,7 @@ public sealed class SwitchEndpointTests
     private static void HoldTheGateAfterPark(AppFactory factory, TaskCompletionSource<bool> holding, TaskCompletionSource<bool> release)
     {
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ICredentialPairStore>(provider =>
-            new ParkingGate(provider.GetRequiredService<FileSystemCredentialPairStore>())
+            new DelegatingPairStore(provider.GetRequiredService<FileSystemCredentialPairStore>())
             {
                 AfterParkAsync = async () =>
                 {
@@ -751,33 +752,5 @@ public sealed class SwitchEndpointTests
                     await release.Task;
                 },
             }));
-    }
-
-    private sealed class ParkingGate(ICredentialPairStore inner) : ICredentialPairStore
-    {
-        public Func<Task>? AfterParkAsync { get; init; }
-
-        public Task<CredentialPair?> ReadLiveAsync(CancellationToken cancellationToken) => inner.ReadLiveAsync(cancellationToken);
-
-        public Task<CredentialPair?> ReadParkedAsync(string folderPath, CancellationToken cancellationToken) => inner.ReadParkedAsync(folderPath, cancellationToken);
-
-        public async Task MoveLiveToParkedAsync(string folderPath, CancellationToken cancellationToken)
-        {
-            await inner.MoveLiveToParkedAsync(folderPath, cancellationToken);
-            if (AfterParkAsync is not null)
-            {
-                await AfterParkAsync();
-            }
-        }
-
-        public Task MoveParkedToLiveAsync(string folderPath, CancellationToken cancellationToken) => inner.MoveParkedToLiveAsync(folderPath, cancellationToken);
-
-        public Task MoveParkedToQuarantineAsync(string folderPath, string destinationDirectory, CancellationToken cancellationToken) => inner.MoveParkedToQuarantineAsync(folderPath, destinationDirectory, cancellationToken);
-
-        public Task<Result<Unit, string>> WriteParkedAsync(string folderPath, CredentialPair pair, RefreshTokenFingerprint expected, CancellationToken cancellationToken) => inner.WriteParkedAsync(folderPath, pair, expected, cancellationToken);
-
-        public Task<Result<IAsyncDisposable, string>> AcquireRefreshLockAsync(TimeSpan waitBound, CancellationToken cancellationToken) => inner.AcquireRefreshLockAsync(waitBound, cancellationToken);
-
-        public string? FreshLockFileName(TimeSpan maxAge) => inner.FreshLockFileName(maxAge);
     }
 }

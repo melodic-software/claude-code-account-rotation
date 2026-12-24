@@ -1,11 +1,10 @@
-using System.Threading.Channels;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-internal sealed class SetupTokenScript
+internal sealed class SetupTokenScript : ChildScript<ScriptedSetupTokenChild>
 {
     private const char Escape = (char)0x1b;
 
@@ -18,26 +17,6 @@ internal sealed class SetupTokenScript
     public const string SignInUrl =
         "https://claude.com/cai/oauth/authorize?code=true&client_id=cli&response_type=code&scope=user%3Ainference&code_challenge=c0de&code_challenge_method=S256&state=scripted";
 
-    private readonly Lock _childrenGate = new();
-    private readonly List<ScriptedSetupTokenChild> _children = [];
-
-    public IReadOnlyList<ScriptedSetupTokenChild> Children
-    {
-        get
-        {
-            lock (_childrenGate)
-            {
-                return [.. _children];
-            }
-        }
-    }
-
-    public ScriptedSetupTokenChild Last => Children[^1];
-
-    public string? StartError { get; set; }
-
-    public bool PrintsUrl { get; set; } = true;
-
     public Action<ScriptedSetupTokenChild, string> OnCode { get; set; } = static (child, _) => child.Emit(SuccessScreen(Token));
 
     public static string SuccessScreen(string token) =>
@@ -49,34 +28,17 @@ internal sealed class SetupTokenScript
     public static string RetryScreen =>
         Escape + "[31mOAuth error: Request failed with status code 400" + Escape + "[39m\r\n\r\n Press Enter to retry.\r\n";
 
-    public Result<ILoginChild, string> Start(IReadOnlyList<string> arguments, string configDirectory)
-    {
-        if (StartError is string error)
-        {
-            return Result<ILoginChild, string>.Failure(error);
-        }
-
-        ScriptedSetupTokenChild child = new(this, arguments, configDirectory);
-        lock (_childrenGate)
-        {
-            _children.Add(child);
-        }
-
-        return Result<ILoginChild, string>.Success(child);
-    }
+    protected override ScriptedSetupTokenChild CreateChild(IReadOnlyList<string> arguments, string configDirectory) => new(this, arguments, configDirectory);
 }
 
-internal sealed class ScriptedSetupTokenChild : ILoginChild
+internal sealed class ScriptedSetupTokenChild : ScriptedChild
 {
-    private const char Escape = (char)0x1b;
     private readonly SetupTokenScript _script;
-    private readonly Channel<string> _chunks = Channel.CreateUnbounded<string>();
 
     public ScriptedSetupTokenChild(SetupTokenScript script, IReadOnlyList<string> arguments, string configDirectory)
+        : base(arguments, configDirectory)
     {
         _script = script;
-        Arguments = [.. arguments];
-        ConfigDirectory = configDirectory;
         Emit(Escape + "[?25lWelcome to Claude Code v2.1.290\r\n\r\n");
         if (script.PrintsUrl)
         {
@@ -85,44 +47,11 @@ internal sealed class ScriptedSetupTokenChild : ILoginChild
         }
     }
 
-    public IReadOnlyList<string> Arguments { get; }
-
-    public string ConfigDirectory { get; }
-
-    public List<string> CodesWritten { get; } = [];
-
-    public bool Killed { get; private set; }
-
-    public void Emit(string chunk) => _chunks.Writer.TryWrite(chunk);
-
-    public void Exit() => _chunks.Writer.TryComplete();
-
-    public async Task<string?> ReadAsync(CancellationToken cancellationToken)
+    protected override Task AnswerAsync(string code)
     {
-        try
-        {
-            return await _chunks.Reader.ReadAsync(cancellationToken);
-        }
-        catch (ChannelClosedException)
-        {
-            return null;
-        }
-    }
-
-    public Task WriteCodeAsync(string code, CancellationToken cancellationToken)
-    {
-        CodesWritten.Add(code);
         _script.OnCode(this, code);
         return Task.CompletedTask;
     }
-
-    public void Kill()
-    {
-        Killed = true;
-        _chunks.Writer.TryComplete();
-    }
-
-    public void Dispose() => Kill();
 }
 
 internal sealed class RecordingSecretWriter : ICiSecretWriter

@@ -42,8 +42,9 @@ internal sealed class FollowerProcess : IAsyncDisposable
         }
     }
 
-    public static async Task<FollowerProcess> StartAsync(string configPath, int port, string? failAfterStep, CancellationToken cancellationToken)
+    public static async Task<FollowerProcess> StartAsync(string configPath, string? failAfterStep, CancellationToken cancellationToken)
     {
+        int port = FreePort();
         ProcessStartInfo start = new(ExecutablePath)
         {
             RedirectStandardOutput = true,
@@ -68,7 +69,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return follower;
     }
 
-    public static int FreePort()
+    private static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();

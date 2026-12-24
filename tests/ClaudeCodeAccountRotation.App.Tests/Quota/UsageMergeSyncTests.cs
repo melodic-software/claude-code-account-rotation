@@ -24,6 +24,20 @@ public sealed class UsageMergeSyncTests : IDisposable
     private static UsageLimit Fable(double percent) =>
         new("weekly_scoped", LimitKind.WeeklyScoped, "weekly", percent, "ok", _t0.AddDays(5), "Fable", IsActive: true);
 
+    private static UsageLimit SessionOf(UsageSnapshot snapshot) => snapshot.Limits.Single(static l => l.Kind == LimitKind.Session);
+
+    private static UsageLimit WeeklyOf(UsageSnapshot snapshot) => snapshot.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll);
+
+    private static UsageLimit FableOf(UsageSnapshot snapshot) => snapshot.Limits.Single(static l => l.ScopeDisplayName == "Fable");
+
+    private UsageSnapshotCache Cache() => new(new SwitchOptions(
+        Path.Combine(_root, "live"),
+        Path.Combine(_root, ".claude.json"),
+        Path.Combine(_root, "profiles"),
+        _root,
+        TimeSpan.FromSeconds(2),
+        TimeSpan.Zero));
+
     public void Dispose()
     {
         if (Directory.Exists(_root))
@@ -54,9 +68,9 @@ public sealed class UsageMergeSyncTests : IDisposable
 
         afterFirst.Source.ShouldBe(QuotaSource.OnDemandRefresh, "OnDemandRefresh must never be downgraded to Cached");
         afterFirst.CapturedAt.ShouldBe(_t0.AddMinutes(10));
-        afterFirst.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(50);
-        afterFirst.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
-        afterFirst.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(30);
+        SessionOf(afterFirst).Percent.ShouldBe(50);
+        WeeklyOf(afterFirst).Percent.ShouldBe(40);
+        FableOf(afterFirst).Percent.ShouldBe(30);
         afterFirst.ExtraUsage!.IsEnabled.ShouldBeTrue();
 
         UsageSnapshot afterSecond = state.MergeSnapshot(new UsageSnapshot(
@@ -66,9 +80,9 @@ public sealed class UsageMergeSyncTests : IDisposable
             [Session(25), Weekly(25), Fable(65)],
             ExtraUsage: null));
 
-        afterSecond.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(50);
-        afterSecond.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
-        afterSecond.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+        SessionOf(afterSecond).Percent.ShouldBe(50);
+        WeeklyOf(afterSecond).Percent.ShouldBe(40);
+        FableOf(afterSecond).Percent.ShouldBe(65);
     }
 
     [Fact]
@@ -100,8 +114,8 @@ public sealed class UsageMergeSyncTests : IDisposable
 
         merged.Source.ShouldBe(QuotaSource.OnDemandRefresh);
         merged.Limits.ShouldNotContain(static l => l.Kind == LimitKind.Session);
-        merged.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(18);
-        merged.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(22);
+        WeeklyOf(merged).Percent.ShouldBe(18);
+        FableOf(merged).Percent.ShouldBe(22);
 
         state.MergeSnapshot(new UsageSnapshot(
             ultra,
@@ -128,15 +142,7 @@ public sealed class UsageMergeSyncTests : IDisposable
     [Fact]
     public async Task UsageSnapshotCacheMergeAsyncMergesPerBucketAndPreservesOnDemandRefresh()
     {
-        Directory.CreateDirectory(_root);
-        SwitchOptions options = new(
-            Path.Combine(_root, "live"),
-            Path.Combine(_root, ".claude.json"),
-            Path.Combine(_root, "profiles"),
-            _root,
-            TimeSpan.FromSeconds(2),
-            TimeSpan.Zero);
-        using UsageSnapshotCache cache = new(options);
+        using UsageSnapshotCache cache = Cache();
         AccountEmail ultra = Email("ultra@example.com");
 
         UsageSnapshot first = await cache.MergeAsync(
@@ -150,34 +156,26 @@ public sealed class UsageMergeSyncTests : IDisposable
 
         second.Source.ShouldBe(QuotaSource.OnDemandRefresh);
         second.CapturedAt.ShouldBe(_t0.AddMinutes(10));
-        second.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(28);
-        second.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(44);
+        WeeklyOf(second).Percent.ShouldBe(28);
+        FableOf(second).Percent.ShouldBe(44);
         second.Limits.ShouldNotContain(static l => l.Kind == LimitKind.Session);
 
         UsageSnapshot third = await cache.MergeAsync(
             new UsageSnapshot(ultra, _t0.AddMinutes(5), QuotaSource.OnDemandRefresh, [Weekly(15), Fable(55)], ExtraUsage: null),
             Token);
 
-        third.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(28);
-        third.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(55);
+        WeeklyOf(third).Percent.ShouldBe(28);
+        FableOf(third).Percent.ShouldBe(55);
 
         IReadOnlyList<UsageSnapshot> loaded = await cache.LoadAsync(Token);
         loaded.ShouldHaveSingleItem().Source.ShouldBe(QuotaSource.Cached);
-        loaded[0].Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(55);
+        FableOf(loaded[0]).Percent.ShouldBe(55);
     }
 
     [Fact]
     public async Task UsageSnapshotCacheAndQuotaStateAgreeOnSessionlessCutoffExtraUsageTimestampAndSameInstantCommutativity()
     {
-        Directory.CreateDirectory(_root);
-        SwitchOptions options = new(
-            Path.Combine(_root, "live"),
-            Path.Combine(_root, ".claude.json"),
-            Path.Combine(_root, "profiles"),
-            _root,
-            TimeSpan.FromSeconds(2),
-            TimeSpan.Zero);
-        using UsageSnapshotCache cache = new(options);
+        using UsageSnapshotCache cache = Cache();
         QuotaState state = new();
         AccountEmail ultra = Email("ultra@example.com");
 
@@ -193,10 +191,10 @@ public sealed class UsageMergeSyncTests : IDisposable
         await cache.MergeAsync(s2, Token);
         UsageSnapshot cacheMerged = await cache.MergeAsync(s3, Token);
 
-        stateMerged.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(33);
+        SessionOf(stateMerged).Percent.ShouldBe(33);
         stateMerged.ExtraUsage!.IsEnabled.ShouldBeFalse();
 
-        cacheMerged.Limits.Single(static l => l.Kind == LimitKind.Session).Percent.ShouldBe(33);
+        SessionOf(cacheMerged).Percent.ShouldBe(33);
         cacheMerged.ExtraUsage!.IsEnabled.ShouldBeFalse();
 
         AccountEmail tieAccount = Email("tie@example.com");
@@ -243,32 +241,24 @@ public sealed class UsageMergeSyncTests : IDisposable
 
         UsageSnapshot exportedFromA = peerA.AllLatest().ShouldHaveSingleItem();
         exportedFromA.CapturedAt.ShouldBe(_t0.AddMinutes(10));
-        exportedFromA.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).CapturedAt.ShouldBe(_t0.AddMinutes(10));
-        exportedFromA.Limits.Single(static l => l.ScopeDisplayName == "Fable").CapturedAt.ShouldBe(_t0);
+        WeeklyOf(exportedFromA).CapturedAt.ShouldBe(_t0.AddMinutes(10));
+        FableOf(exportedFromA).CapturedAt.ShouldBe(_t0);
 
         UsageSnapshot mergedOnC = peerC.MergeSnapshot(exportedFromA);
-        mergedOnC.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
-        mergedOnC.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).CapturedAt.ShouldBe(_t0.AddMinutes(10));
-        mergedOnC.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
-        mergedOnC.Limits.Single(static l => l.ScopeDisplayName == "Fable").CapturedAt.ShouldBe(_t0.AddMinutes(5));
+        WeeklyOf(mergedOnC).Percent.ShouldBe(40);
+        WeeklyOf(mergedOnC).CapturedAt.ShouldBe(_t0.AddMinutes(10));
+        FableOf(mergedOnC).Percent.ShouldBe(65);
+        FableOf(mergedOnC).CapturedAt.ShouldBe(_t0.AddMinutes(5));
 
         UsageSnapshot exportedFromC = peerC.AllLatest().ShouldHaveSingleItem();
         UsageSnapshot mergedOnA = peerA.MergeSnapshot(exportedFromC);
-        mergedOnA.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
-        mergedOnA.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+        WeeklyOf(mergedOnA).Percent.ShouldBe(40);
+        FableOf(mergedOnA).Percent.ShouldBe(65);
 
-        Directory.CreateDirectory(_root);
-        SwitchOptions cacheOptions = new(
-            Path.Combine(_root, "live-c"),
-            Path.Combine(_root, ".claude-c.json"),
-            Path.Combine(_root, "profiles-c"),
-            Path.Combine(_root, "appdata-c"),
-            TimeSpan.FromSeconds(2),
-            TimeSpan.Zero);
-        using UsageSnapshotCache cacheC = new(cacheOptions);
+        using UsageSnapshotCache cacheC = Cache();
         await cacheC.MergeAsync(new UsageSnapshot(alice, _t0.AddMinutes(5), QuotaSource.OnDemandRefresh, [Fable(65)], null), Token);
         UsageSnapshot cacheMerged = await cacheC.MergeAsync(exportedFromA, Token);
-        cacheMerged.Limits.Single(static l => l.Kind == LimitKind.WeeklyAll).Percent.ShouldBe(40);
-        cacheMerged.Limits.Single(static l => l.ScopeDisplayName == "Fable").Percent.ShouldBe(65);
+        WeeklyOf(cacheMerged).Percent.ShouldBe(40);
+        FableOf(cacheMerged).Percent.ShouldBe(65);
     }
 }
