@@ -7,8 +7,8 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
+using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
@@ -40,7 +40,7 @@ public sealed class AutomationApiAndCliMcpTests
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         AccountEmail email = AccountEmail.Parse("new@example.com").Value;
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        quota.RecordSnapshot(new UsageSnapshot(email, now.AddHours(-2), QuotaSource.OnDemandRefresh, [Weekly(20.0, now.AddHours(18))], null));
+        quota.RecordSnapshot(WeeklySnapshot(email, now.AddHours(-2), 20.0, now.AddHours(18)));
 
         using var afterChange = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/status", UriKind.Relative));
         afterChange.Headers.IfNoneMatch.Add(etag);
@@ -66,8 +66,8 @@ public sealed class AutomationApiAndCliMcpTests
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        quota.RecordSnapshot(new UsageSnapshot(AccountEmail.Parse("early@example.com").Value, now, QuotaSource.OnDemandRefresh, [Weekly(30.0, now.AddHours(20))], null));
-        quota.RecordSnapshot(new UsageSnapshot(AccountEmail.Parse("second@example.com").Value, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(4))], null));
+        quota.RecordSnapshot(WeeklySnapshot(AccountEmail.Parse("early@example.com").Value, now, 30.0, now.AddHours(20)));
+        quota.RecordSnapshot(WeeklySnapshot(AccountEmail.Parse("second@example.com").Value, now, 10.0, now.AddDays(4)));
 
         using HttpResponseMessage response = await client.GetAsync(new Uri("/api/recommendations", UriKind.Relative), TestContext.Current.CancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -323,7 +323,4 @@ public sealed class AutomationApiAndCliMcpTests
         JsonNode unknownResp = JsonNode.Parse(responses[11])!;
         unknownResp["error"]!["code"]!.GetValue<int>().ShouldBe(-32601);
     }
-
-    private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
-        new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
 }

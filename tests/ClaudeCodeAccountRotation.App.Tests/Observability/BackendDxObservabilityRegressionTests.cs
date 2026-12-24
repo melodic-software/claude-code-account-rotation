@@ -29,6 +29,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Observability;
 
@@ -370,22 +371,22 @@ public sealed class BackendDxObservabilityRegressionTests
             {
                 await store.RecordUsageSnapshotAsync(
                     legacyEmail,
-                    new UsageSnapshot(legacyEmail, t0, QuotaSource.OnDemandRefresh, [Weekly(10.0, resetAt)], null),
+                    WeeklySnapshot(legacyEmail, t0, 10.0, resetAt),
                     roster,
                     Token);
                 await store.RecordUsageSnapshotAsync(
                     legacyEmail,
-                    new UsageSnapshot(legacyEmail, t1, QuotaSource.OnDemandRefresh, [Weekly(35.0, resetAt)], null),
+                    WeeklySnapshot(legacyEmail, t1, 35.0, resetAt),
                     roster,
                     Token);
                 await store.RecordUsageSnapshotAsync(
                     overrideEmail,
-                    new UsageSnapshot(overrideEmail, t0, QuotaSource.OnDemandRefresh, [Weekly(5.0, resetAt)], null),
+                    WeeklySnapshot(overrideEmail, t0, 5.0, resetAt),
                     roster,
                     Token);
                 await store.RecordUsageSnapshotAsync(
                     overrideEmail,
-                    new UsageSnapshot(overrideEmail, t1, QuotaSource.OnDemandRefresh, [Weekly(15.0, resetAt)], null),
+                    WeeklySnapshot(overrideEmail, t1, 15.0, resetAt),
                     roster,
                     Token);
             }
@@ -414,8 +415,8 @@ public sealed class BackendDxObservabilityRegressionTests
             AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;
             AccountEmail bob = AccountEmail.Parse("bob@example.com").Value;
             DateTimeOffset t0 = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
-            UsageSnapshot snapAlice = new(alice, t0, QuotaSource.OnDemandRefresh, [Weekly(25.0, t0.AddDays(3))], null);
-            UsageSnapshot snapBob = new(bob, t0, QuotaSource.OnDemandRefresh, [Weekly(40.0, t0.AddDays(3))], null);
+            UsageSnapshot snapAlice = WeeklySnapshot(alice, t0, 25.0, t0.AddDays(3));
+            UsageSnapshot snapBob = WeeklySnapshot(bob, t0, 40.0, t0.AddDays(3));
 
             var quota = new QuotaState();
             (_, bool updatedFirst) = quota.MergeSnapshotWithStatus(snapAlice);
@@ -442,7 +443,7 @@ public sealed class BackendDxObservabilityRegressionTests
             noOpBatch.Count.ShouldBe(2);
             File.GetLastWriteTimeUtc(cacheFile).ShouldBe(sentinelWriteTime);
 
-            UsageSnapshot newerAlice = new(alice, t0.AddMinutes(5), QuotaSource.OnDemandRefresh, [Weekly(30.0, t0.AddDays(3))], null);
+            UsageSnapshot newerAlice = WeeklySnapshot(alice, t0.AddMinutes(5), 30.0, t0.AddDays(3));
             _ = await cache.MergeBatchAsync([newerAlice], Token);
             File.GetLastWriteTimeUtc(cacheFile).ShouldBeGreaterThan(sentinelWriteTime);
         }
@@ -592,7 +593,7 @@ public sealed class BackendDxObservabilityRegressionTests
         await using var mesh = InProcessPeerMesh.Create();
         AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;
         DateTimeOffset capturedAt = mesh.Desktop.Clock.GetUtcNow();
-        UsageSnapshot snapshot = new(alice, capturedAt, QuotaSource.OnDemandRefresh, [Weekly(42.0, capturedAt.AddDays(3))], null);
+        UsageSnapshot snapshot = WeeklySnapshot(alice, capturedAt, 42.0, capturedAt.AddDays(3));
         mesh.Desktop.Services.GetRequiredService<QuotaState>().RecordSnapshot(snapshot);
 
         string laptopCacheFile = Path.Combine(mesh.Laptop.AppData, "state", UsageSnapshotCache.FileName);
@@ -665,9 +666,6 @@ public sealed class BackendDxObservabilityRegressionTests
         exited.ShouldBeTrue("CLI process did not exit within the 20s timeout for arguments: " + string.Join(' ', arguments));
         return (process.ExitCode, await stdoutTask, await stderrTask);
     }
-
-    private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
-        new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
 
     private sealed class StubHttpHandler(Action<Uri, string> onPost) : HttpMessageHandler
     {

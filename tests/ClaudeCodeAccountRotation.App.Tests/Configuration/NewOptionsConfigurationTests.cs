@@ -38,19 +38,9 @@ public sealed class NewOptionsConfigurationTests : IDisposable
         }
         """;
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-    private readonly string _home;
-
-    public NewOptionsConfigurationTests()
-    {
-        _home = Path.Combine(_root, "home");
-        Directory.CreateDirectory(_home);
-    }
+    private readonly ConfigurationWorkspace _workspace = new();
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
-
-    private ClaudeCodeAccountRotationConfiguration Defaults() =>
-        ConfigurationDefaults.ForUser(_home, Path.Combine(_home, "AppData", "Local"), claudeConfigDirectory: null);
 
     [Fact]
     public void OptionDefaultsMatchConservativeSpecification()
@@ -84,20 +74,16 @@ public sealed class NewOptionsConfigurationTests : IDisposable
     [Fact]
     public async Task ObservabilityCiAutomationAndUiRoundTripThroughConfigJson()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, RoundTripConfigJson, Token);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), Token);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(RoundTripConfigJson);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
 
         loaded.Value.EffectiveObservability.ShouldBe(new ObservabilityOptions(2097152, 5, 500, "http://127.0.0.1:4318", HashAccountEmailsInMetrics: false));
         loaded.Value.EffectiveCiAutomation.ShouldBe(new CiAutomationOptions(true, true, 88, false, false, 45, 24));
         loaded.Value.EffectiveUi.ShouldBe(new UiPreferencesOptions("forest", "light", 145, "topbar", "compact", "sans", 8));
 
-        ConfigurationValidator.Validate(loaded.Value, _home, static _ => "C:", static _ => null).IsSuccess.ShouldBeTrue();
+        _workspace.Validate(loaded.Value).IsSuccess.ShouldBeTrue();
 
-        string writtenPath = Path.Combine(_root, "written", "config.json");
+        string writtenPath = Path.Combine(_workspace.Root, "written", "config.json");
         Result<ClaudeCodeAccountRotationConfiguration, string> written = await ConfigurationFile.LoadOrCreateAsync(writtenPath, loaded.Value, Token);
         written.IsSuccess.ShouldBeTrue(written.IsFailure ? written.Error : string.Empty);
 
@@ -116,11 +102,7 @@ public sealed class NewOptionsConfigurationTests : IDisposable
     [InlineData("""{"ui": {"accentHue": "warm"}}""", "ui")]
     public async Task MalformedOptionSectionsAreRefusedAtLoad(string json, string expectedField)
     {
-        string path = Path.Combine(_root, "bad-" + Guid.NewGuid().ToString("N"), "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, Token);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), Token);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsFailure.ShouldBeTrue();
         loaded.Error.ShouldContain(expectedField);
     }
@@ -128,48 +110,24 @@ public sealed class NewOptionsConfigurationTests : IDisposable
     [Fact]
     public void ValidatorRefusesOutOfRangeObservabilityCiAutomationAndUiOptions()
     {
-        ConfigurationValidator.Validate(
-            Defaults() with { Observability = new ObservabilityOptions(LogMaxFileBytes: 1024) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Observability = new ObservabilityOptions(LogMaxFileBytes: 1024) }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Observability = new ObservabilityOptions(LogMaxFiles: 0) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Observability = new ObservabilityOptions(LogMaxFiles: 0) }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Observability = new ObservabilityOptions(OtlpEndpoint: "ftp://bad-host:4318") },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Observability = new ObservabilityOptions(OtlpEndpoint: "ftp://bad-host:4318") }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Observability = new ObservabilityOptions(OtlpEndpoint: "https://user:pass@otel.example.com") },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Observability = new ObservabilityOptions(OtlpEndpoint: "https://user:pass@otel.example.com") }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { CiAutomation = new CiAutomationOptions(RotateThresholdPercent: 50) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { CiAutomation = new CiAutomationOptions(RotateThresholdPercent: 50) }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { CiAutomation = new CiAutomationOptions(BurnNowWindowHours: 200) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { CiAutomation = new CiAutomationOptions(BurnNowWindowHours: 200) }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Ui = new UiPreferencesOptions(Preset: "neon") },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Ui = new UiPreferencesOptions(Preset: "neon") }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Ui = new UiPreferencesOptions(AccentHue: 400) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Ui = new UiPreferencesOptions(AccentHue: 400) }).IsFailure.ShouldBeTrue();
 
-        ConfigurationValidator.Validate(
-            Defaults() with { Ui = new UiPreferencesOptions(RadiusLg: 64) },
-            _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(_workspace.Defaults() with { Ui = new UiPreferencesOptions(RadiusLg: 64) }).IsFailure.ShouldBeTrue();
     }
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-    }
+    public void Dispose() => _workspace.Dispose();
 }
