@@ -236,74 +236,66 @@ internal static partial class RosterEndpoints
         }
 
         AccountEmail target = parsed.Value;
-        IDisposable? permit = null;
-        try
+        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+        if (permit is null)
         {
-            permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
-            if (permit is null)
-            {
-                return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
-            }
-
-            if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
-            {
-                return Refused("AccountIsLive", "That account is live; switch to another account first.");
-            }
-
-            string folder = profiles.FolderPathFor(target);
-            IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(folder) ? SessionFamilyStore.ListFamilyIds(folder) : [SessionFamilyId.Default];
-            if (await RemovalRefusalAsync(target, folder, familyIds, provider, cancellationToken) is IResult refusal)
-            {
-                return refusal;
-            }
-
-            CancellationToken committed = CancellationToken.None;
-            List<string> slotPaths = [.. familyIds.Select(familyId => SessionFamilyStore.SlotPathFor(folder, familyId))];
-            if (await StrandedInRecoveryAsync(slotPaths, provider.GetRequiredService<RecoveryFiles>()))
-            {
-                return Refused(
-                    "StrandedInRecovery",
-                    "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
-            }
-
-            List<string> pairPaths = [.. slotPaths.Where(ProfileFolderStore.HasCredentials)];
-            bool loggedOut = pairPaths.Count > 0 && (logout ?? true);
-            if (loggedOut
-                && await LogOutAllAsync(target, pairPaths, provider.GetRequiredService<IClaudeCliLogout>(), logger) is { IsFailure: true } logoutResult)
-            {
-                return Refused(
-                    "LogoutFailed",
-                    "That account could not be logged out, so the folder was kept: " + logoutResult.Error
-                    + " Retry, or remove with logout=false to delete the folder without running claude auth logout.");
-            }
-
-            if (Directory.Exists(folder))
-            {
-                await profiles.EnsureFolderAsync(target, committed);
-                await profiles.DeleteFolderAsync(folder, committed);
-            }
-
-            RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
-            StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
-                secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
-            if (keys.Refusal is string keyRefusal)
-            {
-                return Refused("StoredKeyKept", "The account's login and folder were handled, but it stays on the roster. " + keyRefusal);
-            }
-
-            await rosterFile.UpdateAsync(roster => roster.Without(target), committed, via: LaneVia.Delete);
-            string? folderWarning = pairPaths.Count > 0 && !loggedOut
-                ? "The folder was deleted without a logout; that refresh token stays valid until its login expires."
-                : null;
-            return Results.Ok(new RemovalView(
-                target.Value,
-                loggedOut,
-                folderWarning is null || keys.Warning is null ? folderWarning ?? keys.Warning : folderWarning + " " + keys.Warning));
+            return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
         }
-        finally
+
+        if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
         {
-            permit?.Dispose();
+            return Refused("AccountIsLive", "That account is live; switch to another account first.");
         }
+
+        string folder = profiles.FolderPathFor(target);
+        IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(folder) ? SessionFamilyStore.ListFamilyIds(folder) : [SessionFamilyId.Default];
+        if (await RemovalRefusalAsync(target, folder, familyIds, provider, cancellationToken) is IResult refusal)
+        {
+            return refusal;
+        }
+
+        CancellationToken committed = CancellationToken.None;
+        List<string> slotPaths = [.. familyIds.Select(familyId => SessionFamilyStore.SlotPathFor(folder, familyId))];
+        if (await StrandedInRecoveryAsync(slotPaths, provider.GetRequiredService<RecoveryFiles>()))
+        {
+            return Refused(
+                "StrandedInRecovery",
+                "That account's rotated credentials are held in the recovery directory and could not be put back, so a removal now would log out the wrong login. The warning on this page says what that account needs; remove it once the recovery file is resolved.");
+        }
+
+        List<string> pairPaths = [.. slotPaths.Where(ProfileFolderStore.HasCredentials)];
+        bool loggedOut = pairPaths.Count > 0 && (logout ?? true);
+        if (loggedOut
+            && await LogOutAllAsync(target, pairPaths, provider.GetRequiredService<IClaudeCliLogout>(), logger) is { IsFailure: true } logoutResult)
+        {
+            return Refused(
+                "LogoutFailed",
+                "That account could not be logged out, so the folder was kept: " + logoutResult.Error
+                + " Retry, or remove with logout=false to delete the folder without running claude auth logout.");
+        }
+
+        if (Directory.Exists(folder))
+        {
+            await profiles.EnsureFolderAsync(target, committed);
+            await profiles.DeleteFolderAsync(folder, committed);
+        }
+
+        RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
+        StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
+            secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
+        if (keys.Refusal is string keyRefusal)
+        {
+            return Refused("StoredKeyKept", "The account's login and folder were handled, but it stays on the roster. " + keyRefusal);
+        }
+
+        await rosterFile.UpdateAsync(roster => roster.Without(target), committed, via: LaneVia.Delete);
+        string? folderWarning = pairPaths.Count > 0 && !loggedOut
+            ? "The folder was deleted without a logout; that refresh token stays valid until its login expires."
+            : null;
+        return Results.Ok(new RemovalView(
+            target.Value,
+            loggedOut,
+            folderWarning is null || keys.Warning is null ? folderWarning ?? keys.Warning : folderWarning + " " + keys.Warning));
     }
 
     private static async Task<IResult?> RemovalRefusalAsync(

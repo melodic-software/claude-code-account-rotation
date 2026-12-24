@@ -18,6 +18,8 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
     private static readonly MachineId _caller = MachineId.Parse("desktop-01").Value;
     private static readonly MachineId _local = MachineId.Parse("laptop-01").Value;
 
+    private static readonly DateTimeOffset _start = new(2026, 12, 20, 4, 0, 0, TimeSpan.Zero);
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
     private readonly CredentialMutationGate _gate = new();
     private readonly PeerKeyMaterial _callerKeys = PeerKeyMaterial.Generate();
@@ -95,9 +97,51 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
             throw new IOException("mailbox went away");
         };
 
-        await Should.ThrowAsync<IOException>(ImportAsync);
+        await Should.ThrowAsync<IOException>(() => ImportAsync());
 
         await ShouldBeUnwoundAsync();
+    }
+
+    [Fact]
+    public async Task DisposingTheHandlerDeletesTheRelayFilesAndAbortsTheChildImport()
+    {
+        _child.OnAbort = static () => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = await ImportAsync();
+
+        answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
+        _child.Calls.ShouldBe(["Dashboard", "Import", "Abort"]);
+        await ShouldBeUnwoundAsync();
+    }
+
+    [Fact]
+    public async Task ATimedOutImportReleasesTheGateAndAbortsTheChildWhenItsFilesCannotBeDeleted()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix file modes make the directory read-only.");
+            return;
+        }
+
+        PeerDrainTests.TimerDrivenClock clock = new(_start);
+        _child.OnAbort = static () => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        await ImportAsync(clock, () =>
+        {
+            UnixFileMode mode = File.GetUnixFileMode(_mailbox);
+            File.SetUnixFileMode(_mailbox, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                clock.Advance(TimeSpan.FromHours(1));
+            }
+            finally
+            {
+                File.SetUnixFileMode(_mailbox, mode);
+            }
+        });
+
+        _child.Calls.ShouldBe(["Dashboard", "Import", "Abort"]);
+        using IDisposable permit = await _gate.AcquireAsync(TimeSpan.Zero, Token);
     }
 
     public void Dispose()
@@ -117,7 +161,7 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
         using IDisposable permit = await _gate.AcquireAsync(TimeSpan.Zero, Token);
     }
 
-    private async Task<Result<PeerV2Protocol.PeerV2ImportAnswerView, string>> ImportAsync()
+    private async Task<Result<PeerV2Protocol.PeerV2ImportAnswerView, string>> ImportAsync(TimeProvider? clock = null, Action? whileActive = null)
     {
         string live = Path.Combine(_root, "live");
         string appData = Path.Combine(_root, "appdata");
@@ -133,7 +177,7 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
             localCrypto,
             new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), _gate, children),
             configuration,
-            new TestClock(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero)));
+            clock ?? new TestClock(_start));
 
         RefreshTokenFingerprint fingerprint = CredentialFiles.Pair("refresh-b").Fingerprint;
         byte[] aad = PeerV2Protocol.ImportAad(Incoming, SideName.Wsl.Value, fingerprint.Sha256Hex);
@@ -146,6 +190,8 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
             Account = AppFactory.AccountJson(Incoming),
             SealedCredentials = PeerV2Protocol.ToWire(callerCrypto.Seal(plaintext, _local, aad).Value),
         };
-        return await handler.ImportAsync(_caller, body, Token);
+        Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = await handler.ImportAsync(_caller, body, Token);
+        whileActive?.Invoke();
+        return answer;
     }
 }

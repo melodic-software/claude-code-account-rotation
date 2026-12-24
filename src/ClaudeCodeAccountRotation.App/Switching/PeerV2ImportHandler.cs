@@ -299,7 +299,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         ActiveImport? active;
         lock (_activeLock)
@@ -311,12 +311,11 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
         if (active is not null)
         {
-            active.TimeoutTimer?.Dispose();
-            StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
-            await active.ReleaseLocksAsync();
+            UnwindActiveImport(active);
         }
 
         _sync.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private string LiveCredentialPath => Path.Combine(Path.GetFullPath(_storage.Options.LiveConfigDirectory), FileSystemCredentialPairStore.FileName);
@@ -387,9 +386,10 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
 
             Directory.CreateDirectory(Path.GetDirectoryName(LiveCredentialPath)!);
+            DateTime swappedAt = _clock.GetUtcNow().UtcDateTime;
             File.Move(active.StagingPath, LiveCredentialPath, overwrite: true);
-            File.SetLastWriteTimeUtc(LiveCredentialPath, _clock.GetUtcNow().UtcDateTime);
             swapped = true;
+            File.SetLastWriteTimeUtc(LiveCredentialPath, swappedAt);
 
             pending = pending with { Swapped = true };
             await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
@@ -412,12 +412,17 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         {
             if (!swapped)
             {
-                if (pending is not null)
+                try
                 {
-                    await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                    if (pending is not null)
+                    {
+                        await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                    }
                 }
-
-                await AbortClaimedAsync(active, CancellationToken.None);
+                finally
+                {
+                    await AbortClaimedAsync(active, CancellationToken.None);
+                }
             }
 
             throw;
