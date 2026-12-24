@@ -23,9 +23,7 @@ public sealed class RoleEndpointTests
         AppFactory factory = new();
         SpyReader reader = new();
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await factory.MakeLiveAsync(LiveEmail, cancellationToken);
         return (factory, reader);
     }
 

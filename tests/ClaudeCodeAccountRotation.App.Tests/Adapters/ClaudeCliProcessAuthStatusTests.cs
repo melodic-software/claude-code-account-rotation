@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -301,10 +300,11 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         string seenPath = Path.Combine(_root, "seen.txt");
         ClaudeExecutable cli = ConfigDirectoryRecordingCli(seenPath);
         await using AppFactory factory = new();
-        JsonObject configuration = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        configuration["claudeExecutable"] = cli.Shim ?? cli.FileName;
-        configuration["stateFilePath"] = Path.Combine(factory.LiveDirectory, ".claude.json");
-        await File.WriteAllTextAsync(factory.ConfigPath, configuration.ToJsonString(), TestContext.Current.CancellationToken);
+        factory.EditConfiguration(configuration =>
+        {
+            configuration["claudeExecutable"] = cli.Shim ?? cli.FileName;
+            configuration["stateFilePath"] = Path.Combine(factory.LiveDirectory, ".claude.json");
+        });
 
         Result<ClaudeAuthStatus, string> result = await factory.Services.GetRequiredService<ClaudeCliProcessAuthStatus>()
             .ReadAsync(null, TestContext.Current.CancellationToken);

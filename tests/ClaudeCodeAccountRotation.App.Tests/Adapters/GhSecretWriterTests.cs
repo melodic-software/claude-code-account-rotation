@@ -193,13 +193,7 @@ public sealed class GhSecretWriterTests : IDisposable
     private GhSecretWriter Writer(string gh) => new(gh, TimeSpan.FromSeconds(30), _gate);
 
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private string Script(string body)
-    {
-        string path = Path.Combine(_root, "gh");
-        File.WriteAllText(path, "#!/bin/sh\n" + body);
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return path;
-    }
+    private string Script(string body) => StandInScripts.WriteShell(Path.Combine(_root, "gh"), body);
 
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private string StandIn(string recorded, int exitCode) =>

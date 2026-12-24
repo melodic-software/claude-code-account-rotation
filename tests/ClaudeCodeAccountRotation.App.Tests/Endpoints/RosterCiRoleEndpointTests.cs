@@ -24,9 +24,7 @@ public sealed class RosterCiRoleEndpointTests
     private static async Task<AppFactory> LiveOnAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await factory.MakeLiveAsync(LiveEmail, cancellationToken);
         return factory;
     }
 

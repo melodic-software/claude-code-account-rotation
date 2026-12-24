@@ -32,9 +32,7 @@ public sealed class SessionFamilyEndpointTests
     private static async Task<AppFactory> LiveAliceFactoryAsync(bool sharedStore = true)
     {
         AppFactory factory = new(sharedStore: sharedStore);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-alice-live", Token);
-        await factory.WriteStateFileAsync(Alice, Token);
-        factory.Cli.Email = Alice;
+        await factory.MakeLiveAsync(Alice, Token, "refresh-alice-live");
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage adopted = await client.PostAsync(
             new Uri("/api/accounts/" + Uri.EscapeDataString(Alice) + "/adopt-live", UriKind.Relative),

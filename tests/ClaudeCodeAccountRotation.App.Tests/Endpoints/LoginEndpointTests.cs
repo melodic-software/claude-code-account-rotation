@@ -31,9 +31,7 @@ public sealed class LoginEndpointTests
     private static async Task<AppFactory> RosteredAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-live", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        factory.Cli.Email = LiveEmail;
+        await factory.MakeLiveAsync(LiveEmail, cancellationToken);
         factory.Cli.EmailByDirectory[FolderOf(factory, ParkedEmail)] = ParkedEmail;
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(

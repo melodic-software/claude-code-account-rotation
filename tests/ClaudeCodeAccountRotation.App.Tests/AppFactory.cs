@@ -142,6 +142,13 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         await File.WriteAllTextAsync(StateFilePath, state.ToJsonString(), cancellationToken);
     }
 
+    public async Task MakeLiveAsync(string email, CancellationToken cancellationToken, string refreshToken = "refresh-live")
+    {
+        await CredentialFiles.WriteAsync(LiveDirectory, refreshToken, cancellationToken);
+        await WriteStateFileAsync(email, cancellationToken);
+        Cli.Email = email;
+    }
+
     public async Task<string> ParkedProfileAsync(
         string email,
         string refreshToken,

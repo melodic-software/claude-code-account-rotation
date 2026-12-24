@@ -510,14 +510,8 @@ public sealed class StartupReconciliationTests
     {
         using var remoteKeys = PeerKeyMaterial.Generate();
         await using AppFactory factory = new(sharedStore: false);
-        JsonObject raw = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        raw["machine"] = new JsonObject
-        {
-            ["id"] = "laptop-01",
-            ["label"] = "Laptop",
-            ["role"] = "peer",
-        };
-        raw["remotePeers"] = new JsonArray(new JsonObject
+        factory.ConfigureMachine(MachineId.Parse("laptop-01").Value, "Laptop");
+        factory.EditConfiguration(raw => raw["remotePeers"] = new JsonArray(new JsonObject
         {
             ["machine"] = "desktop-01",
             ["label"] = "Desktop",
@@ -526,8 +520,7 @@ public sealed class StartupReconciliationTests
             ["pinnedPublicKey"] = remoteKeys.PublicBundle.ToPinnedString(),
             ["scope"] = "fullOperator",
             ["sides"] = new JsonArray("windows", "wsl"),
-        });
-        await File.WriteAllTextAsync(factory.ConfigPath, raw.ToJsonString(), TestContext.Current.CancellationToken);
+        }));
 
         using HttpClient client = factory.CreateClient();
         (await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken)).IsSuccessStatusCode.ShouldBeTrue();

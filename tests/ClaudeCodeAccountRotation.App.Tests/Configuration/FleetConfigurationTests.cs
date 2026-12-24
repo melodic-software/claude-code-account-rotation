@@ -182,24 +182,23 @@ public sealed class FleetConfigurationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("http://laptop-01.tail.ts.net:48211/", "valid", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/prefix/", "valid", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/api", "valid", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/?token=abc", "valid", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/#frag", "valid", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/", "not-a-valid-key", "laptop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "desktop-01", 20, "windows")]
-    [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "laptop-01", 20, "../wsl")]
+    [InlineData("http://laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/prefix/", "valid", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/api", "valid", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/?token=abc", "valid", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/#frag", "valid", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/", "not-a-valid-key", "laptop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "desktop-01", "windows")]
+    [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "../wsl")]
     public async Task InvalidRemotePeerConfigurationFailsClosedInValidation(
         string endpointAddress,
         string keyMode,
         string peerId,
-        double commitBudgetSeconds,
         string side)
     {
         using var peerKeys = PeerKeyMaterial.Generate();
         string pinned = keyMode == "valid" ? peerKeys.PublicBundle.ToPinnedString() : keyMode;
-        string json = PeerJson(peerId, endpointAddress, pinned, side, commitBudgetSeconds);
+        string json = PeerJson(peerId, endpointAddress, pinned, side, commitBudgetSeconds: 20);
         Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         Result<Unit, string> validated = _workspace.Validate(loaded.Value);

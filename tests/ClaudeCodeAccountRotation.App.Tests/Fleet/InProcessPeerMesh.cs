@@ -194,32 +194,33 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         string peerPinnedKey,
         MeshPairing pairing)
     {
-        JsonObject raw = JsonNode.Parse(File.ReadAllText(factory.ConfigPath))!.AsObject();
-        raw["machine"] = new JsonObject
+        factory.EditConfiguration(raw =>
         {
-            ["id"] = self.Id.Value,
-            ["label"] = self.Label,
-            ["role"] = "peer",
-            ["syncPaused"] = false,
-        };
-        raw["remotePeers"] = new JsonArray(new JsonObject
-        {
-            ["machine"] = peer.Id.Value,
-            ["label"] = peer.Label,
-            ["transport"] = "directMesh",
-            ["baseUrl"] = "https://100.64.0.10:48215",
-            ["pinnedPublicKey"] = peerPinnedKey,
-            ["scope"] = pairing.Scope switch
+            raw["machine"] = new JsonObject
             {
-                PeerScope.FullOperator => "fullOperator",
-                PeerScope.ReadOnlyTelemetry => "readOnlyTelemetry",
-                PeerScope.SingleSlotLeased => "singleSlotLeased",
-                _ => "localWsl",
-            },
-            ["sides"] = new JsonArray(LocalSide.Value, SideName.Wsl.Value),
-            ["paused"] = pairing.Paused,
+                ["id"] = self.Id.Value,
+                ["label"] = self.Label,
+                ["role"] = "peer",
+                ["syncPaused"] = false,
+            };
+            raw["remotePeers"] = new JsonArray(new JsonObject
+            {
+                ["machine"] = peer.Id.Value,
+                ["label"] = peer.Label,
+                ["transport"] = "directMesh",
+                ["baseUrl"] = "https://100.64.0.10:48215",
+                ["pinnedPublicKey"] = peerPinnedKey,
+                ["scope"] = pairing.Scope switch
+                {
+                    PeerScope.FullOperator => "fullOperator",
+                    PeerScope.ReadOnlyTelemetry => "readOnlyTelemetry",
+                    PeerScope.SingleSlotLeased => "singleSlotLeased",
+                    _ => "localWsl",
+                },
+                ["sides"] = new JsonArray(LocalSide.Value, SideName.Wsl.Value),
+                ["paused"] = pairing.Paused,
+            });
         });
-        File.WriteAllText(factory.ConfigPath, raw.ToJsonString());
     }
 
     private sealed class MeshControllingTransport(
