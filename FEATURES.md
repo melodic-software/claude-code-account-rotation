@@ -32,8 +32,7 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 | `GET /api/status` | Leader | Bearer or cookie | Compact fleet health, active sides (`activeSides`), alerts, burn-now, stale, and error counters; emits strong `ETag` and honors `If-None-Match` with `304 Not Modified` |
 | `GET /api/recommendations` | Leader | Bearer or cookie | SSOT `BurnOrderPlanner` ranking for local sides and CI roles |
 | `GET /api/diagnostics` | Leader | Bearer or cookie | Recent structured diagnostic entries from `DiagnosticsRingBuffer` |
-| `GET /api/events` | Leader | Bearer or cookie | Server-Sent Events stream of live refresh, switch, failover, and stop-failure events |
-| `POST /api/events/stop-failure` | Leader | Bearer or cookie + Same-Origin | Records a local Claude Code `StopFailure` hook notification and publishes an event |
+| `GET /api/events` | Leader | Bearer or cookie | Server-Sent Events stream of live refresh, switch, and failover events |
 | `GET` / `PUT /api/settings/ui`, `GET` / `PUT /api/settings/automation` | Leader | Bearer or cookie (+ Same-Origin on `PUT`) | Reads or persists `ui` and `ciAutomation` sections in `config.json` |
 | `POST /api/refresh[?wait=true]`, `POST /api/accounts/{email}/refresh[?wait=true]`, `POST /api/machines/{machine}/refresh` | Leader | Bearer or cookie + Same-Origin | Starts an on-demand refresh pass locally or via paired-peer proxy; optional bounded `?wait=true` |
 | `POST /api/ci/smart-rotate` | Leader | Bearer or cookie + Same-Origin | Previews (`dryRun`) or executes burn-order CI role failover while avoiding active local holders |

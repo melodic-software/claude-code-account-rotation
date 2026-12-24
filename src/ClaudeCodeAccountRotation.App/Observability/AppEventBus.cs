@@ -33,7 +33,6 @@ internal static class AppEventTypes
     public const string RefreshFailed = "refresh_failed";
     public const string PeerOffline = "peer_offline";
     public const string CiRotated = "ci_rotated";
-    public const string StopFailure = "stop_failure";
     public const string AccountSwitched = "account_switched";
 
     public const string RosterChanged = "roster_changed";
@@ -56,7 +55,6 @@ internal static class AppEventTypes
         RefreshFailed,
         PeerOffline,
         CiRotated,
-        StopFailure,
         AccountSwitched,
     };
 

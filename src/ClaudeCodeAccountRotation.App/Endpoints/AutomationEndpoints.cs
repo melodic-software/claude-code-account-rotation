@@ -39,7 +39,6 @@ internal static partial class AutomationEndpoints
         routes.MapGet("/api/recommendations", HandleRecommendationsAsync);
         routes.MapGet("/api/diagnostics", HandleDiagnosticsAsync);
         routes.MapGet("/api/events", HandleEventsSseAsync);
-        mutations.MapPost("/events/stop-failure", HandleStopFailureAsync);
         mutations.MapPost("/machines/{machine}/refresh", HandleMachineRefreshAsync);
 
         MapSettingsRoutes(routes, mutations);

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
@@ -18,7 +17,6 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 
 internal static partial class AutomationEndpoints
 {
-    public const int MaxStopFailureBodyBytes = 16 * 1024;
     private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
 
     internal static async Task HandleEventsSseAsync(
@@ -194,59 +192,6 @@ internal static partial class AutomationEndpoints
                 ["reason"] = replayResult.Reason,
             });
         return WriteSseEventAsync(response, eventBus, resync, cancellationToken);
-    }
-
-    private static async Task<IResult> HandleStopFailureAsync(
-        HttpContext http,
-        AppEventBus eventBus,
-        AppTelemetry telemetry,
-        DiagnosticsRingBuffer diagnostics,
-        TimeProvider clock,
-        CancellationToken cancellationToken)
-    {
-        Result<JsonObject, IResult> read = await ObservabilityEndpoints.ReadBoundedJsonObjectAsync(
-            http.Request,
-            MaxStopFailureBodyBytes,
-            tooLargeError: "stop-failure payload exceeds 16 KB limit",
-            invalidError: "request body must be a JSON object",
-            cancellationToken);
-        if (read.IsFailure)
-        {
-            return read.Error;
-        }
-
-        JsonObject body = read.Value;
-        string sessionId = JsonText.ReadString(body, "session_id") ?? JsonText.ReadString(body, "sessionId") ?? string.Empty;
-        string errorType = JsonText.ReadString(body, "error_type") ?? JsonText.ReadString(body, "errorType") ?? "unknown";
-        int interruptedSubagents = JsonText.Int(body, "interrupted_subagents") ?? JsonText.Int(body, "interruptedSubagents") ?? 0;
-        string timestamp = JsonText.ReadString(body, "timestamp") ?? clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
-
-        telemetry.RecordStopFailure(errorType);
-        diagnostics.Record(new DiagnosticEntry(
-            clock.GetUtcNow(),
-            "warning",
-            "StopFailureHook",
-            $"Claude Code stop failure ({errorType}) on session '{sessionId}' with {interruptedSubagents.ToString(CultureInfo.InvariantCulture)} interrupted subagent(s).",
-            Refusal: "StopFailure"));
-
-        AppEvent published = eventBus.Publish(AppEventTypes.StopFailure, new JsonObject
-        {
-            ["event"] = AppEventTypes.StopFailure,
-            ["session_id"] = sessionId,
-            ["error_type"] = errorType,
-            ["timestamp"] = timestamp,
-            ["interrupted_subagents"] = interruptedSubagents,
-        });
-
-        return Results.Ok(new
-        {
-            accepted = true,
-            id = published.Sequence,
-            @event = AppEventTypes.StopFailure,
-            sessionId,
-            errorType,
-            interruptedSubagents,
-        });
     }
 
     internal sealed record MachineRefreshServices(

@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Claude Code recovery hooks (`hooks/claude-code/`):** Removed the subagent checkpoint, stop-failure
+  and resume hooks, and the headless loop wrapper. Subagents that a person interrupted stayed in the
+  checkpoint file, so a later resume could report them as cut off by a rate limit. Remove their entries
+  from `~/.claude/settings.json` before you delete installed copies. `hooks/rate-limit-stop.sh` stays.
+- **Stop-failure event:** Removed `POST /api/events/stop-failure`, the `stop_failure` event and webhook
+  type, and the `stop_failures_total` counter. Only the removed hooks sent it.
+
 ## [3.19.0] - 2026-12-24
 
 ### Added

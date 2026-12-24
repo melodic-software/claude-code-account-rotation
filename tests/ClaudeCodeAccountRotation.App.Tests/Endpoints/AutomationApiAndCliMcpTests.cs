@@ -100,55 +100,6 @@ public sealed class AutomationApiAndCliMcpTests
     }
 
     [Fact]
-    public async Task StopFailureEndpointPublishesSseEventAndRecordsDiagnostic()
-    {
-        await using var factory = new AppFactory();
-        using HttpClient client = factory.CreateMutatingClient();
-
-        using HttpResponseMessage posted = await client.PostAsJsonAsync(
-            new Uri("/api/events/stop-failure", UriKind.Relative),
-            new
-            {
-                @event = "stop_failure",
-                session_id = "sess-42",
-                error_type = "rate_limit",
-                timestamp = "2026-09-07T12:00:00Z",
-                interrupted_subagents = 2,
-            },
-            TestContext.Current.CancellationToken);
-        posted.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
-        using var sseRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events?replay=5", UriKind.Relative));
-        using HttpResponseMessage sseResponse = await client.SendAsync(sseRequest, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        sseResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        sseResponse.Content.Headers.ContentType!.MediaType.ShouldBe("text/event-stream");
-
-        await using Stream stream = await sseResponse.Content.ReadAsStreamAsync(cts.Token);
-        using var reader = new StreamReader(stream);
-        List<string> lines = [];
-        for (int index = 0; index < 8; index++)
-        {
-            string? line = await reader.ReadLineAsync(cts.Token);
-            if (line is null)
-            {
-                break;
-            }
-
-            lines.Add(line);
-            if (line.StartsWith("data:", StringComparison.Ordinal))
-            {
-                break;
-            }
-        }
-
-        string joined = string.Join('\n', lines);
-        joined.ShouldContain("event: stop_failure");
-        joined.ShouldContain("\"session_id\":\"sess-42\"");
-    }
-
-    [Fact]
     public async Task SettingsEndpointsPersistUiAndAutomationUpdatesToConfigJson()
     {
         await using var factory = new AppFactory();
