@@ -9,15 +9,19 @@ namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
 internal sealed class PeerV2HandlerFixture : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
     private readonly PeerKeyMaterial _desktopKeys = PeerKeyMaterial.Generate();
     private readonly PeerKeyMaterial _laptopKeys = PeerKeyMaterial.Generate();
-    private readonly CredentialMutationGate _gate = new();
     private readonly PeerRegistry _localPeers = new([]);
 
-    public string Live => Path.Combine(_root, "live");
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
 
-    public string StatePath => Path.Combine(_root, ".claude.json");
+    public CredentialMutationGate Gate { get; } = new();
+
+    public string Live => Path.Combine(Root, "live");
+
+    public string AppData => Path.Combine(Root, "appdata");
+
+    public string StatePath => Path.Combine(Root, ".claude.json");
 
     public EcdsaEcdhPeerCrypto DesktopCrypto => new(
         _desktopKeys,
@@ -30,26 +34,25 @@ internal sealed class PeerV2HandlerFixture : IDisposable
         await File.WriteAllTextAsync(StatePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(email) }), cancellationToken);
     }
 
-    public PeerV2ImportHandler CreateHandler(TimeProvider clock, ClaudeStateFile stateFile)
+    public PeerV2ImportHandler CreateHandler(TimeProvider clock, ClaudeStateFile? stateFile = null, ManagedLoginPolicyReader? policyReader = null)
     {
-        string appData = Path.Combine(_root, "appdata");
-        string profiles = Path.Combine(_root, "profiles");
-        Directory.CreateDirectory(appData);
+        string profiles = Path.Combine(Root, "profiles");
+        Directory.CreateDirectory(AppData);
         Directory.CreateDirectory(profiles);
-        SwitchOptions options = new(Live, StatePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
+        SwitchOptions options = new(Live, StatePath, profiles, AppData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
         return new PeerV2ImportHandler(
             new EcdsaEcdhPeerCrypto(_laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [MachineId.Parse("desktop-01").Value] = _desktopKeys.PublicBundle }),
-            new PeerV2ImportStorage(options, stateFile, _gate, _localPeers),
-            ConfigurationDefaults.ForUser(_root, appData, Live),
+            new PeerV2ImportStorage(options, stateFile ?? new ClaudeStateFile(StatePath), Gate, _localPeers) { PolicyReader = policyReader },
+            ConfigurationDefaults.ForUser(Root, AppData, Live),
             clock);
     }
 
     public void Dispose()
     {
         _localPeers.Dispose();
-        _gate.Dispose();
+        Gate.Dispose();
         _laptopKeys.Dispose();
         _desktopKeys.Dispose();
-        Directory.Delete(_root, recursive: true);
+        Directory.Delete(Root, recursive: true);
     }
 }
