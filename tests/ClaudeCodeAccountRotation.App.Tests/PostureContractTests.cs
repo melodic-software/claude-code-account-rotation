@@ -60,14 +60,16 @@ public sealed partial class PostureContractTests
             .Where(static parameter => parameter.ParameterType == typeof(FleetHolderReader))];
         readers.ShouldNotBeEmpty();
 
+        NullabilityInfoContext nullability = new();
         string[] optional = [.. readers
-            .Where(static parameter => parameter.HasDefaultValue)
+            .Where(parameter => parameter.HasDefaultValue
+                || nullability.Create(parameter).ReadState != NullabilityState.NotNull)
             .Select(static parameter => parameter.Member.DeclaringType!.FullName!)
             .Order(StringComparer.Ordinal)];
 
         optional.ShouldBeEmpty(
-            "these constructors default the FleetHolderReader, so a missing one reads as no live holders. "
-            + "Remove the default value; a null check does not fix it.");
+            "these constructors accept a missing FleetHolderReader, so live holders go unchecked. "
+            + "Make the parameter non-nullable and remove its default value; a null check does not fix it.");
     }
 
     [Fact]
