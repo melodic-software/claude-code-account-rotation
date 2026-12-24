@@ -19,7 +19,7 @@ public sealed record BurnPolicy(
     double EligibleFiveHourMaxPercent = 100,
     double EligibleSevenDayMaxPercent = 100)
 {
-    public const double DefaultBurnNowWindowHours = 36;
+    public const double DefaultBurnNowWindowHours = CiAutomationOptions.DefaultBurnNowWindowHours;
 
     public const double DefaultBurnNowMinUnusedPercent = 25;
 
@@ -246,7 +246,7 @@ public static class BurnOrderPlanner
                 ? new UsageSnapshot(candidate.Email, now, QuotaSource.Cached, candidate.Limits, ExtraUsage: null)
                 : null,
             LoginExpiresAt: null,
-            HeldElsewhere: candidate.HeldElsewhere || heldOnline);
+            HeldElsewhere: heldOnline);
 
         AvailabilityKey key = AccountAvailability.KeyFor(
             standing,
@@ -273,13 +273,14 @@ public static class BurnOrderPlanner
 
     private static int CompareRanked(BurnRankedAccount left, BurnRankedAccount right)
     {
-        int byStanding = StandingRank(left).CompareTo(StandingRank(right));
+        int byStanding = AccountAvailability.Rank(left.Standing, left.IsHeldLiveOnOnlineSide)
+            .CompareTo(AccountAvailability.Rank(right.Standing, right.IsHeldLiveOnOnlineSide));
         if (byStanding != 0)
         {
             return byStanding;
         }
 
-        int byReset = CompareInstants(left.NextResetAt, right.NextResetAt);
+        int byReset = AccountAvailability.CompareInstants(left.NextResetAt, right.NextResetAt);
         if (byReset != 0)
         {
             return byReset;
@@ -296,7 +297,7 @@ public static class BurnOrderPlanner
 
     private static int CompareCiSelection(BurnRankedAccount left, BurnRankedAccount right)
     {
-        int byReset = CompareInstants(left.WeeklyResetsAt, right.WeeklyResetsAt);
+        int byReset = AccountAvailability.CompareInstants(left.WeeklyResetsAt, right.WeeklyResetsAt);
         if (byReset != 0)
         {
             return byReset;
@@ -315,21 +316,6 @@ public static class BurnOrderPlanner
         }
 
         return StringComparer.Ordinal.Compare(left.Candidate.Email.Value, right.Candidate.Email.Value);
-    }
-
-    private static int StandingRank(BurnRankedAccount item) =>
-        item.Standing == AvailabilityStanding.Unread && item.IsHeldLiveOnOnlineSide
-            ? (2 * (int)AvailabilityStanding.Usable) + 1
-            : 2 * (int)item.Standing;
-
-    private static int CompareInstants(DateTimeOffset? left, DateTimeOffset? right)
-    {
-        if (left is not DateTimeOffset known)
-        {
-            return right is null ? 0 : 1;
-        }
-
-        return right is DateTimeOffset other ? known.CompareTo(other) : -1;
     }
 
     private static int CompareHeadroomDescending(double? left, double? right)

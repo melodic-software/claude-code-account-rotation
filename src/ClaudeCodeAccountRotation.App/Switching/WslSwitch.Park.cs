@@ -44,7 +44,7 @@ internal sealed partial class WslSwitch
         (AccountEmail outgoing, string folder, RefreshTokenFingerprint fingerprint) = family;
         await _profiles.EnsureFolderAsync(outgoing, cancellationToken);
 
-        bool slotHoldsPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
+        bool slotHoldsPair = ProfileFolderStore.HasCredentials(folder);
 
         string quarantined = QuarantinePathFor(folder, fingerprint);
         if (!File.Exists(_pairs.ExportPathFor(folder, peer.Side)) && File.Exists(quarantined))
@@ -57,7 +57,7 @@ internal sealed partial class WslSwitch
 
         if (await ForeignFamilyAsync(outgoing, folder, slotHoldsPair, await WindowsHoldAsync(cancellationToken), peer.Side, cancellationToken))
         {
-            return await QuarantineForeignFamilyAsync(peer, entry, outgoing, folder, quarantined, cancellationToken);
+            return await QuarantineForeignFamilyAsync(peer, entry, family, quarantined, cancellationToken);
         }
 
         if (entry.OutgoingAccount is not null)
@@ -86,25 +86,24 @@ internal sealed partial class WslSwitch
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> QuarantineForeignFamilyAsync(
         Peer peer,
         WslSwitchJournalEntry entry,
-        AccountEmail outgoing,
-        string folder,
+        OutgoingFamily family,
         string destinationPath,
         CancellationToken cancellationToken)
     {
         Result<string, string> quarantined = await _pairs.MoveExportToQuarantineAsync(
-            folder,
+            family.Folder,
             peer.Side,
             Path.GetDirectoryName(destinationPath)!,
             cancellationToken);
         if (quarantined.IsFailure)
         {
-            LogParkRefused(outgoing.Value, quarantined.Error);
+            LogParkRefused(family.Account.Value, quarantined.Error);
             return RefuseSwitch(SwitchRefusal.LiveIdentityUnverified);
         }
 
-        await _slots.ClearSupersededAsync(folder, cancellationToken);
+        await _slots.ClearSupersededAsync(family.Folder, cancellationToken);
         await FinishJournalAsync(entry, cancellationToken);
-        LogFamilyQuarantined(peer.Side.Value, outgoing.Value, quarantined.Value);
+        LogFamilyQuarantined(peer.Side.Value, family.Account.Value, quarantined.Value);
         return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry) with { ParkedAs = null, QuarantinedAt = quarantined.Value });
     }
 

@@ -101,7 +101,7 @@ public static class AccountAvailability
     {
         ArgumentNullException.ThrowIfNull(left);
         ArgumentNullException.ThrowIfNull(right);
-        int byStanding = Rank(left).CompareTo(Rank(right));
+        int byStanding = Rank(left.Standing, left.InUse).CompareTo(Rank(right.Standing, right.InUse));
         if (byStanding != 0)
         {
             return byStanding;
@@ -113,12 +113,12 @@ public static class AccountAvailability
             : byInstant;
     }
 
-    private static int Rank(AvailabilityKey key) =>
-        key.Standing == AvailabilityStanding.Unread && key.InUse
+    internal static int Rank(AvailabilityStanding standing, bool inUse) =>
+        standing == AvailabilityStanding.Unread && inUse
             ? (2 * (int)AvailabilityStanding.Usable) + 1
-            : 2 * (int)key.Standing;
+            : 2 * (int)standing;
 
-    private static int CompareInstants(DateTimeOffset? left, DateTimeOffset? right)
+    internal static int CompareInstants(DateTimeOffset? left, DateTimeOffset? right)
     {
         if (left is not DateTimeOffset known)
         {

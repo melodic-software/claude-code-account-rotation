@@ -6,7 +6,6 @@ set -u
 IFS= read -r -d '' payload || true
 [[ -n "$payload" ]] || exit 0
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state_dir="${CCAR_HOOK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ccar-claude-hooks}"
 lock_mode=""
 lock_dir=""
@@ -57,10 +56,20 @@ release_session_lock() {
 }
 trap release_session_lock EXIT
 
+format_subagent_line() {
+  jq -r --argjson index "$1" '
+    .active_subagents[$index]
+    | "- " + (.agent_id // "unknown") + " (" + (.agent_type // "unknown") + ")"
+      + (if (.agent_transcript_path // "") != "" then " transcript=" + .agent_transcript_path else "" end)
+  ' "$checkpoint" 2>/dev/null
+}
+
 use_jq=0
 if command -v jq >/dev/null 2>&1; then
   use_jq=1
-elif ! command -v python3 >/dev/null 2>&1; then
+elif command -v python3 >/dev/null 2>&1; then
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
   exit 0
 fi
 
@@ -105,45 +114,28 @@ if ((use_jq == 1)); then
     exit 0
   fi
 
-  line_one="$(jq -r '
-    .active_subagents[0]
-    | "- " + (.agent_id // "unknown") + " (" + (.agent_type // "unknown") + ")"
-      + (if (.agent_transcript_path // "") != "" then " transcript=" + .agent_transcript_path else "" end)
-  ' "$checkpoint" 2>/dev/null)" || exit 0
-
-  if ((count == 1)); then
-    rm -f "$checkpoint" 2>/dev/null || true
-    release_session_lock
-    printf '[ccar-recovery] Previous turn stopped (%s at %s); 1 interrupted subagent:\n%s\nVerify partial results or re-run the interrupted subagent before continuing.\n' \
-      "$error_type" "$interrupted_at" "$line_one"
-    exit 0
+  noun="subagent"
+  target="the interrupted subagent"
+  details="$(format_subagent_line 0)" || exit 0
+  if ((count > 1)); then
+    noun="subagents"
+    target="interrupted subagents"
+    line_two="$(format_subagent_line 1)" || exit 0
+    details+=$'\n'"$line_two"
   fi
-
-  line_two="$(jq -r '
-    .active_subagents[1]
-    | "- " + (.agent_id // "unknown") + " (" + (.agent_type // "unknown") + ")"
-      + (if (.agent_transcript_path // "") != "" then " transcript=" + .agent_transcript_path else "" end)
-  ' "$checkpoint" 2>/dev/null)" || exit 0
-
-  if ((count == 2)); then
-    rm -f "$checkpoint" 2>/dev/null || true
-    release_session_lock
-    printf '[ccar-recovery] Previous turn stopped (%s at %s); 2 interrupted subagents:\n%s\n%s\nVerify partial results or re-run interrupted subagents before continuing.\n' \
-      "$error_type" "$interrupted_at" "$line_one" "$line_two"
-    exit 0
+  if ((count > 2)); then
+    overflow_ids="$(jq -r '
+      [.active_subagents[2:][] | (.agent_id // "unknown") + "(" + (.agent_type // "unknown") + ")"
+        + (if (.agent_transcript_path // "") != "" then ":" + .agent_transcript_path else "" end)
+      ] | join(", ")
+    ' "$checkpoint" 2>/dev/null)" || overflow_ids=""
+    details+=" (+$((count - 2)) more: $overflow_ids)"
   fi
-
-  overflow_count=$((count - 2))
-  overflow_ids="$(jq -r '
-    [.active_subagents[2:][] | (.agent_id // "unknown") + "(" + (.agent_type // "unknown") + ")"
-      + (if (.agent_transcript_path // "") != "" then ":" + .agent_transcript_path else "" end)
-    ] | join(", ")
-  ' "$checkpoint" 2>/dev/null)" || overflow_ids=""
 
   rm -f "$checkpoint" 2>/dev/null || true
   release_session_lock
-  printf '[ccar-recovery] Previous turn stopped (%s at %s); %d interrupted subagents:\n%s\n%s (+%d more: %s)\nVerify partial results or re-run interrupted subagents before continuing.\n' \
-    "$error_type" "$interrupted_at" "$count" "$line_one" "$line_two" "$overflow_count" "$overflow_ids"
+  printf '[ccar-recovery] Previous turn stopped (%s at %s); %d interrupted %s:\n%s\nVerify partial results or re-run %s before continuing.\n' \
+    "$error_type" "$interrupted_at" "$count" "$noun" "$details" "$target"
 else
   output="$(python3 "$script_dir/checkpoint-helper.py" recover-resume "$checkpoint" 2>/dev/null || true)"
   release_session_lock

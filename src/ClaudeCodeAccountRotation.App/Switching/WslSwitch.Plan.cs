@@ -159,7 +159,7 @@ internal sealed partial class WslSwitch
         string accountFolder = _profiles.FolderPathFor(outgoing);
         string folder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, side, liveFingerprint, _slots.LocalMachine, cancellationToken)
             ?? accountFolder;
-        bool slotHoldsPair = File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName));
+        bool slotHoldsPair = ProfileFolderStore.HasCredentials(folder);
 
         bool foreign = await ForeignFamilyAsync(outgoing, folder, slotHoldsPair, hold, side, cancellationToken);
         if (foreign && !quarantineForeignFamily)

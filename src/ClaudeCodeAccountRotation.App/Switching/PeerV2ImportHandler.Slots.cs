@@ -109,12 +109,11 @@ internal sealed partial class PeerV2ImportHandler
             return null;
         }
 
-        if (IsSharedStoreEnabled() && !File.Exists(Path.Combine(slot.SlotPath, FileSystemCredentialPairStore.FileName)))
+        if (IsSharedStoreEnabled() && !ProfileFolderStore.HasCredentials(slot.SlotPath))
         {
-            SessionFamilyId? recordedFamily = slot.FamilyId.IsDefault ? null : slot.FamilyId;
             await HolderRecordFile.WriteAsync(
                 slot.SlotPath,
-                new HolderRecord(localSlotSide, effectiveFingerprint, _clock.GetUtcNow(), SessionFamily: recordedFamily),
+                new HolderRecord(localSlotSide, effectiveFingerprint, _clock.GetUtcNow(), SessionFamily: slot.FamilyId),
                 CancellationToken.None);
         }
 
@@ -157,15 +156,14 @@ internal sealed partial class PeerV2ImportHandler
             localSlotSide,
             currentFp);
         if (allocated is not { } slot
-            || File.Exists(Path.Combine(slot.SlotPath, FileSystemCredentialPairStore.FileName)))
+            || ProfileFolderStore.HasCredentials(slot.SlotPath))
         {
             return false;
         }
 
-        SessionFamilyId? recordedFamily = slot.FamilyId.IsDefault ? null : slot.FamilyId;
         await HolderRecordFile.WriteAsync(
             slot.SlotPath,
-            new HolderRecord(localSlotSide, currentFp, receipt.CompletedAt, SessionFamily: recordedFamily),
+            new HolderRecord(localSlotSide, currentFp, receipt.CompletedAt, SessionFamily: slot.FamilyId),
             CancellationToken.None);
 
         if (receipt.Side == LocalSideName && liveBlock is not null)
@@ -233,7 +231,7 @@ internal sealed partial class PeerV2ImportHandler
             return;
         }
 
-        if (File.Exists(Path.Combine(heldSlot, FileSystemCredentialPairStore.FileName))
+        if (ProfileFolderStore.HasCredentials(heldSlot)
             || stores.Families.HasTransitFile(heldSlot))
         {
             return;
@@ -286,7 +284,7 @@ internal sealed partial class PeerV2ImportHandler
 
         WindowsHold? windowsHold = localSlotSide == SideName.Windows
             ? null
-            : await ReadWindowsHoldForSlotAllocationAsync(stores.Profiles, LocalMachineId);
+            : await ReadWindowsHoldForSlotAllocationAsync(stores.Profiles);
 
         IReadOnlyList<SessionFamilyId> existingIds = SessionFamilyStore.ListFamilyIds(accountFolder);
         foreach (SessionFamilyId familyId in existingIds)
@@ -316,9 +314,7 @@ internal sealed partial class PeerV2ImportHandler
         return null;
     }
 
-    private async Task<WindowsHold> ReadWindowsHoldForSlotAllocationAsync(
-        ProfileFolderStore profileStore,
-        MachineId? localMachine)
+    private async Task<WindowsHold> ReadWindowsHoldForSlotAllocationAsync(ProfileFolderStore profileStore)
     {
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
         OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(CancellationToken.None);
@@ -327,7 +323,7 @@ internal sealed partial class PeerV2ImportHandler
             livePair?.Fingerprint,
             profileStore,
             _liveOwner,
-            localMachine,
+            LocalMachineId,
             CancellationToken.None);
     }
 
@@ -338,7 +334,7 @@ internal sealed partial class PeerV2ImportHandler
         string slotPath,
         WindowsHold? windowsHold)
     {
-        if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
+        if (ProfileFolderStore.HasCredentials(slotPath)
             || familyStore.HasTransitFile(slotPath)
             || _storage.Logins?.IsRunningAgainst(slotPath) == true)
         {
