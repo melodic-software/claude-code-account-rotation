@@ -250,17 +250,10 @@ public sealed class RemotePeerSwitchRecoveryTests
             AppFactory.AccountJson("other@example.com"),
         ];
 
-        TargetId target = new(_laptopMachine, RemoteLocalSide);
         foreach (JsonObject? badAccount in badAccounts)
         {
             body.Account = badAccount;
-            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
-            Result<PeerTransportResponse, string> response = await transport.SendAsync(
-                new PeerTransportRequest(target, "POST /api/peer/import", payload, laptop.Clock.GetUtcNow()),
-                Token);
-
-            response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
-            response.Value.StatusCode.ShouldBe(400);
+            (await RemoteNodes.SendAsync(transport, laptop, RemoteLocalSide, "POST /api/peer/import", body)).StatusCode.ShouldBe(400);
         }
 
         File.Exists(Path.Combine(laptop.LiveDirectory, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
@@ -473,30 +466,14 @@ public sealed class RemotePeerSwitchRecoveryTests
 
         PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
-        TargetId target = new(_laptopMachine, RemoteLocalSide);
-        Result<PeerTransportResponse, string> imported = await transport.SendAsync(
-            new PeerTransportRequest(
-                target,
-                "POST /api/peer/import",
-                JsonSerializer.SerializeToUtf8Bytes(importBody, PeerV2Protocol.JsonOptions),
-                laptop.Clock.GetUtcNow()),
-            Token);
-        imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
-        imported.Value.StatusCode.ShouldBe(200);
+        (await RemoteNodes.SendAsync(transport, laptop, RemoteLocalSide, "POST /api/peer/import", importBody)).StatusCode.ShouldBe(200);
 
         laptop.Clock.Advance(TimeSpan.FromSeconds(6));
 
         PeerV2Protocol.PeerV2CommitBody commitBody = new() { Email = Incoming, TargetSide = RemoteLocalSide.Value };
-        Result<PeerTransportResponse, string> lateCommit = await transport.SendAsync(
-            new PeerTransportRequest(
-                target,
-                "POST /api/peer/import/commit",
-                JsonSerializer.SerializeToUtf8Bytes(commitBody, PeerV2Protocol.JsonOptions),
-                laptop.Clock.GetUtcNow()),
-            Token);
-        lateCommit.IsSuccess.ShouldBeTrue();
-        lateCommit.Value.StatusCode.ShouldBe(409);
-        System.Text.Encoding.UTF8.GetString(lateCommit.Value.Payload.Span).ShouldContain("commit budget elapsed");
+        PeerTransportResponse lateCommit = await RemoteNodes.SendAsync(transport, laptop, RemoteLocalSide, "POST /api/peer/import/commit", commitBody);
+        lateCommit.StatusCode.ShouldBe(409);
+        System.Text.Encoding.UTF8.GetString(lateCommit.Payload.Span).ShouldContain("commit budget elapsed");
     }
 
     [Fact]
@@ -635,30 +612,14 @@ public sealed class RemotePeerSwitchRecoveryTests
 
         PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, SideName.Wsl, "refresh-b");
 
-        TargetId target = new(_laptopMachine, SideName.Wsl);
-        Result<PeerTransportResponse, string> imported = await transport.SendAsync(
-            new PeerTransportRequest(
-                target,
-                "POST /api/peer/import",
-                JsonSerializer.SerializeToUtf8Bytes(importBody, PeerV2Protocol.JsonOptions),
-                laptop.Clock.GetUtcNow()),
-            Token);
-        imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
-        imported.Value.StatusCode.ShouldBe(200);
+        (await RemoteNodes.SendAsync(transport, laptop, SideName.Wsl, "POST /api/peer/import", importBody)).StatusCode.ShouldBe(200);
 
         laptop.Clock.Advance(FollowerImport.DefaultCommitBudget + TimeSpan.FromSeconds(1));
 
         PeerV2Protocol.PeerV2CommitBody commitBody = new() { Email = Incoming, TargetSide = SideName.Wsl.Value };
-        Result<PeerTransportResponse, string> lateCommit = await transport.SendAsync(
-            new PeerTransportRequest(
-                target,
-                "POST /api/peer/import/commit",
-                JsonSerializer.SerializeToUtf8Bytes(commitBody, PeerV2Protocol.JsonOptions),
-                laptop.Clock.GetUtcNow()),
-            Token);
-        lateCommit.IsSuccess.ShouldBeTrue();
-        lateCommit.Value.StatusCode.ShouldBe(409);
-        System.Text.Encoding.UTF8.GetString(lateCommit.Value.Payload.Span).ShouldContain("commit budget elapsed");
+        PeerTransportResponse lateCommit = await RemoteNodes.SendAsync(transport, laptop, SideName.Wsl, "POST /api/peer/import/commit", commitBody);
+        lateCommit.StatusCode.ShouldBe(409);
+        System.Text.Encoding.UTF8.GetString(lateCommit.Payload.Span).ShouldContain("commit budget elapsed");
     }
 
     [Fact]

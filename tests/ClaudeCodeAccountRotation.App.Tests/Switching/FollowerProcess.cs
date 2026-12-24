@@ -119,7 +119,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return lines[1].Trim();
     }
 
-    public static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
+    private static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
     {
         using StringContent content = new(body.ToJsonString(), Encoding.UTF8, "application/json");
         try
@@ -136,7 +136,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         }
     }
 
-    public async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
+    private async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(bound);
