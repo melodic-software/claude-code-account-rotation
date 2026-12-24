@@ -2,18 +2,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const {
   WWWROOT,
   NOW,
   makeAccount,
-  createFakeDom,
   makeStubApi,
+  loadMod,
+  withFakeDom: harnessWithFakeDom,
 } = require("./wave4-test-harness.js");
-
-function loadMod(relPath) {
-  return import(pathToFileURL(path.join(WWWROOT, "modules", relPath)).href);
-}
 
 function collectNodes(root, predicate, acc = []) {
   if (!root || typeof root !== "object") {
@@ -40,16 +36,7 @@ function textOf(node) {
   return `${own} ${kids}`.trim();
 }
 
-async function withFakeDom(fn) {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
-    return await fn(fakeDocument);
-  } finally {
-    globalThis.document = prevDoc;
-  }
-}
+const withFakeDom = (fn) => harnessWithFakeDom({}, fn);
 
 test("index.html renders skip-link as first child of body", () => {
   const html = fs.readFileSync(path.join(WWWROOT, "index.html"), "utf8");

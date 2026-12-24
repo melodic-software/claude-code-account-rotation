@@ -72,40 +72,27 @@ test("PowerShell claude-loop-wrapper.ps1 binds -ClaudeFlags, single positional p
     const binLiteral = mockBin.replaceAll("'", "''");
     const noInstLiteral = path.join(tmpDir, "missing.url").replaceAll("'", "''");
 
-    const flagged = spawnSync(
-      PWSH,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `& '${wrapperLiteral}' -ClaudeBin '${binLiteral}' -InstanceFile '${noInstLiteral}' -Prompt 'Build feature' -ClaudeFlags @('--disallowedTools', 'Bash', '--max-budget-usd', '2.50')`,
-      ],
-      { cwd: REPO_ROOT, encoding: "utf8", timeout: 30000 },
+    const runWrapper = (tail) =>
+      spawnSync(
+        PWSH,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `& '${wrapperLiteral}' -ClaudeBin '${binLiteral}' -InstanceFile '${noInstLiteral}' ${tail}`,
+        ],
+        { cwd: REPO_ROOT, encoding: "utf8", timeout: 30000 },
+      );
+
+    const flagged = runWrapper(
+      "-Prompt 'Build feature' -ClaudeFlags @('--disallowedTools', 'Bash', '--max-budget-usd', '2.50')",
     );
     assert.equal(flagged.status, 0, `${flagged.stdout}\n${flagged.stderr}`);
 
-    const positional = spawnSync(
-      PWSH,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `& '${wrapperLiteral}' -ClaudeBin '${binLiteral}' -InstanceFile '${noInstLiteral}' 'Single prompt only'`,
-      ],
-      { cwd: REPO_ROOT, encoding: "utf8", timeout: 30000 },
-    );
+    const positional = runWrapper("'Single prompt only'");
     assert.equal(positional.status, 0, `${positional.stdout}\n${positional.stderr}`);
 
-    const ambiguous = spawnSync(
-      PWSH,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `& '${wrapperLiteral}' -ClaudeBin '${binLiteral}' -InstanceFile '${noInstLiteral}' '--disallowedTools' 'Bash' 'Ambiguous'; exit $LASTEXITCODE`,
-      ],
-      { cwd: REPO_ROOT, encoding: "utf8", timeout: 30000 },
-    );
+    const ambiguous = runWrapper("'--disallowedTools' 'Bash' 'Ambiguous'; exit $LASTEXITCODE");
     assert.equal(
       ambiguous.status,
       2,

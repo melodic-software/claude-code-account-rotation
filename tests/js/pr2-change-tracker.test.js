@@ -1,16 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const {
-  WWWROOT,
   makeAccount,
   createFakeDom,
   makeStubApi,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
 } = require("./wave4-test-harness.js");
-
-const loadMod = (rel) => import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 
 const HTTP_OK = 200;
 const FLASH_TEST_MS = 35;
@@ -49,26 +46,51 @@ function matchSingleSelector(node, selector) {
   return false;
 }
 
-const createSelectorMatcher = () => (node, selector) =>
+const matchSelector = (node, selector) =>
   selector
     .split(",")
     .map((s) => s.trim())
     .some((part) => matchSingleSelector(node, part));
 
-async function withFakeDoc(fn) {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
-    return await fn(fakeDocument);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+const withFakeDoc = (fn) => withFakeDom({ matches: matchSelector }, fn);
+
+const findButton = (root, text) =>
+  root.findAll((n) => n.tagName === "BUTTON" && n.textContent === text)[0];
+
+const mkEntry = (at, tokenSecret, organization) => ({
+  at,
+  role: { tokenSecret, organization },
+  half: "token",
+  previous: "old@x",
+  account: "new@x",
+  via: "assign",
+});
+
+async function mountAccountsView(api, hooks = {}) {
+  const { createAccountsView } = await loadMod("views/accounts-view.js");
+  const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+  const view = createAccountsView();
+  const render = () =>
+    view.render({
+      dashboard: makeSampleDashboard([makeAccount("alpha@example.com")]),
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      policy: {},
+      api,
+      onStateChange: () => {},
+      onInspect: () => {},
+      onAddAccount: () => {},
+      onRerender: () => {},
+      onBackgroundRerender: () => {},
+      filterFlyoutOpen: false,
+      ...hooks,
+    });
+  return { view, render };
 }
 
 test("change-tracker stamps data-flash, data-entering, data-pending and auto-cleans on animationend and timer", async () => {
   const { createChangeTracker, usageAlertKey } = await loadMod("ui/change-tracker.js");
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
+  const { fakeDocument } = createFakeDom({ matches: matchSelector });
 
   const root = fakeDocument.createElement("div");
   const acctNode = fakeDocument.createElement("tr");
@@ -145,10 +167,7 @@ test("change-tracker stamps data-flash, data-entering, data-pending and auto-cle
 });
 
 test("change-tracker diffAndMark and syncPendingState match real DOM chips rendered by renderFleetStrip and honor policy staleThresholdMinutes", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDoc(async () => {
     const { createChangeTracker } = await loadMod("ui/change-tracker.js");
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
 
@@ -273,16 +292,11 @@ test("change-tracker diffAndMark and syncPendingState match real DOM chips rende
       1,
       "45m-old spare must be quick-switch candidate under 60m policy",
     );
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("stampEnteringAlerts matches REAL DOM nodes from buildUsageAlertsSection and renderActionableNotices", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDoc(async (fakeDocument) => {
     const { createChangeTracker, stampEnteringAlerts } = await import(
       "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/ui/change-tracker.js"
     );
@@ -345,14 +359,12 @@ test("stampEnteringAlerts matches REAL DOM nodes from buildUsageAlertsSection an
     assert.equal(noticeCards.length, 2);
     assert.equal(noticeCards[0].getAttribute("data-entering"), "true");
     assert.equal(noticeCards[1].getAttribute("data-entering"), null);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("dom.js generalizes captureScrollState/restoreScrollState for all [data-scroll-key] and legacy containers", async () => {
   const { captureScrollState, restoreScrollState } = await loadMod("dom.js");
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
+  const { fakeDocument } = createFakeDom({ matches: matchSelector });
 
   const container = fakeDocument.createElement("div");
   const timeline = fakeDocument.createElement("ul");
@@ -500,9 +512,7 @@ test("fleet-view filters local side Switch by takesOn, disables when banner is s
     assert.ok(sideRow);
     const optionValues = sideRow.findAll((n) => n.tagName === "OPTION").map((n) => n.value);
     assert.deepEqual(optionValues, ["alpha@example.com"]);
-    const switchBtn = sideRow.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Switch",
-    )[0];
+    const switchBtn = findButton(sideRow, "Switch");
     assert.equal(switchBtn.disabled, false);
     switchBtn.dispatch("click");
     assert.deepEqual(switched, [{ side: "wsl", email: "alpha@example.com" }]);
@@ -516,9 +526,7 @@ test("fleet-view filters local side Switch by takesOn, disables when banner is s
       .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Switch")[0];
     assert.equal(bannerBtn.disabled, true);
 
-    dom1
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Load diagnostics")[0]
-      .dispatch("click");
+    findButton(dom1, "Load diagnostics").dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
 
     const dom2 = fleetView.render(ctx);
@@ -533,9 +541,7 @@ test("fleet-view filters local side Switch by takesOn, disables when banner is s
     const dom3 = fleetView.render(ctx);
     assert.match(dom3.collectText(), /POST \/api\/accounts\/:account\/switch/);
     assert.match(dom3.collectText(), /Switched local account/);
-    dom3
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Clear filter")[0]
-      .dispatch("click");
+    findButton(dom3, "Clear filter").dispatch("click");
 
     const beforeForce = forceRenderCount;
     const beforeBg = bgRenderCount;
@@ -547,10 +553,7 @@ test("fleet-view filters local side Switch by takesOn, disables when banner is s
 });
 
 test("fleet-view persists local and remote side-switch select across re-renders and queues in-flight invalidateDiagnostics", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDoc(async () => {
     const { createFleetView } = await loadMod("views/fleet-view.js");
     const fleetView = createFleetView();
     const localSwitched = [];
@@ -649,24 +652,18 @@ test("fleet-view persists local and remote side-switch select across re-renders 
     const dom2 = fleetView.render(ctx);
     const localRow2 = dom2.findAll((n) => n.dataset?.sideKey === "wsl")[0];
     assert.equal(localRow2.findAll((n) => n.tagName === "SELECT")[0].value, "beta@example.com");
-    localRow2
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Switch")[0]
-      .dispatch("click");
+    findButton(localRow2, "Switch").dispatch("click");
     assert.deepEqual(localSwitched, [{ side: "wsl", email: "beta@example.com" }]);
 
     const remoteWrap2 = dom2.findAll((n) => String(n.className).includes("remote-side-switch"))[0];
     assert.equal(remoteWrap2.findAll((n) => n.tagName === "SELECT")[0].value, "beta@example.com");
-    const remoteBtn2 = remoteWrap2.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Switch",
-    )[0];
+    const remoteBtn2 = findButton(remoteWrap2, "Switch");
     assert.equal(remoteBtn2.dataset.actionKey, "switch:laptop-01:macos:beta@example.com");
     remoteBtn2.dispatch("click");
     assert.equal(remoteSwitched.length, 1);
     assert.equal(remoteSwitched[0].body.email, "beta@example.com");
 
-    const loadDiagBtn = dom2.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Load diagnostics",
-    )[0];
+    const loadDiagBtn = findButton(dom2, "Load diagnostics");
     loadDiagBtn.dispatch("click");
     assert.equal(diagCalls, 1);
     fleetView.invalidateDiagnostics();
@@ -675,9 +672,7 @@ test("fleet-view persists local and remote side-switch select across re-renders 
     resolveFirstDiag();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(diagCalls, 2);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("fleet-view preserves server burn order for local side Switch even with lower headroom and preselects recommended", async () => {
@@ -733,12 +728,7 @@ test("fleet-view preserves server burn order for local side Switch even with low
 });
 
 test("accounts-view guards loadMoreHistory with historyGen, catches network errors cleanly, and uses onBackgroundRerender", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
-    const { createAccountsView } = await loadMod("views/accounts-view.js");
-    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+  await withFakeDoc(async () => {
     let failNext = true;
     let releasePage2 = null;
     let forceRerenders = 0;
@@ -761,16 +751,7 @@ test("accounts-view guards loadMoreHistory with historyGen, catches network erro
           return {
             ok: true,
             body: {
-              entries: [
-                {
-                  at: "2026-12-18T10:00:00Z",
-                  role: { tokenSecret: "STALE_PAGE2_TOKEN", organization: "acme" },
-                  half: "token",
-                  previous: "a@x",
-                  account: "b@x",
-                  via: "assign",
-                },
-              ],
+              entries: [mkEntry("2026-12-18T10:00:00Z", "STALE_PAGE2_TOKEN", "acme")],
               nextCursor: null,
               hasMore: false,
             },
@@ -779,16 +760,7 @@ test("accounts-view guards loadMoreHistory with historyGen, catches network erro
         return {
           ok: true,
           body: {
-            entries: [
-              {
-                at: "2026-12-19T12:00:00Z",
-                role: { tokenSecret: "FRESH_PAGE1_TOKEN", organization: "octo" },
-                half: "token",
-                previous: "c@x",
-                account: "d@x",
-                via: "assign",
-              },
-            ],
+            entries: [mkEntry("2026-12-19T12:00:00Z", "FRESH_PAGE1_TOKEN", "octo")],
             nextCursor: "c2",
             hasMore: true,
           },
@@ -796,30 +768,17 @@ test("accounts-view guards loadMoreHistory with historyGen, catches network erro
       },
     });
 
-    const view = createAccountsView();
-    const render = () =>
-      view.render({
-        dashboard: makeSampleDashboard([makeAccount("alpha@example.com")]),
-        sides: [],
-        state: { ...DEFAULT_VIEW_V2 },
-        policy: {},
-        api,
-        onStateChange: () => {},
-        onInspect: () => {},
-        onAddAccount: () => {},
-        onRerender: () => {
-          forceRerenders += 1;
-        },
-        onBackgroundRerender: () => {
-          bgRerenders += 1;
-        },
-        filterFlyoutOpen: false,
-      });
+    const { view, render } = await mountAccountsView(api, {
+      onRerender: () => {
+        forceRerenders += 1;
+      },
+      onBackgroundRerender: () => {
+        bgRerenders += 1;
+      },
+    });
 
     let dom = render();
-    const loadBtn = dom.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Load history",
-    )[0];
+    const loadBtn = findButton(dom, "Load history");
     loadBtn.dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
     assert.equal(
@@ -829,12 +788,12 @@ test("accounts-view guards loadMoreHistory with historyGen, catches network erro
     );
 
     dom = render();
-    const reloadBtn = dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Reload")[0];
+    const reloadBtn = findButton(dom, "Reload");
     reloadBtn.dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
 
     dom = render();
-    const moreBtn = dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Load more")[0];
+    const moreBtn = findButton(dom, "Load more");
     assert.ok(moreBtn);
     moreBtn.dispatch("click");
     await new Promise((r) => setImmediate(r));
@@ -860,24 +819,12 @@ test("accounts-view guards loadMoreHistory with historyGen, catches network erro
       false,
       "stale loadMoreHistory response must not merge after concurrent invalidateHousekeeping reset",
     );
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("accounts-view shows hasMore empty filter hint, preserves loaded tail/cursor on SSE invalidation, keeps prior state on failure, and replaces on explicit Reload", async () => {
   await withFakeDoc(async () => {
-    const { createAccountsView } = await loadMod("views/accounts-view.js");
-    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
     let page1Mode = "initial";
-    const mkEntry = (at, tokenSecret, org) => ({
-      at,
-      role: { tokenSecret, organization: org },
-      half: "token",
-      previous: "old@x",
-      account: "new@x",
-      via: "assign",
-    });
     const api = makeStubApi({
       send: async (url) => {
         if (!url.startsWith("/api/lane-history")) {
@@ -919,26 +866,10 @@ test("accounts-view shows hasMore empty filter hint, preserves loaded tail/curso
         };
       },
     });
-    const view = createAccountsView();
-    const render = () =>
-      view.render({
-        dashboard: makeSampleDashboard([makeAccount("alpha@example.com")]),
-        sides: [],
-        state: { ...DEFAULT_VIEW_V2 },
-        policy: {},
-        api,
-        onStateChange: () => {},
-        onInspect: () => {},
-        onAddAccount: () => {},
-        onRerender: () => {},
-        onBackgroundRerender: () => {},
-        filterFlyoutOpen: false,
-      });
+    const { view, render } = await mountAccountsView(api);
 
     let dom = render();
-    dom
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Load history")[0]
-      .dispatch("click");
+    findButton(dom, "Load history").dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
     dom = render();
 
@@ -954,9 +885,7 @@ test("accounts-view shows hasMore empty filter hint, preserves loaded tail/curso
     filterInput.dispatch("input");
     dom = render();
 
-    dom
-      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Load more")[0]
-      .dispatch("click");
+    findButton(dom, "Load more").dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
     dom = render();
     assert.match(dom.collectText(), /TAIL_PAGE2_TOKEN/);
@@ -985,7 +914,7 @@ test("accounts-view shows hasMore empty filter hint, preserves loaded tail/curso
       "tail cursor hasMore must be preserved",
     );
 
-    dom.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Reload")[0].dispatch("click");
+    findButton(dom, "Reload").dispatch("click");
     await new Promise((r) => setTimeout(r, 15));
     dom = render();
     const replacedText = dom.collectText();

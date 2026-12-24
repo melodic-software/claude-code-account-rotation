@@ -107,7 +107,7 @@ internal static partial class PeerV2Endpoints
 
         Task run = services.State.CurrentRun;
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bounded.CancelAfter(TimeSpan.FromSeconds(45));
+        bounded.CancelAfter(RefreshEndpoints.DefaultBoundedWait);
         try
         {
             await run.WaitAsync(bounded.Token);
@@ -208,7 +208,7 @@ internal static partial class PeerV2Endpoints
                 return RemoteSwitchRefusal(outcome.Error);
             }
 
-            PreSwitchWindows? windows = WindowsBefore(before);
+            var windows = PreSwitchWindows.From(before);
             services.DashboardState.Publish(current => current with { PreSwitchWindows = windows });
             services.SyncTrigger.NotifyLocalMutation();
 
@@ -262,7 +262,7 @@ internal static partial class PeerV2Endpoints
             return RemoteSwitchRefusal(outcome.Error);
         }
 
-        PreSwitchWindows? windows = WindowsBefore(before);
+        var windows = PreSwitchWindows.From(before);
         services.DashboardState.Publish(current => current.WithSidePreSwitchWindows(side, windows));
         services.SyncTrigger.NotifyLocalMutation();
         return Results.Ok(new
@@ -295,9 +295,6 @@ internal static partial class PeerV2Endpoints
             originatingPeer: caller.Peer.Machine);
         return pulled.IsSuccess;
     }
-
-    private static PreSwitchWindows? WindowsBefore(StatuslineSnapshot? before) =>
-        before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
 
     private static async Task<IResult> RemoteReleaseAsync(
         HttpContext http,

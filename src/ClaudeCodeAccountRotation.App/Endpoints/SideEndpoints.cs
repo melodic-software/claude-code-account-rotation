@@ -239,7 +239,7 @@ internal static class SideEndpoints
 
     private static void PublishSideWindows(DashboardState state, SideName side, StatuslineSnapshot? before, string? inTransitBanner)
     {
-        PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
+        var windows = PreSwitchWindows.From(before);
         state.Publish(current => current.WithSidePreSwitchWindows(side, windows) with
         {
             HandOffBanner = inTransitBanner is null ? null : current.HandOffBanner ?? inTransitBanner,

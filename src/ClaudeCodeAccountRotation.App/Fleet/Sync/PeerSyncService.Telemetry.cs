@@ -26,11 +26,10 @@ internal sealed partial class PeerSyncService
             ? null
             : await ownerRecord.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
         AccountEmail? liveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-        WindowsHold liveHold = await WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
+        WindowsHold liveHold = await WindowsHoldResolver.WithFamilyAsync(
+            new WindowsHold(stateBlock?.Email, livePair?.Fingerprint),
+            resolvedOwner,
             _localSources.Profiles,
-            ownerRecord,
             _localSources.Slots.LocalMachine,
             cancellationToken);
 
