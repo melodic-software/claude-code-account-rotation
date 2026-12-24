@@ -55,7 +55,9 @@ Any other exit, such as `wsl --shutdown` taking the distribution down, a crash, 
 sent to the follower's own `/api/shutdown`, makes the leader wait for the side's distribution
 to run again and then start the side. It checks every 30 seconds with
 `wsl.exe --list --running --quiet`, which never boots a distribution, so WSL kept off for
-maintenance stays off. The wait ends when the leader stops or the side is started another way.
+maintenance stays off. When the leader itself stops a follower on another version, it starts the
+installed build at once, and waits like this only if that start fails.
+The wait ends when the leader stops or the side is started another way.
 To keep the follower down, stop the leader with the Stop button.
 
 Upgrading Windows first from a release before v2.1.0: the old follower does not stop for a new

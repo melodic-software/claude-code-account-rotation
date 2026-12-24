@@ -8,7 +8,9 @@ public static class FollowerUpgrade
     public const string LeaderVersionVariable = "CLAUDE_CODE_ACCOUNT_ROTATION_LEADER_VERSION";
 }
 
-public sealed class PeerExitedEventArgs(int exitCode) : EventArgs
+public sealed class PeerExitedEventArgs(int exitCode, int generation) : EventArgs
 {
     public int ExitCode { get; } = exitCode;
+
+    public int Generation { get; } = generation;
 }

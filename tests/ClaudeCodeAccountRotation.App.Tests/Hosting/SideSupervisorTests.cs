@@ -234,6 +234,103 @@ public sealed class SideSupervisorTests
     }
 
     [Fact]
+    public async Task AStartRequestWithTheOldBuildStillInstalledRestartsTheSideOnce()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+
+        outcome.Value.ShouldBe("started");
+        side.Host.Starts.ShouldBe(2);
+        side.Host.DistributionChecks.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AnExitOfTheStoppedSideThatArrivesAfterItsReplacementStartedStartsNoWait()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        side.Host.HoldExits = true;
+
+        await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        side.Host.ReleaseExits();
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+
+        side.Host.Starts.ShouldBe(2);
+        side.Host.DistributionChecks.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AReplacementThatCrashesRightAfterARestartStillGetsAWait()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        side.Host.ExitOnNextStart = 1;
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+
+        outcome.Value.ShouldBe("started");
+        await EventuallyAsync(() => side.Host.Starts == 3);
+        side.Host.DistributionChecks.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ASideThatWasStoppedAndCouldNotBeStartedIsBroughtUpLater()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        side.Host.StartErrorOnNextStart = "wsl.exe did not start";
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+
+        outcome.Error.ShouldBe("wsl.exe did not start");
+        await EventuallyAsync(() => side.Host.Starts == 2);
+        side.Instance.Version.ShouldBe(Old);
+    }
+
+    [Fact]
+    public async Task ASideThatWasStoppedByACancelledRequestIsBroughtUpLater()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        using CancellationTokenSource request = new();
+        Func<Result<string, string>> shutdown = side.Instance.OnShutdown!;
+        side.Instance.OnShutdown = () =>
+        {
+            Result<string, string> stopped = shutdown();
+            request.Cancel();
+            return stopped;
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() => supervisor.BringUpAsync(SideName.Wsl, request.Token));
+
+        await EventuallyAsync(() => side.Host.Starts == 2);
+    }
+
+    [Fact]
+    public async Task ASideThatRefusedToStopAndThenCrashesStillGetsAWait()
+    {
+        using var side = Side.Running(Old, installed: Old);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        side.Instance.OnShutdown = static () => Result<string, string>.Failure("a switch or import is in flight");
+        Result<string, string> refused = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        refused.Error.ShouldContain("was left running");
+
+        side.Instance.DashboardError = "connection refused";
+        side.Host.Exit(1);
+
+        await EventuallyAsync(() => side.Host.Starts == 2);
+    }
+
+    [Fact]
     public async Task ASideWithNoLaunchIsNeverStartedOrStopped()
     {
         FakePeerRotationInstance instance = new("mailbox") { Version = Old };
@@ -304,6 +401,11 @@ public sealed class SideSupervisorTests
             side.Instance.OnShutdown = () =>
             {
                 side.Instance.DashboardError = "connection refused";
+                if (side.Host.IsRunning)
+                {
+                    side.Host.Exit(0);
+                }
+
                 return Result<string, string>.Success("stopped");
             };
             return side;
@@ -328,6 +430,7 @@ public sealed class SideSupervisorTests
 
     private sealed class FakeHost(FakePeerRotationInstance instance, string installed) : IPeerProcessHost
     {
+        private readonly List<PeerExitedEventArgs> _held = [];
         private int _starts;
         private int _distributionChecks;
         private volatile bool _distributionRunning = true;
@@ -350,14 +453,29 @@ public sealed class SideSupervisorTests
 
         public SideName Side => SideName.Wsl;
 
-        public bool IsRunning => false;
+        public bool IsRunning { get; private set; }
+
+        public int Generation { get; private set; }
+
+        public bool HoldExits { get; set; }
 
         public event EventHandler<PeerExitedEventArgs>? Exited;
 
         public int? ExitOnNextStart { get; set; }
 
+        public string? StartErrorOnNextStart { get; set; }
+
         public Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (StartErrorOnNextStart is string error)
+            {
+                StartErrorOnNextStart = null;
+                return Task.FromResult(Result<Unit, string>.Failure(error));
+            }
+
+            Generation++;
+            IsRunning = true;
             instance.Version = installed;
             instance.DashboardError = null;
             Interlocked.Increment(ref _starts);
@@ -371,6 +489,26 @@ public sealed class SideSupervisorTests
             return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
 
-        public void Exit(int code) => Exited?.Invoke(this, new PeerExitedEventArgs(code));
+        public void Exit(int code)
+        {
+            IsRunning = false;
+            PeerExitedEventArgs exited = new(code, Generation);
+            if (HoldExits)
+            {
+                _held.Add(exited);
+                return;
+            }
+
+            Exited?.Invoke(this, exited);
+        }
+
+        public void ReleaseExits()
+        {
+            HoldExits = false;
+            foreach (PeerExitedEventArgs exited in _held)
+            {
+                Exited?.Invoke(this, exited);
+            }
+        }
     }
 }

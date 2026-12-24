@@ -15,6 +15,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
     private readonly ILogger<WslDistributionPeerHost> _logger;
     private readonly Lock _mutex = new();
     private System.Diagnostics.Process? _child;
+    private int _generation;
     private bool _disposed;
 
     public WslDistributionPeerHost(SideName side, PeerLaunch launch, string leaderVersion, ILogger<WslDistributionPeerHost> logger)
@@ -49,6 +50,17 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
             }
 
             return IsAlive(child);
+        }
+    }
+
+    public int Generation
+    {
+        get
+        {
+            lock (_mutex)
+            {
+                return _generation;
+            }
         }
     }
 
@@ -203,6 +215,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
 
         _child = child;
+        _generation++;
         LogStarted(Side.Value, _launch.Distribution);
         return Result<Unit, string>.Success(Unit.Value);
     }
@@ -293,6 +306,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
     private void OnChildExited(object? sender, EventArgs e)
     {
         int exitCode;
+        int generation;
         lock (_mutex)
         {
             if (_disposed || sender is not System.Diagnostics.Process exited || !ReferenceEquals(exited, _child))
@@ -303,6 +317,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
             try
             {
                 exitCode = exited.ExitCode;
+                generation = _generation;
             }
             catch (InvalidOperationException)
             {
@@ -311,7 +326,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         }
 
         LogExited(Side.Value, exitCode);
-        Exited?.Invoke(this, new PeerExitedEventArgs(exitCode));
+        Exited?.Invoke(this, new PeerExitedEventArgs(exitCode, generation));
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side exited with code {ExitCode}")]
