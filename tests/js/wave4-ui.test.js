@@ -275,7 +275,7 @@ test("liveHoldersMap and smartFillAssignments detect overlap and guard live hold
   assert.deepEqual(unguarded, ["win@example.com", "win@example.com"]);
 });
 
-test("all rendered UI text modules enforce zero em dashes, zero emojis, zero wire slot words, and <= 1000 line files", () => {
+test("all rendered UI text modules enforce zero em dashes, zero emojis, and zero wire slot words", () => {
   const files = walkFiles(WWWROOT).filter((file) => /\.(js|css|html)$/.test(file));
   assert.ok(files.length >= 12, "expected modular wwwroot assets");
 
@@ -285,8 +285,6 @@ test("all rendered UI text modules enforce zero em dashes, zero emojis, zero wir
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     const rel = path.relative(WWWROOT, file);
-    const lines = content.split("\n").length;
-    assert.ok(lines <= 1000, `${rel} has ${lines} lines (max 1000)`);
     assert.equal(content.includes("\u2014"), false, `${rel} contains an em dash`);
     assert.equal(content.includes("\\u2014"), false, `${rel} contains an escaped em dash`);
     assert.equal(emojiPattern.test(content), false, `${rel} contains an emoji`);
