@@ -163,28 +163,35 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
 
         IReadOnlyList<ProcessEntry> tree = Walk(table.Value, [.. roots, .. orphans]);
-        if (roots.Count == 0)
+        return roots.Count == 0
+            ? await StartStoppedAsync(tree, startIfStopped, cancellationToken)
+            : await EndAndRunAsync(tree, cancellationToken);
+    }
+
+    private async Task<Result<Unit, string>> StartStoppedAsync(IReadOnlyList<ProcessEntry> tree, bool startIfStopped, CancellationToken cancellationToken)
+    {
+        Result<bool, string> status = await StatusAsync(cancellationToken);
+        if (status.IsFailure)
         {
-            Result<bool, string> status = await StatusAsync(cancellationToken);
-            if (status.IsFailure)
-            {
-                return Result<Unit, string>.Failure("the task's state could not be read: " + status.Error);
-            }
-
-            if (status.Value)
-            {
-                return Result<Unit, string>.Failure("the task is running but its processes could not be identified");
-            }
-
-            if (!startIfStopped)
-            {
-                return Result<Unit, string>.Failure("the task is not running and its state before the switch could not be read, so it was not started");
-            }
-
-            Result<Unit, string> cleared = await EndAllAsync(tree, "the task had stopped but could not end ", cancellationToken);
-            return cleared.IsFailure ? cleared : await StepAsync("/Run", cancellationToken);
+            return Result<Unit, string>.Failure("the task's state could not be read: " + status.Error);
         }
 
+        if (status.Value)
+        {
+            return Result<Unit, string>.Failure("the task is running but its processes could not be identified");
+        }
+
+        if (!startIfStopped)
+        {
+            return Result<Unit, string>.Failure("the task is not running and its state before the switch could not be read, so it was not started");
+        }
+
+        Result<Unit, string> cleared = await EndAllAsync(tree, "the task had stopped but could not end ", cancellationToken);
+        return cleared.IsFailure ? cleared : await StepAsync("/Run", cancellationToken);
+    }
+
+    private async Task<Result<Unit, string>> EndAndRunAsync(IReadOnlyList<ProcessEntry> tree, CancellationToken cancellationToken)
+    {
         Result<Unit, string> ended = await StepAsync("/End", cancellationToken);
         if (ended.IsFailure)
         {

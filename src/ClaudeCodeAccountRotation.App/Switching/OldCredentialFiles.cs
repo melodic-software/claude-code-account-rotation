@@ -79,32 +79,43 @@ internal sealed partial class OldCredentialFiles(
             }
 
             ListedFile entry = matches[0];
-            try
+            if (!TryDelete(entry))
             {
-                long size = new FileInfo(entry.FullPath).Length;
-                File.Delete(entry.FullPath);
-                LogDeleted(entry.RelativePath, size);
-                deleted.Add(entry.RelativePath);
-                deletedPaths.Add(entry.FullPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                LogNotDeleted(entry.RelativePath, exception.GetType().Name);
                 refused.Add(new OldCredentialRefusal(name, "DeleteFailed"));
                 continue;
             }
 
-            try
-            {
-                RemoveEmptyParents(entry);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                LogEntryFolderKept(entry.RelativePath, exception.GetType().Name);
-            }
+            deleted.Add(entry.RelativePath);
+            deletedPaths.Add(entry.FullPath);
         }
 
         return Result<OldCredentialDeletion, string>.Success(new OldCredentialDeletion(deleted, refused));
+    }
+
+    private bool TryDelete(ListedFile entry)
+    {
+        try
+        {
+            long size = new FileInfo(entry.FullPath).Length;
+            File.Delete(entry.FullPath);
+            LogDeleted(entry.RelativePath, size);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogNotDeleted(entry.RelativePath, exception.GetType().Name);
+            return false;
+        }
+
+        try
+        {
+            RemoveEmptyParents(entry);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogEntryFolderKept(entry.RelativePath, exception.GetType().Name);
+        }
+
+        return true;
     }
 
     private IEnumerable<(string Area, string Root)> Areas() =>

@@ -35,128 +35,151 @@ internal static partial class ApiKeyEndpoints
         mutations.MapPut(route, (
             string email,
             JsonObject body,
-            RosterFile rosterFile,
-            QuotaState quota,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            TimeProvider clock,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
+            [AsParameters] StoredKeyServices services,
             CancellationToken cancellationToken) =>
-            PutKeyAsync(kind, email, body, rosterFile, quota, store, gate, options, clock, loggers, laneCatalog, cancellationToken));
+            PutKeyAsync(kind, email, body, services, cancellationToken));
 
         mutations.MapDelete(route, (
             string email,
             bool? keepStoredKey,
-            RosterFile rosterFile,
-            ISecretStore store,
-            CredentialMutationGate gate,
-            SwitchOptions options,
-            ILoggerFactory loggers,
-            LaneCatalogStore laneCatalog,
+            [AsParameters] StoredKeyServices services,
             CancellationToken cancellationToken) =>
-            DeleteKeyAsync(kind, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
+            DeleteKeyAsync(kind, email, keepStoredKey, services, cancellationToken));
+    }
+
+    internal sealed record StoredKeyServices(
+        RosterFile RosterFile,
+        QuotaState Quota,
+        ISecretStore Store,
+        CredentialMutationGate Gate,
+        SwitchOptions Options,
+        TimeProvider Clock,
+        ILoggerFactory Loggers,
+        LaneCatalogStore LaneCatalog)
+    {
+        public ILogger Logger { get; } = Loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
+    }
+
+    internal sealed record PushServices(
+        RosterFile RosterFile,
+        ISecretStore Store,
+        ICiSecretWriter Writer,
+        KeyCreditMarks Marks,
+        IGhApiReader Github,
+        TimeProvider Clock,
+        ILoggerFactory Loggers,
+        LaneCatalogStore LaneCatalog,
+        QuotaState Quota)
+    {
+        public ILogger Logger { get; } = Loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
+    }
+
+    internal sealed record CheckServices(
+        RosterFile RosterFile,
+        ISecretStore Store,
+        IAdminApiKeysClient Admin,
+        TimeProvider Clock,
+        ILoggerFactory Loggers)
+    {
+        public ILogger Logger { get; } = Loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
     }
 
     private static void MapAdminKey(RouteGroupBuilder mutations)
     {
         MapStoredKey(mutations, "/accounts/{email}/admin-key", SecretKind.AdminKey);
 
-        mutations.MapPost("/accounts/{email}/api-key/check", static async (
-            string email,
-            RosterFile rosterFile,
-            ISecretStore store,
-            IAdminApiKeysClient admin,
-            TimeProvider clock,
-            ILoggerFactory loggers,
-            CancellationToken cancellationToken) =>
-        {
-            ArgumentNullException.ThrowIfNull(admin);
-            ArgumentNullException.ThrowIfNull(clock);
-            ArgumentNullException.ThrowIfNull(loggers);
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsed.Error });
-            }
-
-            AccountEmail target = parsed.Value;
-            if ((await rosterFile.ReadAsync(cancellationToken)).Find(target) is null)
-            {
-                return NotOnRoster(target);
-            }
-
-            Result<string?, string> consoleKey = await store.ReadAsync(SecretKind.ConsoleApiKey, target, cancellationToken);
-            if (consoleKey.IsFailure)
-            {
-                return Refused("KeyStoreUnavailable", consoleKey.Error);
-            }
-
-            if (consoleKey.Value is null)
-            {
-                return Refused("NoConsoleKey", "No Console API key is stored for " + target.Value + " on this machine. Set it first.");
-            }
-
-            Result<string?, string> adminKey = await store.ReadAsync(SecretKind.AdminKey, target, cancellationToken);
-            if (adminKey.IsFailure)
-            {
-                return Refused("KeyStoreUnavailable", adminKey.Error);
-            }
-
-            if (adminKey.Value is null)
-            {
-                return Refused("NoAdminKey", "No Admin key is stored for " + target.Value + " on this machine. Set one to check the Console key.");
-            }
-
-            ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-            Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await admin.ListAsync(adminKey.Value, cancellationToken);
-            if (listed.IsFailure)
-            {
-                LogCheckFailed(logger, target.Value, listed.Error.Kind);
-                return listed.Error.Kind switch
-                {
-                    AdminApiFailureKind.Unavailable => Refused("AdminApiUnavailable", listed.Error.Message),
-                    AdminApiFailureKind.RateLimited => Refused("RateLimited", listed.Error.Message),
-                    _ => Results.Json(new { error = listed.Error.Message }, statusCode: StatusCodes.Status502BadGateway),
-                };
-            }
-
-            DateTimeOffset now = clock.GetUtcNow();
-            KeyHintMatch match = PartialKeyHint.Match(consoleKey.Value, listed.Value);
-            ApiKeyCheckView view = match.Key is ListedApiKey found
-                ? new ApiKeyCheckView("found", null, found.Name, found.Status, found.ExpiresAt, Flag(ApiKeyStanding.Of(found, now)), now)
-                : new ApiKeyCheckView("cannotTell", match.Reason, null, null, null, null, now);
-            string standing = view.Flag ?? view.Status ?? "none";
-            LogChecked(logger, target.Value, view.Outcome, standing);
-            return Results.Ok(view);
-        });
-
+        mutations.MapPost("/accounts/{email}/api-key/check", CheckAsync);
         mutations.MapPost("/accounts/{email}/api-key/push", PushAsync);
+    }
+
+    private static async Task<IResult> CheckAsync(
+        string email,
+        [AsParameters] CheckServices services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsed.Error });
+        }
+
+        AccountEmail target = parsed.Value;
+        if ((await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
+        {
+            return NotOnRoster(target);
+        }
+
+        Result<string, IResult> consoleKey = await ReadStoredKeyAsync(
+            services.Store,
+            SecretKind.ConsoleApiKey,
+            target,
+            whenMissing: Refused("NoConsoleKey", "No Console API key is stored for " + target.Value + " on this machine. Set it first."),
+            cancellationToken);
+        if (consoleKey.IsFailure)
+        {
+            return consoleKey.Error;
+        }
+
+        Result<string, IResult> adminKey = await ReadStoredKeyAsync(
+            services.Store,
+            SecretKind.AdminKey,
+            target,
+            whenMissing: Refused("NoAdminKey", "No Admin key is stored for " + target.Value + " on this machine. Set one to check the Console key."),
+            cancellationToken);
+        if (adminKey.IsFailure)
+        {
+            return adminKey.Error;
+        }
+
+        Result<IReadOnlyList<ListedApiKey>, AdminApiFailure> listed = await services.Admin.ListAsync(adminKey.Value, cancellationToken);
+        if (listed.IsFailure)
+        {
+            LogCheckFailed(services.Logger, target.Value, listed.Error.Kind);
+            return listed.Error.Kind switch
+            {
+                AdminApiFailureKind.Unavailable => Refused("AdminApiUnavailable", listed.Error.Message),
+                AdminApiFailureKind.RateLimited => Refused("RateLimited", listed.Error.Message),
+                _ => Results.Json(new { error = listed.Error.Message }, statusCode: StatusCodes.Status502BadGateway),
+            };
+        }
+
+        DateTimeOffset now = services.Clock.GetUtcNow();
+        KeyHintMatch match = PartialKeyHint.Match(consoleKey.Value, listed.Value);
+        ApiKeyCheckView view = match.Key is ListedApiKey found
+            ? new ApiKeyCheckView("found", null, found.Name, found.Status, found.ExpiresAt, Flag(ApiKeyStanding.Of(found, now)), now)
+            : new ApiKeyCheckView("cannotTell", match.Reason, null, null, null, null, now);
+        string standing = view.Flag ?? view.Status ?? "none";
+        LogChecked(services.Logger, target.Value, view.Outcome, standing);
+        return Results.Ok(view);
+    }
+
+    private static async Task<Result<string, IResult>> ReadStoredKeyAsync(
+        ISecretStore store,
+        SecretKind kind,
+        AccountEmail target,
+        IResult whenMissing,
+        CancellationToken cancellationToken)
+    {
+        Result<string?, string> read = await store.ReadAsync(kind, target, cancellationToken);
+        if (read.IsFailure)
+        {
+            return Result<string, IResult>.Failure(Refused("KeyStoreUnavailable", read.Error));
+        }
+
+        return read.Value is string key
+            ? Result<string, IResult>.Success(key)
+            : Result<string, IResult>.Failure(whenMissing);
     }
 
     private static async Task<IResult> PushAsync(
         string email,
         HttpRequest request,
-        RosterFile rosterFile,
-        ISecretStore store,
-        ICiSecretWriter writer,
-        KeyCreditMarks marks,
-        IGhApiReader github,
-        TimeProvider clock,
-        ILoggerFactory loggers,
-        LaneCatalogStore laneCatalog,
-        QuotaState quota,
+        [AsParameters] PushServices services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(marks);
-        ArgumentNullException.ThrowIfNull(laneCatalog);
-        ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(loggers);
+        ArgumentNullException.ThrowIfNull(services);
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
         if (parsed.IsFailure)
         {
@@ -178,40 +201,22 @@ internal static partial class ApiKeyEndpoints
         }
 
         AccountEmail target = parsed.Value;
-        RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
+        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
         if (entry is null)
         {
             return NotOnRoster(target);
         }
 
-        Result<Func<CiRole, bool>, string> keying = await laneCatalog.KeyedForWriteAsync(cancellationToken);
+        Result<Func<CiRole, bool>, string> keying = await services.LaneCatalog.KeyedForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
             return Refused("CatalogUnreadable", keying.Error);
         }
 
-        IReadOnlyList<CiRole> roles;
-        if (picked.Value is IReadOnlyList<CiRole> chosen)
+        Result<IReadOnlyList<CiRole>, IResult> roles = PickPushRoles(entry, picked.Value, services.LaneCatalog.Snapshot.Catalog, keying.Value);
+        if (roles.IsFailure)
         {
-            LaneCatalog? catalog = laneCatalog.Snapshot.Catalog;
-            bool Listed(CiRole role) => catalog is null || catalog.Lists(role);
-            if (chosen.FirstOrDefault(role => !Listed(role) || !keying.Value(role)) is CiRole refused)
-            {
-                return Results.BadRequest(new
-                {
-                    error = "roles: " + refused + (Listed(refused) ? " takes no API key: its lanes read a token only" : " is not in the lane catalog"),
-                });
-            }
-
-            roles = chosen;
-        }
-        else
-        {
-            roles = PushTargets(entry, keying.Value);
-            if (roles.Count == 0)
-            {
-                return Refused("NoKeyHalf", target.Value + " backs no role with a key half; pick one in Set API key, or assign one with Generate CI token.");
-            }
+            return roles.Error;
         }
 
         if (entry.ConsoleApiKeySetOn is null)
@@ -219,49 +224,93 @@ internal static partial class ApiKeyEndpoints
             return Refused("NoConsoleKey", "paste this account's Console key first (Set API key).");
         }
 
-        if (await CostGateAsync(target, CostAnswer(body.Value), rosterFile, quota, clock, cancellationToken) is IResult gated)
+        if (await CostGateAsync(target, CostAnswer(body.Value), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gated)
         {
             return gated;
         }
 
+        Result<List<(CiRole Role, SecretTarget Secret, string Value)>, IResult> writes = await PrepareKeyWritesAsync(services, target, roles.Value, cancellationToken);
+        return writes.IsFailure
+            ? writes.Error
+            : await SendKeyAsync(services, target, writes.Value, keying.Value);
+    }
+
+    private static Result<IReadOnlyList<CiRole>, IResult> PickPushRoles(
+        RosterEntry entry,
+        IReadOnlyList<CiRole>? picked,
+        LaneCatalog? catalog,
+        Func<CiRole, bool> keyed)
+    {
+        if (picked is null)
+        {
+            IReadOnlyList<CiRole> backed = PushTargets(entry, keyed);
+            return backed.Count > 0
+                ? Result<IReadOnlyList<CiRole>, IResult>.Success(backed)
+                : Result<IReadOnlyList<CiRole>, IResult>.Failure(
+                    Refused("NoKeyHalf", entry.Email.Value + " backs no role with a key half; pick one in Set API key, or assign one with Generate CI token."));
+        }
+
+        bool Listed(CiRole role) => catalog is null || catalog.Lists(role);
+        if (picked.FirstOrDefault(role => !Listed(role) || !keyed(role)) is not CiRole refused)
+        {
+            return Result<IReadOnlyList<CiRole>, IResult>.Success(picked);
+        }
+
+        string reason = Listed(refused) ? " takes no API key: its lanes read a token only" : " is not in the lane catalog";
+        return Result<IReadOnlyList<CiRole>, IResult>.Failure(Results.BadRequest(new { error = "roles: " + refused + reason }));
+    }
+
+    private static async Task<Result<List<(CiRole Role, SecretTarget Secret, string Value)>, IResult>> PrepareKeyWritesAsync(
+        PushServices services,
+        AccountEmail target,
+        IReadOnlyList<CiRole> roles,
+        CancellationToken cancellationToken)
+    {
         List<(CiRole Role, SecretTarget Secret)> targets = [];
         foreach (CiRole role in roles)
         {
-            Result<SecretTarget, GhApiFailure> access = await github.ReadAccessAsync(role.KeySecret!, cancellationToken);
+            Result<SecretTarget, GhApiFailure> access = await services.Github.ReadAccessAsync(role.KeySecret!, cancellationToken);
             if (access.IsFailure)
             {
-                return Refused("SecretUnreadable", CiTokenEndpoints.Describe(access.Error));
+                return Result<List<(CiRole Role, SecretTarget Secret, string Value)>, IResult>.Failure(
+                    Refused("SecretUnreadable", CiTokenEndpoints.Describe(access.Error)));
             }
 
             targets.Add((role, access.Value));
         }
 
-        Result<string?, string> key = await store.ReadAsync(SecretKind.ConsoleApiKey, target, cancellationToken);
-        if (key.IsFailure)
-        {
-            return Refused("KeyStoreUnavailable", key.Error);
-        }
+        Result<string, IResult> key = await ReadStoredKeyAsync(
+            services.Store,
+            SecretKind.ConsoleApiKey,
+            target,
+            whenMissing: Refused("NoConsoleKey", "the OS store holds no Console key for " + target.Value + "; paste it again (Set API key)."),
+            cancellationToken);
+        return key.IsFailure
+            ? Result<List<(CiRole Role, SecretTarget Secret, string Value)>, IResult>.Failure(key.Error)
+            : Result<List<(CiRole Role, SecretTarget Secret, string Value)>, IResult>.Success(
+                [.. targets.Select(item => (item.Role, item.Secret, key.Value))]);
+    }
 
-        if (key.Value is not string value)
-        {
-            return Refused("NoConsoleKey", "the OS store holds no Console key for " + target.Value + "; paste it again (Set API key).");
-        }
-
-        ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
+    private static async Task<IResult> SendKeyAsync(
+        PushServices services,
+        AccountEmail target,
+        List<(CiRole Role, SecretTarget Secret, string Value)> writes,
+        Func<CiRole, bool> keyed)
+    {
         SecretWriteBatch<CiRole> batch = await SecretWrites.SendAsync(
-            targets.Select(item => (item.Role, item.Secret, value)),
-            writer,
-            clock,
-            (_, secret) => LogKeyPushed(logger, target.Value, secret.Secret.Name),
-            (_, secret) => LogKeyPushFailed(logger, target.Value, secret.Secret.Name));
+            writes,
+            services.Writer,
+            services.Clock,
+            (_, secret) => LogKeyPushed(services.Logger, target.Value, secret.Secret.Name),
+            (_, secret) => LogKeyPushFailed(services.Logger, target.Value, secret.Secret.Name));
 
-        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
         string message = SecretWrites.Describe(batch, target, "No key secret was set.");
         RosterEntry? updated = null;
         string? unrecorded = null;
         try
         {
-            await rosterFile.UpdateAsync(
+            await services.RosterFile.UpdateAsync(
                 roster =>
                 {
                     updated = roster.Find(target);
@@ -280,10 +329,10 @@ internal static partial class ApiKeyEndpoints
             unrecorded = exception.GetType().Name;
         }
 
-        marks.Start(batch.Sent.Select(static half => half.Secret.Secret), batch.RateLimited);
+        services.Marks.Start(batch.Sent.Select(static half => half.Secret.Secret), batch.RateLimited);
 
         return unrecorded is null
-            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keying.Value), message, batch.Failed.Count))
+            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keyed), message, batch.Failed.Count))
             : Failed(message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; push again to record it.");
     }
 
@@ -360,47 +409,31 @@ internal static partial class ApiKeyEndpoints
         SecretKind kind,
         string email,
         JsonObject body,
-        RosterFile rosterFile,
-        QuotaState quota,
-        ISecretStore store,
-        CredentialMutationGate gate,
-        SwitchOptions options,
-        TimeProvider clock,
-        ILoggerFactory loggers,
-        LaneCatalogStore laneCatalog,
+        StoredKeyServices services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(quota);
-        ArgumentNullException.ThrowIfNull(laneCatalog);
-        ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(loggers);
+        ArgumentNullException.ThrowIfNull(services);
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
         if (parsed.IsFailure)
         {
             return Results.BadRequest(new { error = parsed.Error });
         }
 
-        string field = kind == SecretKind.CiToken ? "token" : "key";
-        string? key = body[field] is JsonValue value && value.TryGetValue(out string? text) ? text.Trim() : null;
-        if (string.IsNullOrEmpty(key))
+        Result<string, string> key = ParseKey(kind, body);
+        if (key.IsFailure)
         {
-            return Results.BadRequest(new { error = field + " must be the " + Title(kind) + ", as text" });
-        }
-
-        if (kind == SecretKind.CiToken && !LooksLikeCiToken(key))
-        {
-            return Results.BadRequest(new { error = "token must be the one claude setup-token printed: sk-ant-oat01- followed by letters, digits, '_' and '-'" });
+            return Results.BadRequest(new { error = key.Error });
         }
 
         AccountEmail target = parsed.Value;
         bool confirmCostSettings = false;
         if (kind == SecretKind.ConsoleApiKey && body["costSettings"] is JsonObject)
         {
-            CostGateRefusal? refusal = CostGate.Check(target, CostAnswer(body), quota.MergedFor(target)?.Merged.ExtraUsage);
+            CostGateRefusal? refusal = CostGate.Check(target, CostAnswer(body), services.Quota.MergedFor(target)?.Merged.ExtraUsage);
             if (refusal is { Code: CostGate.SettingOn or CostGate.ExtraUsageRead })
             {
-                await rosterFile.UpdateAsync(
+                await services.RosterFile.UpdateAsync(
                     roster => roster.Find(target) is RosterEntry entry ? roster.With(entry with { CostSettingsConfirmedOn = null }) : roster,
                     cancellationToken);
                 return Refused(refusal.Code, refusal.Message);
@@ -409,42 +442,60 @@ internal static partial class ApiKeyEndpoints
             confirmCostSettings = refusal is null;
         }
 
-        string label = Label(kind);
-        ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+        using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
             return MutationInProgress();
         }
 
-        if ((await rosterFile.ReadAsync(cancellationToken)).Find(target) is null)
+        if ((await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
         {
             return NotOnRoster(target);
         }
 
-        Result<Unit, string> usable = await store.ProbeAsync(cancellationToken);
+        Result<Unit, string> usable = await services.Store.ProbeAsync(cancellationToken);
         Result<Unit, string> written = usable.IsSuccess
-            ? await store.WriteAsync(kind, target, key, CancellationToken.None)
+            ? await services.Store.WriteAsync(kind, target, key.Value, CancellationToken.None)
             : usable;
         if (written.IsFailure)
         {
-            LogStoreRefused(logger, target.Value);
+            LogStoreRefused(services.Logger, target.Value);
             return Refused("KeyStoreUnavailable", written.Error);
         }
 
-        LogKeyStored(logger, label, target.Value);
-        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-        Result<RosterEntry, string> recorded = await TryRecordAsync(rosterFile, kind, target, today, confirmCostSettings ? today : null);
-        if (recorded.IsSuccess)
+        LogKeyStored(services.Logger, Label(kind), target.Value);
+        return await RecordStoredKeyAsync(kind, target, confirmCostSettings, services);
+    }
+
+    private static Result<string, string> ParseKey(SecretKind kind, JsonObject body)
+    {
+        string field = kind == SecretKind.CiToken ? "token" : "key";
+        string? key = body[field] is JsonValue value && value.TryGetValue(out string? text) ? text.Trim() : null;
+        if (string.IsNullOrEmpty(key))
         {
-            IReadOnlyList<string> pushesTo = kind == SecretKind.ConsoleApiKey
-                ? [.. PushTargets(recorded.Value, laneCatalog.IsKeyedNow).Select(static role => role.KeySecret!.ToString())]
-                : [];
-            return Results.Ok(new ApiKeyStoredView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow, clock.GetUtcNow())!, store.DisplayName, pushesTo));
+            return Result<string, string>.Failure(field + " must be the " + Title(kind) + ", as text");
         }
 
-        Result<Unit, string> undone = await store.DeleteAsync(kind, target, CancellationToken.None);
-        LogRecordFailedAfterWrite(logger, label, target.Value, undone.IsSuccess);
+        return kind == SecretKind.CiToken && !LooksLikeCiToken(key)
+            ? Result<string, string>.Failure("token must be the one claude setup-token printed: sk-ant-oat01- followed by letters, digits, '_' and '-'")
+            : Result<string, string>.Success(key);
+    }
+
+    private static async Task<IResult> RecordStoredKeyAsync(SecretKind kind, AccountEmail target, bool confirmCostSettings, StoredKeyServices services)
+    {
+        var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
+        Result<RosterEntry, string> recorded = await TryRecordAsync(services.RosterFile, kind, target, today, confirmCostSettings ? today : null);
+        if (recorded.IsSuccess)
+        {
+            Func<CiRole, bool> keyed = services.LaneCatalog.IsKeyedNow;
+            IReadOnlyList<string> pushesTo = kind == SecretKind.ConsoleApiKey
+                ? [.. PushTargets(recorded.Value, keyed).Select(static role => role.KeySecret!.ToString())]
+                : [];
+            return Results.Ok(new ApiKeyStoredView(DashboardAssembler.View(recorded.Value, keyed, services.Clock.GetUtcNow())!, services.Store.DisplayName, pushesTo));
+        }
+
+        Result<Unit, string> undone = await services.Store.DeleteAsync(kind, target, CancellationToken.None);
+        LogRecordFailedAfterWrite(services.Logger, Label(kind), target.Value, undone.IsSuccess);
         return Failed("The key was stored but the roster could not record it ("
             + recorded.Error + "), so "
             + (undone.IsSuccess
@@ -456,16 +507,10 @@ internal static partial class ApiKeyEndpoints
         SecretKind kind,
         string email,
         bool? keepStoredKey,
-        RosterFile rosterFile,
-        ISecretStore store,
-        CredentialMutationGate gate,
-        SwitchOptions options,
-        ILoggerFactory loggers,
-        LaneCatalogStore laneCatalog,
+        StoredKeyServices services,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(loggers);
-        ArgumentNullException.ThrowIfNull(laneCatalog);
+        ArgumentNullException.ThrowIfNull(services);
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
         if (parsed.IsFailure)
         {
@@ -474,20 +519,20 @@ internal static partial class ApiKeyEndpoints
 
         AccountEmail target = parsed.Value;
         string label = Label(kind);
-        ILogger logger = loggers.CreateLogger(typeof(ApiKeyEndpoints).FullName!);
-        using IDisposable? permit = await gate.TryAcquireAsync(options.MutationGateTimeout, cancellationToken);
+        ILogger logger = services.Logger;
+        using IDisposable? permit = await services.Gate.TryAcquireAsync(services.Options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
             return MutationInProgress();
         }
 
-        RosterEntry? existing = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
+        RosterEntry? existing = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
         if (existing is null)
         {
             return NotOnRoster(target);
         }
 
-        StoredKeyRemoval removal = await DeleteStoredKeysAsync(store, existing, [kind], keepStoredKey ?? false, logger, CancellationToken.None);
+        StoredKeyRemoval removal = await DeleteStoredKeysAsync(services.Store, existing, [kind], keepStoredKey ?? false, logger, CancellationToken.None);
         if (removal.Refusal is string refusal)
         {
             return Refused("StoredKeyKept", refusal);
@@ -502,7 +547,7 @@ internal static partial class ApiKeyEndpoints
             LogNoKeyRecorded(logger, label, target.Value);
         }
 
-        Result<RosterEntry, string> recorded = await TryRecordAsync(rosterFile, kind, target, null);
+        Result<RosterEntry, string> recorded = await TryRecordAsync(services.RosterFile, kind, target, null);
         if (recorded.IsFailure)
         {
             LogBadgeStale(logger, label, target.Value);
@@ -510,7 +555,7 @@ internal static partial class ApiKeyEndpoints
                 + "), so the card still shows a key. Delete it again to clear the badge.");
         }
 
-        return Results.Ok(new ApiKeyDeletionView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow)!, removal.Warning));
+        return Results.Ok(new ApiKeyDeletionView(DashboardAssembler.View(recorded.Value, services.LaneCatalog.IsKeyedNow)!, removal.Warning));
     }
 
     internal static IReadOnlyList<CiRole> PushTargets(RosterEntry entry, Func<CiRole, bool> keyed) =>

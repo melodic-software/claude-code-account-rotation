@@ -101,75 +101,10 @@ public static partial class RosterCrDT
         List<WorkingAccount> working = [];
         foreach (AccountEmail email in allEmails.OrderBy(static e => e.Value, StringComparer.Ordinal))
         {
-            RosterEntry? localEntry = local.Roster.Find(email);
-            RosterEntrySyncMetadata localMeta = local.Metadata.MetadataFor(email);
-            (RosterEntry? remoteEntry, RosterEntrySyncMetadata remoteMeta, RejectedRemoteFields rejectedRemote) =
-                SanitizeRemoteAccount(remote.Roster.Find(email), remote.Metadata.MetadataFor(email), maxAllowed);
-
-            mergedTombstones.TryGetValue(email, out AccountTombstone? tombstone);
-            FieldStamp effectiveDeletion = ResolveEffectiveDeletion(
-                tombstone,
-                localEntry is null ? FieldStamp.Zero : localMeta.DeletedBefore,
-                remoteEntry is null ? FieldStamp.Zero : remoteMeta.DeletedBefore,
-                now);
-
-            bool localAlive = localEntry is not null && (effectiveDeletion.IsZero || localMeta.CreatedAt > effectiveDeletion);
-            bool remoteAlive = remoteEntry is not null && (effectiveDeletion.IsZero || remoteMeta.CreatedAt > effectiveDeletion);
-
-            if (!localAlive && !remoteAlive)
+            if (MergeEmail(email, local, remote, mergedTombstones, now) is WorkingAccount account)
             {
-                if (tombstone is not null)
-                {
-                    mergedTombstones[email] = FoldDeletedRoleHalves(
-                        tombstone,
-                        effectiveDeletion,
-                        localEntry,
-                        localMeta,
-                        remoteEntry,
-                        remoteMeta,
-                        now);
-                }
-
-                continue;
+                working.Add(account);
             }
-
-            mergedTombstones.Remove(email);
-
-            RosterEntry? effectiveLocal = localAlive ? localEntry : null;
-            RosterEntrySyncMetadata effectiveLocalMeta = localAlive ? localMeta : RosterEntrySyncMetadata.Empty;
-            RosterEntry? effectiveRemote = remoteAlive ? remoteEntry : null;
-            RosterEntrySyncMetadata effectiveRemoteMeta = remoteAlive ? remoteMeta : RosterEntrySyncMetadata.Empty;
-            FieldStamp createdAt = ResolveCreatedAt(effectiveLocal, effectiveLocalMeta, effectiveRemote, effectiveRemoteMeta);
-
-            WorkingAccount account = MergeAccount(
-                effectiveLocal,
-                effectiveLocalMeta,
-                effectiveRemote,
-                effectiveRemoteMeta,
-                createdAt,
-                effectiveDeletion,
-                localEntry,
-                rejectedRemote);
-
-            var killedHalves =
-                (tombstone?.DeletedCiRoleHalves ?? ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty).ToBuilder();
-
-            if (!localAlive && localEntry is not null)
-            {
-                CollectDeletedRoleHalves(killedHalves, localEntry, localMeta, effectiveDeletion, now);
-            }
-
-            if (!remoteAlive && remoteEntry is not null)
-            {
-                CollectDeletedRoleHalves(killedHalves, remoteEntry, remoteMeta, effectiveDeletion, now);
-            }
-
-            if (killedHalves.Count > 0)
-            {
-                ApplyTombstoneDeletedRoleHalves(account, killedHalves.ToImmutable());
-            }
-
-            working.Add(account);
         }
 
         EnforceCiRoleHalfExclusivity(working, mergedTombstones);
@@ -190,6 +125,63 @@ public static partial class RosterCrDT
 
         bool changed = !local.Roster.Entries.SequenceEqual(mergedRoster.Entries) || !local.Metadata.Equals(mergedMeta);
         return new RosterMergeResult(new RosterSnapshot(mergedRoster, mergedMeta), changed);
+    }
+
+    private static WorkingAccount? MergeEmail(
+        AccountEmail email,
+        RosterSnapshot localRoster,
+        RosterSnapshot remoteRoster,
+        Dictionary<AccountEmail, AccountTombstone> mergedTombstones,
+        DateTimeOffset now)
+    {
+        AccountReplica local = new(localRoster.Roster.Find(email), localRoster.Metadata.MetadataFor(email));
+        (RosterEntry? remoteEntry, RosterEntrySyncMetadata remoteMeta, RejectedRemoteFields rejectedRemote) =
+            SanitizeRemoteAccount(remoteRoster.Roster.Find(email), remoteRoster.Metadata.MetadataFor(email), MaxAllowedTimestamp(now));
+        AccountReplica remote = new(remoteEntry, remoteMeta);
+
+        mergedTombstones.TryGetValue(email, out AccountTombstone? tombstone);
+        FieldStamp effectiveDeletion = ResolveEffectiveDeletion(tombstone, local.DeletedBefore, remote.DeletedBefore, now);
+        bool localAlive = local.IsCreatedAfter(effectiveDeletion);
+        bool remoteAlive = remote.IsCreatedAfter(effectiveDeletion);
+
+        if (!localAlive && !remoteAlive)
+        {
+            if (tombstone is not null)
+            {
+                mergedTombstones[email] = FoldDeletedRoleHalves(tombstone, effectiveDeletion, local, remote, now);
+            }
+
+            return null;
+        }
+
+        mergedTombstones.Remove(email);
+
+        WorkingAccount account = MergeAccount(
+            localAlive ? local : AccountReplica.Absent,
+            remoteAlive ? remote : AccountReplica.Absent,
+            effectiveDeletion,
+            local.Entry,
+            rejectedRemote);
+
+        var killedHalves =
+            (tombstone?.DeletedCiRoleHalves ?? ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty).ToBuilder();
+
+        if (!localAlive && local.Entry is not null)
+        {
+            CollectDeletedRoleHalves(killedHalves, local, effectiveDeletion, now);
+        }
+
+        if (!remoteAlive && remote.Entry is not null)
+        {
+            CollectDeletedRoleHalves(killedHalves, remote, effectiveDeletion, now);
+        }
+
+        if (killedHalves.Count > 0)
+        {
+            ApplyTombstoneDeletedRoleHalves(account, killedHalves.ToImmutable());
+        }
+
+        return account;
     }
 
     private static RosterEntrySyncMetadata StampNewEntry(
@@ -314,25 +306,23 @@ public static partial class RosterCrDT
     private static AccountTombstone FoldDeletedRoleHalves(
         AccountTombstone tombstone,
         FieldStamp effectiveDeletion,
-        RosterEntry? localEntry,
-        RosterEntrySyncMetadata localMeta,
-        RosterEntry? remoteEntry,
-        RosterEntrySyncMetadata remoteMeta,
+        AccountReplica local,
+        AccountReplica remote,
         DateTimeOffset now)
     {
         var deletedHalves = tombstone.DeletedCiRoleHalves.ToBuilder();
-        CollectDeletedRoleHalves(deletedHalves, localEntry, localMeta, effectiveDeletion, now);
-        CollectDeletedRoleHalves(deletedHalves, remoteEntry, remoteMeta, effectiveDeletion, now);
+        CollectDeletedRoleHalves(deletedHalves, local, effectiveDeletion, now);
+        CollectDeletedRoleHalves(deletedHalves, remote, effectiveDeletion, now);
         return tombstone with { DeletedCiRoleHalves = deletedHalves.ToImmutable() };
     }
 
     private static void CollectDeletedRoleHalves(
         ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder target,
-        RosterEntry? entry,
-        RosterEntrySyncMetadata meta,
+        AccountReplica replica,
         FieldStamp effectiveDeletion,
         DateTimeOffset now)
     {
+        (RosterEntry? entry, RosterEntrySyncMetadata meta) = replica;
         if (entry is not null)
         {
             foreach (CiRoleHalfKey key in ExtractHalves(entry).Keys)
@@ -382,15 +372,15 @@ public static partial class RosterCrDT
     }
 
     private static WorkingAccount MergeAccount(
-        RosterEntry? localEntry,
-        RosterEntrySyncMetadata localMeta,
-        RosterEntry? remoteEntry,
-        RosterEntrySyncMetadata remoteMeta,
-        FieldStamp createdAt,
+        AccountReplica localReplica,
+        AccountReplica remoteReplica,
         FieldStamp deletedBefore,
         RosterEntry? machineLocalSource,
         RejectedRemoteFields rejectedRemote)
     {
+        (RosterEntry? localEntry, RosterEntrySyncMetadata localMeta) = localReplica;
+        (RosterEntry? remoteEntry, RosterEntrySyncMetadata remoteMeta) = remoteReplica;
+        FieldStamp createdAt = ResolveCreatedAt(localEntry, localMeta, remoteEntry, remoteMeta);
         if (localEntry is not null && remoteEntry is null)
         {
             return new WorkingAccount(
@@ -578,18 +568,9 @@ public static partial class RosterCrDT
             return local.IsDeleted ? local : remote;
         }
 
-        if (local.Value is HalfValue lv && remote.Value is HalfValue rv)
-        {
-            int dateCompare = rv.SetOn.CompareTo(lv.SetOn);
-            if (dateCompare != 0)
-            {
-                return dateCompare > 0 ? remote : local;
-            }
-
-            return Nullable.Compare(rv.SetAt, lv.SetAt) > 0 ? remote : local;
-        }
-
-        return local;
+        return remote.Value is HalfValue remoteValue && local.Value is HalfValue localValue && remoteValue.IsSetAfter(localValue)
+            ? remote
+            : local;
     }
 
     private static void EnforceCiRoleHalfExclusivity(
@@ -766,7 +747,21 @@ public static partial class RosterCrDT
         return halves;
     }
 
-    private readonly record struct HalfValue(DateOnly SetOn, DateTimeOffset? SetAt);
+    private sealed record AccountReplica(RosterEntry? Entry, RosterEntrySyncMetadata Metadata)
+    {
+        public static AccountReplica Absent { get; } = new(null, RosterEntrySyncMetadata.Empty);
+
+        public FieldStamp DeletedBefore => Entry is null ? FieldStamp.Zero : Metadata.DeletedBefore;
+
+        public bool IsCreatedAfter(FieldStamp deletion) =>
+            Entry is not null && (deletion.IsZero || Metadata.CreatedAt > deletion);
+    }
+
+    private readonly record struct HalfValue(DateOnly SetOn, DateTimeOffset? SetAt)
+    {
+        public bool IsSetAfter(HalfValue other) =>
+            SetOn != other.SetOn ? SetOn > other.SetOn : Nullable.Compare(SetAt, other.SetAt) > 0;
+    }
 
     private readonly record struct HalfCandidate(FieldStamp Stamp, HalfValue? Value)
     {

@@ -22,66 +22,9 @@ internal static class ConfigurationValidator
         ArgumentNullException.ThrowIfNull(volumeOf);
         ArgumentNullException.ThrowIfNull(environment);
 
-        if (configuration.ListenPort is < 1 or > 65535)
+        if (SettingsProblem(configuration) is string problem)
         {
-            return Failure("listenPort must be between 1 and 65535");
-        }
-
-        if (configuration.RemoteControlTask is string task && task.IndexOfAny(['\\', '/', '*', '?', '[', ']']) >= 0)
-        {
-            return Failure("remoteControlTask must be the name of a task in the Task Scheduler root folder, without a path or wildcard (\\ / * ? [ ]): " + task);
-        }
-
-        if (configuration.LaneRepositories?.FirstOrDefault(static entry => !IsRepositoryName(entry)) is string repository)
-        {
-            return Failure("laneRepositories entries are written owner/name, as GitHub names a repository: " + repository);
-        }
-
-        foreach (string name in configuration.ExtraTokenSecrets ?? [])
-        {
-            if (CiTokenSecret.Parse(name, null, "octo").IsFailure)
-            {
-                return Failure("extraTokenSecrets entries are secret names: letters, digits and underscores, starting with neither a digit nor GITHUB_: " + name);
-            }
-        }
-
-        if (configuration.LaneCatalog is LaneCatalogSource catalog)
-        {
-            if (!IsRepositoryName(catalog.Repository))
-            {
-                return Failure("laneCatalog.repository is written owner/name, as GitHub names a repository: " + catalog.Repository);
-            }
-
-            if (!SafeSegments(catalog.Path))
-            {
-                return Failure("laneCatalog.path is a file path in the repository, of letters, digits, '.', '_' and '-' between slashes, with no . or .. part: " + catalog.Path);
-            }
-
-            if (catalog.Ref is string reference && (!SafeSegments(reference) || reference.StartsWith('-')))
-            {
-                return Failure("laneCatalog.ref is a branch, tag or commit of letters, digits, '.', '_', '-' and '/', with no . or .. part: " + reference);
-            }
-        }
-
-        if (configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
-            && autoRotation.PollIntervalMinutes is < ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes or > ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes)
-        {
-            return Failure($"apiKeyAutoRotation.pollIntervalMinutes must be between {ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes} and {ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes}");
-        }
-
-        if (ValidateObservability(configuration.Observability) is string obsError)
-        {
-            return Failure(obsError);
-        }
-
-        if (ValidateCiAutomation(configuration.CiAutomation) is string ciError)
-        {
-            return Failure(ciError);
-        }
-
-        if (ValidateUiPreferences(configuration.Ui) is string uiError)
-        {
-            return Failure(uiError);
+            return Failure(problem);
         }
 
         Result<SubscriptionTierPolicy, string> tierPolicy = SubscriptionTierPolicy.Create(
@@ -103,6 +46,89 @@ internal static class ConfigurationValidator
             return ValidateFollower(configuration, volumeOf);
         }
 
+        return ValidateLeader(configuration, homeDirectory, volumeOf, environment);
+    }
+
+    private static string? SettingsProblem(ClaudeCodeAccountRotationConfiguration configuration)
+    {
+        if (configuration.ListenPort is < 1 or > 65535)
+        {
+            return "listenPort must be between 1 and 65535";
+        }
+
+        if (configuration.RemoteControlTask?.IndexOfAny(['\\', '/', '*', '?', '[', ']']) >= 0)
+        {
+            return "remoteControlTask must be the name of a task in the Task Scheduler root folder, without a path or wildcard (\\ / * ? [ ]): " + configuration.RemoteControlTask;
+        }
+
+        if (configuration.LaneRepositories?.FirstOrDefault(static entry => !IsRepositoryName(entry)) is string repository)
+        {
+            return "laneRepositories entries are written owner/name, as GitHub names a repository: " + repository;
+        }
+
+        foreach (string name in configuration.ExtraTokenSecrets ?? [])
+        {
+            if (CiTokenSecret.Parse(name, null, "octo").IsFailure)
+            {
+                return "extraTokenSecrets entries are secret names: letters, digits and underscores, starting with neither a digit nor GITHUB_: " + name;
+            }
+        }
+
+        if (configuration.LaneCatalog is LaneCatalogSource catalog && LaneCatalogProblem(catalog) is string catalogError)
+        {
+            return catalogError;
+        }
+
+        if (configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
+            && autoRotation.PollIntervalMinutes is < ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes or > ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes)
+        {
+            return $"apiKeyAutoRotation.pollIntervalMinutes must be between {ApiKeyAutoRotationConfiguration.MinPollIntervalMinutes} and {ApiKeyAutoRotationConfiguration.MaxPollIntervalMinutes}";
+        }
+
+        if (ValidateObservability(configuration.Observability) is string obsError)
+        {
+            return obsError;
+        }
+
+        if (ValidateCiAutomation(configuration.CiAutomation) is string ciError)
+        {
+            return ciError;
+        }
+
+        if (ValidateUiPreferences(configuration.Ui) is string uiError)
+        {
+            return uiError;
+        }
+
+        return null;
+    }
+
+    private static string? LaneCatalogProblem(LaneCatalogSource catalog)
+    {
+        if (!IsRepositoryName(catalog.Repository))
+        {
+            return "laneCatalog.repository is written owner/name, as GitHub names a repository: " + catalog.Repository;
+        }
+
+        if (!SafeSegments(catalog.Path))
+        {
+            return "laneCatalog.path is a file path in the repository, of letters, digits, '.', '_' and '-' between slashes, with no . or .. part: " + catalog.Path;
+        }
+
+        if (catalog.Ref is string reference && (!SafeSegments(reference) || reference.StartsWith('-')))
+        {
+            return "laneCatalog.ref is a branch, tag or commit of letters, digits, '.', '_', '-' and '/', with no . or .. part: " + reference;
+        }
+
+        return null;
+    }
+
+    private static Result<Unit, string> ValidateLeader(
+        ClaudeCodeAccountRotationConfiguration configuration,
+        string homeDirectory,
+        Func<string, string?> volumeOf,
+        Func<string, string?> environment)
+    {
         Result<string, string> liveResult = ForComparison("live config directory", configuration.LiveConfigDirectory);
         Result<string, string> profilesResult = ForComparison("profiles root", configuration.ProfilesRoot);
         Result<string, string> homeResult = ForComparison("home directory", homeDirectory);
@@ -142,39 +168,56 @@ internal static class ConfigurationValidator
             return Failure("the profiles root must be a folder of its own, not the home directory " + home);
         }
 
-        string? liveVolume = volumeOf(live);
         foreach ((string label, string configured, string root) in new[]
         {
             ("profiles root", configuration.ProfilesRoot, profiles),
             ("app data directory", configuration.AppDataDirectory, appData),
         })
         {
-            string? rootVolume = volumeOf(root);
-            if (!string.Equals(liveVolume, rootVolume, StringComparison.OrdinalIgnoreCase))
+            if (StoreRootProblem(label, configured, root, live, home, volumeOf, environment) is string rootError)
             {
-                return Failure("the " + label + " " + root + " (volume " + (rootVolume ?? "?") + ") must sit on the same volume as the live config directory " + live + " (volume " + (liveVolume ?? "?") + "): credential pairs are moved by rename, never copied");
-            }
-
-            foreach (string variable in _syncEnvironmentVariables)
-            {
-                if (environment(variable) is string syncRoot && !string.IsNullOrWhiteSpace(syncRoot) && UnderSyncRoot(root, syncRoot))
-                {
-                    return Failure("the " + label + " " + root + " sits under the " + variable + " sync folder " + syncRoot + "; credentials must never be synced");
-                }
-            }
-
-            if (SyncFolderUnderHome(root, home) is string syncFolder)
-            {
-                return Failure("the " + label + " " + root + " sits under the " + syncFolder + " folder; credentials must never be synced");
-            }
-
-            if (DirectoryLinks.ItselfALink(configured))
-            {
-                return Failure("the " + label + " is a junction or symbolic link; credentials are not stored through one");
+                return Failure(rootError);
             }
         }
 
         return Result<Unit, string>.Success(Unit.Value);
+    }
+
+    private static string? StoreRootProblem(
+        string label,
+        string configured,
+        string root,
+        string live,
+        string home,
+        Func<string, string?> volumeOf,
+        Func<string, string?> environment)
+    {
+        string? liveVolume = volumeOf(live);
+        string? rootVolume = volumeOf(root);
+        if (!string.Equals(liveVolume, rootVolume, StringComparison.OrdinalIgnoreCase))
+        {
+            return "the " + label + " " + root + " (volume " + (rootVolume ?? "?") + ") must sit on the same volume as the live config directory " + live + " (volume " + (liveVolume ?? "?") + "): credential pairs are moved by rename, never copied";
+        }
+
+        foreach (string variable in _syncEnvironmentVariables)
+        {
+            if (environment(variable) is string syncRoot && !string.IsNullOrWhiteSpace(syncRoot) && UnderSyncRoot(root, syncRoot))
+            {
+                return "the " + label + " " + root + " sits under the " + variable + " sync folder " + syncRoot + "; credentials must never be synced";
+            }
+        }
+
+        if (SyncFolderUnderHome(root, home) is string syncFolder)
+        {
+            return "the " + label + " " + root + " sits under the " + syncFolder + " folder; credentials must never be synced";
+        }
+
+        if (DirectoryLinks.ItselfALink(configured))
+        {
+            return "the " + label + " is a junction or symbolic link; credentials are not stored through one";
+        }
+
+        return null;
     }
 
     private static Result<Unit, string> ValidateFollower(

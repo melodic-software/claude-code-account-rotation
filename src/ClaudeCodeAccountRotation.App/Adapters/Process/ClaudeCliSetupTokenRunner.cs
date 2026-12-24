@@ -373,94 +373,120 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             string? chunk = await session.Child.ReadAsync(session.Lifetime.Token);
             if (chunk is null)
             {
-                string? last;
-                lock (session.Sync)
-                {
-                    last = session.CodeSubmitted ? ScreenTail(Visible(session.Output.ToString()), session.Code) : null;
-                }
-
-                if (last is not null)
-                {
-                    session.Child.Kill();
-                    Settle(session, LoginSessionState.Failed, EndedSentence + Said(last) + ManualFallback);
-                }
-
+                SettleEnded(session);
                 return;
             }
 
-            string visible;
-            bool codeSubmitted;
-            lock (session.Sync)
-            {
-                session.Output.Append(chunk);
-                codeSubmitted = session.CodeSubmitted;
-                if (!codeSubmitted && session.SignInUrl is not null)
-                {
-                    continue;
-                }
-
-                visible = Visible(session.Output.ToString());
-            }
-
-            if (session.SignInUrl is null && ExtractAuthorizeUrl(visible) is Uri url)
-            {
-                session.SignInUrl = SignInUrl.WithLoginHint(url, session.Request.Email);
-                session.Started.TrySetResult();
-            }
-
-            if (!codeSubmitted)
+            if (AppendOutput(session, chunk) is not (string visible, bool codeSubmitted))
             {
                 continue;
             }
 
-            IReadOnlyList<string> tokens = ExtractTokens(visible);
-            if (tokens.Count > 0)
+            PublishSignInUrl(session, visible);
+            if (codeSubmitted && await TryFinishAsync(session, visible))
             {
-                lock (session.Sync)
-                {
-                    session.Output.Clear();
-                }
-
-                session.Child.Kill();
-                if (tokens.Count > 1 || AnyTokenLooksWrapped(visible))
-                {
-                    Settle(session, LoginSessionState.Failed, AmbiguousMessage);
-                    return;
-                }
-
-                lock (session.Sync)
-                {
-                    if (session.State != LoginSessionState.Pending)
-                    {
-                        return;
-                    }
-
-                    session.Delivering = true;
-                }
-
-                await DeliverAsync(session, tokens[0]);
-                return;
-            }
-
-            if (FailureWordPattern().IsMatch(visible))
-            {
-                string said;
-                lock (session.Sync)
-                {
-                    said = ScreenTail(visible, session.Code);
-                }
-
-                session.Child.Kill();
-                Settle(session, LoginSessionState.Failed, "That code was rejected; claude setup-token said: \"" + said + "\". Start again and paste the whole code from the browser." + ManualFallback);
-                return;
-            }
-
-            if (_clock.GetUtcNow() >= session.ExpiresAt)
-            {
-                EnforceExpiry(session);
                 return;
             }
         }
+    }
+
+    private void SettleEnded(Session session)
+    {
+        string last;
+        lock (session.Sync)
+        {
+            if (!session.CodeSubmitted)
+            {
+                return;
+            }
+
+            last = ScreenTail(Visible(session.Output.ToString()), session.Code);
+        }
+
+        session.Child.Kill();
+        Settle(session, LoginSessionState.Failed, EndedSentence + Said(last) + ManualFallback);
+    }
+
+    private static (string Visible, bool CodeSubmitted)? AppendOutput(Session session, string chunk)
+    {
+        lock (session.Sync)
+        {
+            session.Output.Append(chunk);
+            bool waitsForCode = !session.CodeSubmitted && session.SignInUrl is not null;
+            return waitsForCode ? null : (Visible(session.Output.ToString()), session.CodeSubmitted);
+        }
+    }
+
+    private static void PublishSignInUrl(Session session, string visible)
+    {
+        if (session.SignInUrl is null && ExtractAuthorizeUrl(visible) is Uri url)
+        {
+            session.SignInUrl = SignInUrl.WithLoginHint(url, session.Request.Email);
+            session.Started.TrySetResult();
+        }
+    }
+
+    private async Task<bool> TryFinishAsync(Session session, string visible)
+    {
+        IReadOnlyList<string> tokens = ExtractTokens(visible);
+        if (tokens.Count > 0)
+        {
+            await AcceptTokensAsync(session, tokens, visible);
+            return true;
+        }
+
+        if (FailureWordPattern().IsMatch(visible))
+        {
+            RejectCode(session, visible);
+            return true;
+        }
+
+        if (_clock.GetUtcNow() >= session.ExpiresAt)
+        {
+            EnforceExpiry(session);
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task AcceptTokensAsync(Session session, IReadOnlyList<string> tokens, string visible)
+    {
+        lock (session.Sync)
+        {
+            session.Output.Clear();
+        }
+
+        session.Child.Kill();
+        if (tokens.Count > 1 || AnyTokenLooksWrapped(visible))
+        {
+            Settle(session, LoginSessionState.Failed, AmbiguousMessage);
+            return;
+        }
+
+        lock (session.Sync)
+        {
+            if (session.State != LoginSessionState.Pending)
+            {
+                return;
+            }
+
+            session.Delivering = true;
+        }
+
+        await DeliverAsync(session, tokens[0]);
+    }
+
+    private void RejectCode(Session session, string visible)
+    {
+        string said;
+        lock (session.Sync)
+        {
+            said = ScreenTail(visible, session.Code);
+        }
+
+        session.Child.Kill();
+        Settle(session, LoginSessionState.Failed, "That code was rejected; claude setup-token said: \"" + said + "\". Start again and paste the whole code from the browser." + ManualFallback);
     }
 
     private async Task DeliverAsync(Session session, string token)
@@ -473,7 +499,23 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             LogTokenNotKept(request.Email.Value);
         }
 
-        string keptNote = kept.IsSuccess ? string.Empty : " The token could not be kept in the OS store (" + kept.Error.TrimEnd('.') + "), so Assign to role cannot send it again.";
+        HalfWrites writes = await WriteHalvesAsync(request, token);
+        _marks?.Start(writes.Set.Where(static half => half.IsKey).Select(static half => half.Role.Key!.Secret), writes.RateLimited);
+
+        using IDisposable? permit = kept.IsSuccess ? await TryHoldGateAsync() : null;
+        KeptToken keptToken = await JudgeKeptAsync(request.Email, token, kept, previous);
+        var today = DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
+        if (writes.Set.Count == 0)
+        {
+            await SettleNothingSetAsync(session, writes, keptToken, today);
+            return;
+        }
+
+        await RecordDeliveryAsync(session, writes, keptToken, today);
+    }
+
+    private async Task<HalfWrites> WriteHalvesAsync(CiTokenRequest request, string token)
+    {
         (string? key, string? keyError) = request.Roles.Any(static role => role.Key is not null)
             ? await ReadKeyAsync(request.Email)
             : (null, null);
@@ -485,21 +527,8 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             ? new[] { (role, false, role.Token), (role, true, keyTarget) }
             : [(role, false, role.Token)]))
         {
-            string? value = isKey ? key : token;
-            Result<Unit, string> written;
-            if (stop is not null)
-            {
-                written = Result<Unit, string>.Failure(stop);
-            }
-            else if (value is null)
-            {
-                written = Result<Unit, string>.Failure(keyError!);
-            }
-            else
-            {
-                written = await _secrets.SetAsync(target.Secret, target.Visibility, target.Repositories, value, CancellationToken.None);
-            }
-            if (written.IsSuccess)
+            string? error = stop ?? (isKey ? keyError : null) ?? await WriteSecretAsync(target, isKey ? key! : token);
+            if (error is null)
             {
                 LogSecretSet(request.Email.Value, target.Secret.Name);
                 set.Add((role, isKey, _clock.GetUtcNow()));
@@ -507,40 +536,50 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             }
 
             LogSecretFailed(request.Email.Value, target.Secret.Name);
-            failed.Add((role, isKey, written.Error));
-            if (stop is null && written.Error == GhSecretWriter.RateLimitMessage)
+            failed.Add((role, isKey, error));
+            if (error == GhSecretWriter.RateLimitMessage)
             {
                 stop = SecretWrites.RateLimitStop;
             }
         }
 
-        _marks?.Start(set.Where(static half => half.IsKey).Select(static half => half.Role.Key!.Secret), stop is not null);
+        return new HalfWrites(set, failed, RateLimited: stop is not null);
+    }
 
-        using IDisposable? permit = kept.IsSuccess ? await TryHoldGateAsync() : null;
-        bool stillKept = kept.IsSuccess
-            && await _keys.ReadAsync(SecretKind.CiToken, request.Email, CancellationToken.None) is { IsSuccess: true, Value: string held }
+    private async Task<string?> WriteSecretAsync(SecretTarget target, string value)
+    {
+        Result<Unit, string> written = await _secrets.SetAsync(target.Secret, target.Visibility, target.Repositories, value, CancellationToken.None);
+        return written.IsSuccess ? null : written.Error;
+    }
+
+    private async Task<KeptToken> JudgeKeptAsync(AccountEmail email, string token, Result<Unit, string> kept, string? previous)
+    {
+        if (kept.IsFailure)
+        {
+            return new KeptToken(StillStored: false, previous, " The token could not be kept in the OS store (" + kept.Error.TrimEnd('.') + "), so Assign to role cannot send it again.");
+        }
+
+        bool stillStored = await _keys.ReadAsync(SecretKind.CiToken, email, CancellationToken.None) is { IsSuccess: true, Value: string held }
             && string.Equals(held, token, StringComparison.Ordinal);
-        if (kept.IsSuccess && !stillKept)
-        {
-            keptNote = " The stored CI token was replaced or deleted while this ran, so this one is not kept.";
-        }
+        return new KeptToken(stillStored, previous, stillStored ? string.Empty : " The stored CI token was replaced or deleted while this ran, so this one is not kept.");
+    }
 
-        var today = DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
-        if (set.Count == 0)
-        {
-            bool recorded = stillKept && await RecordKeptAsync(request.Email, today, previous);
-            Settle(
-                session,
-                LoginSessionState.Failed,
-                "The token was made but could not be stored: " + (failed.Count == 1 ? failed[0].Error.TrimEnd('.') : NotSet(failed, holders: null).TrimEnd('.'))
-                + (recorded
-                    ? ". It is kept in this machine's OS store; send it with Assign to role once that is fixed."
-                    : ". The token was not kept anywhere, so it can never be used; start again once that is fixed."));
-            return;
-        }
+    private async Task SettleNothingSetAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    {
+        bool recorded = kept.StillStored && await RecordKeptAsync(session.Request.Email, today, kept.Previous);
+        string reason = writes.Failed.Count == 1 ? writes.Failed[0].Error : NotSet(writes.Failed, holders: null);
+        Settle(
+            session,
+            LoginSessionState.Failed,
+            "The token was made but could not be stored: " + reason.TrimEnd('.')
+            + (recorded
+                ? ". It is kept in this machine's OS store; send it with Assign to role once that is fixed."
+                : ". The token was not kept anywhere, so it can never be used; start again once that is fixed."));
+    }
 
-        string setNames = string.Join(", ", set.Select(static half => Secret(half.Role, half.IsKey).ToString()));
-        string tokenNames = string.Join("; ", set.Where(static half => !half.IsKey).Select(static half => half.Role.Token.Secret.ToString()));
+    private async Task RecordDeliveryAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    {
+        AccountEmail email = session.Request.Email;
         Dictionary<(RoleTarget, bool), string> holders = [];
         bool removed = false;
         try
@@ -548,29 +587,16 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             await _roster.UpdateAsync(
                 roster =>
                 {
-                    RosterEntry? found = roster.Find(request.Email);
+                    RosterEntry? found = roster.Find(email);
                     removed = found is null;
-                    RosterEntry entry = found ?? new RosterEntry(request.Email);
-
-                    foreach ((RoleTarget role, bool isKey, _) in failed)
-                    {
-                        if (roster.Entries.FirstOrDefault(other => other.Email != request.Email && other.CiRoles.Any(held => held.Role.Equals(role.Role) && (isKey ? held.HasKey : held.HasToken))) is RosterEntry holder)
-                        {
-                            holders[(role, isKey)] = holder.Email.Value;
-                        }
-                    }
-
-                    foreach ((RoleTarget role, bool isKey, DateTimeOffset setAt) in set)
-                    {
-                        entry = isKey ? entry.ClaimingKey(role.Role, today, setAt) : entry.ClaimingToken(role.Role, today, setAt);
-                    }
-
-                    if (stillKept)
+                    AddOtherHolders(holders, roster, email, writes.Failed);
+                    RosterEntry entry = WithHalves(found ?? new RosterEntry(email), writes.Set, today);
+                    if (kept.StillStored)
                     {
                         entry = entry with { CiTokenStoredOn = today };
                     }
 
-                    return removed ? roster.With(entry).Without(request.Email) : roster.With(entry);
+                    return removed ? roster.With(entry).Without(email) : roster.With(entry);
                 },
                 CancellationToken.None,
                 via: LaneVia.Assign);
@@ -579,37 +605,71 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogRosterNotUpdated(request.Email.Value, exception.GetType().Name, exception);
-            if (stillKept)
-            {
-                await RestoreAsync(request.Email, previous);
-                keptNote = previous is null ? " The token was not kept in the OS store." : " The token was not kept in the OS store; the one stored before it still is.";
-            }
-
-            Settle(
-                session,
-                failed.Count == 0 ? LoginSessionState.Completed : LoginSessionState.Failed,
-                "Set " + setNames + ", but the roster could not be updated, so the card does not show it yet."
-                + (tokenNames.Length == 0 ? string.Empty : " On this card open Edit, set \"CI token generated on\" to "
-                    + today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " and the CI secret name and where to each of these in turn, saving each: " + tokenNames + ".")
-                + (failed.Count == 0 ? string.Empty : " " + NotSet(failed, holders: null)) + keptNote);
+            LogRosterNotUpdated(email.Value, exception.GetType().Name, exception);
+            await SettleRosterNotUpdatedAsync(session, writes, kept, today);
             return;
         }
 
-        if (removed && stillKept)
+        string keptNote = kept.Note;
+        if (removed && kept.StillStored)
         {
-            _ = await _keys.DeleteAsync(SecretKind.CiToken, request.Email, CancellationToken.None);
+            _ = await _keys.DeleteAsync(SecretKind.CiToken, email, CancellationToken.None);
             keptNote = string.Empty;
         }
 
         string expires = " The token expires around " + today.AddDays((int)TokenLifetime.TotalDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".";
         string outcome = removed
-            ? "Set " + setNames + " from " + request.Email.Value + ", but the roster was not updated because that account was removed while this ran; no account on the roster backs those halves now."
-            : "Set " + setNames + " from " + request.Email.Value + ".";
+            ? "Set " + writes.SetNames + " from " + email.Value + ", but the roster was not updated because that account was removed while this ran; no account on the roster backs those halves now."
+            : "Set " + writes.SetNames + " from " + email.Value + ".";
+        string notSet = writes.Failed.Count == 0 ? string.Empty : " " + NotSet(writes.Failed, holders, email.Value);
+        Settle(session, writes.Outcome, outcome + notSet + expires + keptNote);
+    }
+
+    private async Task SettleRosterNotUpdatedAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    {
+        string keptNote = kept.Note;
+        if (kept.StillStored)
+        {
+            await RestoreAsync(session.Request.Email, kept.Previous);
+            keptNote = kept.Previous is null ? " The token was not kept in the OS store." : " The token was not kept in the OS store; the one stored before it still is.";
+        }
+
+        string tokenNames = string.Join("; ", writes.Set.Where(static half => !half.IsKey).Select(static half => half.Role.Token.Secret.ToString()));
+        string byHand = tokenNames.Length == 0
+            ? string.Empty
+            : " On this card open Edit, set \"CI token generated on\" to " + today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                + " and the CI secret name and where to each of these in turn, saving each: " + tokenNames + ".";
+        string notSet = writes.Failed.Count == 0 ? string.Empty : " " + NotSet(writes.Failed, holders: null);
         Settle(
             session,
-            failed.Count == 0 ? LoginSessionState.Completed : LoginSessionState.Failed,
-            outcome + (failed.Count == 0 ? string.Empty : " " + NotSet(failed, holders, request.Email.Value)) + expires + keptNote);
+            writes.Outcome,
+            "Set " + writes.SetNames + ", but the roster could not be updated, so the card does not show it yet." + byHand + notSet + keptNote);
+    }
+
+    private static void AddOtherHolders(
+        Dictionary<(RoleTarget, bool), string> holders,
+        Roster roster,
+        AccountEmail email,
+        IEnumerable<(RoleTarget Role, bool IsKey, string Error)> halves)
+    {
+        foreach ((RoleTarget role, bool isKey, _) in halves)
+        {
+            if (roster.Entries.FirstOrDefault(other => other.Email != email && other.CiRoles.Any(held => held.Role.Equals(role.Role) && (isKey ? held.HasKey : held.HasToken))) is RosterEntry holder)
+            {
+                holders[(role, isKey)] = holder.Email.Value;
+            }
+        }
+    }
+
+    private static RosterEntry WithHalves(RosterEntry entry, IEnumerable<(RoleTarget Role, bool IsKey, DateTimeOffset SetAt)> halves, DateOnly today)
+    {
+        RosterEntry claiming = entry;
+        foreach ((RoleTarget role, bool isKey, DateTimeOffset setAt) in halves)
+        {
+            claiming = isKey ? claiming.ClaimingKey(role.Role, today, setAt) : claiming.ClaimingToken(role.Role, today, setAt);
+        }
+
+        return claiming;
     }
 
     private async Task<IDisposable?> TryHoldGateAsync() =>
@@ -796,6 +856,18 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     [LoggerMessage(Level = LogLevel.Error, Message = "CI token for {Account} stopped unexpectedly ({Failure})")]
     private partial void LogPumpFaulted(string account, string failure, Exception exception);
+
+    private sealed record KeptToken(bool StillStored, string? Previous, string Note);
+
+    private sealed record HalfWrites(
+        List<(RoleTarget Role, bool IsKey, DateTimeOffset SetAt)> Set,
+        List<(RoleTarget Role, bool IsKey, string Error)> Failed,
+        bool RateLimited)
+    {
+        public string SetNames => string.Join(", ", Set.Select(static half => Secret(half.Role, half.IsKey).ToString()));
+
+        public LoginSessionState Outcome => Failed.Count == 0 ? LoginSessionState.Completed : LoginSessionState.Failed;
+    }
 
     private sealed class Session : IDisposable
     {

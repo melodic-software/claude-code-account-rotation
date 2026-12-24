@@ -25,147 +25,7 @@ internal static partial class CiTokenEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        mutations.MapPost("/accounts/{email}/ci-token", static async (
-            string email,
-            string? browserTarget,
-            JsonObject body,
-            RosterFile rosterFile,
-            ICiTokenSessionRunner runner,
-            IGhApiReader github,
-            ISecretStore store,
-            IBrowserLauncher browsers,
-            LaneCatalogStore laneCatalog,
-            QuotaState quota,
-            TimeProvider clock,
-            CancellationToken cancellationToken) =>
-        {
-            ArgumentNullException.ThrowIfNull(body);
-            ArgumentNullException.ThrowIfNull(github);
-            ArgumentNullException.ThrowIfNull(laneCatalog);
-            Result<BrowserTarget, string> targetBrowser = ParseBrowserTarget(body, browserTarget);
-            if (targetBrowser.IsFailure)
-            {
-                return Results.BadRequest(new { error = targetBrowser.Error });
-            }
-
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsed.Error });
-            }
-
-            Result<IReadOnlyList<CiRole>?, string> roles = ParseRoles(body);
-            if (roles.IsFailure)
-            {
-                return Results.BadRequest(new { error = roles.Error });
-            }
-
-            CiTokenRequest? request = null;
-            CiTokenSecret? unnamed = null;
-            if (roles.Value is null)
-            {
-                Result<CiTokenSecret, string> secret = CiTokenSecret.Parse(Text(body, "secretName"), Text(body, "repository"), Text(body, "organization"));
-                if (secret.IsFailure)
-                {
-                    return Results.BadRequest(new { error = secret.Error });
-                }
-
-                if (secret.Value.Scope == CiSecretScope.Repository)
-                {
-                    return Results.BadRequest(new { error = CiTokenSecret.RepositorySecretRefusal });
-                }
-
-                Result<(OrgSecretVisibility?, IReadOnlyList<string>), string> access = ParseAccess(body);
-                if (access.IsFailure)
-                {
-                    return Results.BadRequest(new { error = access.Error });
-                }
-
-                (OrgSecretVisibility? visibility, IReadOnlyList<string> repositories) = access.Value;
-                request = new CiTokenRequest(parsed.Value, secret.Value, visibility, repositories);
-                unnamed = visibility is null ? secret.Value : null;
-            }
-
-            RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(parsed.Value);
-            if (entry is null)
-            {
-                return NotOnRosterForBrowser(parsed.Value);
-            }
-
-            if (unnamed is not null)
-            {
-                // An organization secret named with no visibility keeps its own: gh would make it private.
-                // https://cli.github.com/manual/gh_secret_set
-                Result<SecretTarget, GhApiFailure> read = await github.ReadAccessAsync(
-                    unnamed,
-                    cancellationToken,
-                    whenNew: CiRole.FromTokenSecret(unnamed).TokenSecretOverride is null ? OrgSecretVisibility.All : OrgSecretVisibility.Private);
-                if (read.IsFailure)
-                {
-                    return Refused("SecretUnreadable", Describe(read.Error));
-                }
-
-                request = new CiTokenRequest(parsed.Value, unnamed, read.Value.Visibility, read.Value.Repositories);
-            }
-
-            if (roles.Value is IReadOnlyList<CiRole> named)
-            {
-                Result<WriteKeying, string> keying = await laneCatalog.KeyingForWriteAsync(cancellationToken);
-                if (keying.IsFailure)
-                {
-                    return Refused("CatalogUnreadable", keying.Error);
-                }
-
-                if (named.FirstOrDefault(keying.Value.IsKeyed) is CiRole keyed)
-                {
-                    if (keying.Value.KeyHalfRefusal is string unreadable)
-                    {
-                        return Refused("CatalogUnreadable", unreadable);
-                    }
-
-                    Result<string?, string> stored = await store.ReadRecordedAsync(entry, SecretKind.ConsoleApiKey, cancellationToken);
-                    if (stored.IsFailure)
-                    {
-                        return Refused("KeyStoreUnavailable", stored.Error);
-                    }
-
-                    if (stored.Value is null)
-                    {
-                        return Refused("NoConsoleKey", "paste this account's Console key first (Set API key): " + keyed + " has a key half.");
-                    }
-
-                    if (await ApiKeyEndpoints.CostGateAsync(parsed.Value, ApiKeyEndpoints.CostAnswer(body), rosterFile, quota, clock, cancellationToken) is IResult gated)
-                    {
-                        return gated;
-                    }
-                }
-
-                Result<CiTokenRequest, string> resolved = await ResolveAsync(parsed.Value, named, keying.Value.IsKeyed, github, cancellationToken);
-                if (resolved.IsFailure)
-                {
-                    return Refused("SecretUnreadable", resolved.Error);
-                }
-
-                request = resolved.Value;
-            }
-
-            Result<LoginSession, string> started = await runner.StartAsync(request!, cancellationToken);
-            if (started.IsFailure)
-            {
-                return Refused("CiTokenCouldNotStart", started.Error);
-            }
-
-            LoginSession session = started.Value;
-            string? browserError = null;
-            if (targetBrowser.Value != BrowserTarget.Caller)
-            {
-                browserError = entry.Browser is BrowserFamily browser
-                    ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
-                    : "no browser is mapped to this account; open the sign-in URL yourself in a browser signed in as it, or map one with Edit.";
-            }
-
-            return Results.Ok(LoginEndpoints.View(session, browserError));
-        });
+        mutations.MapPost("/accounts/{email}/ci-token", StartAsync);
 
         mutations.MapPost("/ci-token-sessions/{id}/code", static async (
             string id,
@@ -191,6 +51,173 @@ internal static partial class CiTokenEndpoints
             runner.Status(new LoginSessionId(id)) is LoginSession session
                 ? Results.Ok(LoginEndpoints.View(session, browserError: null))
                 : Results.NotFound(new { error = "no CI token session with that id is running" }));
+    }
+
+    internal sealed record StartServices(
+        RosterFile RosterFile,
+        ICiTokenSessionRunner Runner,
+        IGhApiReader Github,
+        ISecretStore Store,
+        IBrowserLauncher Browsers,
+        LaneCatalogStore LaneCatalog,
+        QuotaState Quota,
+        TimeProvider Clock);
+
+    private sealed record NamedSecret(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories);
+
+    private static async Task<IResult> StartAsync(
+        string email,
+        string? browserTarget,
+        JsonObject body,
+        [AsParameters] StartServices services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(services);
+        Result<BrowserTarget, string> targetBrowser = ParseBrowserTarget(body, browserTarget);
+        if (targetBrowser.IsFailure)
+        {
+            return Results.BadRequest(new { error = targetBrowser.Error });
+        }
+
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsed.Error });
+        }
+
+        Result<IReadOnlyList<CiRole>?, string> roles = ParseRoles(body);
+        if (roles.IsFailure)
+        {
+            return Results.BadRequest(new { error = roles.Error });
+        }
+
+        Result<NamedSecret?, string> secret = roles.Value is null ? ParseSecret(body) : Result<NamedSecret?, string>.Success(null);
+        if (secret.IsFailure)
+        {
+            return Results.BadRequest(new { error = secret.Error });
+        }
+
+        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(parsed.Value);
+        if (entry is null)
+        {
+            return NotOnRosterForBrowser(parsed.Value);
+        }
+
+        Result<CiTokenRequest, IResult> request = roles.Value is IReadOnlyList<CiRole> named
+            ? await RequestForRolesAsync(entry, named, ApiKeyEndpoints.CostAnswer(body), services, cancellationToken)
+            : await RequestForSecretAsync(entry.Email, secret.Value!, services.Github, cancellationToken);
+        if (request.IsFailure)
+        {
+            return request.Error;
+        }
+
+        Result<LoginSession, string> started = await services.Runner.StartAsync(request.Value, cancellationToken);
+        if (started.IsFailure)
+        {
+            return Refused("CiTokenCouldNotStart", started.Error);
+        }
+
+        string? browserError = targetBrowser.Value == BrowserTarget.Caller ? null : OpenSignIn(services.Browsers, entry, started.Value);
+        return Results.Ok(LoginEndpoints.View(started.Value, browserError));
+    }
+
+    private static string? OpenSignIn(IBrowserLauncher browsers, RosterEntry entry, LoginSession session) =>
+        entry.Browser is BrowserFamily browser
+            ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)
+            : "no browser is mapped to this account; open the sign-in URL yourself in a browser signed in as it, or map one with Edit.";
+
+    private static Result<NamedSecret?, string> ParseSecret(JsonObject body)
+    {
+        Result<CiTokenSecret, string> secret = CiTokenSecret.Parse(Text(body, "secretName"), Text(body, "repository"), Text(body, "organization"));
+        if (secret.IsFailure)
+        {
+            return Result<NamedSecret?, string>.Failure(secret.Error);
+        }
+
+        if (secret.Value.Scope == CiSecretScope.Repository)
+        {
+            return Result<NamedSecret?, string>.Failure(CiTokenSecret.RepositorySecretRefusal);
+        }
+
+        Result<(OrgSecretVisibility?, IReadOnlyList<string>), string> access = ParseAccess(body);
+        if (access.IsFailure)
+        {
+            return Result<NamedSecret?, string>.Failure(access.Error);
+        }
+
+        (OrgSecretVisibility? visibility, IReadOnlyList<string> repositories) = access.Value;
+        return Result<NamedSecret?, string>.Success(new NamedSecret(secret.Value, visibility, repositories));
+    }
+
+    private static async Task<Result<CiTokenRequest, IResult>> RequestForSecretAsync(
+        AccountEmail email,
+        NamedSecret named,
+        IGhApiReader github,
+        CancellationToken cancellationToken)
+    {
+        if (named.Visibility is not null)
+        {
+            return Result<CiTokenRequest, IResult>.Success(new CiTokenRequest(email, named.Secret, named.Visibility, named.Repositories));
+        }
+
+        // An organization secret named with no visibility keeps its own: gh would make it private.
+        // https://cli.github.com/manual/gh_secret_set
+        Result<SecretTarget, GhApiFailure> read = await github.ReadAccessAsync(
+            named.Secret,
+            cancellationToken,
+            whenNew: CiRole.FromTokenSecret(named.Secret).TokenSecretOverride is null ? OrgSecretVisibility.All : OrgSecretVisibility.Private);
+        return read.IsFailure
+            ? Result<CiTokenRequest, IResult>.Failure(Refused("SecretUnreadable", Describe(read.Error)))
+            : Result<CiTokenRequest, IResult>.Success(new CiTokenRequest(email, named.Secret, read.Value.Visibility, read.Value.Repositories));
+    }
+
+    private static async Task<Result<CiTokenRequest, IResult>> RequestForRolesAsync(
+        RosterEntry entry,
+        IReadOnlyList<CiRole> roles,
+        CostSettingsAnswer costAnswer,
+        StartServices services,
+        CancellationToken cancellationToken)
+    {
+        Result<WriteKeying, string> keying = await services.LaneCatalog.KeyingForWriteAsync(cancellationToken);
+        if (keying.IsFailure)
+        {
+            return Result<CiTokenRequest, IResult>.Failure(Refused("CatalogUnreadable", keying.Error));
+        }
+
+        if (roles.FirstOrDefault(keying.Value.IsKeyed) is CiRole keyed)
+        {
+            IResult? refusal = keying.Value.KeyHalfRefusal is string unreadable
+                ? Refused("CatalogUnreadable", unreadable)
+                : await KeyHalfRefusalAsync(entry, keyed, costAnswer, services, cancellationToken);
+            if (refusal is not null)
+            {
+                return Result<CiTokenRequest, IResult>.Failure(refusal);
+            }
+        }
+
+        Result<CiTokenRequest, string> resolved = await ResolveAsync(entry.Email, roles, keying.Value.IsKeyed, services.Github, cancellationToken);
+        return resolved.IsFailure
+            ? Result<CiTokenRequest, IResult>.Failure(Refused("SecretUnreadable", resolved.Error))
+            : Result<CiTokenRequest, IResult>.Success(resolved.Value);
+    }
+
+    private static async Task<IResult?> KeyHalfRefusalAsync(
+        RosterEntry entry,
+        CiRole keyed,
+        CostSettingsAnswer costAnswer,
+        StartServices services,
+        CancellationToken cancellationToken)
+    {
+        Result<string?, string> stored = await services.Store.ReadRecordedAsync(entry, SecretKind.ConsoleApiKey, cancellationToken);
+        if (stored.IsFailure)
+        {
+            return Refused("KeyStoreUnavailable", stored.Error);
+        }
+
+        return stored.Value is null
+            ? Refused("NoConsoleKey", "paste this account's Console key first (Set API key): " + keyed + " has a key half.")
+            : await ApiKeyEndpoints.CostGateAsync(entry.Email, costAnswer, services.RosterFile, services.Quota, services.Clock, cancellationToken);
     }
 
     internal static Result<IReadOnlyList<CiRole>?, string> ParseRoles(JsonObject body)

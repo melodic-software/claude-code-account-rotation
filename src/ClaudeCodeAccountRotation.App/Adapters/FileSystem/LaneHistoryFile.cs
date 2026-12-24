@@ -151,35 +151,7 @@ internal sealed partial class LaneHistoryFile : IDisposable
         try
         {
             IReadOnlyList<LaneHistoryEntry> raw = await ReadUnguardedAsync(since, cancellationToken);
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            List<(LaneHistoryEntry Entry, string Key)> ordered = [];
-            foreach (LaneHistoryEntry entry in raw)
-            {
-                string key = entry.DeduplicationKey();
-                if (!seen.Add(key))
-                {
-                    continue;
-                }
-
-                if (since is DateTimeOffset cursor
-                    && entry.At == cursor
-                    && afterKey is not null
-                    && string.CompareOrdinal(key, afterKey) <= 0)
-                {
-                    continue;
-                }
-
-                ordered.Add((entry, key));
-            }
-
-            ordered.Sort(static (left, right) =>
-            {
-                int atCompare = left.Entry.At.CompareTo(right.Entry.At);
-                return atCompare == 0
-                    ? string.CompareOrdinal(left.Key, right.Key)
-                    : atCompare;
-            });
-
+            List<(LaneHistoryEntry Entry, string Key)> ordered = OrderedAfter(raw, since, afterKey);
             List<LaneHistoryEntry> batch = [];
             int usedBytes = 2;
             bool hasMore = false;
@@ -244,6 +216,33 @@ internal sealed partial class LaneHistoryFile : IDisposable
         {
             _gate.Release();
         }
+    }
+
+    private static List<(LaneHistoryEntry Entry, string Key)> OrderedAfter(
+        IReadOnlyList<LaneHistoryEntry> entries,
+        DateTimeOffset? since,
+        string? afterKey)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        List<(LaneHistoryEntry Entry, string Key)> ordered = [];
+        foreach (LaneHistoryEntry entry in entries)
+        {
+            string key = entry.DeduplicationKey();
+            bool alreadySent = afterKey is not null && entry.At == since && string.CompareOrdinal(key, afterKey) <= 0;
+            if (seen.Add(key) && !alreadySent)
+            {
+                ordered.Add((entry, key));
+            }
+        }
+
+        ordered.Sort(static (left, right) =>
+        {
+            int atCompare = left.Entry.At.CompareTo(right.Entry.At);
+            return atCompare == 0
+                ? string.CompareOrdinal(left.Key, right.Key)
+                : atCompare;
+        });
+        return ordered;
     }
 
     public async Task<int> MergeEntriesAsync(

@@ -173,38 +173,12 @@ internal sealed class FleetRuntimeConfig : IDisposable
                 {
                     if (label is not null || syncPaused is not null)
                     {
-                        JsonObject machineObj = root["machine"] as JsonObject ?? [];
-                        machineObj["id"] = nextMachine.Id.Value;
-                        machineObj["label"] = nextMachine.Label;
-                        if (machineObj["role"] is null)
-                        {
-                            machineObj["role"] = FleetConfigurationParser.ToWireRole(nextMachine.Role);
-                        }
-
-                        if (nextMachine.MeshListenAddress is not null)
-                        {
-                            machineObj["meshListenAddress"] = nextMachine.MeshListenAddress;
-                        }
-
-                        machineObj["syncPaused"] = nextMachine.SyncPaused;
-                        root["machine"] = machineObj;
+                        WriteMachine(root, nextMachine);
                     }
 
                     if (apiKeyAutoRotationEnabled is not null)
                     {
-                        JsonObject autoObj = root["apiKeyAutoRotation"] as JsonObject ?? [];
-                        autoObj["enabled"] = nextAutoRotation;
-                        if (autoObj["pollIntervalMinutes"] is null)
-                        {
-                            autoObj["pollIntervalMinutes"] = ApiKeyAutoRotationPollIntervalMinutes;
-                        }
-
-                        root["apiKeyAutoRotation"] = autoObj;
-
-                        if (!nextAutoRotation && root["ciAutomation"] is JsonObject ciObj)
-                        {
-                            ciObj["apiKeyAutoRotationEnabled"] = false;
-                        }
+                        WriteApiKeyAutoRotation(root, nextAutoRotation);
                     }
                 },
                 cancellationToken);
@@ -228,6 +202,42 @@ internal sealed class FleetRuntimeConfig : IDisposable
         finally
         {
             _fileGate.Release();
+        }
+    }
+
+    private static void WriteMachine(JsonObject root, MachineConfiguration machine)
+    {
+        JsonObject machineObj = root["machine"] as JsonObject ?? [];
+        machineObj["id"] = machine.Id.Value;
+        machineObj["label"] = machine.Label;
+        if (machineObj["role"] is null)
+        {
+            machineObj["role"] = FleetConfigurationParser.ToWireRole(machine.Role);
+        }
+
+        if (machine.MeshListenAddress is not null)
+        {
+            machineObj["meshListenAddress"] = machine.MeshListenAddress;
+        }
+
+        machineObj["syncPaused"] = machine.SyncPaused;
+        root["machine"] = machineObj;
+    }
+
+    private void WriteApiKeyAutoRotation(JsonObject root, bool enabled)
+    {
+        JsonObject autoObj = root["apiKeyAutoRotation"] as JsonObject ?? [];
+        autoObj["enabled"] = enabled;
+        if (autoObj["pollIntervalMinutes"] is null)
+        {
+            autoObj["pollIntervalMinutes"] = ApiKeyAutoRotationPollIntervalMinutes;
+        }
+
+        root["apiKeyAutoRotation"] = autoObj;
+
+        if (!enabled && root["ciAutomation"] is JsonObject ciObj)
+        {
+            ciObj["apiKeyAutoRotationEnabled"] = false;
         }
     }
 

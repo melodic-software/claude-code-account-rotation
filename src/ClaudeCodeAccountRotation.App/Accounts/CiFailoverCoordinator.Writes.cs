@@ -13,65 +13,54 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 
 internal sealed partial class CiFailoverCoordinator
 {
-    public async Task<AccountEmail?> SelectNextCiAccountAsync(
-        Roster roster,
-        IReadOnlyList<FleetHolder> activeHolders,
-        IReadOnlySet<AccountEmail>? excluded,
-        bool requireKey,
-        ConflictPolicy conflictPolicy,
-        DateTimeOffset now,
-        CancellationToken cancellationToken,
-        bool requireToken = true)
+    public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(search);
         List<BurnCandidate> candidates = [];
-        int order = 0;
-        foreach (RosterEntry entry in roster.Entries)
+        foreach (RosterEntry entry in search.Roster.Entries)
         {
             IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
-            bool hasStoredToken = entry.CiTokenStoredOn is not null;
-            if (requireToken && hasStoredToken)
+            candidates.Add(BurnCandidate.From(entry, limits, search.Now, candidates.Count) with
             {
-                Result<string?, string> tokenCheck = await secretStore.ReadAsync(SecretKind.CiToken, entry.Email, cancellationToken);
-                hasStoredToken = tokenCheck.IsSuccess && !string.IsNullOrWhiteSpace(tokenCheck.Value);
-            }
-
-            bool hasStoredKey = entry.ConsoleApiKeySetOn is not null;
-            if (requireKey && hasStoredKey)
-            {
-                Result<string?, string> keyCheck = await secretStore.ReadAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
-                hasStoredKey = keyCheck.IsSuccess && !string.IsNullOrWhiteSpace(keyCheck.Value);
-                if (hasStoredKey)
-                {
-                    ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-                    hasStoredKey = ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now, activeHolders, conflictPolicy).Eligible;
-                }
-            }
-
-            candidates.Add(new BurnCandidate(
-                entry.Email,
-                entry.Paused,
-                limits,
-                HasCredentials: true,
-                IsLive: false,
-                HeldElsewhere: false,
-                CliLoggedOut: false,
-                HasStoredCiToken: hasStoredToken,
-                HasStoredApiKey: hasStoredKey,
-                ApiCreditExhausted: ApiCreditPool.IsExhausted(entry, now),
-                RosterOrder: order++));
+                HasStoredCiToken = await HasUsableTokenAsync(entry, search, cancellationToken),
+                HasStoredApiKey = await HasUsableKeyAsync(entry, search, cancellationToken),
+            });
         }
 
-        BurnPolicy burnPolicy = new(BurnNowWindowHours: Policy.BurnNowWindowHours);
         return BurnOrderPlanner.SelectNextCiAccount(
             candidates,
-            activeHolders,
-            excluded,
-            now,
-            burnPolicy,
-            conflictPolicy,
-            requireStoredCiToken: requireToken,
-            requireStoredApiKey: requireKey,
-            excludeApiCreditExhausted: requireKey);
+            search.ActiveHolders,
+            search.Excluded,
+            search.Now,
+            new BurnPolicy(BurnNowWindowHours: Policy.BurnNowWindowHours),
+            new CiAccountRequirements(search.ConflictPolicy, StoredCiToken: search.RequireToken, StoredApiKey: search.RequireKey, UnspentApiCredit: search.RequireKey));
+    }
+
+    private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
+    {
+        bool recorded = entry.CiTokenStoredOn is not null;
+        return recorded && search.RequireToken
+            ? await IsStoredAsync(SecretKind.CiToken, entry.Email, cancellationToken)
+            : recorded;
+    }
+
+    private async Task<bool> HasUsableKeyAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
+    {
+        bool recorded = entry.ConsoleApiKeySetOn is not null;
+        if (!recorded || !search.RequireKey)
+        {
+            return recorded;
+        }
+
+        ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
+        return await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken)
+            && ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search.Now, search.ActiveHolders, search.ConflictPolicy).Eligible;
+    }
+
+    private async Task<bool> IsStoredAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+    {
+        Result<string?, string> read = await secretStore.ReadAsync(kind, email, cancellationToken);
+        return read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value);
     }
 
     private List<ResolvedRoleTarget> ResolveTargetRoles(
@@ -89,30 +78,9 @@ internal sealed partial class CiFailoverCoordinator
 
         List<ResolvedRoleTarget> targets = [];
         Dictionary<CiRole, int> targetIndexByRole = [];
-        foreach (RosterEntry entry in roster.Entries)
+        foreach (RosterEntry entry in roster.Entries.Where(entry => request.SourceAccount is not AccountEmail source || entry.Email == source))
         {
-            if (!entry.CiRoles.Any())
-            {
-                continue;
-            }
-
-            if (request.SourceAccount is AccountEmail source && entry.Email != source)
-            {
-                continue;
-            }
-
-            double worstPercent = quota.MergedFor(entry.Email)?
-                .Rows
-                .Where(row => row.Limit.Kind is LimitKind.Session or LimitKind.WeeklyAll && !row.Limit.HasResetBy(now))
-                .Select(static row => row.Limit.Percent)
-                .DefaultIfEmpty(0.0)
-                .Max() ?? 0.0;
-
-            bool needsRotation = request.Force
-                || request.SourceAccount is not null
-                || worstPercent >= policy.RotateThresholdPercent
-                || ApiCreditPool.IsExhausted(entry, now);
-
+            bool needsRotation = request.Force || request.SourceAccount is not null || IsPastLimit(entry, policy, now);
             foreach (CiRoleAssignment assignment in entry.CiRoles)
             {
                 CiRole role = assignment.Role;
@@ -123,18 +91,7 @@ internal sealed partial class CiFailoverCoordinator
 
                 if (targetIndexByRole.TryGetValue(role, out int existingIndex))
                 {
-                    ResolvedRoleTarget existing = targets[existingIndex];
-                    CiRoleAssignment merged = existing.Assignment with
-                    {
-                        TokenSetOn = existing.Assignment.TokenSetOn ?? assignment.TokenSetOn,
-                        TokenSetAt = existing.Assignment.TokenSetAt ?? assignment.TokenSetAt,
-                        KeySetOn = existing.Assignment.KeySetOn ?? assignment.KeySetOn,
-                        KeySetAt = existing.Assignment.KeySetAt ?? assignment.KeySetAt,
-                    };
-                    List<RosterEntry> holders = existing.Holders.Any(h => h.Email == entry.Email)
-                        ? [.. existing.Holders]
-                        : [.. existing.Holders, entry];
-                    targets[existingIndex] = existing with { Assignment = merged, Holders = holders };
+                    targets[existingIndex] = targets[existingIndex].MergedWith(entry, assignment);
                 }
                 else
                 {
@@ -147,18 +104,28 @@ internal sealed partial class CiFailoverCoordinator
         return targets;
     }
 
+    private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now)
+    {
+        double worstPercent = quota.MergedFor(entry.Email)?
+            .Rows
+            .Where(row => row.Limit.Kind is LimitKind.Session or LimitKind.WeeklyAll && !row.Limit.HasResetBy(now))
+            .Select(static row => row.Limit.Percent)
+            .DefaultIfEmpty(0.0)
+            .Max() ?? 0.0;
+        return worstPercent >= policy.RotateThresholdPercent || ApiCreditPool.IsExhausted(entry, now);
+    }
+
     private async Task<(HashSet<string> RunningOrgs, bool RateLimited, string? Error)> CheckAutoFailoverCostGatesAsync(
-        IReadOnlyList<ResolvedRoleTarget> targets,
-        Func<CiRole, bool> catalogIsKeyed,
+        IEnumerable<CiRole> keyRoles,
         CancellationToken cancellationToken)
     {
         ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
         HashSet<string> runningOrgs = new(StringComparer.OrdinalIgnoreCase);
         List<string> orgs =
         [
-            .. targets
-                .Where(target => target.Assignment.HasKey && target.Role.Scope == CiSecretScope.Organization && catalogIsKeyed(target.Role) && target.Role.KeySecret is not null)
-                .Select(static t => t.Role.Owner)
+            .. keyRoles
+                .Where(static role => role.Scope == CiSecretScope.Organization)
+                .Select(static role => role.Owner)
                 .Distinct(StringComparer.OrdinalIgnoreCase),
         ];
 
@@ -213,161 +180,139 @@ internal sealed partial class CiFailoverCoordinator
     }
 
     private async Task<RotationWriteOutcome> ExecuteWritesAsync(
-        IReadOnlyList<ResolvedRoleTarget> targets,
-        RosterEntry targetEntry,
-        string? tokenValue,
-        string? keyValue,
-        Func<ResolvedRoleTarget, bool> isKeyed,
-        string trigger,
-        bool recheckCostGateBeforeKeySend,
+        RotationContext context,
+        RotationPlan plan,
+        RotationDestination destination,
         CancellationToken cancellationToken)
     {
-        List<(CiRole Role, bool IsKey, SecretTarget Secret, string Value)> tokenWrites = [];
-        List<(CiRole Role, bool IsKey, SecretTarget Secret, string Value)> keyWrites = [];
+        List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)> writes = [];
         List<string> skipped = [];
-
-        foreach (ResolvedRoleTarget target in targets)
+        foreach (ResolvedRoleTarget target in plan.Targets)
         {
-            CiRole role = target.Role;
-            bool writeToken = tokenValue is not null && target.Assignment.HasToken;
-            bool writeKey = keyValue is not null && isKeyed(target) && role.KeySecret is not null;
-            if (!writeToken && !writeKey)
+            Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure> prepared =
+                await PrepareRoleWritesAsync(context, plan, destination, target, cancellationToken);
+            if (prepared is { IsSuccess: true, Value.Count: > 0 })
             {
-                skipped.Add(role.Prefix);
+                writes.AddRange(prepared.Value);
                 continue;
             }
 
-            SecretTarget? tokenTarget = null;
-            if (writeToken)
+            skipped.Add(target.Role.Prefix);
+            if (prepared is { IsFailure: true, Error.RateLimited: true })
             {
-                Result<SecretTarget, GhApiFailure> tokenAccess = await reader.ReadAccessAsync(
-                    role.TokenSecret,
-                    cancellationToken,
-                    allowCreateOrgSecret: !recheckCostGateBeforeKeySend);
-                if (tokenAccess.IsFailure)
-                {
-                    skipped.Add(role.Prefix);
-                    if (tokenAccess.Error.RateLimited)
-                    {
-                        return new RotationWriteOutcome([], skipped, 1, RateLimited: true);
-                    }
-
-                    continue;
-                }
-
-                tokenTarget = tokenAccess.Value;
-            }
-
-            SecretTarget? keyTarget = null;
-            if (writeKey)
-            {
-                Result<SecretTarget, GhApiFailure> keyAccess = await reader.ReadAccessAsync(
-                    role.KeySecret!,
-                    cancellationToken,
-                    allowCreateOrgSecret: !recheckCostGateBeforeKeySend);
-                if (keyAccess.IsFailure)
-                {
-                    skipped.Add(role.Prefix);
-                    if (keyAccess.Error.RateLimited)
-                    {
-                        return new RotationWriteOutcome([], skipped, 1, RateLimited: true);
-                    }
-
-                    continue;
-                }
-
-                keyTarget = keyAccess.Value;
-            }
-
-            if (tokenTarget is not null)
-            {
-                tokenWrites.Add((role, false, tokenTarget, tokenValue!));
-            }
-
-            if (keyTarget is not null)
-            {
-                keyWrites.Add((role, true, keyTarget, keyValue!));
+                return new RotationWriteOutcome([], skipped, 1, RateLimited: true);
             }
         }
 
-        if (tokenWrites.Count == 0 && keyWrites.Count == 0)
+        if (writes.Count == 0)
         {
             return new RotationWriteOutcome([], skipped, skipped.Count, RateLimited: false);
         }
 
-        List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, DateTimeOffset SetAt)> allSent = [];
-        int totalFailed = 0;
-        bool rateLimited = false;
-
-        if (tokenWrites.Count > 0)
+        SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SendWritesAsync(context, destination.Account.Email, writes);
+        if (batch.Sent.Count > 0)
         {
-            SecretWriteBatch<(CiRole Role, bool IsKey)> tokenBatch = await SecretWrites.SendAsync(
-                [.. tokenWrites.Select(static w => ((w.Role, w.IsKey), w.Secret, w.Value))],
-                secretWriter,
-                clock,
-                onSet: (item, _) => telemetry.RecordCiRotation(trigger, item.Role.Prefix),
-                onFailed: (item, _) => LogSmartRotateWriteFailed(item.Role.Prefix, targetEntry.Email.Value));
-            allSent.AddRange(tokenBatch.Sent);
-            totalFailed += tokenBatch.Failed.Count;
-            rateLimited |= tokenBatch.RateLimited;
+            await RecordSentHalvesAsync(context, destination.Account, batch);
         }
 
-        if (!rateLimited && keyWrites.Count > 0)
-        {
-            foreach (IGrouping<string, (CiRole Role, bool IsKey, SecretTarget Secret, string Value)> group in
-                keyWrites.GroupBy(static w => w.Role.Owner, StringComparer.OrdinalIgnoreCase))
-            {
-                if (rateLimited)
-                {
-                    break;
-                }
+        List<string> rotatedRoles = [.. batch.Sent.Select(static sent => sent.Item.Role.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
+        return new RotationWriteOutcome(rotatedRoles, skipped, batch.Failed.Count, batch.RateLimited);
+    }
 
-                Func<Task<Result<Unit, string>>>? maySend = recheckCostGateBeforeKeySend
-                    ? () => ConfirmCostGateRunningAsync(group.Key)
-                    : null;
-                SecretWriteBatch<(CiRole Role, bool IsKey)> keyBatch = await SecretWrites.SendAsync(
-                    [.. group.Select(static w => ((w.Role, w.IsKey), w.Secret, w.Value))],
-                    secretWriter,
-                    clock,
-                    onSet: (item, _) => telemetry.RecordCiRotation(trigger, item.Role.Prefix),
-                    onFailed: (item, _) => LogSmartRotateWriteFailed(item.Role.Prefix, targetEntry.Email.Value),
-                    maySend: maySend);
-                allSent.AddRange(keyBatch.Sent);
-                totalFailed += keyBatch.Failed.Count;
-                rateLimited |= keyBatch.RateLimited;
+    private async Task<Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure>> PrepareRoleWritesAsync(
+        RotationContext context,
+        RotationPlan plan,
+        RotationDestination destination,
+        ResolvedRoleTarget target,
+        CancellationToken cancellationToken)
+    {
+        CiRole role = target.Role;
+        (CiTokenSecret? Secret, string? Value, bool IsKey)[] halves =
+        [
+            (role.TokenSecret, target.Assignment.HasToken ? destination.Token : null, false),
+            (role.KeySecret, plan.KeyRoles.Contains(role) ? destination.Key : null, true),
+        ];
+        List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)> writes = [];
+        foreach ((CiTokenSecret? secret, string? value, bool isKey) in halves)
+        {
+            if (secret is null || value is null)
+            {
+                continue;
+            }
+
+            Result<SecretTarget, GhApiFailure> access = await reader.ReadAccessAsync(
+                secret,
+                cancellationToken,
+                allowCreateOrgSecret: !context.IsAutoFailover);
+            if (access.IsFailure)
+            {
+                return Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure>.Failure(access.Error);
+            }
+
+            writes.Add(((role, isKey), access.Value, value));
+        }
+
+        return Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure>.Success(writes);
+    }
+
+    private async Task<SecretWriteBatch<(CiRole Role, bool IsKey)>> SendWritesAsync(
+        RotationContext context,
+        AccountEmail account,
+        List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)> writes)
+    {
+        List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, DateTimeOffset SetAt)> sent = [];
+        List<string> failed = [];
+        bool rateLimited = false;
+        foreach (IGrouping<string?, ((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)> group in writes
+            .OrderBy(static write => write.Item.IsKey)
+            .GroupBy(static write => write.Item.IsKey ? write.Item.Role.Owner : null, StringComparer.OrdinalIgnoreCase))
+        {
+            Func<Task<Result<Unit, string>>>? maySend = context.IsAutoFailover && group.Key is string organization
+                ? () => ConfirmCostGateRunningAsync(organization)
+                : null;
+            SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SecretWrites.SendAsync(
+                [.. group],
+                secretWriter,
+                clock,
+                onSet: (item, _) => telemetry.RecordCiRotation(context.Trigger, item.Role.Prefix),
+                onFailed: (item, _) => LogSmartRotateWriteFailed(item.Role.Prefix, account.Value),
+                maySend: maySend);
+            sent.AddRange(batch.Sent);
+            failed.AddRange(batch.Failed);
+            if (batch.RateLimited)
+            {
+                rateLimited = true;
+                break;
             }
         }
 
-        List<string> rotatedRoles = [];
-        if (allSent.Count > 0)
-        {
-            var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-            DateOnly tokenDay = targetEntry.CiTokenStoredOn ?? today;
-            await rosterFile.UpdateAsync(
-                current =>
+        return new SecretWriteBatch<(CiRole Role, bool IsKey)>(sent, failed, rateLimited);
+    }
+
+    private async Task RecordSentHalvesAsync(RotationContext context, RosterEntry account, SecretWriteBatch<(CiRole Role, bool IsKey)> batch)
+    {
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        DateOnly tokenDay = account.CiTokenStoredOn ?? today;
+        await rosterFile.UpdateAsync(
+            current =>
+            {
+                if (current.Find(account.Email) is not RosterEntry existing)
                 {
-                    if (current.Find(targetEntry.Email) is not RosterEntry existing)
-                    {
-                        return current;
-                    }
+                    return current;
+                }
 
-                    RosterEntry updated = existing;
-                    foreach (((CiRole role, bool isKey), _, DateTimeOffset setAt) in allSent)
-                    {
-                        updated = isKey ? updated.ClaimingKey(role, today, setAt) : updated.ClaimingToken(role, tokenDay, setAt);
-                    }
+                RosterEntry updated = existing;
+                foreach (((CiRole role, bool isKey), _, DateTimeOffset setAt) in batch.Sent)
+                {
+                    updated = isKey ? updated.ClaimingKey(role, today, setAt) : updated.ClaimingToken(role, tokenDay, setAt);
+                }
 
-                    return current.With(updated);
-                },
-                CancellationToken.None,
-                via: string.Equals(trigger, "auto_failover", StringComparison.Ordinal) ? LaneVia.AutoRotate : LaneVia.Assign);
+                return current.With(updated);
+            },
+            CancellationToken.None,
+            via: context.IsAutoFailover ? LaneVia.AutoRotate : LaneVia.Assign);
 
-            rotatedRoles = [.. allSent.Select(static s => s.Item.Role.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
-            List<CiTokenSecret> keysSet = [.. allSent.Where(static s => s.Item.IsKey && s.Item.Role.KeySecret is not null).Select(static s => s.Item.Role.KeySecret!)];
-            marks.Start(keysSet, rateLimited);
-        }
-
-        return new RotationWriteOutcome(rotatedRoles, skipped, totalFailed, rateLimited);
+        marks.Start(batch.Sent.Where(static sent => sent.Item.IsKey).Select(static sent => sent.Item.Role.KeySecret).OfType<CiTokenSecret>().ToList(), batch.RateLimited);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Smart rotate failed to write secret for role {Role} ({Account})")]
@@ -397,7 +342,43 @@ internal sealed partial class CiFailoverCoordinator
     private sealed record ResolvedRoleTarget(
         CiRole Role,
         CiRoleAssignment Assignment,
-        IReadOnlyList<RosterEntry> Holders);
+        IReadOnlyList<RosterEntry> Holders)
+    {
+        public ResolvedRoleTarget MergedWith(RosterEntry holder, CiRoleAssignment assignment) => this with
+        {
+            Assignment = Assignment with
+            {
+                TokenSetOn = Assignment.TokenSetOn ?? assignment.TokenSetOn,
+                TokenSetAt = Assignment.TokenSetAt ?? assignment.TokenSetAt,
+                KeySetOn = Assignment.KeySetOn ?? assignment.KeySetOn,
+                KeySetAt = Assignment.KeySetAt ?? assignment.KeySetAt,
+            },
+            Holders = Holders.Any(held => held.Email == holder.Email) ? Holders : [.. Holders, holder],
+        };
+    }
+
+    private sealed record RotationContext(
+        SmartRotateRequest Request,
+        string Trigger,
+        CiAutomationOptions Policy,
+        CiAccountSearch Search,
+        WriteKeying Keying)
+    {
+        public bool IsAutoFailover => string.Equals(Trigger, AutoFailoverTrigger, StringComparison.Ordinal);
+
+        public bool MayWriteToken(ResolvedRoleTarget target) => Request.AllowTokenWrites && target.Assignment.HasToken;
+
+        public bool MayWriteKey(ResolvedRoleTarget target) =>
+            Request.AllowKeyWrites && target.Assignment.HasKey && Keying.IsKeyed(target.Role) && target.Role.KeySecret is not null;
+    }
+
+    private sealed record RotationPlan(
+        IReadOnlyList<ResolvedRoleTarget> Targets,
+        IReadOnlyList<string> RolePrefixes,
+        bool WritesToken,
+        IReadOnlySet<CiRole> KeyRoles);
+
+    private sealed record RotationDestination(RosterEntry Account, string? Token, string? Key);
 
     private sealed record RotationWriteOutcome(
         IReadOnlyList<string> RotatedRoles,

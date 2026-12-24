@@ -36,23 +36,7 @@ internal static partial class AutomationEndpoints
         CancellationToken effectiveToken = stopCts.Token;
 
         using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        long lastReplayedSequence = 0;
-
-        try
-        {
-            await WriteSseCommentAsync(http.Response, "connected", effectiveToken);
-
-            int replayCount = replay is int r && r > 0 ? Math.Min(r, 100) : 0;
-            if (replayCount > 0)
-            {
-                foreach (AppEvent past in eventBus.Recent(replayCount))
-                {
-                    await WriteSseEventAsync(http.Response, past, effectiveToken);
-                    lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
-                }
-            }
-        }
-        catch (OperationCanceledException)
+        if (await ReplayRecentAsync(http.Response, eventBus, replay, effectiveToken) is not long lastReplayedSequence)
         {
             return;
         }
@@ -94,6 +78,32 @@ internal static partial class AutomationEndpoints
                 break;
             }
         }
+    }
+
+    private static async Task<long?> ReplayRecentAsync(
+        HttpResponse response,
+        AppEventBus eventBus,
+        int? replay,
+        CancellationToken cancellationToken)
+    {
+        long lastReplayedSequence = 0;
+        try
+        {
+            await WriteSseCommentAsync(response, "connected", cancellationToken);
+
+            IEnumerable<AppEvent> recent = replay is int count and > 0 ? eventBus.Recent(Math.Min(count, 100)) : [];
+            foreach (AppEvent past in recent)
+            {
+                await WriteSseEventAsync(response, past, cancellationToken);
+                lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        return lastReplayedSequence;
     }
 
     private static async Task<IResult> HandleStopFailureAsync(

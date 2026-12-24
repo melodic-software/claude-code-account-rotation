@@ -275,12 +275,7 @@ internal static partial class AutomationEndpoints
             ? ConflictPolicy.AvoidLiveHolders
             : ConflictPolicy.AllowOverlap;
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(
-            roster,
-            holders,
-            excluded: null,
-            requireKey: false,
-            conflictPolicy,
-            now,
+            new CiAccountSearch(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy },
             cancellationToken);
 
         IReadOnlyList<CiLaneAttributionSummary> laneAttribution = attribution.GetSummary(TimeSpan.FromDays(7), now);
@@ -386,7 +381,7 @@ internal static partial class AutomationEndpoints
         foreach (RosterEntry entry in roster.Entries)
         {
             IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static r => r.Limit).ToList() ?? [];
-            candidates.Add(BurnCandidate.From(entry, limits, now, hasCredentials: true, rosterOrder: order++));
+            candidates.Add(BurnCandidate.From(entry, limits, now, order++));
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, burnPolicy);
@@ -398,10 +393,11 @@ internal static partial class AutomationEndpoints
             : ConflictPolicy.AllowOverlap;
         HashSet<AccountEmail> excludeLocal = localPick is null ? [] : [localPick.Candidate.Email];
 
-        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(roster, holders, excludeLocal, requireKey: false, conflictPolicy, now, cancellationToken)
-            ?? await failover.SelectNextCiAccountAsync(roster, holders, excluded: null, requireKey: false, conflictPolicy, now, cancellationToken)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, conflictPolicy)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, conflictPolicy);
+        CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy };
+        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
+            ?? await failover.SelectNextCiAccountAsync(search, cancellationToken)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, new CiAccountRequirements(conflictPolicy))
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, new CiAccountRequirements(conflictPolicy));
 
         return Results.Ok(new
         {

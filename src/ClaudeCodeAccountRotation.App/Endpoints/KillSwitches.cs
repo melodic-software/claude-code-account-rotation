@@ -89,13 +89,7 @@ internal sealed record KillSwitchView(
     public static KillSwitchView Of(KillSwitch kill, string owner, Result<string?, GhApiFailure> read)
     {
         ArgumentNullException.ThrowIfNull(kill);
-        string scope = kill.Scope switch
-        {
-            KillSwitchScope.Organization => "organization",
-            KillSwitchScope.Enterprise => "enterprise",
-            KillSwitchScope.Repository => "repository",
-            _ => throw new ArgumentOutOfRangeException(nameof(kill), kill.Scope, "Unknown kill switch scope."),
-        };
+        string scope = ScopeLabel(kill);
         if (read.IsFailure)
         {
             return new KillSwitchView(
@@ -111,39 +105,52 @@ internal sealed record KillSwitchView(
                 kill.Kind);
         }
 
-        bool running = kill.Running(read.Value);
-        bool unexpected = read.Value is not (null or "true" or "false");
-        string? toggleValue = null;
-        if (kill.Writable && kill.Scope == KillSwitchScope.Organization && read.Value is not null)
-        {
-            bool nextValue = running || unexpected ? !kill.RunningValue : kill.RunningValue;
-            toggleValue = nextValue ? "true" : "false";
-        }
-
-        string status;
-        if (read.Value is null && kill.NeedsExplicitValue)
-        {
-            status = "not set";
-        }
-        else if (unexpected)
-        {
-            status = "unexpected value";
-        }
-        else
-        {
-            status = running ? "running" : "stopped";
-        }
-
         return new KillSwitchView(
             kill.Name,
             scope,
             owner,
             read.Value is not null,
             read.Value,
-            status,
+            StatusOf(kill, read.Value),
             kill.Writable,
             null,
-            toggleValue,
+            ToggleValueOf(kill, read.Value),
             kill.Kind);
+    }
+
+    private static string ScopeLabel(KillSwitch kill) => kill.Scope switch
+    {
+        KillSwitchScope.Organization => "organization",
+        KillSwitchScope.Enterprise => "enterprise",
+        KillSwitchScope.Repository => "repository",
+        _ => throw new ArgumentOutOfRangeException(nameof(kill), kill.Scope, "Unknown kill switch scope."),
+    };
+
+    private static bool IsUnexpected(string? value) => value is not (null or "true" or "false");
+
+    private static string? ToggleValueOf(KillSwitch kill, string? value)
+    {
+        if (!kill.Writable || kill.Scope != KillSwitchScope.Organization || value is null)
+        {
+            return null;
+        }
+
+        bool stops = kill.Running(value) || IsUnexpected(value);
+        return stops != kill.RunningValue ? "true" : "false";
+    }
+
+    private static string StatusOf(KillSwitch kill, string? value)
+    {
+        if (value is null && kill.NeedsExplicitValue)
+        {
+            return "not set";
+        }
+
+        if (IsUnexpected(value))
+        {
+            return "unexpected value";
+        }
+
+        return kill.Running(value) ? "running" : "stopped";
     }
 }

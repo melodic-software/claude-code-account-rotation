@@ -54,54 +54,9 @@ internal static class ConfigurationFile
             return Refused(" could not be parsed: " + exception.Message);
         }
 
-        if (raw["laneRepositories"] is JsonNode lanes && !IsStringArray(lanes))
+        if (ShapeProblem(raw) is string problem)
         {
-            return Refused(" has laneRepositories that is not an array of owner/name strings");
-        }
-
-        if (raw["extraTokenSecrets"] is JsonNode extras && !IsStringArray(extras))
-        {
-            return Refused(" has extraTokenSecrets that is not an array of secret names");
-        }
-
-        if (raw["laneCatalog"] is JsonNode catalog && LaneCatalog(catalog) is null)
-        {
-            return Refused(" has laneCatalog that is not an object with repository and path strings (and an optional ref string)");
-        }
-
-        if (raw["apiKeyAutoRotation"] is JsonNode autoRotation && ApiKeyAutoRotation(autoRotation) is null)
-        {
-            return Refused(" has apiKeyAutoRotation that is not an object with an optional enabled boolean and pollIntervalMinutes integer");
-        }
-
-        if (Number(raw, "refreshLockWaitSeconds") is < 0 or > MaxRefreshLockWaitSeconds)
-        {
-            return Refused($" has refreshLockWaitSeconds that is not between 0 and {MaxRefreshLockWaitSeconds}");
-        }
-
-        if (raw["admittedSubscriptionTiers"] is JsonNode subscriptionTiers && !IsStringArray(subscriptionTiers))
-        {
-            return Refused(" has admittedSubscriptionTiers that is not an array of strings");
-        }
-
-        if (raw["admittedRateLimitTiers"] is JsonNode rateLimitTiers && !IsStringArray(rateLimitTiers))
-        {
-            return Refused(" has admittedRateLimitTiers that is not an array of strings");
-        }
-
-        if (raw["observability"] is JsonNode observabilityNode && ParseObservability(observabilityNode) is null)
-        {
-            return Refused(" has observability that is not an object with valid retention/export fields");
-        }
-
-        if (raw["ciAutomation"] is JsonNode ciAutomationNode && ParseCiAutomation(ciAutomationNode) is null)
-        {
-            return Refused(" has ciAutomation that is not an object with valid automation policy fields");
-        }
-
-        if (raw["ui"] is JsonNode uiNode && ParseUiPreferences(uiNode) is null)
-        {
-            return Refused(" has ui that is not an object with valid UI preference fields");
+            return Refused(problem);
         }
 
         if (raw.TryGetPropertyValue("travelReserve", out JsonNode? topLevelReserve) && topLevelReserve is not null)
@@ -126,6 +81,32 @@ internal static class ConfigurationFile
             Machine = machine.Value ?? defaults.Machine,
             RemotePeers = remotePeers.Value ?? defaults.RemotePeers,
         });
+    }
+
+    private static string? ShapeProblem(JsonObject raw)
+    {
+        (string Property, Func<JsonNode, bool> IsValid, string Expected)[] shapes =
+        [
+            ("laneRepositories", IsStringArray, "an array of owner/name strings"),
+            ("extraTokenSecrets", IsStringArray, "an array of secret names"),
+            ("laneCatalog", static node => LaneCatalog(node) is not null, "an object with repository and path strings (and an optional ref string)"),
+            ("apiKeyAutoRotation", static node => ApiKeyAutoRotation(node) is not null, "an object with an optional enabled boolean and pollIntervalMinutes integer"),
+            ("refreshLockWaitSeconds", _ => Number(raw, "refreshLockWaitSeconds") is not (< 0 or > MaxRefreshLockWaitSeconds), $"between 0 and {MaxRefreshLockWaitSeconds}"),
+            ("admittedSubscriptionTiers", IsStringArray, "an array of strings"),
+            ("admittedRateLimitTiers", IsStringArray, "an array of strings"),
+            ("observability", static node => ParseObservability(node) is not null, "an object with valid retention/export fields"),
+            ("ciAutomation", static node => ParseCiAutomation(node) is not null, "an object with valid automation policy fields"),
+            ("ui", static node => ParseUiPreferences(node) is not null, "an object with valid UI preference fields"),
+        ];
+        foreach ((string property, Func<JsonNode, bool> isValid, string expected) in shapes)
+        {
+            if (raw[property] is JsonNode node && !isValid(node))
+            {
+                return " has " + property + " that is not " + expected;
+            }
+        }
+
+        return null;
     }
 
     private static Result<JsonObject, string> ReadTemplate()

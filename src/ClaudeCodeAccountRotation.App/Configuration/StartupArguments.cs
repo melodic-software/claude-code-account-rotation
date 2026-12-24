@@ -42,105 +42,72 @@ internal sealed record StartupArguments(
     public static Result<StartupArguments, string> Parse(IReadOnlyList<string> arguments)
     {
         ArgumentNullException.ThrowIfNull(arguments);
-        string? configPath = null;
-        int? port = null;
-        bool open = false;
-        bool showVersion = false;
-        bool showHelp = false;
-        bool readCiUsage = false;
-        bool emails = false;
-        bool allAccounts = false;
-        string? subcommand = null;
+        StartupArguments parsed = new(ConfigPath: null, Port: null, Open: false, ShowVersion: false, ShowHelp: false);
         List<string> subcommandArgs = [];
 
         int index = 0;
         while (index < arguments.Count)
         {
-            string current = arguments[index];
-            if (current == "--config" && index + 1 < arguments.Count)
+            string current = arguments[index++];
+            string? next = index < arguments.Count ? arguments[index] : null;
+            if (current == "--config" && next is not null)
             {
-                configPath = arguments[++index];
+                parsed = parsed with { ConfigPath = next };
                 index++;
-                continue;
             }
-
-            if (subcommand is not null)
+            else if (parsed.Subcommand is not null && !IsHelp(current))
             {
-                if (current is "--help" or "-h" or "/?")
+                subcommandArgs.Add(current);
+            }
+            else if (current == "--port" && next is not null)
+            {
+                if (ParsePort(next) is not int port)
                 {
-                    showHelp = true;
-                }
-                else
-                {
-                    subcommandArgs.Add(current);
+                    return Result<StartupArguments, string>.Failure("--port expects a number between 0 and 65535");
                 }
 
+                parsed = parsed with { Port = port };
                 index++;
-                continue;
             }
-
-            if (CliCommands.IsSubcommand(current))
+            else
             {
-                subcommand = current;
-                index++;
-                continue;
+                parsed = parsed.WithSwitch(current);
             }
-
-            switch (current)
-            {
-                case "--port" when index + 1 < arguments.Count:
-                    if (!int.TryParse(arguments[++index], NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) || parsed is < 0 or > 65535)
-                    {
-                        return Result<StartupArguments, string>.Failure("--port expects a number between 0 and 65535");
-                    }
-
-                    port = parsed;
-                    break;
-                case "--open":
-                    open = true;
-                    break;
-                case "--read-ci-usage":
-                    readCiUsage = true;
-                    break;
-                case "--emails":
-                    emails = true;
-                    break;
-                case "--all-accounts":
-                    allAccounts = true;
-                    break;
-                case "--version":
-                    showVersion = true;
-                    break;
-                case "--help" or "-h" or "/?":
-                    showHelp = true;
-                    break;
-                default:
-                    break;
-            }
-
-            index++;
         }
 
-        if (emails && !readCiUsage)
+        return subcommandArgs.Count > 0
+            ? (parsed with { SubcommandArgs = subcommandArgs }).Validated()
+            : parsed.Validated();
+    }
+
+    private static int? ParsePort(string text) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is >= 0 and <= 65535
+            ? port
+            : null;
+
+    private static bool IsHelp(string argument) => argument is "--help" or "-h" or "/?";
+
+    private StartupArguments WithSwitch(string argument) => argument switch
+    {
+        "--open" => this with { Open = true },
+        "--read-ci-usage" => this with { ReadCiUsage = true },
+        "--emails" => this with { Emails = true },
+        "--all-accounts" => this with { AllAccounts = true },
+        "--version" => this with { ShowVersion = true },
+        _ when IsHelp(argument) => this with { ShowHelp = true },
+        _ when CliCommands.IsSubcommand(argument) => this with { Subcommand = argument },
+        _ => this,
+    };
+
+    private Result<StartupArguments, string> Validated()
+    {
+        if (Emails && !ReadCiUsage)
         {
             return Result<StartupArguments, string>.Failure("--emails is valid only with --read-ci-usage");
         }
 
-        if (allAccounts && !readCiUsage)
-        {
-            return Result<StartupArguments, string>.Failure("--all-accounts is valid only with --read-ci-usage");
-        }
-
-        return Result<StartupArguments, string>.Success(new StartupArguments(
-            configPath,
-            port,
-            open,
-            showVersion,
-            showHelp,
-            readCiUsage,
-            emails,
-            allAccounts,
-            subcommand,
-            subcommandArgs.Count > 0 ? subcommandArgs : null));
+        return AllAccounts && !ReadCiUsage
+            ? Result<StartupArguments, string>.Failure("--all-accounts is valid only with --read-ci-usage")
+            : Result<StartupArguments, string>.Success(this);
     }
 }

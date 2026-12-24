@@ -35,12 +35,7 @@ internal sealed record UsageBucketState(
     public UsageBucketState Merge(UsageSnapshot incoming)
     {
         ArgumentNullException.ThrowIfNull(incoming);
-        DateTimeOffset? sessionlessAt = SessionlessReadAt;
-        if (IsSessionlessRead(incoming) && (sessionlessAt is null || incoming.CapturedAt > sessionlessAt))
-        {
-            sessionlessAt = incoming.CapturedAt;
-        }
-
+        DateTimeOffset? sessionlessAt = LatestSessionlessRead(incoming);
         foreach (UsageBucketKey stale in Buckets
             .Where(bucket => bucket.Key.Kind == LimitKind.Session && bucket.Value.CapturedAt < sessionlessAt)
             .Select(static bucket => bucket.Key)
@@ -68,14 +63,7 @@ internal sealed record UsageBucketState(
             sessionlessAt = null;
         }
 
-        ExtraUsageState? extraUsage = Current.ExtraUsage;
-        DateTimeOffset? extraUsageAt = ExtraUsageCapturedAt;
-        if (incoming.ExtraUsage is not null && (extraUsageAt is null || incoming.CapturedAt > extraUsageAt))
-        {
-            extraUsage = incoming.ExtraUsage;
-            extraUsageAt = incoming.CapturedAt;
-        }
-
+        (ExtraUsageState? extraUsage, DateTimeOffset? extraUsageAt) = LatestExtraUsage(incoming);
         UsageSnapshot merged = new(
             incoming.Account,
             incoming.CapturedAt > Current.CapturedAt ? incoming.CapturedAt : Current.CapturedAt,
@@ -84,6 +72,16 @@ internal sealed record UsageBucketState(
             extraUsage);
         return new UsageBucketState(merged, Buckets, sessionlessAt, extraUsageAt);
     }
+
+    private DateTimeOffset? LatestSessionlessRead(UsageSnapshot incoming) =>
+        IsSessionlessRead(incoming) && (SessionlessReadAt is null || incoming.CapturedAt > SessionlessReadAt)
+            ? incoming.CapturedAt
+            : SessionlessReadAt;
+
+    private (ExtraUsageState? State, DateTimeOffset? CapturedAt) LatestExtraUsage(UsageSnapshot incoming) =>
+        incoming.ExtraUsage is not null && (ExtraUsageCapturedAt is null || incoming.CapturedAt > ExtraUsageCapturedAt)
+            ? (incoming.ExtraUsage, incoming.CapturedAt)
+            : (Current.ExtraUsage, ExtraUsageCapturedAt);
 
     private QuotaSource MergeSource(UsageSnapshot incoming, bool isSessionless)
     {

@@ -28,15 +28,7 @@ internal static partial class KeyCreditReset
             Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(organization, Name, CancellationToken.None);
             if (visibility.IsFailure)
             {
-                if (visibility.Error.Status == 404 && !visibility.Error.RateLimited)
-                {
-                    LogAbsent(logger, Name, organization);
-                }
-                else
-                {
-                    LogNotSet(logger, Name, organization, visibility.Error.Message);
-                }
-
+                LogUnread(logger, organization, visibility.Error);
                 if (visibility.Error.RateLimited)
                 {
                     return true;
@@ -62,6 +54,18 @@ internal static partial class KeyCreditReset
         }
 
         return false;
+    }
+
+    private static void LogUnread(ILogger logger, string organization, GhApiFailure failure)
+    {
+        if (failure.Status == 404 && !failure.RateLimited)
+        {
+            LogAbsent(logger, Name, organization);
+        }
+        else
+        {
+            LogNotSet(logger, Name, organization, failure.Message);
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Name} in org {Organization} set to {Stamp}")]
