@@ -401,6 +401,24 @@ public sealed class LiveAlertsAndSseTests
     }
 
     [Fact]
+    public async Task EventsSseReplaysOnlyTheRequestedRecentEventsWithoutLastEventId()
+    {
+        await using var factory = new AppFactory();
+        using HttpClient client = factory.CreateClient();
+        AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
+
+        _ = bus.Publish(AppEventTypes.RosterChanged, new JsonObject { ["seqTag"] = "first" });
+        AppEvent second = bus.Publish(AppEventTypes.RosterChanged, new JsonObject { ["seqTag"] = "second" });
+        AppEvent third = bus.Publish(AppEventTypes.RosterChanged, new JsonObject { ["seqTag"] = "third" });
+
+        string frames = await ReadEventsAsync(client, "/api/events?replay=2", lastEventId: null, expectedEvents: 2);
+        frames.ShouldContain("event: roster_changed");
+        frames.ShouldNotContain("seqTag\":\"first\"");
+        frames.ShouldContain($"id: {bus.Epoch}-{second.Sequence}");
+        frames.ShouldContain($"id: {bus.Epoch}-{third.Sequence}");
+    }
+
+    [Fact]
     public async Task EventsSseHonorsLastEventIdAndEmitsResyncRequiredWhenBehindRingBuffer()
     {
         await using var factory = new AppFactory();
@@ -745,14 +763,19 @@ public sealed class LiveAlertsAndSseTests
     private static string[] Accounts(JsonObject page) =>
         [.. page["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
 
-    private static async Task<string> ReadEventsAsync(HttpClient client, string url, string lastEventId, int expectedEvents)
+    private static async Task<string> ReadEventsAsync(HttpClient client, string url, string? lastEventId, int expectedEvents)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(Token);
         cts.CancelAfter(TimeSpan.FromSeconds(5));
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, UriKind.Relative));
-        request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
+        if (lastEventId is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
+        }
+
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("text/event-stream");
         return await ReadSseFramesAsync(response, expectedEvents, cts.Token);
     }
 
