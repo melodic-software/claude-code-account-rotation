@@ -67,10 +67,6 @@ function ciRoleLabel(role) {
   return base + (role.repository ? ` (${role.repository.split("/")[1]})` : "");
 }
 
-export function ciTag(roster) {
-  return roster && (roster.ciTokenGeneratedOn || (roster.ciRoles || []).length) ? "CI" : null;
-}
-
 const MS_PER_DAY = 86400000;
 const TOKEN_EXPIRY_DAYS = 365;
 const TOKEN_WARN_DAYS = 30;

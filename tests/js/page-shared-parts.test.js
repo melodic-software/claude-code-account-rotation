@@ -16,12 +16,6 @@ const {
   keyAccounts,
   oldCredentialQuestion,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
-const {
-  creditsLine,
-} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js");
-const {
-  historyLines,
-} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/format.js");
 
 const loadMod = (name) => import(pathToFileURL(path.join(WWWROOT, "modules", name)).href);
 
@@ -51,7 +45,7 @@ const facts = (root) =>
       return [dt.textContent, dd.className, dd.collectText()];
     });
 
-test("history lines and parts name the secret, the place and both accounts", () => {
+test("history parts name the secret, the place and both accounts", () => {
   const entry = {
     at: "2026-12-01T10:30:00Z",
     role: { prefix: "PR", repository: "octo/lanes" },
@@ -82,14 +76,10 @@ test("history lines and parts name the secret, the place and both accounts", () 
     moved: "no account \u2192 no account",
     via: "",
   });
-  assert.deepEqual(historyLines([entry]), [
-    "2026-12-01 10:30 UTC \u00b7 PR in octo/lanes token: a@example.com \u2192 no account (page)",
-  ]);
 });
 
-test("extra usage wording differs only in prefix and case", () => {
+test("extra usage says off with its reason and the spend limit, and on without a reason", () => {
   const off = { enabled: false, disabledReason: "out_of_credits", spendLimitReached: true };
-  assert.equal(creditsLine(off), "Extra usage: off (out of credits); spend limit reached");
   assert.equal(creditsValue(off), "Off (out of credits); spend limit reached");
   assert.equal(creditsValue({ enabled: true, disabledReason: "out_of_credits" }), "On");
 });

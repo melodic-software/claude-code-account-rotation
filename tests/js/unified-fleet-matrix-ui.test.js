@@ -713,9 +713,6 @@ test("review regressions: remote-held login suppression, active peer-pull handof
   const { liveHoldersMap } = await loadMod("assign-logic.js");
   const { renderFleetStrip } = await loadMod("fleet-strip.js");
   const { renderLedgerGrid } = await loadMod("ledger-grid.js");
-  const { resolveMatrixCell } = await import(
-    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/matrix-cells.js"
-  );
   const makeTarget = (side, state, canSwitch, canRelease) => ({
     machineId: "laptop",
     machineLabel: "Laptop",
@@ -789,25 +786,6 @@ test("review regressions: remote-held login suppression, active peer-pull handof
   });
 
   const api = { isBusy: () => false, showToast: () => {} };
-  const wslLane = {
-    isLocal: true,
-    isNative: false,
-    machineId: "desktop",
-    machineLabel: "Desktop",
-    side: "wsl",
-    label: "WSL",
-    online: true,
-    sideObj: sides[0],
-  };
-  const localWslCell = resolveMatrixCell(
-    liveWithPeerPull,
-    wslLane,
-    dashboard,
-    dashboard.accounts,
-    api,
-  );
-  assert.equal(localWslCell.state, "handoff");
-  assert.equal(localWslCell.prefix, "handoff");
 
   await withFakeDom(async () => {
     const strip = renderFleetStrip({
@@ -841,6 +819,11 @@ test("review regressions: remote-held login suppression, active peer-pull handof
       grid.findAll((n) => n.className === "head-mobile").map((n) => n.textContent),
       ["7d", "Sides"],
     );
+    const localWslCell = grid
+      .findAll((n) => n.dataset.email === "live-pull@example.com")[0]
+      .findAll((n) => n.dataset.machine === "desktop-01" && n.dataset.side === "wsl")[0];
+    assert.equal(localWslCell.dataset.state, "handoff");
+    assert.equal(localWslCell.findAll((n) => n.className === "seg-glyph")[0].textContent, "\u2199");
     const remoteRow = grid.findAll((n) => n.dataset.email === "remote-only@example.com")[0];
     assert.equal(remoteRow.findAll((n) => n.className.includes("fix")).length, 0);
     assert.equal(remoteRow.findAll((n) => n.className.includes("needs-login")).length, 0);
