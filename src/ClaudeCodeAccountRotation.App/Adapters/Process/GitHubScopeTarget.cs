@@ -11,7 +11,7 @@ internal enum GitHubScopeKind
     Repository,
 }
 
-internal sealed partial record GitHubScopeTarget
+internal sealed record GitHubScopeTarget
 {
     public GitHubScopeTarget(GitHubScopeKind scope, string owner)
     {
@@ -54,7 +54,7 @@ internal sealed partial record GitHubScopeTarget
     {
         if (scope == GitHubScopeKind.Repository)
         {
-            if (!RepositoryPattern().IsMatch(owner) || owner.Split('/')[1] is "." or "..")
+            if (!CiTokenSecret.IsRepository(owner) || owner.Split('/')[1] is "." or "..")
             {
                 throw new ArgumentException("A repository target must be in valid owner/name form.", nameof(owner));
             }
@@ -62,17 +62,11 @@ internal sealed partial record GitHubScopeTarget
             return;
         }
 
-        if (!OwnerPattern().IsMatch(owner))
+        if (!CiTokenSecret.IsOwner(owner))
         {
             throw new ArgumentException("An organization or enterprise target must be a valid GitHub login or slug.", nameof(owner));
         }
     }
-
-    [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex OwnerPattern();
-
-    [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9._-]{1,100}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex RepositoryPattern();
 }
 
 internal static partial class ActionsScopePath

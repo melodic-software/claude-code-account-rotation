@@ -50,7 +50,7 @@ internal static class SessionFamilySelector
             return false;
         }
 
-        CredentialPair? pair = await TryReadParkedAsync(slotPath, context, cancellationToken);
+        CredentialPair? pair = await context.Pairs.TryReadParkedAsync(slotPath, cancellationToken);
         if (pair is null)
         {
             return false;
@@ -62,20 +62,5 @@ internal static class SessionFamilySelector
         }
 
         return !context.Quota.IsLoginDead(account, pair.Fingerprint, context.Now);
-    }
-
-    public static async Task<CredentialPair?> TryReadParkedAsync(
-        string slotPath,
-        SelectionContext context,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await context.Pairs.ReadParkedAsync(slotPath, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 }

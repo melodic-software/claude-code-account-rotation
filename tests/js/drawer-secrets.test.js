@@ -258,6 +258,43 @@ test("quick assign waits for the limit-stop answer when another account holds th
   });
 });
 
+test("quick assign drops an unanswered limit-stop question when the next role needs none", async () => {
+  await withPanels(async ({ buildQuickAssignPanel }, fakeDocument) => {
+    const sent = [];
+    const api = makeStubApi({
+      send: async (_path, _method, body) => {
+        sent.push(body.rows[0].role.tokenSecret);
+        return { ok: false, body: { message: "no" } };
+      },
+    });
+    const account = makeAccount(EMAIL);
+    const dashboard = makeSampleDashboard([account, makeAccount("beta@example.com")]);
+    const [reviews] = dashboard.laneCatalog.roles;
+    const tokenSecret = "SPARE_CLAUDE_CODE_OAUTH_TOKEN";
+    dashboard.laneCatalog.roles.push({ ...reviews, prefix: "SPARE", tokenSecret });
+    dashboard.accounts[1].usage = { limits: [] };
+    dashboard.accounts[1].roster.ciRoles = [{ ...reviews, tokenSetOn: "2026-11-01" }];
+    const panel = buildQuickAssignPanel({
+      account,
+      dashboard,
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    fakeDocument.body.appendChild(panel);
+    const questions = () => panel.findAll((node) => node.className === "limit-stops").length;
+
+    await submit(panel);
+    assert.equal(questions(), 1);
+    const picker = byTag(panel, "SELECT")[0];
+    picker.value = "1";
+    picker.dispatch("change");
+    await submit(panel);
+    assert.deepEqual(sent, [tokenSecret]);
+    assert.equal(questions(), 0);
+  });
+});
+
 test("quick assign prompts on LiveHolderConflict and retries with allowLiveOverlap when confirmed", async () => {
   await withPanels(async ({ buildQuickAssignPanel }, fakeDocument) => {
     const calls = [];

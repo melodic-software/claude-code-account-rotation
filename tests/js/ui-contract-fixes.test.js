@@ -92,6 +92,9 @@ class FakeNode {
       this.dispatch("click");
     }
   }
+  querySelector() {
+    return null;
+  }
   findAll(pred, out = []) {
     if (pred(this)) {
       out.push(this);

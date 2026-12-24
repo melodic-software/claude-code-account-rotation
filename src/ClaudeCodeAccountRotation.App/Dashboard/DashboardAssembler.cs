@@ -135,7 +135,7 @@ internal sealed partial class DashboardAssembler(
         bool cliLoggedOut = cliLoggedOutSentence is not null;
         IReadOnlyList<WslSideState> sides = await coordinator.ReadSidesAsync(cancellationToken);
 
-        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, profiles, _liveOwner, cancellationToken, slots.LocalMachine);
+        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, profiles, _liveOwner, slots.LocalMachine, cancellationToken);
         FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
         string FormatSessionHolder(HolderRecord record) => FormatHolderDisplayLabel(record, fleet);
 
