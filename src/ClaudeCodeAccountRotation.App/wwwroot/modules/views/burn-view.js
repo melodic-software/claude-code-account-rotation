@@ -205,40 +205,70 @@ function buildAlertSmartRotateButton(alert, dashboard, api) {
         sourceAccount: alertEmail,
         roles: alertRoles,
         expectedCurrentAccount: alertEmail,
+        force: true,
       }
-    : {};
+    : { force: true };
   return buildBusyAlertButton("btn primary sm", smartKey, "Smart rotate CI", api, () => {
     void api.smartRotateCi(payload);
   });
 }
 
+const MAX_INLINE_ALERT_ROLES = 2;
+
 function buildAlertRowItem(alert, spareActions, dashboard, api) {
   const item = el("li", `alert-item ${alert.kind}`);
+  const main = el("div", "alert-item-main");
   const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
   text.title = `${alert.title}\n${alert.text}`;
-  item.appendChild(text);
+  main.appendChild(text);
 
   const actions = spareActions[alert.first] || [];
-  const roles = el("div", "alert-roles");
-  for (const action of actions) {
-    const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
-    const btn = buildBusyAlertButton(
-      "btn secondary sm",
-      actionKey,
-      `Move ${roleTitle(alertRole(action.label))}`,
-      api,
-      () => api.assignToBestSpare(action),
-    );
-    btn.title = action.label;
-    btn.setAttribute("aria-label", action.label);
-    roles.appendChild(btn);
-  }
+  const primaryActions = el("div", "alert-roles");
   const smartBtn = buildAlertSmartRotateButton(alert, dashboard, api);
   if (smartBtn) {
-    roles.appendChild(smartBtn);
+    primaryActions.appendChild(smartBtn);
   }
-  if (roles.children.length) {
-    item.appendChild(roles);
+  if (actions.length <= MAX_INLINE_ALERT_ROLES) {
+    for (const action of actions) {
+      const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
+      const btn = buildBusyAlertButton(
+        "btn secondary sm",
+        actionKey,
+        `Move ${roleTitle(alertRole(action.label))}`,
+        api,
+        () => api.assignToBestSpare(action),
+      );
+      btn.title = action.label;
+      btn.setAttribute("aria-label", action.label);
+      primaryActions.appendChild(btn);
+    }
+  }
+  if (primaryActions.children.length) {
+    main.appendChild(primaryActions);
+  }
+  item.appendChild(main);
+
+  if (actions.length > MAX_INLINE_ALERT_ROLES) {
+    const details = el("details", "alert-individual-roles");
+    const alertEmail = alert.account || dashboard.alerts?.[alert.first]?.account || alert.first;
+    details.dataset.disclosureKey = `alert-roles:${alertEmail}:${alert.kind}`;
+    details.appendChild(el("summary", null, `Move individual roles (${actions.length})`));
+    const roleBtns = el("div", "alert-roles");
+    for (const action of actions) {
+      const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
+      const btn = buildBusyAlertButton(
+        "btn secondary sm",
+        actionKey,
+        `Move ${roleTitle(alertRole(action.label))}`,
+        api,
+        () => api.assignToBestSpare(action),
+      );
+      btn.title = action.label;
+      btn.setAttribute("aria-label", action.label);
+      roleBtns.appendChild(btn);
+    }
+    details.appendChild(roleBtns);
+    item.appendChild(details);
   }
   return item;
 }
