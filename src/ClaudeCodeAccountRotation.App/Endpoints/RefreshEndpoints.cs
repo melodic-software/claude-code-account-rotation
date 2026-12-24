@@ -52,11 +52,11 @@ internal static class RefreshEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        mutations.MapPost("/refresh", static (
-            QuotaRefreshWorker worker,
-            QuotaState state,
-            TimeProvider timeProvider) =>
-                Start(worker, state, timeProvider, RefreshRequest.All));
+        mutations.MapPost("/refresh", static async (
+            bool? wait,
+            HttpContext http,
+            CancellationToken cancellationToken) =>
+                await RefreshAllAsync(http.RequestServices, wait == true, cancellationToken));
 
         mutations.MapPost("/refresh/ci-roles", static async (
             bool? wait,
@@ -90,13 +90,14 @@ internal static class RefreshEndpoints
 
         mutations.MapPost("/accounts/{email}/refresh", static async (
             string email,
+            bool? wait,
             HttpContext http,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
             return target.IsFailure
                 ? Results.BadRequest(new { error = target.Error })
-                : await RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken);
+                : await RefreshAccountAsync(target.Value, http.RequestServices, cancellationToken, wait == true);
         });
 
         mutations.MapPost("/hooks/rate-limit", static async (
@@ -119,10 +120,49 @@ internal static class RefreshEndpoints
         });
     }
 
+    public static readonly TimeSpan DefaultBoundedWait = TimeSpan.FromSeconds(45);
+
+    internal static async Task<IResult> RefreshAllAsync(
+        IServiceProvider provider,
+        bool wait,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        QuotaRefreshWorker worker = provider.GetRequiredService<QuotaRefreshWorker>();
+        QuotaState state = provider.GetRequiredService<QuotaState>();
+        TimeProvider timeProvider = provider.GetRequiredService<TimeProvider>();
+
+        if (!wait)
+        {
+            return Start(worker, state, timeProvider, RefreshRequest.All);
+        }
+
+        if (Claim(worker, state, timeProvider, RefreshRequest.All) is IResult refused)
+        {
+            return refused;
+        }
+
+        Task run = state.CurrentRun;
+        using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CiRoleWaitDelay? delay = provider.GetService<CiRoleWaitDelay>();
+        Task timeoutTask = delay is null ? Task.Delay(DefaultBoundedWait, ceiling.Token) : delay(DefaultBoundedWait, ceiling.Token);
+        bool finished = await Task.WhenAny(run, timeoutTask) == run;
+        await ceiling.CancelAsync();
+        return Results.Json(
+            new
+            {
+                started = true,
+                finished,
+                summary = state.LastPassSummary?.ToDictionary(static pair => pair.Key.ToString(), static pair => pair.Value),
+            },
+            statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
+    }
+
     internal static async Task<IResult> RefreshAccountAsync(
         AccountEmail target,
         IServiceProvider provider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool wait = false)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ClaudeStateFile stateFile = provider.GetRequiredService<ClaudeStateFile>();
@@ -133,11 +173,35 @@ internal static class RefreshEndpoints
             return Results.NotFound(new { error = "This machine has no account called " + target.Value + "." });
         }
 
-        return Start(
-            provider.GetRequiredService<QuotaRefreshWorker>(),
-            provider.GetRequiredService<QuotaState>(),
-            provider.GetRequiredService<TimeProvider>(),
-            RefreshRequest.One(target));
+        QuotaRefreshWorker worker = provider.GetRequiredService<QuotaRefreshWorker>();
+        QuotaState state = provider.GetRequiredService<QuotaState>();
+        TimeProvider timeProvider = provider.GetRequiredService<TimeProvider>();
+        if (!wait)
+        {
+            return Start(worker, state, timeProvider, RefreshRequest.One(target));
+        }
+
+        if (Claim(worker, state, timeProvider, RefreshRequest.One(target)) is IResult refused)
+        {
+            return refused;
+        }
+
+        Task run = state.CurrentRun;
+        using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CiRoleWaitDelay? delay = provider.GetService<CiRoleWaitDelay>();
+        Task timeoutTask = delay is null ? Task.Delay(DefaultBoundedWait, ceiling.Token) : delay(DefaultBoundedWait, ceiling.Token);
+        bool finished = await Task.WhenAny(run, timeoutTask) == run;
+        await ceiling.CancelAsync();
+        RefreshOutcome? outcome = state.OutcomeFor(target);
+        return Results.Json(
+            new
+            {
+                started = true,
+                finished,
+                email = target.Value,
+                refresh = DashboardAssembler.Refresh(outcome),
+            },
+            statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
     }
 
     /// <summary>
@@ -150,7 +214,7 @@ internal static class RefreshEndpoints
             ?? Results.Json(new { started = true }, statusCode: StatusCodes.Status202Accepted);
 
     /// <summary>Starts the pass, or returns the 409 that says why not.</summary>
-    private static IResult? Claim(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request)
+    internal static IResult? Claim(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (state.LockedUntil(now) is DateTimeOffset until)
@@ -167,7 +231,7 @@ internal static class RefreshEndpoints
     /// counts, because its card exists and its Refresh button must answer with
     /// "no credentials" rather than with a 404 the page has no card to attach.
     /// </summary>
-    private static async Task<bool> KnownAsync(
+    internal static async Task<bool> KnownAsync(
         AccountEmail account,
         ClaudeStateFile stateFile,
         ProfileFolderStore profiles,

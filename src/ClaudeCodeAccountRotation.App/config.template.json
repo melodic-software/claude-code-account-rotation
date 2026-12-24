@@ -22,5 +22,8 @@
   "admittedSubscriptionTiers": null,
   "admittedRateLimitTiers": null,
   "machine": null,
-  "remotePeers": null
+  "remotePeers": null,
+  "observability": null,
+  "ciAutomation": null,
+  "ui": null
 }

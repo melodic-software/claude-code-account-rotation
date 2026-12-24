@@ -1,5 +1,6 @@
 using System.Globalization;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
@@ -74,7 +75,41 @@ internal enum RefreshOutcomeKind
 /// carry the file's path. <paramref name="RetryAt"/> is set only when something
 /// external says when to come back.
 /// </summary>
-internal sealed record RefreshOutcome(RefreshOutcomeKind Kind, string Message, DateTimeOffset? RetryAt, DateTimeOffset RecordedAt);
+internal sealed record RefreshOutcome(
+    RefreshOutcomeKind Kind,
+    string Message,
+    DateTimeOffset? RetryAt,
+    DateTimeOffset RecordedAt,
+    RefreshFailureReason? FailureReason = null,
+    string? RecoveryHint = null)
+{
+    public RefreshFailureReason EffectiveFailureReason =>
+        FailureReason ?? DeriveFailureReason(Kind, Message);
+
+    public string? EffectiveRecoveryHint =>
+        RecoveryHint ?? RefreshMessages.RecoveryHintFor(EffectiveFailureReason);
+
+    internal static RefreshFailureReason DeriveFailureReason(RefreshOutcomeKind kind, string message) => kind switch
+    {
+        RefreshOutcomeKind.Read => RefreshFailureReason.None,
+        RefreshOutcomeKind.SessionWillRefresh => RefreshFailureReason.SessionWillRefresh,
+        RefreshOutcomeKind.HeldElsewhere => RefreshFailureReason.HeldElsewhere,
+        RefreshOutcomeKind.LoginDead => message is RefreshMessages.LoginPresumedDead or RefreshMessages.LoginPausedOnRoster
+            ? RefreshFailureReason.LoginPresumedDead
+            : RefreshFailureReason.LoginDead,
+        RefreshOutcomeKind.RateLimited => RefreshFailureReason.RateLimited,
+        RefreshOutcomeKind.Skipped => message == RefreshMessages.Paused
+            ? RefreshFailureReason.Paused
+            : RefreshFailureReason.Skipped,
+        RefreshOutcomeKind.NeedsLogin => RefreshFailureReason.NeedsLogin,
+        RefreshOutcomeKind.BudgetRefused => RefreshFailureReason.BudgetRefused,
+        RefreshOutcomeKind.Stranded => RefreshFailureReason.Stranded,
+        RefreshOutcomeKind.Lost => RefreshFailureReason.Lost,
+        RefreshOutcomeKind.TokenRefreshFailed => RefreshFailureReason.TokenRefreshFailed,
+        RefreshOutcomeKind.ReadFailed => RefreshFailureReason.ReadFailed,
+        _ => RefreshFailureReason.Skipped,
+    };
+}
 
 /// <summary>
 /// Every sentence a card can show for a refresh. They live together so the set
@@ -125,6 +160,31 @@ internal static class RefreshMessages
 
     /// <summary>A read another side made for the leader, with its own live access token.</summary>
     public static string ReadBy(SideName side) => "read just now through " + side.Value;
+
+    public static string ReadByRemotePeer(string peerLabel) => "read just now through " + peerLabel;
+
+    public static string RemotePeerUnreachable(string peerLabel) => "held on " + peerLabel + ", which could not be reached for refresh";
+
+    public static string RemotePeerDetail(string peerLabel, string detail) => "on " + peerLabel + ": " + detail;
+
+    public static string? RecoveryHintFor(RefreshFailureReason reason) => reason switch
+    {
+        RefreshFailureReason.None => null,
+        RefreshFailureReason.SessionWillRefresh => "Run a quick Claude Code command on the active side or click Refresh once its session renews the token.",
+        RefreshFailureReason.HeldElsewhere => "Ensure the machine or side holding this account is online, then retry Refresh.",
+        RefreshFailureReason.LoginDead => "Click Log in again to re-authenticate this account.",
+        RefreshFailureReason.LoginPresumedDead => "Click Switch to retry the paused login once, or click Log in again.",
+        RefreshFailureReason.RateLimited => "Wait until the rate-limit lockout clears before refreshing again.",
+        RefreshFailureReason.Paused => "Resume this account on the roster to include it in automatic and manual refreshes.",
+        RefreshFailureReason.NeedsLogin => "Click Log in to sign this account in on this machine.",
+        RefreshFailureReason.BudgetRefused => "Wait for the per-account refresh gap to pass before refreshing again.",
+        RefreshFailureReason.Stranded => "Click Refresh on this card or restart the tool to restore the stranded credentials.",
+        RefreshFailureReason.Lost => "Click Log in again to replace the lost credential pair.",
+        RefreshFailureReason.TokenRefreshFailed => "Retry Refresh in a minute; if this repeats, click Log in again.",
+        RefreshFailureReason.ReadFailed => "Check connectivity and retry Refresh.",
+        RefreshFailureReason.Skipped => "Wait for the in-progress credential operation to finish, then retry Refresh.",
+        _ => null,
+    };
 
     /// <summary>The other side's live access token is expired or was rejected; its session renews it.</summary>
     public static string SessionWillRefreshOn(SideName side) => "the session on " + side.Value + " will refresh; refresh again after it does";

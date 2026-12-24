@@ -7,12 +7,22 @@ import {
   uniqueName,
   viewAnnouncement,
 } from "./domain.js";
-import { fleetSyncSummary } from "./fleet-domain.js";
+import { fleetSyncSummary, resolveSelectedMachine } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
 import { resolveEffectiveMachineFilter } from "./ledger-filters.js";
 import { apiKeyCheckToast, filterCounts, keptKeyToast, refused } from "./roles.js";
-import { createStore } from "./store.js";
+import {
+  createStore,
+  hasStoredView,
+  statePatchFromUiPreferences,
+  uiPreferencesFromState,
+} from "./store.js";
+import { attachStudioApi, saveServerSettings } from "./studio-api.js";
+
+export { saveServerSettings } from "./studio-api.js";
+
+import { applyUiPreferences, createStudioDrawer, syncActionButtons } from "./studio-drawer.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";
 import { renderBurnView } from "./views/burn-view.js";
@@ -78,23 +88,6 @@ function runWithViewTransition(fn) {
   fn();
 }
 
-function applyTheme(theme) {
-  const root = document.documentElement;
-  const current = root.getAttribute("data-theme") || "system";
-  if (current !== theme) {
-    root.setAttribute("data-theme-switching", "");
-  }
-  if (theme === "system") {
-    root.removeAttribute("data-theme");
-  } else {
-    root.setAttribute("data-theme", theme);
-  }
-  if (current !== theme) {
-    void root.offsetHeight;
-    root.removeAttribute("data-theme-switching");
-  }
-}
-
 function buildNavLink(tab, active, badgeCount, compact, onSelect) {
   const btn = el("button", `nav-item${active ? " active" : ""}`);
   btn.type = "button";
@@ -124,7 +117,7 @@ function buildSegControl(choices, current, onPick) {
   return seg;
 }
 
-function buildViewSettingsPopover(state, onStateChange, wasOpen) {
+function buildViewSettingsPopover(state, onStateChange, wasOpen, onOpenStudio) {
   const details = el("details", "settings-flyout");
   details.open = Boolean(wasOpen);
   const summary = el("summary", "btn quiet sm icon-inline");
@@ -150,6 +143,18 @@ function buildViewSettingsPopover(state, onStateChange, wasOpen) {
     ["dark", "Dark", "moon"],
   ];
   pop.appendChild(buildSegControl(themes, state.theme, (theme) => onStateChange({ theme })));
+
+  if (onOpenStudio) {
+    const studioFoot = el("div", "flyout-foot");
+    const openBtn = el("button", "btn primary sm", "Theme & policy studio");
+    openBtn.type = "button";
+    openBtn.addEventListener("click", () => {
+      details.open = false;
+      onOpenStudio();
+    });
+    studioFoot.appendChild(openBtn);
+    pop.appendChild(studioFoot);
+  }
 
   details.appendChild(pop);
   return details;
@@ -279,6 +284,7 @@ export function startApp(runtime) {
     "/modules/drawer.css",
     "/modules/overlays.css",
     "/modules/fleet-peers.css",
+    "/modules/studio.css",
   ]) {
     if (!document.querySelector(`link[href="${href}"]`)) {
       const sheet = document.createElement("link");
@@ -288,7 +294,10 @@ export function startApp(runtime) {
     }
   }
   const { api, initialDashboard, initialSides, initialRemoteControl } = runtime;
-  const store = createStore(safeStorage());
+  attachStudioApi(api);
+  const storage = safeStorage();
+  const hadStoredView = hasStoredView(storage);
+  const store = createStore(storage);
   const hashTab = readTabFromHash();
   if (hashTab && hashTab !== store.getState().tab) {
     store.setState({ tab: hashTab });
@@ -307,6 +316,24 @@ export function startApp(runtime) {
   const viewStatus = document.getElementById("view-status");
   const inspectorHost = document.getElementById("inspector-host");
   const drawer = createInspectorDrawer(inspectorHost);
+  let studioHost = document.getElementById("studio-host");
+  if (!studioHost) {
+    studioHost = el("div", "studio-host");
+    studioHost.id = "studio-host";
+    document.body.appendChild(studioHost);
+  }
+  const studio = createStudioDrawer(studioHost, {
+    api,
+    onStateChange: (patch) => onStateChange(patch, true),
+    onPolicyChange: () => renderAll(true, { skipStudio: true }),
+    onSaveServer: (uiPrefs, policyPatch) => {
+      if (uiPrefs != null) {
+        clearTimeout(uiSyncTimer);
+        uiSyncTimer = null;
+      }
+      return saveServerSettings(api, uiPrefs, policyPatch);
+    },
+  });
 
   let dashboard = initialDashboard;
   let sides = initialSides || [];
@@ -315,16 +342,40 @@ export function startApp(runtime) {
   let drawerFocusLanes = false;
   let connectionError = "";
   let renderedTab = null;
+  let uiSyncTimer = null;
+  let uiDirty = false;
 
   function pruneStaleMachineFilter(nextDashboard) {
     if (!nextDashboard || !Array.isArray(nextDashboard.remotePeers)) {
       return;
     }
-    const current = store.getState().machineFilter;
-    const effective = resolveEffectiveMachineFilter(current, nextDashboard);
-    if (effective !== current) {
-      store.setState({ machineFilter: effective });
+    const st = store.getState();
+    const effective = resolveEffectiveMachineFilter(st.machineFilter, nextDashboard);
+    const effectiveSelected = resolveSelectedMachine(st.selectedMachine, nextDashboard);
+    const patch = {};
+    if (effective !== st.machineFilter) {
+      patch.machineFilter = effective;
     }
+    if (effectiveSelected !== st.selectedMachine) {
+      patch.selectedMachine = effectiveSelected;
+    }
+    if (Object.keys(patch).length) {
+      store.setState(patch);
+    }
+  }
+
+  function isRefreshLocked(currentDashboard) {
+    if (!currentDashboard?.refresh) {
+      return false;
+    }
+    if (currentDashboard.refresh.inProgress) {
+      return true;
+    }
+    if (currentDashboard.refresh.lockedUntil) {
+      const at = Date.parse(currentDashboard.capturedAt) || Date.now();
+      return Date.parse(currentDashboard.refresh.lockedUntil) > at;
+    }
+    return false;
   }
 
   pruneStaleMachineFilter(dashboard);
@@ -345,13 +396,8 @@ export function startApp(runtime) {
         renderBanner();
       }
     },
-    onBusyChange(isBusy) {
-      for (const btn of navHost.querySelectorAll("button.nav-busy-target")) {
-        btn.disabled = Boolean(isBusy);
-      }
-      for (const btn of navHost.querySelectorAll("button.nav-refresh-btn")) {
-        btn.setAttribute("aria-busy", String(Boolean(isBusy)));
-      }
+    onBusyChange(isBusy, activeActions) {
+      updateNavBusyButtons(isBusy, activeActions);
     },
     onDashboard(nextDashboard, nextSides, nextRemote, force = false) {
       dashboard = nextDashboard;
@@ -397,11 +443,35 @@ export function startApp(runtime) {
     }, 50);
   }
 
-  function onStateChange(patch) {
+  const UI_SYNC_KEYS = [
+    "theme",
+    "preset",
+    "accentHue",
+    "shell",
+    "density",
+    "typography",
+    "radiusLg",
+  ];
+
+  function scheduleUiSync(state) {
+    if (typeof api.saveUiSettings !== "function") {
+      return;
+    }
+    clearTimeout(uiSyncTimer);
+    uiSyncTimer = setTimeout(() => {
+      void api.saveUiSettings(uiPreferencesFromState(state)).catch(() => null);
+    }, 350);
+  }
+
+  function onStateChange(patch, syncRemoteUi = false) {
     const prevTab = store.getState().tab;
     store.setState(patch);
     const st = store.getState();
-    applyTheme(st.theme);
+    applyUiPreferences(st);
+    if (syncRemoteUi || UI_SYNC_KEYS.some((key) => Object.hasOwn(patch, key))) {
+      uiDirty = true;
+      scheduleUiSync(st);
+    }
     const tabChanged = Boolean(patch.tab && patch.tab !== prevTab);
     if (tabChanged) {
       syncTabHash(st.tab);
@@ -496,6 +566,103 @@ export function startApp(runtime) {
     };
   }
 
+  function isNavActionBusy(key) {
+    return Boolean(
+      api.isActionInFlight?.(key) || (api.isActionInFlight === undefined && api.isBusy()),
+    );
+  }
+
+  function computeNavBusyState(isBusy, activeActions) {
+    const keyed = typeof activeActions?.has === "function";
+    const refreshInFlight = keyed ? activeActions.has("refresh:all") : Boolean(isBusy);
+    const stopInFlight = keyed ? activeActions.has("stop-service") : Boolean(isBusy);
+    return {
+      keyed,
+      refreshBusy: String(refreshInFlight || Boolean(dashboard?.refresh?.inProgress)),
+      disabledByKey: {
+        "refresh:all": refreshInFlight || isRefreshLocked(dashboard),
+        "stop-service": stopInFlight,
+      },
+    };
+  }
+
+  function updateNavBusyButtons(isBusy, activeActions) {
+    const { keyed, refreshBusy, disabledByKey } = computeNavBusyState(isBusy, activeActions);
+    for (const btn of navHost.querySelectorAll("button.nav-busy-target")) {
+      const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
+      btn.disabled = disabledByKey[key] ?? Boolean(isBusy);
+    }
+    for (const btn of navHost.querySelectorAll("button.nav-refresh-btn")) {
+      btn.setAttribute("aria-busy", refreshBusy);
+    }
+    if (keyed) {
+      syncActionButtons(activeActions);
+    }
+  }
+
+  function buildNavTools(state, settingsWasOpen) {
+    const tools = el("div", "nav-tools");
+    const refreshLocked = isRefreshLocked(dashboard);
+    const refreshBusy = Boolean(isNavActionBusy("refresh:all") || dashboard?.refresh?.inProgress);
+    const refreshBtn = iconTextButton(
+      "Refresh",
+      "refresh",
+      "btn secondary sm icon-inline nav-busy-target nav-refresh-btn",
+      () => {
+        if (!refreshBtn.disabled) {
+          api.refreshAll();
+        }
+      },
+    );
+    refreshBtn.dataset.actionKey = "refresh:all";
+    refreshBtn.disabled = refreshBusy || refreshLocked;
+    refreshBtn.setAttribute("aria-busy", String(refreshBusy));
+    refreshBtn.setAttribute("aria-label", "Refresh all accounts");
+    refreshBtn.title = refreshLocked
+      ? formatPassCaption(dashboard)
+      : "Refresh all accounts (press r)";
+    tools.appendChild(refreshBtn);
+
+    const addBtn = iconTextButton(
+      "Add an account",
+      "plus",
+      "btn quiet sm icon-inline",
+      openAddAccount,
+    );
+    addBtn.setAttribute("aria-label", "Add an account");
+    addBtn.title = "Add an account";
+    tools.appendChild(addBtn);
+
+    const studioBtn = iconTextButton(
+      "Studio",
+      "sparkles",
+      "btn quiet sm icon-inline studio-open-btn",
+      () => studio.open(store.getState()),
+    );
+    studioBtn.setAttribute("aria-label", "Theme and policy studio");
+    studioBtn.title = "Theme and policy studio";
+    tools.appendChild(studioBtn);
+
+    tools.appendChild(
+      buildViewSettingsPopover(state, onStateChange, settingsWasOpen, () =>
+        studio.open(store.getState()),
+      ),
+    );
+
+    const stopBtn = iconTextButton(
+      "Stop",
+      "power",
+      "btn quiet sm icon-inline stop-btn nav-busy-target",
+      () => api.stopService(),
+    );
+    stopBtn.dataset.actionKey = "stop-service";
+    stopBtn.disabled = isNavActionBusy("stop-service");
+    stopBtn.setAttribute("aria-label", "Stop service");
+    stopBtn.title = "Stop service";
+    tools.appendChild(stopBtn);
+    return tools;
+  }
+
   function populatePrimaryNav(state, badges, settingsWasOpen) {
     navHost.replaceChildren();
     const inner = el("div", "primary-nav-inner");
@@ -538,50 +705,14 @@ export function startApp(runtime) {
       );
     }
     inner.appendChild(links);
-
-    const tools = el("div", "nav-tools");
-    const refreshBtn = iconTextButton(
-      "Refresh",
-      "refresh",
-      "btn secondary sm icon-inline nav-busy-target nav-refresh-btn",
-      () => api.refreshAll(),
-    );
-    refreshBtn.disabled = api.isBusy();
-    refreshBtn.setAttribute("aria-busy", String(api.isBusy()));
-    refreshBtn.setAttribute("aria-label", "Refresh all accounts");
-    refreshBtn.title = "Refresh all accounts (press r)";
-    tools.appendChild(refreshBtn);
-
-    const addBtn = iconTextButton(
-      "Add an account",
-      "plus",
-      "btn quiet sm icon-inline",
-      openAddAccount,
-    );
-    addBtn.setAttribute("aria-label", "Add an account");
-    addBtn.title = "Add an account";
-    tools.appendChild(addBtn);
-
-    tools.appendChild(buildViewSettingsPopover(state, onStateChange, settingsWasOpen));
-
-    const stopBtn = iconTextButton(
-      "Stop",
-      "power",
-      "btn quiet sm icon-inline stop-btn nav-busy-target",
-      () => api.stopService(),
-    );
-    stopBtn.disabled = api.isBusy();
-    stopBtn.setAttribute("aria-label", "Stop service");
-    stopBtn.title = "Stop service";
-    tools.appendChild(stopBtn);
-    inner.appendChild(tools);
+    inner.appendChild(buildNavTools(state, settingsWasOpen));
     navHost.appendChild(inner);
   }
 
   function renderNav(force) {
     const state = store.getState();
     shellRoot.dataset.shell = state.shell;
-    applyTheme(state.theme);
+    applyUiPreferences(state);
     const activeEl = document.activeElement;
     const settingsWasOpen = Boolean(navHost.querySelector("details.settings-flyout[open]"));
     const navBusy =
@@ -627,11 +758,13 @@ export function startApp(runtime) {
       sides,
       remoteControl,
       state,
+      policy: studio.getPolicy(),
       api,
       onStateChange,
       onInspect: openInspector,
       onAddAccount: openAddAccount,
       onRerender: () => renderAll(true),
+      onAutomationChanged: reloadAutomationSettings,
       filterFlyoutOpen: filterWasOpen,
     };
 
@@ -700,7 +833,7 @@ export function startApp(runtime) {
     return !isTypingInDrawer && !hasOpenEditAccordion && !drawer.hasActiveSubpanel();
   }
 
-  function renderAll(force) {
+  function renderAll(force, options = {}) {
     renderBanner();
     renderNav(force);
     renderView(force);
@@ -709,7 +842,53 @@ export function startApp(runtime) {
     } else if (drawerMode) {
       drawer.updateContext(buildDrawerCtx());
     }
+    if (!options.skipStudio) {
+      studio.render(store.getState());
+    }
   }
+
+  function reloadAutomationSettings() {
+    if (typeof api.fetchAutomationSettings !== "function") {
+      return Promise.resolve(false);
+    }
+    return api
+      .fetchAutomationSettings()
+      .then((res) => {
+        if (studio.isPolicyDirty() || !res?.ok || !res.data) {
+          return false;
+        }
+        if (studio.setPolicy(res.data, { fromServer: true })) {
+          renderAll(true, { skipStudio: true });
+          return true;
+        }
+        return false;
+      })
+      .catch(() => false);
+  }
+
+  if (typeof api.fetchUiSettings === "function") {
+    void api
+      .fetchUiSettings()
+      .then((res) => {
+        if (uiDirty || !res?.ok || res.status === 204 || !res.data) {
+          return;
+        }
+        const skipUnconfigured = Object.hasOwn(res.data, "configured")
+          ? !res.data.configured
+          : hadStoredView;
+        if (skipUnconfigured) {
+          return;
+        }
+        const patch = statePatchFromUiPreferences(res.data);
+        if (patch) {
+          store.setState(patch);
+          applyUiPreferences(store.getState());
+          renderAll(true);
+        }
+      })
+      .catch(() => null);
+  }
+  void reloadAutomationSettings();
 
   function hasOpenDialog() {
     return Boolean(document.querySelector("dialog[open]"));
@@ -742,6 +921,7 @@ export function startApp(runtime) {
       event.altKey ||
       shellRoot.hidden ||
       !inspectorHost.hidden ||
+      studio.isOpen() ||
       hasOpenDialog() ||
       isEditableControl(document.activeElement)
     );
@@ -778,7 +958,7 @@ export function startApp(runtime) {
       onStateChange({ tab: tab.id });
       return;
     }
-    if (event.key === "r" && !api.isBusy()) {
+    if (event.key === "r" && !api.isBusy() && !isRefreshLocked(dashboard)) {
       event.preventDefault();
       api.refreshAll();
     }

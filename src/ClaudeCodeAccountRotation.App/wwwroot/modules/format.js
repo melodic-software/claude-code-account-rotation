@@ -377,3 +377,149 @@ export function compactNotice(text) {
   }
   return text;
 }
+
+export function toSnakeCode(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) {
+    return "unknown";
+  }
+  return clean
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/[^a-z0-9]+/gi, "_")
+    .replace(/^_+|_+$/g, "")
+    .toLowerCase();
+}
+
+const DIAGNOSTIC_DICTIONARY = Object.freeze({
+  session_will_refresh: {
+    label: "Idle session refresh needed",
+    tone: "warn",
+    hint: "Access token expired on an idle live side. Refresh usage via the holding machine's CLI or run a prompt in that session.",
+  },
+  held_elsewhere: {
+    label: "Held on another machine",
+    tone: "warn",
+    hint: "This account's token family is active on another machine. Refresh via that peer or wait for the next mesh sync.",
+  },
+  login_dead: {
+    label: "Sign-in expired",
+    tone: "crit",
+    hint: "The refresh token was rejected by Anthropic. Sign in again to restore switching and usage reads.",
+  },
+  login_presumed_dead: {
+    label: "Sign-in likely expired",
+    tone: "crit",
+    hint: "Repeated refresh failures paused automatic reads for this login. Sign in again to restore it.",
+  },
+  rate_limited: {
+    label: "Rate limited",
+    tone: "warn",
+    hint: "Anthropic returned 429 Too Many Requests. Automatic reads resume once the Retry-After window clears.",
+  },
+  token_refresh_failed: {
+    label: "Token refresh failed",
+    tone: "crit",
+    hint: "Could not refresh the OAuth access token. Try refreshing again or sign in to this account.",
+  },
+  read_failed: {
+    label: "Usage read failed",
+    tone: "warn",
+    hint: "The last usage read did not complete. Retry refreshing in a moment.",
+  },
+  stranded: {
+    label: "Recovery needed",
+    tone: "crit",
+    hint: "Credentials need attention before this account can switch cleanly. Open the inspector or sign in again.",
+  },
+  lost: {
+    label: "Credentials missing",
+    tone: "crit",
+    hint: "Stored credentials could not be found on disk. Sign in again to re-park this account.",
+  },
+  budget_refused: {
+    label: "Refresh budget reached",
+    tone: "warn",
+    hint: "This account reached its 5-minute read limit. Wait briefly before refreshing again.",
+  },
+  needs_login: {
+    label: "Needs sign-in",
+    tone: "warn",
+    hint: "No local OAuth sign-in is stored for this account yet. Sign in to enable usage reads and switching.",
+  },
+  paused: {
+    label: "Paused",
+    tone: "muted",
+    hint: "Excluded from rotation and automatic usage reads while paused.",
+  },
+  cli_logged_out: {
+    label: "CLI signed out",
+    tone: "crit",
+    hint: "The Claude CLI logged out of this account on an active side. Sign in again to restore it.",
+  },
+  foreign_family: {
+    label: "Superseded token family",
+    tone: "warn",
+    hint: "A side holds an older token family that was superseded elsewhere. Quarantine it on release or switch.",
+  },
+});
+
+const PASCAL_CODE_PATTERN = /^[A-Z][a-z]+(?:[A-Z][a-z0-9]*)+$/;
+
+export function isRawEnumCode(text) {
+  const clean = String(text || "").trim();
+  return Boolean(clean) && PASCAL_CODE_PATTERN.test(clean);
+}
+
+function sentenceCaseFromSnake(snake) {
+  const words = snake.replace(/_/g, " ").trim();
+  if (!words) {
+    return "Needs attention";
+  }
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function formatDiagnostic(code, fallbackMessage) {
+  const snake = toSnakeCode(code);
+  const entry = Object.hasOwn(DIAGNOSTIC_DICTIONARY, snake) ? DIAGNOSTIC_DICTIONARY[snake] : null;
+  if (entry) {
+    const cleanFallback =
+      fallbackMessage && !isRawEnumCode(fallbackMessage) ? String(fallbackMessage).trim() : "";
+    return {
+      code: snake,
+      label: entry.label,
+      tone: entry.tone,
+      hint: cleanFallback || entry.hint,
+    };
+  }
+  const cleanMsg = String(fallbackMessage || "").trim();
+  if (cleanMsg && !isRawEnumCode(cleanMsg)) {
+    const label = cleanMsg.charAt(0).toUpperCase() + cleanMsg.slice(1);
+    return {
+      code: snake || "unknown",
+      label,
+      tone: "warn",
+      hint: label,
+    };
+  }
+  const derived = sentenceCaseFromSnake(snake);
+  return {
+    code: snake || "unknown",
+    label: derived,
+    tone: "warn",
+    hint: derived,
+  };
+}
+
+export function formatStaleAge(ageSeconds) {
+  const secs = Math.max(0, Math.round(Number(ageSeconds) || 0));
+  const mins = Math.round(secs / 60);
+  if (mins < 60) {
+    return `${mins}m stale`;
+  }
+  const hours = Math.floor(mins / 60);
+  if (hours < 48) {
+    return `${hours}h stale`;
+  }
+  return `${Math.round(hours / 24)}d stale`;
+}

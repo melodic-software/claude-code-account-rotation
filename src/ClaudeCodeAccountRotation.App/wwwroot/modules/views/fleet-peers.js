@@ -327,8 +327,15 @@ function buildToggleRow(options) {
 }
 
 export function buildThisMachineCard(options) {
-  const { config, dashboard, api, onConfigChanged, bundlePreviewOpen, onToggleBundlePreview } =
-    options;
+  const {
+    config,
+    dashboard,
+    api,
+    onConfigChanged,
+    onAutomationChanged,
+    bundlePreviewOpen,
+    onToggleBundlePreview,
+  } = options;
   const card = el("section", "surface-card this-machine-card");
   const head = el("div", "card-head-row");
   head.appendChild(el("h2", "card-title", "This machine"));
@@ -404,7 +411,10 @@ export function buildThisMachineCard(options) {
         void patchFleetMachine(
           api,
           { apiKeyAutoRotationEnabled: nextEnabled },
-          reportChange(api, okText, onConfigChanged),
+          reportChange(api, okText, () => {
+            onConfigChanged?.();
+            onAutomationChanged?.();
+          }),
         );
       },
       detailsNode: buildAutoRotationDetails(dashboard?.apiKeyAutoRotation),

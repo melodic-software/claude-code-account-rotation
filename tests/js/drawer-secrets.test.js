@@ -256,3 +256,64 @@ test("quick assign waits for the limit-stop answer when another account holds th
     assert.deepEqual(sent, ["/api/assign"]);
   });
 });
+
+test("quick assign prompts on LiveHolderConflict and retries with allowLiveOverlap when confirmed", async () => {
+  await withPanels(async ({ buildQuickAssignPanel }, fakeDocument) => {
+    const calls = [];
+    const confirms = [];
+    let confirmAnswer = true;
+    const api = makeStubApi({
+      confirm: async (question) => {
+        confirms.push(question);
+        return confirmAnswer;
+      },
+      send: async (url, method, body) => {
+        calls.push({ url, method, body });
+        if (!body?.allowLiveOverlap) {
+          return {
+            ok: false,
+            status: 409,
+            body: {
+              refusal: "LiveHolderConflict",
+              message: `${EMAIL} is currently held live on local.`,
+            },
+          };
+        }
+        return { ok: true, status: 202, body: { id: "job-live-1", done: true, rows: [] } };
+      },
+      followAssignJob: async () => ({
+        done: true,
+        failedRows: 0,
+        rows: [{ state: "sent", message: "ok" }],
+      }),
+    });
+    const account = makeAccount(EMAIL, { isLive: true });
+    const panel = buildQuickAssignPanel({
+      account,
+      dashboard: makeSampleDashboard([account]),
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    fakeDocument.body.appendChild(panel);
+    await submit(panel);
+
+    assert.equal(confirms.length, 1);
+    assert.equal(confirms[0].title, "Assign live account anyway?");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].body.allowLiveOverlap, undefined);
+    assert.equal(calls[1].body.allowLiveOverlap, true);
+    assert.equal(api.toasts.length, 1);
+    assert.equal(api.toasts[0].kind, "ok");
+
+    calls.length = 0;
+    confirms.length = 0;
+    confirmAnswer = false;
+    await submit(panel);
+
+    assert.equal(confirms.length, 1);
+    assert.equal(calls.length, 1, "declining LiveHolderConflict must not retry");
+    const status = panel.children.at(-1);
+    assert.match(status.textContent, /held live on local/);
+  });
+});

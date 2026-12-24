@@ -4,6 +4,60 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.13.0] - 2026-12-23
+
+### Added
+
+- **Observability, automation API, CLI subcommands, and built-in MCP server:**
+  - Added rolling JSONL file logging (`<appDataDirectory>/logs/`), an in-memory structured
+    `DiagnosticsRingBuffer`, OpenTelemetry `ActivitySource`/`Meter` instrumentation with optional
+    OTLP JSON export (`observability.otlpEndpoint`, off by default), and an `AppEventBus` powering
+    Server-Sent Events (`GET /api/events`) plus optional outbound webhooks (`ciAutomation.webhookUrl`,
+    off by default).
+  - Added `GET /api/status` (with strong `ETag` and `If-None-Match` `304 Not Modified`),
+    `GET /api/recommendations`, `GET /api/diagnostics`, `POST /api/events/stop-failure`,
+    `POST /api/machines/{machine}/refresh`, `GET`/`PUT /api/settings/{ui,automation}`,
+    `POST /api/ci/smart-rotate`, `POST /api/peer/v2/refresh`, bounded `POST /api/refresh?wait=true`,
+    and `GET /healthz?format=json`.
+  - Added 6 CLI subcommands (`status`, `refresh`, `plan`, `rotate-ci`, `diagnostics`, `mcp`) and an
+    embedded stdio JSON-RPC 2.0 MCP server (`claude-code-account-rotation mcp`) exposing
+    `get_status`, `get_diagnostics`, `get_burn_plan`, `refresh_account`, and `smart_rotate_ci`.
+- **Single-source-of-truth burn-order planner and CI failover controls:**
+  - Added `BurnOrderPlanner` unifying account ranking across dashboard, CLI, MCP, and CI failover
+    with configurable `ciAutomation` thresholds (`rotateThresholdPercent`, `staleThresholdMinutes`,
+    `burnNowWindowHours`, `avoidLocalLiveHolders`), opt-in `oauthCiAutoRotationEnabled` (`false` by
+    default), and `GhActionsRequeueService` for requeuing rate-limit-failed GitHub Actions runs
+    after failover.
+- **Cockpit UI overhaul & Theme & Policy Studio:**
+  - Added the machine cockpit switcher (`This machine` / paired machines / `All machines`),
+    per-action button locks with inline spinners, actionable quarantine/recovery notice cards
+    (`Notice i of N`, expandable paths, one-click delete), the live **Theme & policy studio**
+    drawer (`studio-drawer.js`, `studio.css`) with in-place DOM updates and `config.json`
+    persistence, and Diagnostics / Smart Rotate CI integration across views.
+- **Official Claude Code subagent recovery hooks (`hooks/claude-code/`):**
+  - Added cross-platform `.sh` and `.ps1` hooks (`SubagentStart`, `SubagentStop`, `StopFailure`,
+    `SessionStart`) with 0-byte normal-turn output and single-shot `<= 4`-line interrupted-subagent
+    recovery summaries, plus an optional headless loop wrapper (`claude-loop-wrapper.{sh,ps1}`)
+    supporting `--resume --allow-account-switch`, local-only lane filtering, and
+    `CCAR_INSTANCE_URL_FILE` for WSL sides.
+
+### Fixed
+
+- **On-demand usage refresh & remote mesh proxy (preserving v3.12.0 no-timer posture):**
+  - Preserved `CapturedAt` across follower live CLI usage reads, avoided HTTP fallback on expired
+    follower live access tokens (`SessionWillRefresh`), proxied on-demand refreshes for accounts
+    held on paired peers via `POST /api/peer/v2/refresh`, surfaced structured `RefreshFailureReason`
+    and recovery hints on dashboard cards, stamped `hasCompletedOnboarding: true` on live directory
+    switches, separated peer HTTP timeouts (`15s` sync/probe, `30s` default, `90s` long mutations),
+    moved WSL reconciliation to a debounced non-blocking background scheduler, and logged corrupt
+    cache/roster JSON warnings instead of swallowing them.
+- **Studio drawer, toast overlap, and scoped alert actions:**
+  - Eliminated mid-drag range-slider teardown, double drawer renders, and late async hydration
+    clobbering in `studio-drawer.js` / `boot.js`, omitted `webhookUrl` from Studio JSON exports
+    (keeping only `webhookConfigured` so pasted JSON cannot clobber a configured webhook URL or
+    leak secret tokens), shifted `.toast-stack` clear of the open studio drawer, scoped Burn-view
+    alert `Smart rotate CI` buttons per account, and pruned resolved notice IDs from expanded state.
+
 ## [3.12.1] - 2026-12-23
 
 ### Fixed

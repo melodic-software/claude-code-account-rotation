@@ -1,0 +1,149 @@
+using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Cli;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Mcp;
+using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace ClaudeCodeAccountRotation.App.Hosting;
+
+internal static partial class AppComposition
+{
+    private static async Task<Result<bool, string>?> TryHandleCliSubcommandAsync(
+        StartupArguments arguments,
+        ClaudeCodeAccountRotationConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(arguments.Subcommand))
+        {
+            return null;
+        }
+
+        if (string.Equals(arguments.Subcommand, "mcp", StringComparison.Ordinal))
+        {
+            using HttpClient mcpClient = new() { Timeout = CliCommands.DefaultTimeout };
+            McpStdioServer server = new(mcpClient, () => InstanceLock.ReadRunning(configuration.AppDataDirectory));
+            await server.RunAsync(Console.In, Console.Out, cancellationToken);
+            Environment.ExitCode = 0;
+            return Result<bool, string>.Success(false);
+        }
+
+        using HttpClient cliClient = new() { Timeout = CliCommands.DefaultTimeout };
+        int exitCode = await CliCommands.ExecuteAsync(
+            arguments.Subcommand,
+            arguments.SubcommandArgs ?? [],
+            cliClient,
+            InstanceLock.ReadRunning(configuration.AppDataDirectory),
+            Console.Out,
+            Console.Error,
+            cancellationToken);
+        Environment.ExitCode = exitCode;
+        return Result<bool, string>.Success(false);
+    }
+
+    private static void ComposeObservability(
+        WebApplicationBuilder builder,
+        ClaudeCodeAccountRotationConfiguration configuration,
+        bool isFollower)
+    {
+        ObservabilityOptions obs = configuration.EffectiveObservability;
+        string logPrefix = isFollower ? "follower" : "leader";
+
+        IServiceCollection services = builder.Services;
+        services.AddSingleton(sp => new RollingJsonLogProvider(
+            configuration.AppDataDirectory,
+            obs,
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            filePrefix: logPrefix));
+        services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<RollingJsonLogProvider>());
+        services.AddSingleton(sp => new DiagnosticsRingBuffer(obs, sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddSingleton<ILoggerProvider>(sp => new DiagnosticsRingLoggerProvider(sp.GetRequiredService<DiagnosticsRingBuffer>()));
+        services.AddSingleton(_ => new AppTelemetry(obs));
+        services.AddHealthChecks().AddCheck<DiagnosticsHealthCheck>("diagnostics");
+    }
+
+    private static void ComposeLeaderAutomationAndFailover(
+        IServiceCollection services,
+        ClaudeCodeAccountRotationConfiguration configuration,
+        Result<string, string> gh)
+    {
+        services.AddSingleton(provider => new AppEventBus(
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<AppEventBus>>(),
+            webhookUrlResolver: () =>
+            {
+                FleetRuntimeConfig runtime = provider.GetRequiredService<FleetRuntimeConfig>();
+                return AppEventBus.ResolveWebhookWithSource(runtime.CiAutomation, Environment.GetEnvironmentVariable).Endpoint;
+            },
+            hashWebhookEmailsResolver: () => configuration.EffectiveObservability.HashAccountEmailsInMetrics));
+        services.AddHostedService(provider => new OtlpJsonExporter(
+            configuration.EffectiveObservability,
+            provider.GetRequiredService<ILogger<OtlpJsonExporter>>()));
+        services.AddSingleton(provider => new CiLaneAttributionStore(
+            configuration.AppDataDirectory,
+            provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));
+        services.AddSingleton<FleetHolderReader>();
+        services.AddSingleton<IGhActionsRerunClient>(provider => gh.IsSuccess
+            ? new GhActionsRerunClient(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
+            : new UnavailableGhActionsRerunClient(gh.Error));
+        services.AddSingleton<GhActionsRequeueService>();
+        services.AddSingleton<CiFailoverCoordinator>();
+    }
+
+    private static void MapHealthAndAutomationRoutes(WebApplication app, bool isFollower)
+    {
+        app.MapHealthChecks("/healthz", new HealthCheckOptions
+        {
+            ResponseWriter = DiagnosticsHealthCheck.WriteHealthResponseAsync,
+        });
+
+        if (isFollower)
+        {
+            return;
+        }
+
+        AppTelemetry telemetry = app.Services.GetRequiredService<AppTelemetry>();
+        telemetry.RegisterGauges(
+            app.Services.GetRequiredService<QuotaState>(),
+            app.Services.GetRequiredService<TimeProvider>(),
+            app.Services.GetRequiredService<CiLaneAttributionStore>(),
+            app.Services.GetService<RemotePeerRegistry>(),
+            app.Services.GetService<PeerTelemetryCache>());
+
+        AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
+        QuotaState quota = app.Services.GetRequiredService<QuotaState>();
+        CiFailoverCoordinator failover = app.Services.GetRequiredService<CiFailoverCoordinator>();
+        eventBus.RegisterHandler(async (evt, ct) =>
+        {
+            if (!string.Equals(evt.Type, "quota_updated", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            string? emailText = evt.Payload["account"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(emailText)
+                || AccountEmail.Parse(emailText) is not { IsSuccess: true } parsed
+                || quota.LatestFor(parsed.Value) is not UsageSnapshot snapshot)
+            {
+                return;
+            }
+
+            _ = await failover.EvaluateAccountAsync(parsed.Value, snapshot, ct);
+        });
+
+        AutomationEndpoints.Map(app);
+    }
+}

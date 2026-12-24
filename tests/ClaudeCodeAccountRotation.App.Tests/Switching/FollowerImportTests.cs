@@ -2,9 +2,11 @@ using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Shouldly;
 
@@ -776,6 +778,97 @@ public sealed class FollowerImportTests : IDisposable
         await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
 
         File.GetUnixFileMode(_roots.LivePath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    [Fact]
+    public async Task AnImportRefusesWhileAnExpiredTokenCliUsageReadIsRenewingAndSucceedsOnceFinished()
+    {
+        await File.WriteAllTextAsync(
+            _roots.LivePath,
+            CredentialFiles.Shape(OutgoingToken, accessTokenExpiresAt: _roots.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
+        var originalFp = RefreshTokenFingerprint.FromRefreshToken(OutgoingToken);
+        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, IncomingToken, Token);
+        using FollowerImport follower = _roots.Follower();
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingCli = new BlockingLiveUsageReader(started, release, async ct =>
+        {
+            _ = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a-renewed", ct);
+            return Result<LiveUsageAnswer, string>.Success(
+                new LiveUsageAnswer(
+                    new JsonObject { ["limits"] = new JsonArray(new JsonObject { ["id"] = "seven_day", ["percent"] = 25 }) },
+                    _roots.Clock.GetUtcNow()));
+        });
+        var usage = new ScriptedUsage();
+
+        Task<PeerUsageRead> usageTask = follower.ReadUsageAsync(new AccountEmail(OutgoingEmail), originalFp, usage, blockingCli, Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+
+        Result<ImportAnswer, string> duringRenewal = await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
+        duringRenewal.IsFailure.ShouldBeTrue();
+        duringRenewal.Error.ShouldContain("actively renewing");
+        File.Exists(_roots.ExportPath(OutgoingEmail)).ShouldBeFalse("must not export superseded refresh token while CLI renews");
+
+        release.TrySetResult();
+        PeerUsageRead usageResult = await usageTask;
+        usageResult.Outcome.ShouldBe(PeerUsageOutcome.Read);
+        usage.Calls.ShouldBe(0);
+
+        var renewedFp = RefreshTokenFingerprint.FromRefreshToken("refresh-a-renewed");
+        Result<ImportAnswer, string> afterRenewal = await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
+        afterRenewal.IsSuccess.ShouldBeTrue(afterRenewal.IsFailure ? afterRenewal.Error : null);
+        afterRenewal.Value.ExportedFingerprint.ShouldBe(renewedFp);
+
+        Result<ImportResult, string> committed = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
+        committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
+        committed.Value.OutgoingFingerprint.ShouldBe(renewedFp);
+    }
+
+    [Fact]
+    public async Task AnExpiredTokenCliUsageReadFailureStillClearsTheRenewalGuard()
+    {
+        await File.WriteAllTextAsync(
+            _roots.LivePath,
+            CredentialFiles.Shape(OutgoingToken, accessTokenExpiresAt: _roots.Clock.GetUtcNow().AddHours(-1)).ToJsonString(),
+            Token);
+        await _roots.WriteStateFileAsync(OutgoingEmail, Token);
+        var originalFp = RefreshTokenFingerprint.FromRefreshToken(OutgoingToken);
+        RefreshTokenFingerprint fb = await _roots.WriteClaimedAsync(IncomingEmail, IncomingToken, Token);
+        using FollowerImport follower = _roots.Follower();
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failingCli = new BlockingLiveUsageReader(started, release, static _ =>
+            Task.FromResult(Result<LiveUsageAnswer, string>.Failure("cli exited non-zero")));
+        var usage = new ScriptedUsage();
+
+        Task<PeerUsageRead> usageTask = follower.ReadUsageAsync(new AccountEmail(OutgoingEmail), originalFp, usage, failingCli, Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+
+        (await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token)).IsFailure.ShouldBeTrue();
+
+        release.TrySetResult();
+        PeerUsageRead usageResult = await usageTask;
+        usageResult.Outcome.ShouldBe(PeerUsageOutcome.SessionWillRefresh);
+
+        Result<ImportAnswer, string> afterFailure = await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
+        afterFailure.IsSuccess.ShouldBeTrue(afterFailure.IsFailure ? afterFailure.Error : null);
+    }
+
+    private sealed class BlockingLiveUsageReader(
+        TaskCompletionSource started,
+        TaskCompletionSource release,
+        Func<CancellationToken, Task<Result<LiveUsageAnswer, string>>> onComplete) : ILiveUsageReader
+    {
+        public async Task<Result<LiveUsageAnswer, string>> ReadAsync(CancellationToken cancellationToken)
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return await onComplete(cancellationToken);
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

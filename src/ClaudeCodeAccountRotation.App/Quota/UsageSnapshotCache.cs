@@ -6,6 +6,8 @@ using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
@@ -28,19 +30,24 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 /// rule this out by its shape.
 /// </para>
 /// </summary>
-internal sealed class UsageSnapshotCache : IDisposable
+internal sealed partial class UsageSnapshotCache : IDisposable
 {
     public const string FileName = "usage-cache.json";
 
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private readonly string _path;
     private readonly PeerSyncTrigger? _syncTrigger;
+    private readonly ILogger<UsageSnapshotCache> _logger;
 
-    public UsageSnapshotCache(SwitchOptions options, PeerSyncTrigger? syncTrigger = null)
+    public UsageSnapshotCache(
+        SwitchOptions options,
+        PeerSyncTrigger? syncTrigger = null,
+        ILogger<UsageSnapshotCache>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _path = Path.Combine(Path.GetFullPath(options.AppDataDirectory), "state", FileName);
         _syncTrigger = syncTrigger;
+        _logger = logger ?? NullLogger<UsageSnapshotCache>.Instance;
     }
 
     /// <summary>
@@ -73,7 +80,7 @@ internal sealed class UsageSnapshotCache : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _ = exception;
+            LogSaveFailed(account.Value, exception.GetType().Name, exception.Message);
         }
         finally
         {
@@ -107,7 +114,7 @@ internal sealed class UsageSnapshotCache : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _ = exception;
+            LogMergeFailed(snapshot.Account.Value, exception.GetType().Name, exception.Message);
             return snapshot;
         }
         finally
@@ -132,10 +139,16 @@ internal sealed class UsageSnapshotCache : IDisposable
         byte[] bytes;
         try
         {
+            if (!File.Exists(_path))
+            {
+                return [];
+            }
+
             bytes = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            LogLoadIoFailed(exception.GetType().Name, exception.Message);
             return [];
         }
 
@@ -144,6 +157,7 @@ internal sealed class UsageSnapshotCache : IDisposable
             using var document = JsonDocument.Parse(bytes);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
+                LogLoadMalformed("root element is not a JSON object");
                 return [];
             }
 
@@ -158,8 +172,9 @@ internal sealed class UsageSnapshotCache : IDisposable
 
             return loaded;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            LogLoadMalformed(exception.Message);
             return [];
         }
     }
@@ -221,7 +236,7 @@ internal sealed class UsageSnapshotCache : IDisposable
         return entry;
     }
 
-    private static UsageBucketState? ReadPersistedEntry(AccountEmail account, JsonObject entryObj)
+    private UsageBucketState? ReadPersistedEntry(AccountEmail account, JsonObject entryObj)
     {
         try
         {
@@ -245,8 +260,9 @@ internal sealed class UsageSnapshotCache : IDisposable
                     : JsonInstant.Read(element, "extraUsageCapturedAt") ?? snapshot.CapturedAt,
             };
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            LogEntryParseFailed(account.Value, exception.Message);
             return null;
         }
     }
@@ -332,11 +348,35 @@ internal sealed class UsageSnapshotCache : IDisposable
     {
         try
         {
+            if (!File.Exists(_path))
+            {
+                return null;
+            }
+
             return JsonNode.Parse(await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken)) as JsonObject;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
+            LogReadForMergeFailed(exception.GetType().Name, exception.Message);
             return null;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache save for {Account} failed ({ExceptionType}): {Detail}")]
+    private partial void LogSaveFailed(string account, string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache merge for {Account} failed ({ExceptionType}): {Detail}")]
+    private partial void LogMergeFailed(string account, string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache could not be read ({ExceptionType}): {Detail}")]
+    private partial void LogLoadIoFailed(string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache could not be parsed: {Detail}")]
+    private partial void LogLoadMalformed(string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache entry for {Account} could not be parsed: {Detail}")]
+    private partial void LogEntryParseFailed(string account, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "usage snapshot cache could not be read before merge ({ExceptionType}): {Detail}")]
+    private partial void LogReadForMergeFailed(string exceptionType, string detail);
 }

@@ -5,21 +5,24 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// Hot-reloadable cache of pinned-SPKI <see cref="HttpClient"/> instances per
-/// configured remote peer, keeping separate clients for sync/telemetry probes
-/// (whose timeout is governed by <see cref="DirectMeshHttpsTransport"/>'s
-/// linked CTS) and longer control-plane / hand-off operations.
-/// Fails closed if a peer is missing, removed, or has an unparsable SPKI pin.
-/// </summary>
+internal enum PeerClientTimeoutProfile
+{
+    SyncProbe,
+
+    Standard,
+
+    LongMutation,
+}
+
 internal sealed class RemotePeerHttpClientPool : IDisposable
 {
-    public static readonly TimeSpan SyncProbeTimeout = TimeSpan.FromSeconds(4);
+    public static readonly TimeSpan SyncProbeTimeout = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan LongMutationTimeout = TimeSpan.FromSeconds(90);
 
     private readonly RemotePeerRegistry _registry;
     private readonly Lock _lock = new();
-    private readonly Dictionary<MachineId, PeerClientPair> _clients = [];
+    private readonly Dictionary<MachineId, PeerClientBundle> _clients = [];
     private bool _disposed;
 
     public RemotePeerHttpClientPool(RemotePeerRegistry registry)
@@ -29,7 +32,10 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
         _registry.Changed += OnRegistryChanged;
     }
 
-    public Result<HttpClient, string> TryGetClient(MachineId machine, bool useSyncProbeTimeout)
+    public Result<HttpClient, string> TryGetClient(MachineId machine, bool useSyncProbeTimeout) =>
+        TryGetClient(machine, useSyncProbeTimeout ? PeerClientTimeoutProfile.SyncProbe : PeerClientTimeoutProfile.Standard);
+
+    public Result<HttpClient, string> TryGetClient(MachineId machine, PeerClientTimeoutProfile profile)
     {
         RemotePeerConfiguration? peer = _registry.ForMachine(machine);
         if (peer is null)
@@ -37,17 +43,20 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             return Result<HttpClient, string>.Failure("no remote peer configured for " + machine.Value);
         }
 
-        return TryGetClient(peer, useSyncProbeTimeout);
+        return TryGetClient(peer, profile);
     }
 
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "PeerClientPair takes ownership of both HttpClients and their SocketsHttpHandlers and disposes them on eviction or pool disposal.")]
-    public Result<HttpClient, string> TryGetClient(RemotePeerConfiguration peer, bool useSyncProbeTimeout)
+    public Result<HttpClient, string> TryGetClient(RemotePeerConfiguration peer, bool useSyncProbeTimeout) =>
+        TryGetClient(peer, useSyncProbeTimeout ? PeerClientTimeoutProfile.SyncProbe : PeerClientTimeoutProfile.Standard);
+
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "PeerClientBundle takes ownership of all HttpClients and their SocketsHttpHandlers and disposes them on eviction or pool disposal.")]
+    public Result<HttpClient, string> TryGetClient(RemotePeerConfiguration peer, PeerClientTimeoutProfile profile)
     {
         ArgumentNullException.ThrowIfNull(peer);
 
         string pinned = peer.Endpoint.PinnedPublicKey;
-        PeerClientPair? displaced = null;
-        PeerClientPair active;
+        PeerClientBundle? displaced = null;
+        PeerClientBundle active;
         lock (_lock)
         {
             if (_disposed)
@@ -58,10 +67,10 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             RemotePeerConfiguration? current = _registry.ForMachine(peer.Machine);
             if (current is not null
                 && string.Equals(current.Endpoint.PinnedPublicKey, pinned, StringComparison.Ordinal)
-                && _clients.TryGetValue(peer.Machine, out PeerClientPair? existing)
+                && _clients.TryGetValue(peer.Machine, out PeerClientBundle? existing)
                 && string.Equals(existing.PinnedPublicKey, pinned, StringComparison.Ordinal))
             {
-                return Result<HttpClient, string>.Success(useSyncProbeTimeout ? existing.ProbeClient : existing.DefaultClient);
+                return Result<HttpClient, string>.Success(existing.For(profile));
             }
 
             Result<PeerPublicKeyBundle, string> parsed = PeerPublicKeyBundle.ParsePinned(pinned);
@@ -96,20 +105,21 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             }
 
             _clients.TryGetValue(peer.Machine, out displaced);
-            active = new PeerClientPair(
+            active = new PeerClientBundle(
                 pinned,
                 CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), DefaultOperationTimeout),
-                CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), Timeout.InfiniteTimeSpan));
+                CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), Timeout.InfiniteTimeSpan),
+                CreateClient(DirectMeshHttpsTransport.CreatePrimaryHandler(expectedSigningSpki), LongMutationTimeout));
             _clients[peer.Machine] = active;
         }
 
         displaced?.Dispose();
-        return Result<HttpClient, string>.Success(useSyncProbeTimeout ? active.ProbeClient : active.DefaultClient);
+        return Result<HttpClient, string>.Success(active.For(profile));
     }
 
     public void Dispose()
     {
-        List<PeerClientPair> toDispose = [];
+        List<PeerClientBundle> toDispose = [];
         lock (_lock)
         {
             if (_disposed)
@@ -123,7 +133,7 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             _clients.Clear();
         }
 
-        foreach (PeerClientPair pair in toDispose)
+        foreach (PeerClientBundle pair in toDispose)
         {
             pair.Dispose();
         }
@@ -131,7 +141,7 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
 
     private void OnRegistryChanged(MachineId? machine)
     {
-        List<PeerClientPair> toDispose = [];
+        List<PeerClientBundle> toDispose = [];
         lock (_lock)
         {
             if (_disposed)
@@ -139,7 +149,7 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
                 return;
             }
 
-            foreach ((MachineId id, PeerClientPair existing) in _clients)
+            foreach ((MachineId id, PeerClientBundle existing) in _clients)
             {
                 if ((machine is null || id == machine)
                     && !string.Equals(existing.PinnedPublicKey, _registry.ForMachine(id)?.Endpoint.PinnedPublicKey, StringComparison.Ordinal))
@@ -150,7 +160,7 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
             }
         }
 
-        foreach (PeerClientPair pair in toDispose)
+        foreach (PeerClientBundle pair in toDispose)
         {
             pair.Dispose();
         }
@@ -160,18 +170,26 @@ internal sealed class RemotePeerHttpClientPool : IDisposable
     private static HttpClient CreateClient(SocketsHttpHandler handler, TimeSpan timeout) =>
         new(handler, disposeHandler: true) { Timeout = timeout };
 
-    private sealed class PeerClientPair(string pinnedPublicKey, HttpClient defaultClient, HttpClient probeClient) : IDisposable
+    private sealed class PeerClientBundle(
+        string pinnedPublicKey,
+        HttpClient defaultClient,
+        HttpClient probeClient,
+        HttpClient mutationClient) : IDisposable
     {
         public string PinnedPublicKey { get; } = pinnedPublicKey;
 
-        public HttpClient DefaultClient { get; } = defaultClient;
-
-        public HttpClient ProbeClient { get; } = probeClient;
+        public HttpClient For(PeerClientTimeoutProfile profile) => profile switch
+        {
+            PeerClientTimeoutProfile.SyncProbe => probeClient,
+            PeerClientTimeoutProfile.LongMutation => mutationClient,
+            _ => defaultClient,
+        };
 
         public void Dispose()
         {
-            DefaultClient.Dispose();
-            ProbeClient.Dispose();
+            defaultClient.Dispose();
+            probeClient.Dispose();
+            mutationClient.Dispose();
         }
     }
 }

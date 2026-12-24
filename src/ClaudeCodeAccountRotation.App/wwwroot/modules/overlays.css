@@ -114,6 +114,16 @@
     gap: 8px;
     max-inline-size: min(440px, calc(100vw - 32px));
     pointer-events: none;
+    transition: inset-inline-end var(--dur-medium) var(--ease-out);
+  }
+  body:has(.studio-drawer.open) .toast-stack {
+    inset-inline-end: calc(min(420px, 100vw) + 16px);
+  }
+  @media (max-width: 560px) {
+    body:has(.studio-drawer.open) .toast-stack {
+      inset-inline-end: 16px;
+      inset-block-end: 72px;
+    }
   }
   .toast-item {
     pointer-events: auto;

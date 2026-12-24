@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -155,7 +156,8 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
                 Enum.TryParse(view.Outcome, ignoreCase: false, out PeerUsageOutcome outcome) ? outcome : PeerUsageOutcome.Failed,
                 view.Body,
                 view.RetryAfterSeconds is double seconds ? TimeSpan.FromSeconds(seconds) : null,
-                view.Detail),
+                view.Detail,
+                view.CapturedAt),
             bounded.Token);
         cancellationToken.ThrowIfCancellationRequested();
         return answer;
@@ -212,7 +214,9 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
         bounded.CancelAfter(ReadTimeout);
         try
         {
-            using HttpResponseMessage response = await _client.GetAsync(new Uri(route, UriKind.Relative), bounded.Token);
+            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(route, UriKind.Relative));
+            AppTelemetry.InjectTraceParent(request);
+            using HttpResponseMessage response = await _client.SendAsync(request, bounded.Token);
             return await ProjectAsync(response, route, project, bounded.Token);
         }
         catch (Exception exception) when (Unreachable(exception))
@@ -231,7 +235,12 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     {
         try
         {
-            using HttpResponseMessage response = await _client.PostAsJsonAsync(new Uri(route, UriKind.Relative), body, cancellationToken);
+            using HttpRequestMessage request = new(HttpMethod.Post, new Uri(route, UriKind.Relative))
+            {
+                Content = JsonContent.Create(body),
+            };
+            AppTelemetry.InjectTraceParent(request);
+            using HttpResponseMessage response = await _client.SendAsync(request, cancellationToken);
             return await ProjectAsync(response, route, project, cancellationToken);
         }
         catch (Exception exception) when (Unreachable(exception))
