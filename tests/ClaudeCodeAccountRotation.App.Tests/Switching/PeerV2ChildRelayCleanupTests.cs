@@ -117,17 +117,18 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
     [Fact]
     public async Task ATimedOutImportReleasesTheGateAndAbortsTheChildWhenItsFilesCannotBeDeleted()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Unix file modes make the directory read-only.");
-            return;
-        }
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes make the directory read-only.");
 
         PeerDrainTests.TimerDrivenClock clock = new(_start);
         _child.OnAbort = static () => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
         await ImportAsync(clock, () =>
         {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
             UnixFileMode mode = File.GetUnixFileMode(_mailbox);
             File.SetUnixFileMode(_mailbox, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             try
