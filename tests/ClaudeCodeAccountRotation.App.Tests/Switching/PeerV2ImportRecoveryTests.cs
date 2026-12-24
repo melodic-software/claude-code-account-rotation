@@ -175,7 +175,7 @@ public sealed class PeerV2ImportRecoveryTests
     }
 
     [Fact]
-    public async Task AFailureBeforeTheSwapKeepsTheLivePairAndReleasesTheLocks()
+    public async Task AFailureBeforeTheSwapKeepsTheLiveAccountAndReleasesTheLocks()
     {
         string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         string live = Path.Combine(root, "live");
@@ -212,8 +212,26 @@ public sealed class PeerV2ImportRecoveryTests
 
             (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(live, FileSystemCredentialPairStore.FileName), Token))!
                 .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-            using IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, Token);
+            (await gate.AcquireAsync(TimeSpan.Zero, Token)).Dispose();
             Directory.Exists(Path.Combine(live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            await CredentialFiles.WriteAsync(live, "refresh-a-rotated-by-cli", Token);
+            await using PeerV2ImportHandler restarted = new(
+                laptopCrypto,
+                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
+                ConfigurationDefaults.ForUser(root, appData, live),
+                new TestClock(new DateTimeOffset(2026, 12, 20, 5, 0, 0, TimeSpan.Zero)));
+
+            (await restarted.RecoverPendingPatchAsync(Token)).IsSuccess.ShouldBeTrue();
+
+            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+            restarted.HasPendingWork.ShouldBeFalse();
+            File.Exists(Path.Combine(live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
         }
         finally
         {

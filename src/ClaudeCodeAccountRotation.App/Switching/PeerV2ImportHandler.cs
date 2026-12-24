@@ -359,6 +359,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         bool swapped = false;
+        bool aborted = false;
         PeerV2PendingPatch? pending = null;
         try
         {
@@ -367,6 +368,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             if ((active.OutgoingFingerprint is null && liveExists)
                 || currentLive?.Fingerprint != active.OutgoingFingerprint)
             {
+                aborted = true;
                 await AbortClaimedAsync(active, CancellationToken.None);
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("live pair rotated during import; commit aborted");
             }
@@ -410,26 +412,22 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         }
         catch
         {
-            if (!swapped)
+            if (!swapped && !aborted)
             {
-                try
+                if (pending is not null)
                 {
-                    if (pending is not null)
-                    {
-                        await _pendingPatchStore.ClearAsync(CancellationToken.None);
-                    }
+                    await _pendingPatchStore.ClearAsync(CancellationToken.None);
                 }
-                finally
-                {
-                    await AbortClaimedAsync(active, CancellationToken.None);
-                }
+
+                aborted = true;
+                await AbortClaimedAsync(active, CancellationToken.None);
             }
 
             throw;
         }
         finally
         {
-            if (swapped)
+            if (!aborted)
             {
                 active.TimeoutTimer?.Dispose();
                 await active.ReleaseLocksAsync();
