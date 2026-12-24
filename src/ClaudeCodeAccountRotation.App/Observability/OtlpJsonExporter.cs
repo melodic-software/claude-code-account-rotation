@@ -313,7 +313,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         JsonObject logRecord = new()
         {
             ["timeUnixNano"] = timeUnixNano.ToString(CultureInfo.InvariantCulture),
-            ["observedTimeUnixNano"] = ToUnixTimeNanoseconds(DateTimeOffset.UtcNow).ToString(CultureInfo.InvariantCulture),
+            ["observedTimeUnixNano"] = ToUnixTimeNanoseconds(_clock.GetUtcNow()).ToString(CultureInfo.InvariantCulture),
             ["severityNumber"] = severityNumber,
             ["severityText"] = severityText,
             ["body"] = new JsonObject

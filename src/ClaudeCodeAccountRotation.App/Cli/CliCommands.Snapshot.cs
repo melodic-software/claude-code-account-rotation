@@ -130,12 +130,12 @@ internal static partial class CliSnapshotCommand
         return 0;
     }
 
-    internal static SandboxScenario RedactToScenario(JsonObject dashboard, JsonObject status)
+    internal static SandboxScenario RedactToScenario(JsonObject dashboard, JsonObject status, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(dashboard);
         ArgumentNullException.ThrowIfNull(status);
 
-        DateTimeOffset capturedAt = ReadInstant(dashboard, "capturedAt") ?? DateTimeOffset.UtcNow;
+        DateTimeOffset capturedAt = ReadInstant(dashboard, "capturedAt") ?? (clock ?? TimeProvider.System).GetUtcNow();
         Dictionary<string, string> emailMap = BuildEmailMap(dashboard, status);
         Dictionary<string, string> orgMap = BuildOrganizationMap(dashboard);
         Dictionary<string, string> rolePrefixMap = BuildRolePrefixMap(dashboard);

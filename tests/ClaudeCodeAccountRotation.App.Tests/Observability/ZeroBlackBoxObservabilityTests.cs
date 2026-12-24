@@ -789,14 +789,14 @@ public sealed class ZeroBlackBoxObservabilityTests
             environment: static _ => null,
             clientFactory: () => new HttpClient(handler, disposeHandler: false));
 
-        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "first batch", DateTimeOffset.UtcNow);
+        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "first batch", TimeProvider.System.GetUtcNow());
         await exporter.FlushOnceAsync(Token);
 
         logger.Warnings.Count.ShouldBe(1);
         logger.Warnings.Single().ShouldContain("415");
         logger.Lines.Count.ShouldBe(1);
 
-        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "second batch", DateTimeOffset.UtcNow);
+        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "second batch", TimeProvider.System.GetUtcNow());
         await exporter.FlushOnceAsync(Token);
 
         logger.Warnings.Count.ShouldBe(1);

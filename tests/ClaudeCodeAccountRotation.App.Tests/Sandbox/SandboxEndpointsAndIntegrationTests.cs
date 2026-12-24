@@ -165,7 +165,7 @@ public sealed class SandboxEgressIsolationTests
 
             TargetId remoteTarget = new(MachineId.Parse("remote-peer-01").Value, new SideName("local"));
             Result<PeerTransportResponse, string> sendResult = await peerTransport.SendAsync(
-                new PeerTransportRequest(remoteTarget, "POST /api/peer/refresh", "{\"wait\":true}"u8.ToArray(), DateTimeOffset.UtcNow),
+                new PeerTransportRequest(remoteTarget, "POST /api/peer/refresh", "{\"wait\":true}"u8.ToArray(), TimeProvider.System.GetUtcNow()),
                 ct);
             sendResult.IsFailure.ShouldBeTrue();
             sendResult.Error.ShouldContain("sandbox");

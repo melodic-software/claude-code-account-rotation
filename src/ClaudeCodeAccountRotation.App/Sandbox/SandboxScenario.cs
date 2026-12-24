@@ -105,7 +105,7 @@ internal sealed record SandboxScenario(
 
     public static SandboxScenario CreateDefault(DateTimeOffset? now = null)
     {
-        DateTimeOffset reference = now ?? DateTimeOffset.UtcNow;
+        DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
         var today = DateOnly.FromDateTime(reference.UtcDateTime);
         string org = DefaultOrganization;
         IReadOnlyList<string> repos = DefaultLaneRepositories(org);
@@ -377,14 +377,14 @@ internal sealed record SandboxScenario(
         return ParseObject(root);
     }
 
-    public static Result<SandboxScenario, string> ParseObject(JsonObject root)
+    public static Result<SandboxScenario, string> ParseObject(JsonObject root, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(root);
         int version = ReadInt(root, "version") ?? CurrentVersion;
         string organization = JsonText.NonBlank(root, "organization") ?? DefaultOrganization;
         string machineId = JsonText.NonBlank(root, "machineId") ?? DefaultMachineId;
         string machineLabel = JsonText.NonBlank(root, "machineLabel") ?? DefaultMachineLabel;
-        DateTimeOffset generatedAt = ReadInstant(root, "generatedAt") ?? DateTimeOffset.UtcNow;
+        DateTimeOffset generatedAt = ReadInstant(root, "generatedAt") ?? (clock ?? TimeProvider.System).GetUtcNow();
 
         List<string> laneRepos;
         if (root["laneRepositories"] is JsonArray repoArray)

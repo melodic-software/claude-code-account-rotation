@@ -231,9 +231,10 @@ public sealed class RequestTelemetryAndOtlpReviewTests
             activeTraceId = active.TraceId.ToString();
             activeSpanId = active.SpanId.ToString();
 
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "foreign-log", DateTimeOffset.UtcNow, traceId: foreignTraceId);
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "matching-log", DateTimeOffset.UtcNow, traceId: activeTraceId);
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "ambient-log", DateTimeOffset.UtcNow);
+            DateTimeOffset now = TimeProvider.System.GetUtcNow();
+            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "foreign-log", now, traceId: foreignTraceId);
+            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "matching-log", now, traceId: activeTraceId);
+            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "ambient-log", now);
         }
 
         await exporter.FlushOnceAsync(Token);
