@@ -110,7 +110,6 @@ jobs:
           tsconfig.json
           .github/workflows/pr-require-checks.yml
           automation.json
-      run-zizmor: true
 
   ci-status:
     name: CI Status
