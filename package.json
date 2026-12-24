@@ -2,7 +2,7 @@
   "name": "claude-code-account-rotation",
   "private": true,
   "devDependencies": {
-    "@types/node": "26.6.12",
+    "@types/node": "24.19.5",
     "typescript": "7.1.2"
   }
 }
