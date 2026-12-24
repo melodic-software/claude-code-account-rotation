@@ -11,14 +11,19 @@ public sealed class AnthropicUsageEndpointClientTests
     private const string UserAgent = "claude-code-account-rotation/1.2.3 (+https://github.com/melodic-software/claude-code-account-rotation)";
     private const string UsageBody = """{"limits":[{"kind":"session","percent":43,"resets_at":"2026-09-08T00:00:00Z","is_active":true}]}""";
 
+    private static async Task<Result<JsonDocument, UsageReadFailure>> ReadAsync(RecordingHandler handler)
+    {
+        using HttpClient http = new(handler, disposeHandler: false);
+        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
+        return await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task AnOkResponseReturnsTheBodyUnparsed()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, UsageBody));
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.IsSuccess.ShouldBeTrue();
         using JsonDocument body = read.Value;
@@ -30,10 +35,8 @@ public sealed class AnthropicUsageEndpointClientTests
     public async Task EveryRequestSaysWhoTheToolIsAndAsksForTheOAuthBeta()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, UsageBody));
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        (await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken)).Value.Dispose();
+        (await ReadAsync(handler)).Value.Dispose();
 
         HttpRequestMessage sent = handler.Requests.Single();
         sent.Method.ShouldBe(HttpMethod.Get);
@@ -61,10 +64,8 @@ public sealed class AnthropicUsageEndpointClientTests
         using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
         limited.Headers.Add("Retry-After", "300");
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.IsFailure.ShouldBeTrue();
         read.Error.Kind.ShouldBe(UsageReadFailureKind.RateLimited);
@@ -81,10 +82,8 @@ public sealed class AnthropicUsageEndpointClientTests
         using HttpResponseMessage limited = new(HttpStatusCode.TooManyRequests);
         limited.Headers.Add("Retry-After", retryAfter);
         using RecordingHandler handler = new(limited);
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.Error.RetryAfter.ShouldBe(TimeSpan.FromSeconds(expectedSeconds));
     }
@@ -93,10 +92,8 @@ public sealed class AnthropicUsageEndpointClientTests
     public async Task AnUnauthorizedResponseIsTypedSoAParkedPairCanBeRefreshed()
     {
         using RecordingHandler handler = new(new HttpResponseMessage(HttpStatusCode.Unauthorized));
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.Error.Kind.ShouldBe(UsageReadFailureKind.Unauthorized);
         read.Error.RetryAfter.ShouldBeNull();
@@ -108,10 +105,8 @@ public sealed class AnthropicUsageEndpointClientTests
         using HttpResponseMessage redirect = new(HttpStatusCode.TemporaryRedirect);
         redirect.Headers.Location = new Uri("https://redirect.example/usage");
         using RecordingHandler handler = new(redirect);
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.IsFailure.ShouldBeTrue();
         read.Error.Kind.ShouldBe(UsageReadFailureKind.Transport);
@@ -124,10 +119,8 @@ public sealed class AnthropicUsageEndpointClientTests
     public async Task AServerErrorIsATransportFailureCarryingItsStatus()
     {
         using RecordingHandler handler = new(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.Error.Kind.ShouldBe(UsageReadFailureKind.Transport);
         read.Error.Detail.ShouldContain("503");
@@ -137,10 +130,8 @@ public sealed class AnthropicUsageEndpointClientTests
     public async Task AnUnparsableBodyIsAMalformedBodyFailure()
     {
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, "{not json"));
-        using HttpClient http = new(handler);
-        AnthropicUsageEndpointClient client = new(http, UserAgent, TimeProvider.System);
 
-        Result<JsonDocument, UsageReadFailure> read = await client.ReadUsageAsync("access-token", TestContext.Current.CancellationToken);
+        Result<JsonDocument, UsageReadFailure> read = await ReadAsync(handler);
 
         read.Error.Kind.ShouldBe(UsageReadFailureKind.MalformedBody);
     }

@@ -41,7 +41,8 @@ internal sealed partial class UsageAlertNotifier
         Roster roster,
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
         DateTimeOffset now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IEnumerable<FleetHolder>? activeHolders = null)
     {
         ArgumentNullException.ThrowIfNull(roster);
         _latch ??= new AlertLatch(await ReadAsync(cancellationToken));
@@ -63,7 +64,7 @@ internal sealed partial class UsageAlertNotifier
 
         foreach (UsageAlert alert in fresh)
         {
-            (string title, string body) = Text(alert, roster, limits, now);
+            (string title, string body) = Text(alert, roster, limits, now, activeHolders);
             Result<Unit, string> shown = await _desktop.ShowAsync(title, body, cancellationToken);
             if (shown.IsFailure)
             {
@@ -73,7 +74,12 @@ internal sealed partial class UsageAlertNotifier
     }
 
     /// <summary>The notification's two lines. Percentages are whole numbers, as the cards show them.</summary>
-    internal static (string Title, string Body) Text(UsageAlert alert, Roster roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> limits, DateTimeOffset now)
+    internal static (string Title, string Body) Text(
+        UsageAlert alert,
+        Roster roster,
+        Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
+        DateTimeOffset now,
+        IEnumerable<FleetHolder>? activeHolders = null)
     {
         ArgumentNullException.ThrowIfNull(alert);
         ArgumentNullException.ThrowIfNull(roster);
@@ -83,7 +89,7 @@ internal sealed partial class UsageAlertNotifier
         IReadOnlyList<string> roles = [.. (entry?.CiRoles ?? []).Select(static assignment => assignment.Role.Name)];
         body.Append(roles.Count == 1 ? "Backs CI role " : "Backs CI roles ").Append(string.Join(", ", roles)).Append(". ");
         body.Append("Past the ").Append(Percent(alert.Threshold)).Append(alert.Level == AlertLevel.Critical ? " critical threshold. " : " warning. ");
-        if (UsageAlerts.BestSpare(roster, alert.Account, limits, now) is AccountEmail spare)
+        if (UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders) is AccountEmail spare)
         {
             double used = UsageAlerts.Open(limits(spare), now).Max(static limit => limit.Percent);
             body.Append("Best spare: ").Append(Name(roster.Find(spare), spare)).Append(" (").Append(Percent((decimal)used)).Append(" used).");

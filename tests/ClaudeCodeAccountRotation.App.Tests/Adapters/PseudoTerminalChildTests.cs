@@ -19,8 +19,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 /// </summary>
 public sealed class PseudoTerminalChildTests : IDisposable
 {
-    private const string RequireVariable = "CCAR_REQUIRE_REAL_CLI_TESTS";
-
     private const string Probe = """
         if (!process.stdin.isTTY) { process.stdout.write("stdin is not a terminal\n"); process.exit(3); }
         process.stdin.setRawMode(true);
@@ -87,45 +85,27 @@ public sealed class PseudoTerminalChildTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private static bool Required => Environment.GetEnvironmentVariable(RequireVariable) == "1";
-
-    private static string? OnPath(string name)
-    {
-        string[] names = OperatingSystem.IsWindows() ? [name + ".exe", name + ".cmd"] : [name];
-        foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (string candidate in names)
-            {
-                string path = Path.Combine(directory, candidate);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static string Require(string name)
-    {
-        string? path = OnPath(name);
-        if (path is null)
-        {
-            Assert.False(Required, name + " is not on PATH, and " + RequireVariable + "=1 says these tests must run");
-            Assert.Skip(name + " is not on PATH");
-        }
-
-        return path;
-    }
-
     private ClaudeExecutable ProbeExecutable()
     {
-        string node = Require("node");
+        string node = RequiredTool.OnPath("node");
         string script = Path.Combine(_root, "probe.cjs");
         File.WriteAllText(script, Probe);
         return new ClaudeExecutable(node, [script]);
     }
+
+    private static ClaudeExecutable RealCli()
+    {
+        string path = RequiredTool.OnPath("claude");
+        Result<ClaudeExecutable, string> cli = ClaudeExecutableLocator.Locate(path, null, OperatingSystem.IsWindows(), Environment.SystemDirectory);
+        cli.IsSuccess.ShouldBeTrue();
+        return cli.Value;
+    }
+
+    private static ClaudeCliSetupTokenRunner Runner(LoginChildFactory start, RecordingSecretWriter secrets, RosterFile roster, TimeSpan replyBudget) =>
+        new(start, secrets, roster, TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), replyBudget);
+
+    private static Task<string> ReadUntilTextAsync(ILoginChild child, string text) =>
+        ReadUntilAsync(child, seen => seen.Contains(text, StringComparison.Ordinal), TimeSpan.FromSeconds(30));
 
     private static async Task<string> ReadUntilAsync(ILoginChild child, Func<string, bool> done, TimeSpan budget)
     {
@@ -160,12 +140,12 @@ public sealed class PseudoTerminalChildTests : IDisposable
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
         using ILoginChild child = started.Value;
 
-        string greeting = await ReadUntilAsync(child, static text => text.Contains("Paste code", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        string greeting = await ReadUntilTextAsync(child, "Paste code");
         greeting.ShouldNotContain("not a terminal");
         ClaudeCliSetupTokenRunner.ExtractAuthorizeUrl(greeting)!.Query.ShouldContain("scope=user%3Ainference");
 
         await child.WriteCodeAsync("code-42#state", TestContext.Current.CancellationToken);
-        string answer = await ReadUntilAsync(child, static text => text.Contains("securely", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        string answer = await ReadUntilTextAsync(child, "securely");
 
         ClaudeCliSetupTokenRunner.ExtractTokens(answer).ShouldBe([SetupTokenScript.TokenPrefix + new string('Q', 60) + "code-42stateAA"]);
         answer.ShouldNotContain("code-42#state");
@@ -180,10 +160,10 @@ public sealed class PseudoTerminalChildTests : IDisposable
     {
         LoginChildFactory start = PseudoTerminalChild.Factory(ProbeExecutable());
         using ILoginChild child = start(["setup-token"], _root).Value;
-        _ = await ReadUntilAsync(child, static text => text.Contains("Paste code", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        _ = await ReadUntilTextAsync(child, "Paste code");
 
         await child.WriteCodeAsync(RealLengthCode, TestContext.Current.CancellationToken);
-        string answer = await ReadUntilAsync(child, static text => text.Contains("securely", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        string answer = await ReadUntilTextAsync(child, "securely");
 
         ClaudeCliSetupTokenRunner.ExtractTokens(answer).ShouldBe([SetupTokenScript.TokenPrefix + new string('Q', 60) + RealLengthCode.Replace("#", string.Empty, StringComparison.Ordinal) + "AA"]);
     }
@@ -196,7 +176,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
         using RosterFile roster = new(_root);
         AccountEmail email = AccountEmail.Parse("ci@example.com").Value;
         await roster.UpdateAsync(current => current.With(new RosterEntry(email)), TestContext.Current.CancellationToken);
-        using ClaudeCliSetupTokenRunner runner = new(start, secrets, roster, TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(30));
+        using ClaudeCliSetupTokenRunner runner = Runner(start, secrets, roster, TimeSpan.FromSeconds(30));
         CiTokenSecret secret = CiTokenSecret.Parse("CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
 
         LoginSession session = (await runner.StartAsync(new CiTokenRequest(email, secret, OrgSecretVisibility.Private, []), TestContext.Current.CancellationToken)).Value;
@@ -213,7 +193,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
         LoginChildFactory start = PseudoTerminalChild.Factory(ProbeExecutable());
         RecordingSecretWriter secrets = new();
         using RosterFile roster = new(_root);
-        using ClaudeCliSetupTokenRunner runner = new(start, secrets, roster, TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(30));
+        using ClaudeCliSetupTokenRunner runner = Runner(start, secrets, roster, TimeSpan.FromSeconds(30));
         CiTokenSecret secret = CiTokenSecret.Parse("CLAUDE_CODE_OAUTH_TOKEN", "octo/repo", null).Value;
 
         LoginSession session = (await runner.StartAsync(new CiTokenRequest(AccountEmail.Parse("ci@example.com").Value, secret, null, []), TestContext.Current.CancellationToken)).Value;
@@ -231,7 +211,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
         Result<ILoginChild, string> started = start(["setup-token"], _root);
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
         using ILoginChild child = started.Value;
-        string screen = await ReadUntilAsync(child, static text => text.Contains("Paste code", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+        string screen = await ReadUntilTextAsync(child, "Paste code");
         screen.ShouldContain("Paste code");
 
         child.Kill();
@@ -255,13 +235,11 @@ public sealed class PseudoTerminalChildTests : IDisposable
     [Fact]
     public async Task TheRealSetupTokenDrawsItsSignInUrlUnderThisHost()
     {
-        string path = Require("claude");
-        Result<ClaudeExecutable, string> cli = ClaudeExecutableLocator.Locate(path, null, OperatingSystem.IsWindows(), Environment.SystemDirectory);
-        cli.IsSuccess.ShouldBeTrue();
+        ClaudeExecutable cli = RealCli();
         string config = Path.Combine(_root, "config");
         Directory.CreateDirectory(config);
 
-        Result<ILoginChild, string> started = PseudoTerminalChild.Factory(cli.Value)(ClaudeCliSetupTokenRunner.Arguments, config);
+        Result<ILoginChild, string> started = PseudoTerminalChild.Factory(cli)(ClaudeCliSetupTokenRunner.Arguments, config);
         started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
         using ILoginChild child = started.Value;
         string screen = await ReadUntilAsync(child, static text => ClaudeCliSetupTokenRunner.ExtractAuthorizeUrl(text) is not null, TimeSpan.FromSeconds(60));
@@ -291,12 +269,10 @@ public sealed class PseudoTerminalChildTests : IDisposable
     [Fact]
     public async Task TheRealSetupTokenReceivesTheCodeTypedThroughThisHost()
     {
-        string path = Require("claude");
-        Result<ClaudeExecutable, string> cli = ClaudeExecutableLocator.Locate(path, null, OperatingSystem.IsWindows(), Environment.SystemDirectory);
-        cli.IsSuccess.ShouldBeTrue();
+        ClaudeExecutable cli = RealCli();
         RecordingSecretWriter secrets = new();
         using RosterFile roster = new(_root);
-        using ClaudeCliSetupTokenRunner runner = new(PseudoTerminalChild.Factory(cli.Value), secrets, roster, TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(60));
+        using ClaudeCliSetupTokenRunner runner = Runner(PseudoTerminalChild.Factory(cli), secrets, roster, TimeSpan.FromSeconds(60));
         CiTokenSecret secret = CiTokenSecret.Parse("CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
 
         Result<LoginSession, string> started = await runner.StartAsync(new CiTokenRequest(AccountEmail.Parse("ci@example.com").Value, secret, OrgSecretVisibility.Private, []), TestContext.Current.CancellationToken);

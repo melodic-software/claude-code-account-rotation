@@ -2,6 +2,10 @@
 
 The words of one context: switching Claude accounts on your own machines, and paying for CI with them. Words of the organization's automation, such as lane, are in the [automation glossary](https://github.com/melodic-software/standards/blob/main/standards/process/automation-glossary.md). `Avoid` marks names we rejected: use the entry's name instead. If an entry is wrong about what the program does, the program is right: report it.
 
+## Burn-order plan
+
+The single-source-of-truth ranking of accounts computed by `BurnOrderPlanner` for interactive switches and CI role failover: soonest-expiring usable 7-day quota first, preferring non-live spares for CI roles.
+
 ## CI role
 
 A named set of GitHub secrets, a Claude token and usually an API key, that a group of CI lanes pays with. An account backs each secret, and the role gives no permissions.

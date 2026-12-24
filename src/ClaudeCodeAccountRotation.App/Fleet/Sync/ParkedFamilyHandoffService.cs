@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -44,7 +43,7 @@ internal sealed partial class ParkedFamilyHandoffService
     public const string RetiredReceiptsFileName = "retired-handoff-receipts.json";
     public static readonly TimeSpan DefaultHandoffTimeout = TimeSpan.FromSeconds(60);
 
-    public static readonly TimeSpan StartupAckSendLimit = RemotePeerHttpClientPool.SyncProbeTimeout;
+    public static readonly TimeSpan StartupAckSendLimit = TimeSpan.FromSeconds(4);
 
     private const string LineageAlreadyHeld = "this machine already holds a credential pair of that token family";
     private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
@@ -161,6 +160,25 @@ internal sealed partial class ParkedFamilyHandoffService
         if (parsedEmail.IsFailure)
         {
             return Refused(400, parsedEmail.Error);
+        }
+
+        string? originatingText = PeerSyncJson.Text(body, "originatingPeer");
+        if (!string.IsNullOrWhiteSpace(originatingText))
+        {
+            Result<MachineId, string> parsedOrigin = MachineId.Parse(originatingText);
+            if (parsedOrigin.IsFailure)
+            {
+                return Refused(400, "invalid originatingPeer: " + parsedOrigin.Error);
+            }
+
+            RemotePeerConfiguration? originPeer = _peers.All.FirstOrDefault(p => p.Machine == parsedOrigin.Value);
+            if (originPeer is null || originPeer.Paused || !PeerScopePolicy.CanPullParkedFamily(originPeer.Policy.Scope))
+            {
+                LogTransitivePullRefused(parsedEmail.Value.Value, caller.Peer.Machine.Value, parsedOrigin.Value.Value);
+                return Refused(403, "originating peer is not paired with FullOperator scope on this machine");
+            }
+
+            LogTransitivePullAccepted(parsedEmail.Value.Value, caller.Peer.Machine.Value, parsedOrigin.Value.Value);
         }
 
         AccountEmail email = parsedEmail.Value;
@@ -401,14 +419,19 @@ internal sealed partial class ParkedFamilyHandoffService
     /// </summary>
     public async Task<Result<ParkedFamilyPullResult, string>> TryPullFromFleetAsync(
         AccountEmail email,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MachineId? excludePeer = null,
+        MachineId? originatingPeer = null)
     {
         if (_runtimeConfig.SyncPaused)
         {
             return Result<ParkedFamilyPullResult, string>.Failure("sync is paused on this machine");
         }
 
-        List<RemotePeerConfiguration> candidates = SelectPullCandidatePeers(email);
+        List<RemotePeerConfiguration> candidates =
+        [
+            .. SelectPullCandidatePeers(email).Where(peer => excludePeer is null || peer.Machine != excludePeer),
+        ];
         if (candidates.Count == 0)
         {
             return Result<ParkedFamilyPullResult, string>.Failure("no online FullOperator peer advertises a spare parked family for " + email.Value);
@@ -417,7 +440,12 @@ internal sealed partial class ParkedFamilyHandoffService
         string? lastError = null;
         foreach (RemotePeerConfiguration peer in candidates)
         {
-            Result<ParkedFamilyPullResult, string> pulled = await TryPullFromPeerAsync(peer, email, cancellationToken);
+            if (originatingPeer is MachineId origin)
+            {
+                LogTransitivePullAttempt(email.Value, peer.Machine.Value, origin.Value);
+            }
+
+            Result<ParkedFamilyPullResult, string> pulled = await TryPullFromPeerAsync(peer, email, originatingPeer, cancellationToken);
             if (pulled.IsSuccess)
             {
                 return pulled;
@@ -464,10 +492,17 @@ internal sealed partial class ParkedFamilyHandoffService
     private async Task<Result<ParkedFamilyPullResult, string>> TryPullFromPeerAsync(
         RemotePeerConfiguration peer,
         AccountEmail email,
+        MachineId? originatingPeer,
         CancellationToken cancellationToken)
     {
         TargetId target = new(peer.Machine, SideName.Windows);
-        byte[] requestPayload = Encoding.UTF8.GetBytes(new JsonObject { ["email"] = email.Value }.ToJsonString());
+        JsonObject requestBody = new() { ["email"] = email.Value };
+        if (originatingPeer is MachineId origin)
+        {
+            requestBody["originatingPeer"] = origin.Value;
+        }
+
+        byte[] requestPayload = Encoding.UTF8.GetBytes(requestBody.ToJsonString());
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
             new PeerTransportRequest(target, "POST /api/peer/v2/families/pull", requestPayload, _clock.GetUtcNow()),
             cancellationToken);
@@ -904,6 +939,15 @@ internal sealed partial class ParkedFamilyHandoffService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Skipping staged handoff reclaim because retired handoff receipts could not be loaded: {Reason}")]
     private partial void LogRetiredReceiptsReadFailed(string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Attempting transitive parked-family pull for {Account} from peer {SourceMachine} on behalf of originating peer {OriginatingMachine}")]
+    private partial void LogTransitivePullAttempt(string account, string sourceMachine, string originatingMachine);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Authorized transitive parked-family pull for {Account} via peer {RelayMachine} for originating peer {OriginatingMachine}")]
+    private partial void LogTransitivePullAccepted(string account, string relayMachine, string originatingMachine);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Refused transitive parked-family pull for {Account} via peer {RelayMachine}: originating peer {OriginatingMachine} is not paired with FullOperator scope")]
+    private partial void LogTransitivePullRefused(string account, string relayMachine, string originatingMachine);
 
     private sealed record StagedPullCandidate(
         string AccountFolder,

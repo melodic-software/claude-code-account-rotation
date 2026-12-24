@@ -41,12 +41,33 @@ public sealed class EscapeHatchTests
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         RefreshTokenFingerprint incoming = await harness.ParkedSlotAsync(Incoming, "refresh-b", Token);
         _ = await harness.ParkedSlotAsync(Outgoing, "refresh-a-fresh", Token);
-        await SupersededFamilyFile.WriteAsync(
+        await RecordSupersededAsync(harness);
+        return incoming;
+    }
+
+    private static Task RecordSupersededAsync(WslSwitchHarness harness) =>
+        SupersededFamilyFile.WriteAsync(
             harness.FolderFor(Outgoing),
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, harness.Clock.GetUtcNow()),
             Token);
-        return incoming;
-    }
+
+    private static Task WriteJournalAsync(WslSwitchHarness harness, RefreshTokenFingerprint incoming, WslSwitchStep step, bool withOutgoing) =>
+        harness.Journal.WriteAsync(
+            new WslSwitchJournalEntry(
+                SideName.Wsl,
+                WslSwitchHarness.Email(Incoming),
+                incoming,
+                harness.FolderFor(Incoming),
+                withOutgoing ? WslSwitchHarness.Email(Outgoing) : null,
+                withOutgoing ? CredentialFiles.Pair("refresh-a").Fingerprint : null,
+                withOutgoing ? harness.FolderFor(Outgoing) : null,
+                step,
+                harness.Clock.GetUtcNow(),
+                withOutgoing ? WslSwitchHarness.AccountJson(Outgoing) : null),
+            Token);
+
+    private static Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchToIncomingAsync(WslSwitch coordinator, bool quarantineForeignFamily) =>
+        coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily, Token);
 
     private static string QuarantineRoot(WslSwitchHarness harness) =>
         harness.Options.SupersededQuarantineDirectory;
@@ -64,7 +85,7 @@ public sealed class EscapeHatchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+            await SwitchToIncomingAsync(coordinator, quarantineForeignFamily: false);
 
         result.Error.ShouldBe(SwitchRefusal.ForeignFamily);
         harness.Side.Calls.ShouldBe(["Dashboard"]);
@@ -84,7 +105,7 @@ public sealed class EscapeHatchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         Result<WslSwitchOutcome, SwitchRefusal> toB =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+            await SwitchToIncomingAsync(coordinator, quarantineForeignFamily: false);
         Result<WslSwitchOutcome, SwitchRefusal> toC =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email("c@example.com"), quarantineForeignFamily: false, Token);
 
@@ -102,7 +123,7 @@ public sealed class EscapeHatchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: true, Token);
+            await SwitchToIncomingAsync(coordinator, quarantineForeignFamily: true);
 
         result.Error.ShouldBe(SwitchRefusal.SideLiveAccountAmbiguous);
         harness.MailboxFiles().ShouldBeEmpty();
@@ -117,7 +138,7 @@ public sealed class EscapeHatchTests
         using WslSwitch coordinator = harness.Coordinator();
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: true, Token);
+            await SwitchToIncomingAsync(coordinator, quarantineForeignFamily: true);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.ParkedAs.ShouldBeNull();
@@ -138,19 +159,7 @@ public sealed class EscapeHatchTests
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint incoming = await SupersededAsync(harness);
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        await harness.Journal.WriteAsync(
-            new WslSwitchJournalEntry(
-                SideName.Wsl,
-                WslSwitchHarness.Email(Incoming),
-                incoming,
-                harness.FolderFor(Incoming),
-                WslSwitchHarness.Email(Outgoing),
-                CredentialFiles.Pair("refresh-a").Fingerprint,
-                harness.FolderFor(Outgoing),
-                WslSwitchStep.Claimed,
-                harness.Clock.GetUtcNow(),
-                WslSwitchHarness.AccountJson(Outgoing)),
-            Token);
+        await WriteJournalAsync(harness, incoming, WslSwitchStep.Claimed, withOutgoing: true);
         using WslSwitch resumed = harness.Coordinator();
 
         WslReconciliation pass = await resumed.ReconcileAsync(Token);
@@ -179,19 +188,7 @@ public sealed class EscapeHatchTests
             string quarantined = Path.Combine(QuarantineRoot(harness), Outgoing + "-" + outgoing.Sha256Hex[..12], CredentialFiles.FileName);
             Directory.CreateDirectory(Path.GetDirectoryName(quarantined)!);
             await File.WriteAllTextAsync(quarantined, CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
-            await harness.Journal.WriteAsync(
-                new WslSwitchJournalEntry(
-                    SideName.Wsl,
-                    WslSwitchHarness.Email(Incoming),
-                    incoming,
-                    harness.FolderFor(Incoming),
-                    WslSwitchHarness.Email(Outgoing),
-                    outgoing,
-                    harness.FolderFor(Outgoing),
-                    WslSwitchStep.Imported,
-                    harness.Clock.GetUtcNow(),
-                    WslSwitchHarness.AccountJson(Outgoing)),
-                Token);
+            await WriteJournalAsync(harness, incoming, WslSwitchStep.Imported, withOutgoing: true);
             using WslSwitch coordinator = harness.Coordinator();
 
             WslReconciliation pass = await coordinator.ReconcileAsync(Token);
@@ -211,14 +208,11 @@ public sealed class EscapeHatchTests
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         _ = await harness.ParkedSlotAsync(Incoming, "refresh-b", Token);
         await harness.IdentifiedSlotAsync(Outgoing, Token);
-        await SupersededFamilyFile.WriteAsync(
-            harness.FolderFor(Outgoing),
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        await RecordSupersededAsync(harness);
         using WslSwitch coordinator = harness.Coordinator();
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
-            await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Incoming), quarantineForeignFamily: false, Token);
+            await SwitchToIncomingAsync(coordinator, quarantineForeignFamily: false);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
         result.Value.ParkedAs.ShouldBe(WslSwitchHarness.Email(Outgoing));
@@ -232,19 +226,7 @@ public sealed class EscapeHatchTests
         using WslSwitchHarness harness = new();
         RefreshTokenFingerprint incoming = await SupersededAsync(harness);
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        await harness.Journal.WriteAsync(
-            new WslSwitchJournalEntry(
-                SideName.Wsl,
-                WslSwitchHarness.Email(Incoming),
-                incoming,
-                harness.FolderFor(Incoming),
-                null,
-                null,
-                null,
-                WslSwitchStep.Claimed,
-                harness.Clock.GetUtcNow(),
-                null),
-            Token);
+        await WriteJournalAsync(harness, incoming, WslSwitchStep.Claimed, withOutgoing: false);
         harness.Side.DashboardError = "the distro is not running";
 
         using WslSwitch coordinator = harness.Coordinator();
@@ -268,19 +250,7 @@ public sealed class EscapeHatchTests
         RefreshTokenFingerprint incoming = await SupersededAsync(harness);
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
         await harness.WriteExportAsync(Outgoing, "refresh-somebody-else", Token);
-        await harness.Journal.WriteAsync(
-            new WslSwitchJournalEntry(
-                SideName.Wsl,
-                WslSwitchHarness.Email(Incoming),
-                incoming,
-                harness.FolderFor(Incoming),
-                WslSwitchHarness.Email(Outgoing),
-                CredentialFiles.Pair("refresh-a").Fingerprint,
-                harness.FolderFor(Outgoing),
-                WslSwitchStep.Claimed,
-                harness.Clock.GetUtcNow(),
-                WslSwitchHarness.AccountJson(Outgoing)),
-            Token);
+        await WriteJournalAsync(harness, incoming, WslSwitchStep.Claimed, withOutgoing: true);
         harness.Side.OnImport = static _ => Task.FromResult(Result<ImportAnswer, string>.Success(new ImportAnswer(
             null,
             null,
@@ -403,19 +373,7 @@ public sealed class EscapeHatchTests
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
         RefreshTokenFingerprint incoming = CredentialFiles.Pair("refresh-b").Fingerprint;
         await harness.ClaimBySideAsync(Incoming, "refresh-b", Token);
-        await harness.Journal.WriteAsync(
-            new WslSwitchJournalEntry(
-                SideName.Wsl,
-                WslSwitchHarness.Email(Incoming),
-                incoming,
-                harness.FolderFor(Incoming),
-                null,
-                null,
-                null,
-                WslSwitchStep.Claimed,
-                harness.Clock.GetUtcNow(),
-                null),
-            Token);
+        await WriteJournalAsync(harness, incoming, WslSwitchStep.Claimed, withOutgoing: false);
         return incoming;
     }
 }

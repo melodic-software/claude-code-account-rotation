@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -40,12 +41,13 @@ public sealed class DashboardContractPolishTests
     {
         await using AppFactory factory = new(sharedStore: true);
         factory.ConfigureMachine(MachineId.Parse("workstation-1").Value, "Workstation", MachineRole.Primary);
-        FakePeer peer = new(new PeerDashboard(
-            SideName.Wsl,
-            LiveAccount: null,
-            LiveFingerprint: null,
-            ImportJournalStep: null,
-            Version: "3.7.9"));
+        FakePeerRotationInstance peer = new(mailbox: Path.GetTempPath())
+        {
+            OutgoingEmail = null,
+            OutgoingRefreshToken = null,
+            Version = "3.7.9",
+            ProtocolVersion = null,
+        };
         factory.Overrides = services =>
         {
             services.AddSingleton(new PeerRegistry([new Peer(peer, Host: null, StorePathFromPeer: "/mnt/store")]));
@@ -60,6 +62,7 @@ public sealed class DashboardContractPolishTests
         JsonElement wsl = sides.RootElement.EnumerateArray().Single();
         wsl.GetProperty("machineLabel").GetString().ShouldBe("Workstation");
         wsl.GetProperty("version").GetString().ShouldBe("3.7.9");
+        peer.Calls.ShouldAllBe(static call => call == "Dashboard");
     }
 
     [Fact]
@@ -111,34 +114,5 @@ public sealed class DashboardContractPolishTests
         using HttpResponseMessage response = await client.GetAsync(new Uri(path, UriKind.Relative), Token);
         response.IsSuccessStatusCode.ShouldBeTrue();
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Token));
-    }
-
-    private sealed class FakePeer(PeerDashboard dashboard) : IPeerRotationInstance
-    {
-        public SideName Side => dashboard.Side;
-
-        public Task<Core.Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Core.Result<PeerDashboard, string>.Success(dashboard));
-
-        public Task<Core.Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<ImportResult, string>> CommitImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<Core.Unit, string>> AbortImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<ImportStatus, string>> ImportStatusAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<string, string>> ShutdownAsync(CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Core.Result<PeerUsageRead, string>> ReadUsageAsync(AccountEmail email, RefreshTokenFingerprint? expected, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
     }
 }

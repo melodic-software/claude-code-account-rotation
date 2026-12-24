@@ -419,7 +419,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         {
             _ = exception;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed pump must not fault the disposal that waits for it; the failure is logged here.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -650,10 +650,11 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                 CancellationToken.None,
                 via: LaneVia.Assign);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
-        catch (Exception)
+#pragma warning disable CA1031 // The secrets are already set, so any roster failure must still end in a message that says so; it is logged here.
+        catch (Exception exception)
 #pragma warning restore CA1031
         {
+            LogRosterNotUpdated(request.Email.Value, exception.GetType().Name, exception);
             if (stillKept)
             {
                 await RestoreAsync(request.Email, previous);
@@ -872,6 +873,9 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} could not be kept in the OS store")]
     private partial void LogTokenNotKept(string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} was set but the roster could not be updated ({Failure})")]
+    private partial void LogRosterNotUpdated(string account, string failure, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} failed")]
     private partial void LogFailed(string account);

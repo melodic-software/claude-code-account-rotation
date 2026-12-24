@@ -1,11 +1,18 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -107,6 +114,14 @@ internal sealed partial class QuotaRefresh
     private readonly UsageAlertNotifier? _notifier;
     private readonly ILiveUsageReader? _liveUsage;
     private readonly LiveOwnerRecord? _liveOwner;
+    private readonly IPeerTransport? _peerTransport;
+    private readonly RemotePeerRegistry? _remotePeers;
+    private readonly PeerTelemetryCache? _peerTelemetry;
+    private readonly FleetRuntimeConfig? _fleetRuntimeConfig;
+    private readonly AppTelemetry? _telemetry;
+    private readonly AppEventBus? _eventBus;
+    private readonly CiLaneAttributionStore? _attribution;
+    private readonly FleetHolderReader? _holderReader;
 
     public QuotaRefresh(
         ICredentialPairStore pairs,
@@ -130,12 +145,28 @@ internal sealed partial class QuotaRefresh
         PeerRegistry? peers = null,
         UsageAlertNotifier? notifier = null,
         ILiveUsageReader? liveUsage = null,
-        LiveOwnerRecord? liveOwner = null)
+        LiveOwnerRecord? liveOwner = null,
+        IPeerTransport? peerTransport = null,
+        RemotePeerRegistry? remotePeers = null,
+        PeerTelemetryCache? peerTelemetry = null,
+        FleetRuntimeConfig? fleetRuntimeConfig = null,
+        AppTelemetry? telemetry = null,
+        AppEventBus? eventBus = null,
+        CiLaneAttributionStore? attribution = null,
+        FleetHolderReader? holderReader = null)
     {
         _peers = peers;
         _liveUsage = liveUsage;
         _liveOwner = liveOwner;
         _notifier = notifier;
+        _peerTransport = peerTransport;
+        _remotePeers = remotePeers;
+        _peerTelemetry = peerTelemetry;
+        _fleetRuntimeConfig = fleetRuntimeConfig;
+        _telemetry = telemetry;
+        _eventBus = eventBus;
+        _attribution = attribution;
+        _holderReader = holderReader;
         _pairs = pairs;
         _profiles = profiles;
         _rosterFile = rosterFile;
@@ -166,6 +197,7 @@ internal sealed partial class QuotaRefresh
     public async Task RunAsync(RefreshRequest request, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(request);
+        using System.Diagnostics.Activity? activity = _telemetry?.StartActivity("quota.refresh_pass");
         Dictionary<RefreshOutcomeKind, int> summary = [];
         try
         {
@@ -194,7 +226,7 @@ internal sealed partial class QuotaRefresh
         {
             _ = exception;
         }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // A failed pass must still record its summary and leave the worker running; the failure is logged.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -364,6 +396,18 @@ internal sealed partial class QuotaRefresh
             .Select(static entry => entry.Email)
             .Where(email => Wanted(email) && email != liveEmail && !parked.Any(profile => profile.Email == email)))
         {
+            if (roster.Find(email) is { Paused: true })
+            {
+                Record(email, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.Paused), summary);
+                continue;
+            }
+
+            if (FindOnlineRemoteMeshHolder(email, familySlots: null) is RemotePeerConfiguration meshPeer)
+            {
+                candidates.Add(new Candidate(email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer));
+                continue;
+            }
+
             Record(email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
         }
 
@@ -384,7 +428,8 @@ internal sealed partial class QuotaRefresh
         _state.RecordAlerts(alerts, now);
         if (_notifier is not null)
         {
-            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping);
+            IReadOnlyList<FleetHolder> activeHolders = await CollectActiveHoldersAsync(stopping);
+            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders);
         }
     }
 
@@ -417,6 +462,11 @@ internal sealed partial class QuotaRefresh
                 return await RemoteReadAsync(candidate, remote, sentRead, stopping);
             }
 
+            if (candidate.RemoteMeshPeer is RemotePeerConfiguration meshPeer)
+            {
+                return await RemoteMeshReadAsync(candidate, meshPeer, sentRead, stopping);
+            }
+
             if (!candidate.IsLive
                 && candidate.FolderPath is string stranded
                 && _recovery.HasRecoveryFor(stranded)
@@ -444,7 +494,7 @@ internal sealed partial class QuotaRefresh
             {
                 if (candidate.IsLive)
                 {
-                    return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefresh));
+                    return await ReadExpiredLiveViaCliAsync(candidate, pair, sentRead, stopping);
                 }
 
                 if (!_budget.TryReserve(candidate.Email))
@@ -468,9 +518,7 @@ internal sealed partial class QuotaRefresh
 
             return await ReadAsync(candidate, pair, sentRead, retried: false, stopping);
         }
-#pragma warning disable CA1031 // Do not catch general exception types
         catch (Exception exception) when (exception is not OperationCanceledException)
-#pragma warning restore CA1031
         {
             LogTurnFailed(candidate.Email.Value, exception.GetType().Name);
             LogTurnFailedDetail(candidate.Email.Value, exception);
@@ -543,6 +591,7 @@ internal sealed partial class QuotaRefresh
             UsageResponseParser.ParseExtraUsage(body));
         _state.RecordSnapshot(snapshot);
         await _cache.SaveAsync(account, snapshot);
+        await NotifySnapshotObservedAsync(account, snapshot);
         return new Turn(Outcome(RefreshOutcomeKind.Read, message), SentRead: true);
     }
 
@@ -562,113 +611,6 @@ internal sealed partial class QuotaRefresh
     /// <summary>The account this side's state file names as live, which is whose figures the CLI reads.</summary>
     private async Task<AccountEmail?> LiveAccountAsync(CancellationToken cancellationToken) =>
         (await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
-
-    /// <summary>
-    /// The read of a pair another side holds, made by that side with its own
-    /// live access token. Every guard a local read passes is kept: the lockout
-    /// was checked by the caller, the budget is reserved here, the spacing is
-    /// paced here, and a 429 that side relays sets this side's usage lockout.
-    /// Nothing refreshes a token: an expired one is that session's to renew.
-    /// </summary>
-    private async Task<Turn> RemoteReadAsync(Candidate candidate, Peer peer, bool sentRead, CancellationToken stopping)
-    {
-        if (!_budget.TryReserve(candidate.Email))
-        {
-            return new Turn(BudgetRefused(candidate.Email));
-        }
-
-        if (sentRead)
-        {
-            await PaceReadAsync(candidate.Email, releaseOnCancel: true, stopping);
-        }
-
-        Result<PeerUsageRead, string> asked = await peer.Instance.ReadUsageAsync(candidate.Email, candidate.Expected, stopping);
-        if (asked.IsFailure)
-        {
-            _budget.Release(candidate.Email);
-            LogRemoteUnreachable(candidate.Email.Value, peer.Side.Value, asked.Error);
-            return new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.SideUnreachable(peer.Side)));
-        }
-
-        PeerUsageRead read = asked.Value;
-        switch (read.Outcome)
-        {
-            case PeerUsageOutcome.Read when read.Body is JsonObject answer:
-                {
-                    using var body = JsonDocument.Parse(answer.ToJsonString());
-                    return await RecordReadAsync(candidate.Email, body.RootElement, capturedAt: null, RefreshMessages.ReadBy(peer.Side));
-                }
-
-            case PeerUsageOutcome.SessionWillRefresh:
-                _budget.RecordUnauthorized(candidate.Email);
-                return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefreshOn(peer.Side)), SentRead: true);
-
-            case PeerUsageOutcome.NotHeld:
-                _budget.Release(candidate.Email);
-                LogRemoteNotHeld(candidate.Email.Value, peer.Side.Value, read.Detail);
-                return read.Detail == PeerUsageRead.NotOwnedDetail(candidate.Email) && await DropReplacedHolderAsync(candidate, peer, stopping)
-                    ? new Turn(Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin))
-                    : new Turn(Outcome(RefreshOutcomeKind.HeldElsewhere, RefreshMessages.NotHeldBy(peer.Side)));
-
-            case PeerUsageOutcome.RateLimited:
-                return RateLimitedTurn(candidate.Email, read.RetryAfter);
-
-            default:
-                LogReadFailed(candidate.Email.Value, read.Outcome.ToString(), read.Detail);
-                return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport), SentRead: true);
-        }
-    }
-
-    /// <summary>
-    /// The holder record of an account whose pair a login on <paramref name="peer"/>'s
-    /// own CLI overwrote. That side has released the account and reports another
-    /// one live, so no family of the account is left anywhere and the record only
-    /// keeps the slot from being logged in again. Dropped under the gate, and
-    /// only while it is still the record the read was asked about, the slot holds
-    /// no pair, and nothing is in transit or logging in for it.
-    /// <para>
-    /// The login that replaced it is a second family of the account now live
-    /// there whenever that account's first family is still parked here and was
-    /// not refused by the token endpoint. It is recorded as superseded by that
-    /// side before the drop, which is what the switch's foreign-family check
-    /// reads: a hand-off of that side then quarantines it instead of parking it
-    /// over the first. A refused parked pair is left to the switch, which sets
-    /// it aside and keeps the side's login.
-    /// </para>
-    /// </summary>
-    private async Task<bool> DropReplacedHolderAsync(Candidate candidate, Peer peer, CancellationToken stopping)
-    {
-        Result<PeerDashboard, string> side = await peer.Instance.ReadDashboardAsync(stopping);
-        if (candidate.FolderPath is not string folder
-            || side.IsFailure
-            || side.Value.LiveAccount is not AccountEmail replacement
-            || replacement == candidate.Email
-            || side.Value.LiveFingerprint is not RefreshTokenFingerprint replacing)
-        {
-            return false;
-        }
-
-        using IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, CancellationToken.None);
-        if (permit is null)
-        {
-            return false;
-        }
-
-        if (await HolderRecordFile.ReadAsync(folder, stopping) is not HolderRecord record
-            || !_slots.IsLocalSideHolder(record, peer.Side)
-            || record.Fingerprint != candidate.Expected
-            || File.Exists(Path.Combine(folder, FileSystemCredentialPairStore.FileName))
-            || _slots.HasTransitFile(folder)
-            || _logins.IsRunningAgainst(folder))
-        {
-            return false;
-        }
-
-        await RecordSecondFamilyAcrossSlotsAsync(replacement, replacing, peer.Side, stopping);
-        await _slots.ReleaseAsync(folder, CancellationToken.None);
-        LogReplacedHolderDropped(candidate.Email.Value, peer.Side.Value, replacement.Value);
-        return true;
-    }
 
     private async Task<Turn> FailedReadAsync(Candidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
     {
@@ -782,7 +724,7 @@ internal sealed partial class QuotaRefresh
                 {
                     return await WriteBackAsync(folder, current, rotated);
                 }
-#pragma warning disable CA1031 // Do not catch general exception types
+#pragma warning disable CA1031 // The old refresh token is already spent, so any failure must still save the rotated pair; it is logged here.
                 catch (Exception exception)
 #pragma warning restore CA1031
                 {
@@ -846,6 +788,7 @@ internal sealed partial class QuotaRefresh
     /// </summary>
     private async Task<GatedRefresh> WriteBackAsync(string folder, CredentialPair current, CredentialPair rotated)
     {
+        string name = FolderName(folder);
         for (int attempt = 1; attempt <= _writeBackBackoff.Length; attempt++)
         {
             Exception transient;
@@ -856,17 +799,13 @@ internal sealed partial class QuotaRefresh
                 {
                     if (_logger.IsEnabled(LogLevel.Information))
                     {
-                        // CA1873 does not see through the guard to a source-generated instance log method:
-                        // https://github.com/dotnet/roslyn-analyzers/issues/7690
-#pragma warning disable CA1873 // Evaluation of this argument may be expensive
-                        LogRotated(FolderName(folder), current.Fingerprint.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
-#pragma warning restore CA1873
+                        LogRotated(name, current.Fingerprint.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
                     }
 
                     return new GatedRefresh(Outcome: null, rotated);
                 }
 
-                LogWriteBackRefused(FolderName(folder), written.Error);
+                LogWriteBackRefused(name, written.Error);
                 return await StrandAsync(folder, current.Fingerprint, rotated);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
@@ -874,7 +813,6 @@ internal sealed partial class QuotaRefresh
                 transient = exception;
             }
 
-            string name = FolderName(folder);
             LogWriteBackRetried(name, attempt, transient.GetType().Name);
             LogWriteBackRetriedDetail(name, attempt, transient);
             await _pace(Jittered(_writeBackBackoff[attempt - 1]), CancellationToken.None);
@@ -926,9 +864,18 @@ internal sealed partial class QuotaRefresh
     private static TimeSpan Jittered(TimeSpan backoff) =>
         backoff * (1.0 + (RandomNumberGenerator.GetInt32(-200, 201) / 1000.0));
 
-    /// <summary>A 429's wait, floored: an absent or zero <c>Retry-After</c> is not an invitation to come straight back.</summary>
-    private static TimeSpan Lockout(TimeSpan? retryAfter) =>
-        retryAfter is TimeSpan wait && wait > TimeSpan.Zero ? wait : _lockoutFloor;
+    /// <summary>A 429's wait, floored and capped to <see cref="AnthropicEndpoints.MaximumRetryAfter"/>: an absent or zero <c>Retry-After</c> is not an invitation to come straight back, and a peer cannot lock reads beyond the cap.</summary>
+    private static TimeSpan Lockout(TimeSpan? retryAfter)
+    {
+        if (retryAfter is not TimeSpan wait || wait <= TimeSpan.Zero)
+        {
+            return _lockoutFloor;
+        }
+
+        return wait > AnthropicEndpoints.MaximumRetryAfter
+            ? AnthropicEndpoints.MaximumRetryAfter
+            : wait;
+    }
 
     private string FolderName(string folderPath) =>
         SessionFamilyStore.SlotKey(_profiles.ProfilesRoot, folderPath);
@@ -970,103 +917,26 @@ internal sealed partial class QuotaRefresh
     private void Record(AccountEmail account, RefreshOutcome outcome, Dictionary<RefreshOutcomeKind, int> summary)
     {
         _state.RecordOutcome(account, outcome);
+        RecordOutcomeTelemetry(account, outcome);
         summary[outcome.Kind] = summary.GetValueOrDefault(outcome.Kind) + 1;
     }
 
     /// <summary>
     /// One account the pass will read, and which pair it reads: the live one,
-    /// a parked one, or, with <paramref name="Remote"/> set, the one that side
-    /// holds, expected to be <paramref name="Expected"/> or its rotation.
+    /// a parked one, a local WSL peer side (<paramref name="Remote"/>), or a
+    /// paired remote mesh peer (<paramref name="RemoteMeshPeer"/>).
     /// </summary>
-    private sealed record Candidate(AccountEmail Email, string? FolderPath, bool IsLive, Peer? Remote = null, RefreshTokenFingerprint? Expected = null);
+    private sealed record Candidate(
+        AccountEmail Email,
+        string? FolderPath,
+        bool IsLive,
+        Peer? Remote = null,
+        RefreshTokenFingerprint? Expected = null,
+        RemotePeerConfiguration? RemoteMeshPeer = null);
 
     /// <summary>How one account's turn ended, and what it cost the pass.</summary>
     private sealed record Turn(RefreshOutcome Outcome, bool EndsPass = false, bool SentRead = false);
 
     /// <summary>Either a rotated pair to read with, or the outcome that stopped the unit.</summary>
     private sealed record GatedRefresh(RefreshOutcome? Outcome, CredentialPair? Pair, bool EndsPass = false);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the live account {Account} was not read: a credential change held the gate past the pass's wait")]
-    private partial void LogLiveRepairBusy(string account);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the live account was not read: its credential or state file could not be ({Failure})")]
-    private partial void LogLiveRepairFailed(string failure);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh pass could not be built ({Failure})")]
-    private partial void LogPassFailed(string failure);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "the refresh pass could not be built")]
-    private partial void LogPassFailedDetail(Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh of {Account} failed unexpectedly ({Failure})")]
-    private partial void LogTurnFailed(string account, string failure);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "the refresh of {Account} failed unexpectedly")]
-    private partial void LogTurnFailedDetail(string account, Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "rotated the credential pair for {Folder} ({Previous} to {Rotated})")]
-    private partial void LogRotated(string folder, string previous, string rotated);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the write-back for {Folder} was refused by the store: {Reason}")]
-    private partial void LogWriteBackRefused(string folder, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "write-back attempt {Attempt} for {Folder} failed ({Failure})")]
-    private partial void LogWriteBackRetried(string folder, int attempt, string failure);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "write-back attempt {Attempt} for {Folder} failed")]
-    private partial void LogWriteBackRetriedDetail(string folder, int attempt, Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the write-back for {Folder} failed unexpectedly and the rotated pair is being stranded ({Failure})")]
-    private partial void LogWriteBackFailed(string folder, string failure);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "the write-back for {Folder} failed unexpectedly")]
-    private partial void LogWriteBackFailedDetail(string folder, Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "the rotated credential pair for {Folder} is lost (replacing {Previous}, rotated to {Rotated}); log that account in again")]
-    private partial void LogLost(string folder, string previous, string rotated);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the token refresh for {Folder} failed ({Kind}): {Detail}")]
-    private partial void LogTokenRefreshFailed(string folder, string kind, string detail);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the token refresh of {Account} in {Folder} was refused without invalid_grant: {Detail} ({Count} of {Limit} in a row before the login is treated as dead)")]
-    private partial void LogRefreshBadRequest(string account, string folder, string detail, int count, int limit);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the login of {Account} in {Folder} is treated as dead after {Count} unexplained 400s in a row; its pair is tried again in {Hours} h unless it is logged in again first")]
-    private partial void LogLoginPresumedDead(string account, string folder, int count, int hours);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "the paused login of {Account} was retried before a switch and its refresh succeeded")]
-    private partial void LogPausedRetrySucceeded(string account);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the paused login of {Account} could not be retried before a switch: {Reason}")]
-    private partial void LogPausedRetryNotSent(string account, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the login of {Account} in {Folder} is dead: {Detail}; no refresh is sent for it until it is logged in again")]
-    private partial void LogLoginRejected(string account, string folder, string detail);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the token host is rate limiting; no refresh for {Seconds} s")]
-    private partial void LogTokenHostRateLimited(int seconds);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the usage host is rate limiting {Account}; no read for {Seconds} s")]
-    private partial void LogRateLimited(string account, int seconds);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the usage read for {Account} failed ({Kind}): {Detail}")]
-    private partial void LogReadFailed(string account, string kind, string detail);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the usage response for {Account} did not parse: {Reason}")]
-    private partial void LogReadUnparsable(string account, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the usage read of {Account} through {Side} could not be made: {Reason}")]
-    private partial void LogRemoteUnreachable(string account, string side, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} did not read {Account}: {Reason}")]
-    private partial void LogRemoteNotHeld(string account, string side, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "holder record for {Account} dropped: {Side} released it and is live on {Replacement}, so no family of it is left; log it in again")]
-    private partial void LogReplacedHolderDropped(string account, string side, string replacement);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on a second token family of {Account} ({Fingerprint}) made by its own CLI login; a switch of that side quarantines it")]
-    private partial void LogSecondFamilyRecorded(string account, string side, string fingerprint);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "the parked pair of {Account} could not be read, so the login on {Side} was not recorded as a second family")]
-    private partial void LogSecondFamilyNotRecorded(string account, string side, Exception exception);
 }

@@ -81,18 +81,26 @@ public static class ApiCreditPool
 
     /// <summary>
     /// Evaluates whether <paramref name="entry"/> passes the fail-closed
-    /// zero-billing guard for unattended CI Console API key promotion.
+    /// zero-billing and live-holder conflict guard for unattended CI Console API key promotion.
     /// </summary>
     public static ApiCreditCandidate Evaluate(
         RosterEntry entry,
         ExtraUsageState? extraUsage,
         bool hasStoredKey,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        IEnumerable<FleetHolder>? activeHolders = null,
+        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders)
     {
         ArgumentNullException.ThrowIfNull(entry);
         if (entry.Paused)
         {
             return new ApiCreditCandidate(entry, Eligible: false, "paused");
+        }
+
+        if (conflictPolicy == ConflictPolicy.AvoidLiveHolders
+            && BurnOrderPlanner.IsHeldByOnlineHolder(entry.Email, activeHolders))
+        {
+            return new ApiCreditCandidate(entry, Eligible: false, "account is active on an online machine/side");
         }
 
         if (entry.ConsoleApiKeySetOn is null || !hasStoredKey)
@@ -125,7 +133,9 @@ public static class ApiCreditPool
 
     /// <summary>
     /// Ranks every eligible account for unattended API key promotion:
-    /// soonest-expiring promo credit first (dated before undated), then fewest
+    /// excluding accounts active on an online machine/side when
+    /// <paramref name="conflictPolicy"/> is <see cref="ConflictPolicy.AvoidLiveHolders"/>,
+    /// then soonest-expiring promo credit first (dated before undated), then fewest
     /// currently-held keyed roles, then email.
     /// </summary>
     public static IReadOnlyList<RosterEntry> RankEligible(
@@ -133,17 +143,25 @@ public static class ApiCreditPool
         Func<AccountEmail, ExtraUsageState?> extraUsageOf,
         Func<AccountEmail, bool> hasStoredKey,
         Func<CiRole, bool> isKeyed,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        IEnumerable<FleetHolder>? activeHolders = null,
+        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders)
     {
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(extraUsageOf);
         ArgumentNullException.ThrowIfNull(hasStoredKey);
         ArgumentNullException.ThrowIfNull(isKeyed);
 
+        IReadOnlySet<AccountEmail>? onlineHolders = conflictPolicy == ConflictPolicy.AvoidLiveHolders
+            ? BurnOrderPlanner.OnlineLiveHolderAccounts(activeHolders)
+            : null;
+
         return
         [
             .. roster.Entries
-                .Where(entry => Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), now).Eligible)
+                .Where(entry =>
+                    (onlineHolders is null || !onlineHolders.Contains(entry.Email))
+                    && Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), now, activeHolders, conflictPolicy).Eligible)
                 .OrderBy(entry => UpcomingResetAt(now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
                 .ThenBy(entry => entry.CiRoles.Count(assignment => assignment.HasKey && isKeyed(assignment.Role)))
                 .ThenBy(static entry => entry.Email.Value, StringComparer.OrdinalIgnoreCase),

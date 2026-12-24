@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
@@ -45,18 +46,27 @@ internal static partial class AssignEndpoints
         api.MapPost("/accounts/{email}/assign", static async (
             string email,
             JsonObject body,
+            HttpContext http,
             [AsParameters] Services services,
             FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
         {
+            Result<AssignGuardOptions, string> guardResult = ReadGuardOptions(http.Request, body);
+            if (guardResult.IsFailure)
+            {
+                return Results.BadRequest(new { error = guardResult.Error });
+            }
+
+            AssignGuardOptions guards = guardResult.Value;
             Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
             if (parsed.IsSuccess && ParseRow(parsed.Value, body) is { IsSuccess: true } row)
             {
+                JsonObject forwarded = WithGuardOptions(body, guards);
                 IResult? delegated = await delegation.TryDelegateSingleAssignAsync(
                     row.Value.Account,
                     row.Value.Token,
                     row.Value.Key,
-                    body,
+                    forwarded,
                     services.RosterFile,
                     services.Store,
                     services.Writer,
@@ -68,19 +78,28 @@ internal static partial class AssignEndpoints
                 }
             }
 
-            return await AssignAsync(email, body, services, cancellationToken);
+            return await AssignAsync(email, body, services, cancellationToken, guards);
         });
         api.MapPost("/assign", static async (
             JsonObject body,
+            HttpContext http,
             [AsParameters] Services services,
             FleetCiDelegationService delegation,
             CancellationToken cancellationToken) =>
         {
+            Result<AssignGuardOptions, string> guardResult = ReadGuardOptions(http.Request, body);
+            if (guardResult.IsFailure)
+            {
+                return Results.BadRequest(new { error = guardResult.Error });
+            }
+
+            AssignGuardOptions guards = guardResult.Value;
             if (TryExtractBatchDelegationRows(body) is { Count: > 0 } batchRows)
             {
+                JsonObject forwarded = WithGuardOptions(body, guards);
                 IResult? delegated = await delegation.TryDelegateBatchAssignAsync(
                     batchRows,
-                    body,
+                    forwarded,
                     services.RosterFile,
                     services.Store,
                     services.Writer,
@@ -92,8 +111,9 @@ internal static partial class AssignEndpoints
                 }
             }
 
-            return await AssignBatchAsync(body, services, cancellationToken);
+            return await AssignBatchAsync(body, services, cancellationToken, guards);
         });
+        MapSmartRotate(api);
         routes.MapGet("/api/assign/{id}", static async (
             string id,
             AssignJobs jobs,
@@ -118,9 +138,11 @@ internal static partial class AssignEndpoints
         string email,
         JsonObject body,
         Services services,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AssignGuardOptions? guards = null)
     {
         ArgumentNullException.ThrowIfNull(body);
+        AssignGuardOptions effectiveGuards = guards ?? AssignGuardOptions.Default;
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
         if (parsed.IsFailure)
         {
@@ -133,13 +155,36 @@ internal static partial class AssignEndpoints
             return row.Error;
         }
 
-        Result<IResult, AssignRefusal> answered = await services.Jobs.HoldingAsync(row.Value.Role, () => AssignHeldAsync(row.Value, body, services, cancellationToken));
+        if (effectiveGuards.DryRun)
+        {
+            Result<IReadOnlyList<PreparedRow>, IResult> preview = await PrepareAsync(
+                [row.Value],
+                _ => ApiKeyEndpoints.CostAnswer(body),
+                services,
+                effectiveGuards,
+                cancellationToken);
+            return preview.IsFailure ? preview.Error : DryRunResponse(preview.Value, effectiveGuards);
+        }
+
+        Result<IResult, AssignRefusal> answered = await services.Jobs.HoldingAsync(
+            row.Value.Role,
+            () => AssignHeldAsync(row.Value, body, services, effectiveGuards, cancellationToken));
         return answered.IsFailure ? Refused(answered.Error.Code, answered.Error.Message) : answered.Value;
     }
 
-    private static async Task<IResult> AssignHeldAsync(AssignRow row, JsonObject body, Services services, CancellationToken cancellationToken)
+    private static async Task<IResult> AssignHeldAsync(
+        AssignRow row,
+        JsonObject body,
+        Services services,
+        AssignGuardOptions guards,
+        CancellationToken cancellationToken)
     {
-        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync([row], _ => ApiKeyEndpoints.CostAnswer(body), services, cancellationToken);
+        Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync(
+            [row],
+            _ => ApiKeyEndpoints.CostAnswer(body),
+            services,
+            guards,
+            cancellationToken);
         if (prepared.IsFailure)
         {
             return prepared.Error;
@@ -159,9 +204,11 @@ internal static partial class AssignEndpoints
     internal static async Task<IResult> AssignBatchAsync(
         JsonObject body,
         Services services,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AssignGuardOptions? guards = null)
     {
         ArgumentNullException.ThrowIfNull(body);
+        AssignGuardOptions effectiveGuards = guards ?? AssignGuardOptions.Default;
         if (body["rows"] is not JsonArray items || items.Count == 0)
         {
             return Results.BadRequest(new { error = "rows is a list of one or more " + RowShape });
@@ -203,10 +250,16 @@ internal static partial class AssignEndpoints
             rows,
             account => ApiKeyEndpoints.CostAnswerFromSettings(costSettings.GetValueOrDefault(account)),
             services,
+            effectiveGuards,
             cancellationToken);
         if (prepared.IsFailure)
         {
             return prepared.Error;
+        }
+
+        if (effectiveGuards.DryRun)
+        {
+            return DryRunResponse(prepared.Value, effectiveGuards);
         }
 
         IReadOnlyList<PreparedRow> toSend = prepared.Value;
@@ -282,9 +335,13 @@ internal static partial class AssignEndpoints
         Result<IReadOnlyList<CiRole>?, string> named = body["role"] is JsonNode role
             ? CiTokenEndpoints.ParseRoles(new JsonObject { ["roles"] = new JsonArray(role.DeepClone()) })
             : Result<IReadOnlyList<CiRole>?, string>.Failure("role is one role, as Generate CI token names one");
+        bool hasExpectedCurrent = body.ContainsKey("expectedCurrentAccount");
+        string? expectedCurrent = body["expectedCurrentAccount"] is JsonValue expectedVal && expectedVal.TryGetValue(out string? expectedText)
+            ? expectedText
+            : null;
         return named.IsFailure
             ? Result<AssignRow, IResult>.Failure(Results.BadRequest(new { error = named.Error }))
-            : Result<AssignRow, IResult>.Success(new AssignRow(account, named.Value![0], wantToken, wantKey));
+            : Result<AssignRow, IResult>.Success(new AssignRow(account, named.Value![0], wantToken, wantKey, hasExpectedCurrent, expectedCurrent));
     }
 
     /// <summary>Every check for every row, in row order, before any write: the first refusal, else each row's writes with the values read.</summary>
@@ -292,9 +349,15 @@ internal static partial class AssignEndpoints
         IReadOnlyList<AssignRow> rows,
         Func<AccountEmail, CostSettingsAnswer> costAnswer,
         Services services,
+        AssignGuardOptions guards,
         CancellationToken cancellationToken)
     {
         Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        if (await CheckGuardsAsync(rows, roster, guards, services, cancellationToken) is IResult guardRefusal)
+        {
+            return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(guardRefusal);
+        }
+
         Result<WriteKeying, string> keying = await services.LaneCatalog.KeyingForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
@@ -326,23 +389,16 @@ internal static partial class AssignEndpoints
     {
         static Result<PreparedRow, IResult> Refuse(IResult refusal) => Result<PreparedRow, IResult>.Failure(refusal);
 
-        (AccountEmail account, CiRole target, bool wantToken, bool wantKey) = row;
+        (AccountEmail account, CiRole target, bool wantToken, bool wantKey, _, _) = row;
         RosterEntry? entry = checks.Roster.Find(account);
         if (entry is null)
         {
             return Refuse(NotOnRoster(account));
         }
 
-        if (checks.Catalog is LaneCatalog catalog)
+        if (checks.Catalog is LaneCatalog catalog && !services.LaneCatalog.IsListed(target, catalog))
         {
-            bool inOrganization = string.Equals(target.Owner, catalog.Organization, StringComparison.OrdinalIgnoreCase);
-            bool listed = inOrganization
-                && (services.LaneCatalog.IsExtra(target)
-                    || (target.TokenSecretOverride is null && catalog.Lists(target)));
-            if (!listed)
-            {
-                return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
-            }
+            return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
         }
 
         if (wantKey && checks.Keying.KeyHalfRefusal is string unreadable)
@@ -543,7 +599,13 @@ internal static partial class AssignEndpoints
     private static partial void LogUnrecorded(ILogger logger, Exception exception, string account, string role);
 
     /// <summary>One request row: which account's halves go to which role.</summary>
-    private sealed record AssignRow(AccountEmail Account, CiRole Role, bool Token, bool Key);
+    private sealed record AssignRow(
+        AccountEmail Account,
+        CiRole Role,
+        bool Token,
+        bool Key,
+        bool HasExpectedCurrent = false,
+        string? ExpectedCurrentAccount = null);
 
     /// <summary>A row that passed every check, with the secret targets read back and the values to send.</summary>
     private sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
@@ -592,7 +654,9 @@ internal static partial class AssignEndpoints
         TimeProvider Clock,
         ILoggerFactory Loggers,
         LaneCatalogStore LaneCatalog,
-        QuotaState Quota)
+        QuotaState Quota,
+        FleetHolderReader? Holders = null,
+        DiagnosticsRingBuffer? Diagnostics = null)
     {
         public ILogger Logger { get; } = Loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
     }

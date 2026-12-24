@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -58,9 +59,9 @@ internal static partial class AppComposition
         services.AddSingleton<IPeerTransport>(static provider =>
         {
             RemotePeerHttpClientPool pool = provider.GetRequiredService<RemotePeerHttpClientPool>();
-            return new DirectMeshHttpsTransport(
+            return DirectMeshHttpsTransport.WithTimeoutProfiles(
                 provider.GetRequiredService<IPeerCrypto>(),
-                (peer, useSyncProbeTimeout) => pool.TryGetClient(peer, useSyncProbeTimeout),
+                (peer, profile) => pool.TryGetClient(peer, profile),
                 provider.GetRequiredService<RemotePeerRegistry>(),
                 provider.GetRequiredService<TimeProvider>());
         });

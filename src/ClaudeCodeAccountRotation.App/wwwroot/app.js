@@ -8,6 +8,10 @@
   }
 
   const POLL_MS = 10000;
+  const FAST_POLL_MS = 2000;
+  const READ_TIMEOUT_MS = 15000;
+  const MUTATION_TIMEOUT_MS = 90000;
+  const ASSIGN_JOB_MAX_MS = 5 * 60 * 1000;
   const RESTART =
     "Start it again with claude-code-account-rotation --open, or on Windows from the Start-menu shortcut.";
 
@@ -15,8 +19,12 @@
 
   let instanceToken = readInstanceToken();
   let tokenAttempted = false;
-  let busy = false;
+  const inFlightActions = new Map();
+  let actionSeq = 0;
   let polling = null;
+  let currentPollMs = POLL_MS;
+  let refreshInFlight = false;
+  let refreshPending = false;
   let retryTimer = null;
   let booted = false;
   let lastDashboard = null;
@@ -24,31 +32,34 @@
   let lastRoleCheck = null;
   let profileCatalog = [];
   let hooks = null;
-
   const toast = document.getElementById("toast");
+
+  function applySavedPrefs(root, p) {
+    const mode = p.theme || p.mode;
+    if (mode === "light" || mode === "dark") {
+      root.setAttribute("data-theme", mode);
+    }
+    if (["anthropic", "obsidian", "forest", "high-contrast"].includes(p.preset)) {
+      root.setAttribute("data-preset", p.preset);
+    }
+    if (Number.isFinite(Number(p.accentHue)) && root.style?.setProperty) {
+      const hue = Math.max(0, Math.min(360, Math.round(Number(p.accentHue))));
+      root.style.setProperty("--hue", String(hue));
+    }
+  }
 
   function applySavedThemeSync() {
     try {
-      const storage = window.localStorage;
-      if (!storage) {
-        return;
-      }
-      const raw = storage.getItem("ccar.view.v2") || storage.getItem("ccar.view.v1");
-      if (!raw) {
-        return;
-      }
-      const parsed = JSON.parse(raw);
-      if (parsed && (parsed.theme === "light" || parsed.theme === "dark")) {
-        document.documentElement.setAttribute("data-theme", parsed.theme);
+      const raw =
+        window.localStorage?.getItem("ccar.view.v2") ||
+        window.localStorage?.getItem("ccar.view.v1");
+      const p = raw ? JSON.parse(raw) : null;
+      if (p && typeof p === "object") {
+        applySavedPrefs(document.documentElement, p);
       }
     } catch {
       return;
     }
-  }
-
-  function setBusy(next) {
-    busy = Boolean(next);
-    hooks?.onBusyChange?.(busy);
   }
 
   function readInstanceToken() {
@@ -69,10 +80,8 @@
     }
   }
 
-  const withBearer = (headers) => {
-    headers.Authorization = `Bearer ${instanceToken}`;
-    return headers;
-  };
+  const notifyBusy = () => hooks?.onBusyChange?.(inFlightActions.size > 0, inFlightActions);
+  const withBearer = (headers) => ({ ...headers, Authorization: `Bearer ${instanceToken}` });
   const refused = (body) =>
     hooks?.refused?.(body) ||
     `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
@@ -89,17 +98,19 @@
       : { text: refused(result.body), kind: "error" });
   const switchedToast = (body) =>
     hooks?.switchedToast?.(body) || { text: `Switched to ${body.now}`, kind: "ok" };
-  const remoteControlQuestion = (remoteControl, name) => {
+  const remoteControlQuestion = (rc, name) => {
     if (hooks?.remoteControlQuestion) {
-      return hooks.remoteControlQuestion(remoteControl, name);
+      return hooks.remoteControlQuestion(rc, name);
     }
-    if (typeof remoteControl?.running !== "boolean") {
+    if (typeof rc?.running !== "boolean") {
       return `Switch to ${name}? Remote Control's state could not be read. If it is running, it restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
     }
-    return remoteControl.running
+    return rc.running
       ? `Switch to ${name}? Remote Control restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`
       : null;
   };
+  const accountPath = (email, suffix = "") => `/api/accounts/${encodeURIComponent(email)}${suffix}`;
+  const sidePath = (side, suffix) => `/api/sides/${encodeURIComponent(side)}${suffix}`;
 
   function askConfirm(options) {
     if (hooks?.confirmAction) {
@@ -109,11 +120,11 @@
       typeof options === "string"
         ? options
         : [options?.title, options?.body].filter(Boolean).join("\n\n");
-    const ok =
+    return Promise.resolve(
       typeof window !== "undefined" && typeof window.confirm === "function"
         ? Boolean(window.confirm(text))
-        : false;
-    return Promise.resolve(ok);
+        : false,
+    );
   }
 
   function showToast(text, kind, options) {
@@ -133,14 +144,6 @@
       toast.textContent = text;
     }
     toast.hidden = false;
-  }
-
-  function accountPath(email, suffix) {
-    return `/api/accounts/${encodeURIComponent(email)}${suffix || ""}`;
-  }
-
-  function sidePath(side, suffix) {
-    return `/api/sides/${encodeURIComponent(side)}${suffix}`;
   }
 
   function loseToken(rejected) {
@@ -169,13 +172,6 @@
   function buildTokenForm() {
     const node = (tag, props = {}) => Object.assign(document.createElement(tag), props);
     const form = node("form", { id: "instance-token", className: "roster-form instance-token" });
-    form.appendChild(node("h1", { textContent: "Account rotation" }));
-    form.appendChild(
-      node("p", {
-        className: "muted",
-        textContent: "Paste the instance token from instance.url (line 2) to open the dashboard.",
-      }),
-    );
     const label = node("label", { className: "field" });
     const input = node("input", {
       id: "instance-token-input",
@@ -184,19 +180,24 @@
       spellcheck: false,
       placeholder: "Paste the instance token",
     });
-    label.appendChild(node("span", { textContent: "Instance token" }));
-    label.appendChild(input);
-    form.appendChild(label);
     const errorEl = node("p", {
       id: "instance-token-error",
       className: "field-error",
       hidden: true,
     });
     errorEl.setAttribute("role", "alert");
-    form.appendChild(errorEl);
-    form.appendChild(
+    label.appendChild(node("span", { textContent: "Instance token" }));
+    label.appendChild(input);
+    const intro = "Paste the instance token from instance.url (line 2) to open the dashboard.";
+    for (const child of [
+      node("h1", { textContent: "Account rotation" }),
+      node("p", { className: "muted", textContent: intro }),
+      label,
+      errorEl,
       node("button", { type: "submit", className: "btn primary", textContent: "Continue" }),
-    );
+    ]) {
+      form.appendChild(child);
+    }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = input.value.trim();
@@ -248,41 +249,73 @@
     }
   }
 
-  async function send(path, method, body) {
+  async function fetchWithTimeout(path, options, timeoutMs) {
+    const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : READ_TIMEOUT_MS;
+    if (typeof AbortController !== "function") {
+      return fetch(path, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      return await fetch(path, { ...options, signal: controller.signal });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        throw new Error(`Request timed out after ${Math.round(ms / 1000)} s`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function send(path, method, body, timeoutMs) {
     if (!instanceToken) {
       showTokenForm();
-      return { ok: false, body: { error: "unauthorized" } };
+      return { ok: false, status: 401, body: { error: "unauthorized" } };
     }
-    const options = {
-      method,
-      headers: withBearer({
-        "X-Claude-Code-Account-Rotation": "1",
-        Accept: "application/json",
-      }),
-    };
+    const isRead = method === "GET" || method === "HEAD";
+    const headers = withBearer({
+      "X-Claude-Code-Account-Rotation": "1",
+      Accept: "application/json",
+    });
+    const options = { method, headers };
     if (body) {
-      options.headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(path, options);
+    const response = await fetchWithTimeout(
+      path,
+      options,
+      timeoutMs || (isRead ? READ_TIMEOUT_MS : MUTATION_TIMEOUT_MS),
+    );
     if (response.status === 401) {
       loseToken(tokenAttempted);
     }
-    const payload = await readResponsePayload(response);
-    return { ok: response.ok, status: response.status, body: payload };
+    return { ok: response.ok, status: response.status, body: await readResponsePayload(response) };
   }
 
-  function runBusy(work) {
-    setBusy(true);
-    return work()
-      .catch((error) => showToast(`Request failed: ${error}`, "error"))
-      .then(() => {
-        setBusy(false);
+  function runAction(key, work) {
+    if (key && inFlightActions.has(key)) {
+      return Promise.resolve({ skipped: true });
+    }
+    actionSeq += 1;
+    const lockKey = key || `action:${actionSeq}`;
+    inFlightActions.set(lockKey, Date.now());
+    notifyBusy();
+    return Promise.resolve()
+      .then(work)
+      .catch((error) => {
+        showToast(`Request failed: ${errorMessage(error)}`, "error");
+        return { failed: true };
+      })
+      .finally(() => {
+        inFlightActions.delete(lockKey);
+        notifyBusy();
       });
   }
 
-  function mutate(path, method, body, onDone) {
-    return runBusy(() =>
+  function mutate(path, method, body, onDone, actionKey) {
+    return runAction(actionKey || `${method}:${path}`, () =>
       send(path, method, body).then((result) => {
         if (onDone) {
           return onDone(result);
@@ -292,19 +325,26 @@
         }
         return null;
       }),
-    ).then(() => refresh(true));
+    ).then((outcome) => (outcome?.skipped ? outcome : refresh(true)));
+  }
+
+  async function confirmAndMutate(confirmOpts, req) {
+    if (!(await askConfirm(confirmOpts))) {
+      return;
+    }
+    return mutate(req.path, req.method, req.body ?? null, req.onDone, req.actionKey);
   }
 
   async function maybeStartAdditionalSession(email, body) {
     if (!body?.needsAdditionalSession) {
       return false;
     }
-    const addSession = await askConfirm({
+    const ok = await askConfirm({
       title: "Add another token family?",
       body: `${body.message}\n\nSign in to ${email} once more now?`,
       confirmLabel: "Add token family",
     });
-    if (!addSession) {
+    if (!ok) {
       return false;
     }
     await startSessionLogin(email);
@@ -319,220 +359,217 @@
       (account && hooks?.formatUniqueName
         ? hooks.formatUniqueName(account, accounts)
         : account?.roster?.alias || email);
-    setBusy(true);
-    return send("/api/remote-control", "GET")
-      .then(
-        (res) => remoteControlQuestion(res.ok ? res.body : null, name),
-        () => remoteControlQuestion(null, name),
-      )
-      .then(async (question) => {
-        if (question) {
-          const ok = await askConfirm({
-            title: `Switch to ${name}?`,
-            body: question,
-            confirmLabel: "Switch",
-          });
-          if (!ok) {
-            setBusy(false);
-            return null;
-          }
+    return runAction(`switch:local:${email}`, async () => {
+      const rcRes = await send("/api/remote-control", "GET").catch(() => ({ ok: false }));
+      const question = remoteControlQuestion(rcRes.ok ? rcRes.body : null, name);
+      if (
+        question &&
+        !(await askConfirm({ title: `Switch to ${name}?`, body: question, confirmLabel: "Switch" }))
+      ) {
+        return { cancelled: true };
+      }
+      const result = await send(accountPath(email, "/switch"), "POST", null);
+      if (!result.ok) {
+        if (!(await maybeStartAdditionalSession(email, result.body))) {
+          showToast(refused(result.body), "error");
         }
-        return mutate(accountPath(email, "/switch"), "POST", null, async (result) => {
-          if (!result.ok) {
-            if (!(await maybeStartAdditionalSession(email, result.body))) {
-              showToast(refused(result.body), "error");
-            }
-            return null;
-          }
-          const msg = switchedToast(result.body);
-          showToast(msg.text, msg.kind);
-          return null;
-        });
-      });
+        return null;
+      }
+      const msg = switchedToast(result.body);
+      showToast(msg.text, msg.kind);
+      return null;
+    }).then((outcome) => (outcome?.skipped || outcome?.cancelled ? outcome : refresh(true)));
+  }
+
+  function formatSideSwitchToast(body) {
+    const parts = [`The ${body.side} side now holds ${body.now}`];
+    if (body.parkedAs) {
+      parts.push(`parked ${body.parkedAs}`);
+    }
+    if (body.loggedOut) {
+      parts.push(`its CLI had logged out of ${body.loggedOut}, which needs sign-in`);
+    }
+    if (body.quarantinedAt) {
+      parts.push(`a superseded family was quarantined at ${body.quarantinedAt}`);
+    }
+    return parts.join("; ");
+  }
+
+  async function quarantineRetry(path, body, confirmLabel, formatOk) {
+    const ok = await askConfirm({
+      title: "Quarantine superseded token family?",
+      body,
+      confirmLabel,
+      tone: "danger",
+    });
+    if (!ok) {
+      return false;
+    }
+    const retry = await send(`${path}?quarantineForeignFamily=true`, "POST", null);
+    toastResult(retry, formatOk(retry.body || {}), "warn");
+    return true;
   }
 
   function switchSide(side, email) {
     if (!email) {
       return Promise.resolve();
     }
+    const path = sidePath(side, `/accounts/${encodeURIComponent(email)}/switch`);
     return mutate(
-      sidePath(side, `/accounts/${encodeURIComponent(email)}/switch`),
+      path,
       "POST",
       null,
       async (res) => {
-        if (!res.ok) {
-          if (!(await maybeStartAdditionalSession(email, res.body))) {
-            showToast(refused(res.body), "error");
-          }
+        if (res.ok) {
+          showToast(formatSideSwitchToast(res.body), "ok");
           return null;
         }
-        let text = `The ${res.body.side} side now holds ${res.body.now}`;
-        if (res.body.parkedAs) {
-          text += `; parked ${res.body.parkedAs}`;
+        const handled =
+          (res.body?.refusal === "ForeignFamily" &&
+            (await quarantineRetry(
+              path,
+              `${res.body.message}\n\nQuarantine the superseded family on ${side} and switch to ${email}?`,
+              "Quarantine and switch",
+              (b) => formatSideSwitchToast({ side, now: email, ...b }),
+            ))) ||
+          (await maybeStartAdditionalSession(email, res.body));
+        if (!handled) {
+          showToast(refused(res.body), "error");
         }
-        if (res.body.loggedOut) {
-          text += `; its CLI had logged out of ${res.body.loggedOut}, which needs sign-in`;
-        }
-        showToast(text, "ok");
         return null;
+      },
+      `switch:${side}:${email}`,
+    );
+  }
+
+  function releaseSide(side, holding) {
+    const path = sidePath(side, "/release");
+    return confirmAndMutate(
+      {
+        title: `Release ${holding} from ${side}?`,
+        body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and any side can take it.`,
+        confirmLabel: "Release",
+      },
+      {
+        path,
+        method: "POST",
+        actionKey: `release:${side}`,
+        onDone: async (result) => {
+          if (!result.ok) {
+            const handled =
+              result.body?.refusal === "ForeignFamily" &&
+              (await quarantineRetry(
+                path,
+                `${result.body.message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
+                "Quarantine and release",
+                (b) =>
+                  `The ${b.side} side holds nothing; a superseded family was quarantined at ${b.quarantinedAt}`,
+              ));
+            if (!handled) {
+              showToast(refused(result.body), "error");
+            }
+            return null;
+          }
+          const msg = result.body.loggedOut
+            ? `The ${result.body.side} side holds nothing; its CLI had logged out of ${result.body.loggedOut}, which needs sign-in`
+            : `The ${result.body.side} side holds nothing; ${result.body.parkedAs || holding} is parked here`;
+          showToast(msg, "ok");
+          return null;
+        },
       },
     );
   }
 
-  async function quarantineAndRelease(side, message) {
-    const quarantine = await askConfirm({
-      title: "Quarantine superseded token family?",
-      body: `${message}\n\nHand it back into quarantine? The family that side holds is kept there and never used, and the one in the store stays as it is.`,
-      confirmLabel: "Quarantine and release",
-      tone: "danger",
-    });
-    if (!quarantine) {
-      return false;
-    }
-    await mutate(
-      `${sidePath(side, "/release")}?quarantineForeignFamily=true`,
-      "POST",
-      null,
-      (retry) =>
-        toastResult(
-          retry,
-          `The ${retry.body?.side} side holds nothing; a superseded family was quarantined at ${retry.body?.quarantinedAt}`,
-          "warn",
-        ),
-    );
-    return true;
-  }
+  const startSide = (side) => mutate(sidePath(side, "/start"), "POST", null, null, `start:${side}`);
+  const openLoginSession = (email) => (session) => hooks?.onOpenLoginSession(email, session);
 
-  async function releaseSide(side, holding) {
-    const ok = await askConfirm({
-      title: `Release ${holding} from ${side}?`,
-      body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and any side can take it.`,
-      confirmLabel: "Release",
-    });
-    if (!ok) {
-      return;
-    }
-    return mutate(sidePath(side, "/release"), "POST", null, async (result) => {
-      if (!result.ok) {
-        const handled =
-          result.body?.refusal === "ForeignFamily" &&
-          (await quarantineAndRelease(side, result.body.message));
-        if (!handled) {
-          showToast(refused(result.body), "error");
-        }
-        return null;
-      }
-      const msg = result.body.loggedOut
-        ? `The ${result.body.side} side holds nothing; its CLI had logged out of ${result.body.loggedOut}, which needs sign-in`
-        : `The ${result.body.side} side holds nothing; ${result.body.parkedAs || holding} is parked here`;
-      showToast(msg, "ok");
-      return null;
-    });
-  }
+  const dangerConfirm = (title, body, confirmLabel) => ({
+    title,
+    body,
+    confirmLabel,
+    tone: "danger",
+  });
 
-  function startSide(side) {
-    return mutate(sidePath(side, "/start"), "POST", null, null);
-  }
-
-  async function trySupersedeLogin(email, message, handle) {
-    const supersede = await askConfirm({
-      title: `Sign in to ${email} here anyway?`,
-      body: `${message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`,
-      confirmLabel: "Sign in anyway",
-      tone: "danger",
-    });
-    if (!supersede) {
+  async function trySupersedeLogin(email, message, onSession) {
+    const msg = `${message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
+    if (
+      !(await askConfirm(dangerConfirm(`Sign in to ${email} here anyway?`, msg, "Sign in anyway")))
+    ) {
       return false;
     }
     const forced = await send(`${accountPath(email, "/login")}?supersede=true`, "POST", null);
     if (forced.ok) {
-      handle(forced.body);
+      onSession(forced.body);
     } else {
       showToast(refused(forced.body), "error");
     }
     return true;
   }
 
-  function openLoginSession(email) {
-    return (session) => hooks?.onOpenLoginSession(email, session);
-  }
-
   function startLogin(email, onSession = openLoginSession(email)) {
-    return runBusy(async () => {
+    return runAction(`login:${email}`, async () => {
       const result = await send(accountPath(email, "/login"), "POST", null);
       if (result.ok) {
         onSession(result.body);
         return;
       }
-      const handled =
+      if (
         result.body?.refusal === "HeldByOtherSide" &&
-        (await trySupersedeLogin(email, result.body.message, onSession));
-      if (!handled) {
-        showToast(refused(result.body), "error");
-      }
-    });
-  }
-
-  function startSessionLogin(email, onSession = openLoginSession(email)) {
-    return runBusy(async () => {
-      const result = await send(accountPath(email, "/sessions/login"), "POST", null);
-      if (result.ok) {
-        onSession(result.body);
+        (await trySupersedeLogin(email, result.body.message, onSession))
+      ) {
         return;
       }
       showToast(refused(result.body), "error");
     });
   }
 
-  async function removeSessionFamily(email, familyId) {
-    const ok = await askConfirm({
-      title: `Remove token family ${familyId}?`,
-      body: `Remove idle token family ${familyId} for ${email}?`,
-      confirmLabel: "Remove token family",
-      tone: "danger",
+  const startSessionLogin = (email, onSession = openLoginSession(email)) =>
+    runAction(`session-login:${email}`, async () => {
+      const res = await send(accountPath(email, "/sessions/login"), "POST", null);
+      if (res.ok) {
+        onSession(res.body);
+      } else {
+        showToast(refused(res.body), "error");
+      }
     });
-    if (!ok) {
-      return;
-    }
-    return mutate(
-      accountPath(email, `/sessions/${encodeURIComponent(familyId)}`),
-      "DELETE",
-      null,
-      (result) => toastResult(result, `Removed token family ${familyId} for ${email}`),
-    );
-  }
 
   function loginFromSide(side, email, onSession) {
     let released = false;
-    return mutate(sidePath(side, "/release"), "POST", null, (result) => {
-      released = result.ok;
-      if (!released) {
-        showToast(refused(result.body), "error");
-      }
-    }).then(() => (released ? startLogin(email, onSession) : null));
+    return mutate(
+      sidePath(side, "/release"),
+      "POST",
+      null,
+      (res) => {
+        released = res.ok;
+        if (!released) {
+          showToast(refused(res.body), "error");
+        }
+      },
+      `release:${side}`,
+    ).then(() => (released ? startLogin(email, onSession) : null));
   }
 
   async function retryRemoveOnRefusal(email, body) {
-    const refusal = body?.refusal;
-    const refusals = {
-      LogoutFailed: {
-        title: "Delete profile folder anyway?",
-        body: `${body?.message}\n\nDelete the folder anyway, without logging out?`,
-        confirmLabel: "Delete folder",
-        query: "logout=false",
-      },
-      StoredKeyKept: {
-        title: "Remove account and keep stored key?",
-        body: `${body?.message}\n\nRemove the account anyway and leave the key in the OS store?`,
-        confirmLabel: "Remove account",
-        query: "keepStoredKey=true",
-      },
+    const r = body?.refusal;
+    const map = {
+      LogoutFailed: [
+        "Delete profile folder anyway?",
+        `${body?.message}\n\nDelete the folder anyway, without logging out?`,
+        "Delete folder",
+        "logout=false",
+      ],
+      StoredKeyKept: [
+        "Remove account and keep stored key?",
+        `${body?.message}\n\nRemove the account anyway and leave the key in the OS store?`,
+        "Remove account",
+        "keepStoredKey=true",
+      ],
     };
-    if (!refusal || !Object.hasOwn(refusals, refusal)) {
+    if (!r || !Object.hasOwn(map, r)) {
       return false;
     }
-    const { query, ...confirmOpts } = refusals[refusal];
-    if (!(await askConfirm({ ...confirmOpts, tone: "danger" }))) {
+    const [title, text, btn, query] = map[r];
+    if (!(await askConfirm(dangerConfirm(title, text, btn)))) {
       return false;
     }
     const forced = await send(`${accountPath(email)}?${query}`, "DELETE", null);
@@ -541,100 +578,50 @@
     return true;
   }
 
-  async function handleRemoveAccountResult(email, result) {
-    if (result.ok) {
-      const done = result.body.loggedOut ? `${email} removed and logged out` : `${email} removed`;
-      const msg = keptKeyToast(done, result);
-      showToast(msg.text, msg.kind);
-      return null;
-    }
-    if (!(await retryRemoveOnRefusal(email, result.body))) {
-      showToast(refused(result.body), "error");
-    }
-    return null;
-  }
-
-  async function removeAccount(email) {
-    const ok = await askConfirm({
-      title: `Remove ${email}?`,
-      body: "The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.",
-      confirmLabel: "Remove account",
-      tone: "danger",
-    });
-    if (!ok) {
-      return;
-    }
-    return mutate(accountPath(email), "DELETE", null, (result) =>
-      handleRemoveAccountResult(email, result),
-    );
-  }
-
-  async function clearApiKey(email, admin) {
-    const path = admin ? "/admin-key" : "/api-key";
-    const title = admin ? "Admin key" : "Console API key";
-    const label = admin ? "Admin key" : "API key";
-    const ok = await askConfirm({
-      title: `Delete ${title}?`,
-      body: `Delete ${email}'s ${title} from this machine's OS store?`,
-      confirmLabel: `Delete ${label}`,
-      tone: "danger",
-    });
-    if (!ok) {
-      return;
-    }
-    return mutate(accountPath(email, path), "DELETE", null, async (result) => {
-      if (!result.ok && result.body.refusal === "StoredKeyKept") {
-        const forget = await askConfirm({
-          title: `Forget ${label} here?`,
-          body: `${result.body.message}\n\nForget it here and leave it in the OS store?`,
-          confirmLabel: `Forget ${label}`,
-          tone: "danger",
-        });
-        if (forget) {
-          const forced = await send(
-            `${accountPath(email, path)}?keepStoredKey=true`,
-            "DELETE",
-            null,
-          );
-          const msg = keptKeyToast(`${label} forgotten here for ${email}`, forced);
-          showToast(msg.text, msg.kind);
+  const removeAccount = (email) =>
+    confirmAndMutate(
+      dangerConfirm(
+        `Remove ${email}?`,
+        "The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.",
+        "Remove account",
+      ),
+      {
+        path: accountPath(email),
+        method: "DELETE",
+        actionKey: `remove-account:${email}`,
+        onDone: async (res) => {
+          if (res.ok) {
+            const done = res.body.loggedOut
+              ? `${email} removed and logged out`
+              : `${email} removed`;
+            const msg = keptKeyToast(done, res);
+            showToast(msg.text, msg.kind);
+            return null;
+          }
+          if (!(await retryRemoveOnRefusal(email, res.body))) {
+            showToast(refused(res.body), "error");
+          }
           return null;
-        }
-      }
-      toastResult(result, `${label} deleted for ${email}`);
-      return null;
-    });
-  }
-
-  async function clearCiTokenValue(email) {
-    const ok = await askConfirm({
-      title: "Delete stored CI token?",
-      body: `Delete ${email}'s CI token from this machine's OS store? Secrets it was sent to keep it.`,
-      confirmLabel: "Delete CI token",
-      tone: "danger",
-    });
-    if (!ok) {
-      return;
-    }
-    return mutate(accountPath(email, "/ci-token-value"), "DELETE", null, (result) =>
-      toastResult(result, `CI token deleted for ${email}`),
+        },
+      },
     );
-  }
 
   async function stopService() {
-    const names = lastSides.map((side) => side.side);
-    const sideWord = names.length === 1 ? "side" : "sides";
-    const also = names.length ? ` and its ${names.join(", ")} ${sideWord}` : "";
-    const ok = await askConfirm({
-      title: `Stop Account rotation${also}?`,
-      body: `The page cannot restart the tool. ${RESTART}`,
-      confirmLabel: "Stop service",
-      tone: "danger",
-    });
+    const names = lastSides.map((s) => s.side);
+    const also = names.length
+      ? ` and its ${names.join(", ")} ${names.length === 1 ? "side" : "sides"}`
+      : "";
+    const ok = await askConfirm(
+      dangerConfirm(
+        `Stop Account rotation${also}?`,
+        `The page cannot restart the tool. ${RESTART}`,
+        "Stop service",
+      ),
+    );
     if (!ok) {
       return;
     }
-    return runBusy(async () => {
+    return runAction("stop-service", async () => {
       const result = await send("/api/stop", "POST", null);
       if (!result.ok) {
         showToast(refused(result.body), "error");
@@ -642,25 +629,32 @@
       }
       clearInterval(polling);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
+      polling = null;
       hooks?.onStopped(result.body.sides || [], RESTART);
     });
   }
 
-  function followAssignJob(job, show) {
+  function followAssignJob(job, show, options) {
     let gone = false;
+    const maxMs = Number(options?.maxMs) > 0 ? Number(options.maxMs) : ASSIGN_JOB_MAX_MS;
+    const startedAt = Date.now();
     const leave = () => {
       gone = true;
     };
     window.addEventListener("pagehide", leave);
     return new Promise((resolve) => {
-      function lost(reason) {
+      const lost = (reason) => {
         showToast(`Stopped following the role changes: ${reason}`, "error");
         resolve(null);
-      }
-      function step(current) {
+      };
+      const step = (current) => {
         show(current);
         if (current.done) {
           resolve(current);
+          return;
+        }
+        if (Date.now() - startedAt >= maxMs) {
+          lost("timed out waiting for role changes to finish");
           return;
         }
         setTimeout(() => {
@@ -668,128 +662,156 @@
             resolve(null);
             return;
           }
-          send(`/api/assign/${encodeURIComponent(job.id)}`, "GET").then((result) => {
-            if (!result.ok) {
-              lost(refused(result.body));
-              return;
-            }
-            step(result.body);
-          }, lost);
+          send(`/api/assign/${encodeURIComponent(job.id)}`, "GET").then(
+            (res) => (res.ok ? step(res.body) : lost(refused(res.body))),
+            lost,
+          );
         }, 1000);
-      }
+      };
       step(job);
     }).then((done) => {
       window.removeEventListener("pagehide", leave);
-      if (gone) {
-        return null;
-      }
-      return refresh(true).then(() => done);
+      return gone ? null : refresh(true).then(() => done);
     });
   }
 
-  async function fetchJson(path) {
-    const response = await fetch(path, { headers: withBearer({ Accept: "application/json" }) });
+  async function fetchJson(path, timeoutMs) {
+    const response = await fetchWithTimeout(
+      path,
+      { headers: withBearer({ Accept: "application/json" }) },
+      timeoutMs || READ_TIMEOUT_MS,
+    );
     if (response.status === 401) {
       loseToken(tokenAttempted);
-      return { ok: false, unauthorized: true };
+      return { ok: false, unauthorized: true, status: 401 };
     }
-    if (!response.ok) {
-      return { ok: false, unauthorized: false, status: response.status };
+    return response.ok
+      ? {
+          ok: true,
+          unauthorized: false,
+          status: response.status,
+          data: await readResponsePayload(response),
+        }
+      : { ok: false, unauthorized: false, status: response.status };
+  }
+
+  const pollTick = () => !document.hidden && !refreshInFlight && void refresh(false);
+
+  function syncPollCadence(fast) {
+    const targetMs = fast ? FAST_POLL_MS : POLL_MS;
+    if (!polling || targetMs === currentPollMs) {
+      return;
     }
-    return { ok: true, unauthorized: false, data: await readResponsePayload(response) };
+    clearInterval(polling);
+    currentPollMs = targetMs;
+    polling = setInterval(pollTick, currentPollMs);
+  }
+
+  async function loadAndPublishDashboard(force) {
+    const dash = await fetchJson("/api/dashboard");
+    if (dash.unauthorized) {
+      return;
+    }
+    if (!dash.ok) {
+      hooks?.onConnectionState?.(false, `HTTP ${dash.status || "error"}`);
+      return;
+    }
+    hooks?.onConnectionState?.(true, "");
+    lastDashboard = dash.data;
+    syncPollCadence(Boolean(lastDashboard?.refresh?.inProgress));
+    const sidesRes = await fetchJson("/api/sides");
+    if (!sidesRes.unauthorized) {
+      lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
+      hooks?.onDashboard(lastDashboard, lastSides, undefined, Boolean(force));
+    }
   }
 
   async function refresh(force = false) {
     if (!instanceToken) {
       return;
     }
-    try {
-      const dash = await fetchJson("/api/dashboard");
-      if (dash.unauthorized) {
-        return;
-      }
-      if (!dash.ok) {
-        hooks?.onConnectionState?.(false, `HTTP ${dash.status || "error"}`);
-        return;
-      }
-      hooks?.onConnectionState?.(true, "");
-      lastDashboard = dash.data;
-      const sidesRes = await fetchJson("/api/sides");
-      if (sidesRes.unauthorized) {
-        return;
-      }
-      lastSides = sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [];
-      hooks?.onDashboard(lastDashboard, lastSides, undefined, Boolean(force));
-    } catch (error) {
-      hooks?.onConnectionState?.(false, errorMessage(error));
-    }
-  }
-
-  function handleApiKeyCheckResult(res) {
-    if (hooks?.formatApiKeyCheck) {
-      const toastMsg = hooks.formatApiKeyCheck(res);
-      showToast(toastMsg.text, toastMsg.kind);
+    if (refreshInFlight) {
+      refreshPending = refreshPending || Boolean(force);
       return;
     }
-    toastResult(res, "API key checked");
+    refreshInFlight = true;
+    try {
+      await loadAndPublishDashboard(force);
+    } catch (error) {
+      hooks?.onConnectionState?.(false, errorMessage(error));
+    } finally {
+      refreshInFlight = false;
+      if (refreshPending) {
+        refreshPending = false;
+        void refresh(true);
+      }
+    }
   }
 
-  const postToast = (path, okText) => mutate(path, "POST", null, (res) => toastResult(res, okText));
+  const postToast = (path, okText, actionKey) =>
+    mutate(path, "POST", null, (res) => toastResult(res, okText), actionKey);
   const killSwitchKey = (item) =>
     `${String(item.scope || "").toLowerCase()}|${String(item.owner || "").toLowerCase()}|${String(item.name || "").toLowerCase()}`;
 
   const api = {
-    isBusy: () => busy,
+    isBusy: () => inFlightActions.size > 0,
+    isActionInFlight: (key) => inFlightActions.has(key),
+    getInFlightActions: () => Array.from(inFlightActions.keys()),
+    runAction,
     confirm: askConfirm,
     send,
     mutate,
     showToast,
     refresh,
-    refreshAll: () => postToast("/api/refresh", "Refresh started"),
-    refreshAccount: (email) => postToast(accountPath(email, "/refresh"), "Refresh started"),
+    refreshAll: () => postToast("/api/refresh", "Refresh started", "refresh:all"),
+    refreshAccount: (e) => postToast(accountPath(e, "/refresh"), "Refresh started", `refresh:${e}`),
     switchTo,
     switchSide,
     releaseSide,
     startSide,
     startLogin,
     startSessionLogin,
-    removeSessionFamily,
     loginFromSide,
     removeAccount,
-    clearApiKey,
-    clearCiTokenValue,
     stopService,
     followAssignJob,
-    adopt: (email) => postToast(accountPath(email, "/adopt-live"), `${email} is on the roster`),
-    setPaused: (email, paused) =>
-      mutate(accountPath(email), "PATCH", { paused }, (res) =>
-        toastResult(
-          res,
-          paused ? `${email} is out of the rotation` : `${email} is back in the rotation`,
-        ),
+    adopt: (e) => postToast(accountPath(e, "/adopt-live"), `${e} is on the roster`, `adopt:${e}`),
+    setPaused: (e, paused) =>
+      mutate(
+        accountPath(e),
+        "PATCH",
+        { paused },
+        (r) =>
+          toastResult(r, paused ? `${e} is out of the rotation` : `${e} is back in the rotation`),
+        `pause:${e}`,
       ),
-    openAccountPage: (email, page, title) =>
-      mutate(accountPath(email, "/console-page"), "POST", { page }, (res) =>
-        toastResult(res, `Opened ${title} in ${email}'s browser profile.`),
+    openAccountPage: (e, page, title) =>
+      mutate(
+        accountPath(e, "/console-page"),
+        "POST",
+        { page },
+        (r) => toastResult(r, `Opened ${title} in ${e}'s browser profile.`),
+        `console-page:${e}:${page}`,
       ),
-    assignToBestSpare: (action) =>
-      mutate(accountPath(action.spare, "/assign"), "POST", action.body, (res) =>
-        showToast(
-          res.ok ? res.body.message : refused(res.body),
-          res.ok ? (res.body.failed ? "warn" : "ok") : "error",
-        ),
+    assignToBestSpare: (a) =>
+      mutate(
+        accountPath(a.spare, "/assign"),
+        "POST",
+        a.body,
+        (r) =>
+          showToast(
+            r.ok ? r.body.message : refused(r.body),
+            r.ok ? (r.body.failed ? "warn" : "ok") : "error",
+          ),
+        `assign-spare:${a.spare}:${a.body?.role?.tokenSecret || a.label || ""}`,
       ),
-    checkApiKey: (email) =>
-      mutate(accountPath(email, "/api-key/check"), "POST", null, handleApiKeyCheckResult),
-    checkRoles: (organization) =>
-      send("/api/roles/check", "POST", { organization: String(organization || "").trim() }).then(
-        (res) => {
-          if (res.ok) {
-            lastRoleCheck = res.body;
-          }
-          return res;
-        },
-      ),
+    checkRoles: (org) =>
+      send("/api/roles/check", "POST", { organization: String(org || "").trim() }).then((res) => {
+        if (res.ok) {
+          lastRoleCheck = res.body;
+        }
+        return res;
+      }),
     getLastRoleCheck: () => lastRoleCheck,
     updateKillSwitch: (updated) => {
       if (!updated || !Array.isArray(lastRoleCheck?.killSwitches)) {
@@ -806,18 +828,6 @@
       if (lastDashboard) {
         lastDashboard.laneCatalog = cat;
       }
-    },
-    fetchOldCredentials: async () => {
-      const res = await fetchJson("/api/old-credentials");
-      return res.unauthorized ? null : res.ok ? res.data : { failed: res.status || true };
-    },
-    fetchLaneHistory: async () => {
-      const since = new Date(Date.now() - 30 * 86400000).toISOString();
-      const res = await fetchJson(`/api/lane-history?since=${encodeURIComponent(since)}`);
-      if (res.unauthorized) {
-        return { ok: false };
-      }
-      return res.ok ? { ok: true, entries: res.data } : { ok: false, status: res.status };
     },
     setHooks: (nextHooks) => {
       hooks = nextHooks;
@@ -836,7 +846,7 @@
   }
 
   function refreshWhenVisible() {
-    if (!document.hidden) {
+    if (!document.hidden && booted) {
       void refresh(false);
     }
   }
@@ -845,7 +855,8 @@
     if (polling) {
       return;
     }
-    polling = setInterval(refreshWhenVisible, POLL_MS);
+    currentPollMs = lastDashboard?.refresh?.inProgress ? FAST_POLL_MS : POLL_MS;
+    polling = setInterval(pollTick, currentPollMs);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     send("/api/refresh", "POST", null).then(
       () => refresh(false),
@@ -871,23 +882,31 @@
   async function loadBootstrapState() {
     const dashRes = await fetchJson("/api/dashboard");
     if (dashRes.unauthorized) {
-      return { unauthorized: true, error: null };
+      return { unauthorized: true };
     }
     if (!dashRes.ok) {
-      return { unauthorized: false, error: `HTTP ${dashRes.status || "error"}` };
+      return { error: `HTTP ${dashRes.status || "error"}` };
     }
+    const readSafe = (p) =>
+      fetchJson(p).catch((e) => ({ ok: false, status: 0, error: errorMessage(e) }));
     const [sidesRes, profilesRes, rcRes] = await Promise.all([
-      fetchJson("/api/sides"),
-      fetchJson("/api/browser-profiles"),
-      fetchJson("/api/remote-control"),
+      readSafe("/api/sides"),
+      readSafe("/api/browser-profiles"),
+      readSafe("/api/remote-control"),
     ]);
+    const partialFailures = [
+      ["sides", sidesRes, false],
+      ["browser profiles", profilesRes, false],
+      ["remote control", rcRes, true],
+    ]
+      .filter(([, r, allow404]) => !r.ok && !r.unauthorized && (!allow404 || r.status !== 404))
+      .map(([name, r]) => `${name} (${r.error || `HTTP ${r.status || "error"}`})`);
     return {
-      unauthorized: false,
-      error: null,
       dashboard: dashRes.data,
       sides: sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [],
       profiles: profilesRes.ok && Array.isArray(profilesRes.data) ? profilesRes.data : [],
       remoteControl: rcRes.ok ? rcRes.data : null,
+      partialFailures,
     };
   }
 
@@ -911,7 +930,6 @@
       lastDashboard = loaded.dashboard;
       lastSides = loaded.sides;
       profileCatalog = loaded.profiles;
-
       revealAppShell();
       if (booted) {
         hooks?.onConnectionState?.(true, "");
@@ -926,16 +944,20 @@
         });
         booted = true;
       }
+      if (loaded.partialFailures?.length) {
+        showToast(
+          `Loaded with partial data: could not read ${loaded.partialFailures.join(", ")}.`,
+          "warn",
+        );
+      }
       ensurePolling();
     } catch (error) {
-      scheduleBootstrapRetry(error);
+      scheduleBootstrapRetry(errorMessage(error));
     }
   }
 
   const fromHash = takeTokenFromHash(window.location, window.history);
-  if (!instanceToken && fromHash) {
-    instanceToken = fromHash;
-  }
+  instanceToken = instanceToken || fromHash;
   if (instanceToken) {
     void bootstrap();
   } else {

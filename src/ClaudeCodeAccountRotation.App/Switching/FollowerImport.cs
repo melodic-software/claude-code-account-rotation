@@ -66,6 +66,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     private readonly SemaphoreSlim _sync = new(1, 1);
 
     private Hold? _hold;
+    private int _expiredCliReadsInProgress;
     private bool _reconciled;
     private ImportReconciliation? _atStart;
 
@@ -208,6 +209,12 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 return Result<ImportAnswer, string>.Success(new ImportAnswer(done.OutgoingFingerprint, done.Outgoing, true, done));
             }
 
+            if (_expiredCliReadsInProgress > 0)
+            {
+                return Result<ImportAnswer, string>.Failure(
+                    "not imported: a live CLI usage read is actively renewing the live token pair; retry once it finishes");
+            }
+
             Result<Unit, string> reachable = InTheMailbox(request);
             if (reachable.IsFailure)
             {
@@ -270,6 +277,12 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                     + " s after the export, past the " + CommitBudget.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s budget; the import was unwound");
             }
 
+            if (_expiredCliReadsInProgress > 0)
+            {
+                return Result<ImportResult, string>.Failure(
+                    "not imported: a live CLI usage read is actively renewing the live token pair; retry once it finishes");
+            }
+
             return await SwapAndFinishAsync(hold, journal, cancellationToken);
         }
         finally
@@ -329,6 +342,11 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 return Result<LogOutAnswer, string>.Failure("an import is in flight here, so nothing was logged out; ask again when it ends");
             }
 
+            if (_expiredCliReadsInProgress > 0)
+            {
+                return Result<LogOutAnswer, string>.Failure("a live CLI usage read is actively renewing the live token pair; ask again when it ends");
+            }
+
             using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
             Result<IAsyncDisposable, string> locked = await _refreshLock.AcquireAsync(_options.RefreshLockWaitBound, cancellationToken);
             if (locked.IsFailure)
@@ -361,91 +379,6 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         {
             _sync.Release();
         }
-    }
-
-    /// <summary>
-    /// One usage read the leader asked for, of the account this side holds,
-    /// with this side's own live access token. The pair is read under the same
-    /// lock as a commit, so an import cannot swap it between the ownership check
-    /// and the read, and the lock is released before the request goes out.
-    /// Nothing here refreshes a token: an expired or rejected access token is
-    /// the session's to renew, and the answer says so. The read goes through
-    /// this side's CLI first (<paramref name="cli"/>), and through the usage
-    /// endpoint when the CLI gives no fresh answer.
-    /// </summary>
-    public async Task<PeerUsageRead> ReadUsageAsync(
-        AccountEmail email,
-        RefreshTokenFingerprint? expected,
-        IUsageEndpointClient usage,
-        ILiveUsageReader? cli,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(usage);
-        await ReconcileOnceAsync(cancellationToken);
-        CredentialPair? live;
-        await _sync.WaitAsync(cancellationToken);
-        try
-        {
-            if (_hold is not null || await _journal.ReadOpenAsync(cancellationToken) is not null)
-            {
-                return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "a hand-off is in flight on this side");
-            }
-
-            live = await _pairs.ReadLiveAsync(cancellationToken);
-            if (live is null)
-            {
-                return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side holds no live pair");
-            }
-
-            OAuthAccountBlock? named = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-            var owner = LiveOwnerRecord.At(_liveOwnerPath, _timeProvider, _logger);
-            bool owned = File.Exists(owner.Path)
-                ? await owner.NamesOwnerAsync(email, live.Fingerprint, named, cancellationToken)
-                : live.Fingerprint == expected && named?.Email == email;
-            if (!owned)
-            {
-                return new PeerUsageRead(
-                    PeerUsageOutcome.NotHeld,
-                    null,
-                    null,
-                    await owner.ReleasedAsync(email, cancellationToken)
-                        ? PeerUsageRead.NotOwnedDetail(email)
-                        : "this side's owner record still names " + email.Value);
-            }
-        }
-        finally
-        {
-            _sync.Release();
-        }
-
-        if (live.AccessTokenExpiresAt <= _timeProvider.GetUtcNow())
-        {
-            return new PeerUsageRead(PeerUsageOutcome.SessionWillRefresh, null, null, "the live access token has expired");
-        }
-
-        Result<JsonDocument, UsageReadFailure> read = (await Quota.LiveUsageRead.ReadAsync(
-            cli,
-            usage,
-            live.AccessToken,
-            email,
-            async token => (await _stateFile.ReadAccountBlockAsync(token))?.Email,
-            _logger,
-            cancellationToken)).Read;
-        if (read.IsSuccess)
-        {
-            using JsonDocument body = read.Value;
-            return JsonNode.Parse(body.RootElement.GetRawText()) is JsonObject answer
-                ? new PeerUsageRead(PeerUsageOutcome.Read, answer, null, "read")
-                : new PeerUsageRead(PeerUsageOutcome.Failed, null, null, "the usage endpoint answered something other than an object");
-        }
-
-        LogUsageReadFailed(email.Value, read.Error.Kind.ToString());
-        return read.Error.Kind switch
-        {
-            UsageReadFailureKind.Unauthorized => new PeerUsageRead(PeerUsageOutcome.SessionWillRefresh, null, null, "the live access token was rejected"),
-            UsageReadFailureKind.RateLimited => new PeerUsageRead(PeerUsageOutcome.RateLimited, null, read.Error.RetryAfter, "rate limited"),
-            _ => new PeerUsageRead(PeerUsageOutcome.Failed, null, null, read.Error.Kind.ToString()),
-        };
     }
 
     /// <summary>

@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -13,15 +12,12 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Http;
 /// </summary>
 internal static class AnthropicEndpoints
 {
-    [SuppressMessage("Minor Code Smell", "S1075:URIs should not be hardcoded", Justification = "Fixed Anthropic OAuth usage endpoint URL defined by the upstream API contract.")]
     public const string UsageUrl = "https://api.anthropic.com/api/oauth/usage";
 
-    [SuppressMessage("Minor Code Smell", "S1075:URIs should not be hardcoded", Justification = "Fixed Anthropic OAuth token endpoint URL defined by the upstream API contract.")]
     public const string TokenUrl = "https://platform.claude.com/v1/oauth/token";
 
     public const string OAuthBeta = "oauth-2025-04-20";
 
-    [SuppressMessage("Minor Code Smell", "S1075:URIs should not be hardcoded", Justification = "Fixed Anthropic Admin API keys endpoint URL defined by the upstream API contract.")]
     public const string AdminApiKeysUrl = "https://api.anthropic.com/v1/organizations/api_keys";
 
     /// <summary>The <c>anthropic-version</c> the Admin API listing is sent with, as its documented example sends it.</summary>
@@ -35,7 +31,6 @@ internal static class AnthropicEndpoints
     /// </summary>
     public const string ClaudeCodeClientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 
-    [SuppressMessage("Minor Code Smell", "S1075:URIs should not be hardcoded", Justification = "Canonical repository URL embedded in the honest outbound User-Agent header.")]
     public const string HomeUrl = "https://github.com/melodic-software/claude-code-account-rotation";
 
     /// <summary>

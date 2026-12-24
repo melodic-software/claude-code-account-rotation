@@ -118,7 +118,7 @@ export function fetchFleetConfig(api) {
 }
 
 export function patchFleetMachine(api, patch, onDone) {
-  return api.mutate("/api/fleet/machine", "PATCH", patch, onDone);
+  return api.mutate("/api/fleet/machine", "PATCH", patch, onDone, "fleet:machine");
 }
 
 export function pairRemotePeer(api, bundleInput, options, onDone) {
@@ -137,19 +137,37 @@ export function pairRemotePeer(api, bundleInput, options, onDone) {
     scope,
     ...(labelOverride ? { label: labelOverride } : {}),
   };
-  return api.mutate("/api/fleet/peers", "POST", payload, onDone);
+  return api.mutate(
+    "/api/fleet/peers",
+    "POST",
+    payload,
+    onDone,
+    `fleet:pair:${parsed.bundle.machine}`,
+  );
 }
 
 export function patchRemotePeer(api, machine, patch, onDone) {
-  return api.mutate(`/api/fleet/peers/${encodeURIComponent(machine)}`, "PATCH", patch, onDone);
+  return api.mutate(
+    `/api/fleet/peers/${encodeURIComponent(machine)}`,
+    "PATCH",
+    patch,
+    onDone,
+    `fleet:peer-patch:${machine}`,
+  );
 }
 
 export function deleteRemotePeer(api, machine, onDone) {
-  return api.mutate(`/api/fleet/peers/${encodeURIComponent(machine)}`, "DELETE", null, onDone);
+  return api.mutate(
+    `/api/fleet/peers/${encodeURIComponent(machine)}`,
+    "DELETE",
+    null,
+    onDone,
+    `fleet:peer-delete:${machine}`,
+  );
 }
 
 export function syncAllPeers(api, onDone) {
-  return api.mutate("/api/fleet/peers/sync", "POST", null, onDone);
+  return api.mutate("/api/fleet/peers/sync", "POST", null, onDone, "fleet:sync-all");
 }
 
 export function testRemotePeer(api, machine) {
@@ -158,10 +176,10 @@ export function testRemotePeer(api, machine) {
 
 export function switchRemotePeerSide(api, machine, side, email, onDone) {
   const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/switch`;
-  return api.mutate(path, "POST", { email }, onDone);
+  return api.mutate(path, "POST", { email }, onDone, `switch:${machine}:${side}:${email}`);
 }
 
 export function releaseRemotePeerSide(api, machine, side, onDone) {
   const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/release`;
-  return api.mutate(path, "POST", null, onDone);
+  return api.mutate(path, "POST", null, onDone, `release:${machine}:${side}`);
 }

@@ -626,7 +626,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
     [Fact]
     public async Task StartupStopsWaitingForASourceThatDoesNotAnswerAndKeepsItsPendingAcks()
     {
-        SilentPeerTransport silent = new(TimeSpan.FromSeconds(20));
+        SilentPeerTransport silent = new(TimeSpan.FromSeconds(10));
         AppFactory laptop = new();
         await WritePendingAckForDesktopAsync(laptop, "silentsource0001");
         await WritePendingAckForDesktopAsync(laptop, "silentsource0002");

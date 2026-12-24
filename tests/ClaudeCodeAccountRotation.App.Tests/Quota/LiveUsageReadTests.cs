@@ -114,7 +114,27 @@ public sealed class LiveUsageReadTests
     }
 
     [Fact]
-    public async Task AnExpiredLiveTokenStartsNoCli()
+    public async Task AnExpiredLiveTokenUsesCliWithoutEndpointFallback()
+    {
+        using RefreshHarness harness = new();
+        await harness.WriteLiveIdentityAsync("live@example.com", Token);
+        await harness.WriteLivePairAsync("refresh-live", harness.Expired, Token);
+        DateTimeOffset captured = harness.Clock.GetUtcNow() - TimeSpan.FromSeconds(5);
+        harness.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(captured, percent: 54));
+
+        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+
+        harness.LiveUsage.Calls.ShouldBe(1);
+        harness.Usage.Calls.ShouldBe(0);
+        harness.Tokens.Calls.ShouldBe(0);
+        harness.OutcomeFor("live@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+        UsageSnapshot snapshot = harness.State.LatestFor(RefreshHarness.Email("live@example.com"))!;
+        snapshot.Limits.Single().Percent.ShouldBe(54);
+        snapshot.CapturedAt.ShouldBe(captured);
+    }
+
+    [Fact]
+    public async Task AnExpiredLiveTokenReturnsSessionWillRefreshWithoutHittingHttpEndpointWhenCliDeclines()
     {
         using RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
@@ -122,7 +142,9 @@ public sealed class LiveUsageReadTests
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
-        harness.LiveUsage.Calls.ShouldBe(0);
+        harness.LiveUsage.Calls.ShouldBe(1);
+        harness.Usage.Calls.ShouldBe(0);
+        harness.Tokens.Calls.ShouldBe(0);
         harness.OutcomeFor("live@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.SessionWillRefresh);
     }
 }

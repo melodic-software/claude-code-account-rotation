@@ -27,6 +27,9 @@ internal sealed class FleetRuntimeConfig : IDisposable
 
     private MachineConfiguration _machine;
     private bool _apiKeyAutoRotationEnabled;
+    private UiPreferencesOptions _ui;
+    private bool _uiConfigured;
+    private CiAutomationOptions _ciAutomation;
 
     public FleetRuntimeConfig(
         ClaudeCodeAccountRotationConfiguration configuration,
@@ -38,7 +41,16 @@ internal sealed class FleetRuntimeConfig : IDisposable
                 ? Path.Combine(configuration.AppDataDirectory, "config.json")
                 : configPath);
         _machine = configuration.Machine ?? MachineConfiguration.Default;
-        _apiKeyAutoRotationEnabled = configuration.ApiKeyAutoRotation?.Enabled == true;
+        _ui = configuration.EffectiveUi;
+        _uiConfigured = configuration.Ui is not null;
+        CiAutomationOptions configuredAuto = configuration.EffectiveCiAutomation;
+        bool explicitLegacyOff = configuration.ApiKeyAutoRotation is { Enabled: false };
+        _apiKeyAutoRotationEnabled = configuration.ApiKeyAutoRotation is { } legacyAuto
+            ? legacyAuto.Enabled
+            : configuredAuto.ApiKeyAutoRotationEnabled;
+        _ciAutomation = explicitLegacyOff
+            ? configuredAuto with { ApiKeyAutoRotationEnabled = false }
+            : configuredAuto;
         ApiKeyAutoRotationPollIntervalMinutes = configuration.ApiKeyAutoRotation?.PollIntervalMinutes
             ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes;
     }
@@ -113,6 +125,39 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
+    public UiPreferencesOptions Ui
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _ui;
+            }
+        }
+    }
+
+    public bool UiConfigured
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _uiConfigured;
+            }
+        }
+    }
+
+    public CiAutomationOptions CiAutomation
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _ciAutomation;
+            }
+        }
+    }
+
     public int ApiKeyAutoRotationPollIntervalMinutes { get; }
 
     /// <summary>
@@ -173,6 +218,11 @@ internal sealed class FleetRuntimeConfig : IDisposable
                         }
 
                         root["apiKeyAutoRotation"] = autoObj;
+
+                        if (!nextAutoRotation && root["ciAutomation"] is JsonObject ciObj)
+                        {
+                            ciObj["apiKeyAutoRotationEnabled"] = false;
+                        }
                     }
                 },
                 cancellationToken);
@@ -185,9 +235,120 @@ internal sealed class FleetRuntimeConfig : IDisposable
             {
                 _machine = nextMachine;
                 _apiKeyAutoRotationEnabled = nextAutoRotation;
+                if (apiKeyAutoRotationEnabled == false)
+                {
+                    _ciAutomation = _ciAutomation with { ApiKeyAutoRotationEnabled = false };
+                }
             }
 
             return Result<Unit, string>.Success(Unit.Value);
+        }
+        finally
+        {
+            _fileGate.Release();
+        }
+    }
+
+    public async Task<Result<UiPreferencesOptions, string>> UpdateUiAsync(
+        UiPreferencesOptions nextUi,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(nextUi);
+        await _fileGate.WaitAsync(cancellationToken);
+        try
+        {
+            Result<Unit, string> persisted = await PatchConfigFileUnguardedAsync(
+                root =>
+                {
+                    root["ui"] = new JsonObject
+                    {
+                        ["preset"] = nextUi.Preset,
+                        ["mode"] = nextUi.Mode,
+                        ["accentHue"] = nextUi.AccentHue,
+                        ["shell"] = nextUi.Shell,
+                        ["density"] = nextUi.Density,
+                        ["typography"] = nextUi.Typography,
+                        ["radiusLg"] = nextUi.RadiusLg,
+                    };
+                },
+                cancellationToken);
+            if (persisted.IsFailure)
+            {
+                return Result<UiPreferencesOptions, string>.Failure(persisted.Error);
+            }
+
+            lock (_stateLock)
+            {
+                _ui = nextUi;
+                _uiConfigured = true;
+            }
+
+            return Result<UiPreferencesOptions, string>.Success(nextUi);
+        }
+        finally
+        {
+            _fileGate.Release();
+        }
+    }
+
+    public async Task<Result<CiAutomationOptions, string>> UpdateCiAutomationAsync(
+        CiAutomationOptions nextAutomation,
+        CancellationToken cancellationToken,
+        bool updateLegacyApiKeyAutoRotation = false)
+    {
+        ArgumentNullException.ThrowIfNull(nextAutomation);
+        await _fileGate.WaitAsync(cancellationToken);
+        try
+        {
+            Result<Unit, string> persisted = await PatchConfigFileUnguardedAsync(
+                root =>
+                {
+                    JsonObject ciObj = new()
+                    {
+                        ["apiKeyAutoRotationEnabled"] = nextAutomation.ApiKeyAutoRotationEnabled,
+                        ["oauthCiAutoRotationEnabled"] = nextAutomation.OAuthCiAutoRotationEnabled,
+                        ["rotateThresholdPercent"] = nextAutomation.RotateThresholdPercent,
+                        ["requeueLimitFailedRuns"] = nextAutomation.RequeueLimitFailedRuns,
+                        ["avoidLocalLiveHolders"] = nextAutomation.AvoidLocalLiveHolders,
+                        ["staleThresholdMinutes"] = nextAutomation.StaleThresholdMinutes,
+                        ["burnNowWindowHours"] = nextAutomation.BurnNowWindowHours,
+                        ["allowMcpSmartRotate"] = nextAutomation.AllowMcpSmartRotate,
+                    };
+                    if (!string.IsNullOrWhiteSpace(nextAutomation.WebhookEndpoint))
+                    {
+                        ciObj["webhookUrl"] = nextAutomation.WebhookEndpoint;
+                    }
+
+                    root["ciAutomation"] = ciObj;
+
+                    if (updateLegacyApiKeyAutoRotation)
+                    {
+                        JsonObject autoObj = root["apiKeyAutoRotation"] as JsonObject ?? [];
+                        autoObj["enabled"] = nextAutomation.ApiKeyAutoRotationEnabled;
+                        if (autoObj["pollIntervalMinutes"] is null)
+                        {
+                            autoObj["pollIntervalMinutes"] = ApiKeyAutoRotationPollIntervalMinutes;
+                        }
+
+                        root["apiKeyAutoRotation"] = autoObj;
+                    }
+                },
+                cancellationToken);
+            if (persisted.IsFailure)
+            {
+                return Result<CiAutomationOptions, string>.Failure(persisted.Error);
+            }
+
+            lock (_stateLock)
+            {
+                _ciAutomation = nextAutomation;
+                if (updateLegacyApiKeyAutoRotation)
+                {
+                    _apiKeyAutoRotationEnabled = nextAutomation.ApiKeyAutoRotationEnabled;
+                }
+            }
+
+            return Result<CiAutomationOptions, string>.Success(nextAutomation);
         }
         finally
         {

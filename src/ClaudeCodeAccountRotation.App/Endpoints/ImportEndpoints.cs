@@ -121,7 +121,7 @@ internal static class ImportEndpoints
 
             RefreshTokenFingerprint? expected = string.IsNullOrWhiteSpace(body!.Fingerprint) ? null : new RefreshTokenFingerprint(body.Fingerprint);
             PeerUsageRead read = await import.ReadUsageAsync(email.Value, expected, usage, cli, cancellationToken);
-            return Results.Ok(new UsageReadView(read.Outcome.ToString(), read.Body, read.RetryAfter?.TotalSeconds, read.Detail));
+            return Results.Ok(new UsageReadView(read.Outcome.ToString(), read.Body, read.RetryAfter?.TotalSeconds, read.Detail, read.CapturedAt));
         });
 
         routes.MapGet("/api/import-status", static async (string? email, FollowerImport import, CancellationToken cancellationToken) =>
@@ -244,8 +244,8 @@ internal static class ImportEndpoints
 
     internal sealed record UsageReadBody(string? Email, string? Fingerprint);
 
-    /// <summary>A usage read's answer on the wire: the outcome by name, the endpoint's own body when it answered, and the 429's wait in seconds.</summary>
-    internal sealed record UsageReadView(string Outcome, JsonObject? Body, double? RetryAfterSeconds, string Detail);
+    /// <summary>A usage read's answer on the wire: the outcome by name, the endpoint's own body when it answered, the 429's wait in seconds, and the server capture time when known.</summary>
+    internal sealed record UsageReadView(string Outcome, JsonObject? Body, double? RetryAfterSeconds, string Detail, DateTimeOffset? CapturedAt = null);
 
     /// <summary>
     /// This side's rate-limits observation in plain wire types: the account

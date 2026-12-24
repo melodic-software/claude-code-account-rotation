@@ -63,7 +63,7 @@ internal sealed class WslSwitchHarness : IDisposable
 
     public string FolderFor(string email) => Path.Combine(Store, email);
 
-    public string ClaimedPath(string email) => Path.Combine(Mailbox, email + FileSystemCredentialPairStore.FileName);
+    public string ClaimedPath(string email) => Path.Combine(Mailbox, FileSystemCredentialPairStore.ClaimedFileName(email));
 
     public string ExportPath(string email) => ClaimedPath(email) + FileSystemCredentialPairStore.IncomingSuffix;
 
@@ -84,7 +84,7 @@ internal sealed class WslSwitchHarness : IDisposable
     /// what a restart is: the crash-table facts write a journal by hand and then
     /// ask a coordinator that has never seen this hand-off to finish it.
     /// </summary>
-    public WslSwitch Coordinator(bool withPeer = true, bool sharedStore = true, MachineId? localMachine = null)
+    public WslSwitch Coordinator(bool withPeer = true, MachineId? localMachine = null)
     {
         SwitchOptions options = Options;
         var pairs = new FileSystemCredentialPairStore(LiveDirectory, Store, Clock);
@@ -97,7 +97,7 @@ internal sealed class WslSwitchHarness : IDisposable
             pairs,
             profiles,
             new ClaudeStateFile(StateFilePath),
-            new SharedStoreSlots(Store, sharedStore, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
+            new SharedStoreSlots(Store, enabled: true, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
             new WslSwitchJournal(AppData),
             new SwitchJournal(AppData),
             new NoLoginsRunning(),
@@ -126,7 +126,7 @@ internal sealed class WslSwitchHarness : IDisposable
     public async Task<RefreshTokenFingerprint> ParkedSlotAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await IdentifiedSlotAsync(email, cancellationToken);
-        await File.WriteAllTextAsync(PairPath(email), CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
+        await CredentialFiles.WriteAsync(FolderFor(email), refreshToken, cancellationToken);
         return CredentialFiles.Pair(refreshToken).Fingerprint;
     }
 
@@ -138,16 +138,29 @@ internal sealed class WslSwitchHarness : IDisposable
         await File.WriteAllTextAsync(Path.Combine(folder, ProfileFolderStore.ProfileFileName), AccountJson(email).ToJsonString(), cancellationToken);
     }
 
+    public async Task HeldSlotAsync(string email, SideName side, string refreshToken, CancellationToken cancellationToken)
+    {
+        await IdentifiedSlotAsync(email, cancellationToken);
+        await HolderRecordFile.WriteAsync(
+            FolderFor(email),
+            new HolderRecord(side, CredentialFiles.Pair(refreshToken).Fingerprint, Clock.GetUtcNow()),
+            cancellationToken);
+    }
+
+    public async Task<string> ProfileEmailAsync(string email, CancellationToken cancellationToken)
+    {
+        JsonNode profile = JsonNode.Parse(await File.ReadAllTextAsync(
+            Path.Combine(FolderFor(email), ProfileFolderStore.ProfileFileName),
+            cancellationToken))!;
+        return profile["emailAddress"]!.GetValue<string>();
+    }
+
     /// <summary>L2's disk effect, written by hand for the crash-table facts.</summary>
     public async Task ClaimBySideAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
-        await IdentifiedSlotAsync(email, cancellationToken);
+        await HeldSlotAsync(email, SideName.Wsl, refreshToken, cancellationToken);
         Directory.CreateDirectory(Mailbox);
         await File.WriteAllTextAsync(ClaimedPath(email), CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
-        await HolderRecordFile.WriteAsync(
-            FolderFor(email),
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair(refreshToken).Fingerprint, Clock.GetUtcNow()),
-            cancellationToken);
     }
 
     /// <summary>What the follower's F4 leaves in the mailbox for the outgoing account.</summary>
@@ -214,6 +227,20 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
     public bool LiveLoginDead { get; set; }
 
     public Func<ImportRequest, Task<Result<ImportAnswer, string>>>? OnImport { get; set; }
+
+    public void AnswerImport(string exportedToken, string namedToken, string outgoingEmail) =>
+        OnImport = async request =>
+        {
+            await File.WriteAllTextAsync(
+                request.ExportPath,
+                CredentialFiles.Shape(exportedToken).ToJsonString(),
+                TestContext.Current.CancellationToken);
+            return Result<ImportAnswer, string>.Success(new ImportAnswer(
+                CredentialFiles.Pair(namedToken).Fingerprint,
+                WslSwitchHarness.Email(outgoingEmail),
+                false,
+                null));
+        };
 
     /// <summary>What the logout of a dead login answers. By default, that it logged out.</summary>
     public Func<Task<Result<LogOutAnswer, string>>>? OnLogOut { get; set; }
@@ -290,7 +317,7 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             return await OnCommit();
         }
 
-        StagedImportCredentialPairStore.DeleteIfPresent(_lastClaimedPath ?? Path.Combine(mailbox, email.Value + FileSystemCredentialPairStore.FileName));
+        StagedImportCredentialPairStore.DeleteIfPresent(_lastClaimedPath ?? Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email.Value)));
         return Result<ImportResult, string>.Success(Result());
     }
 
@@ -309,7 +336,7 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
         else if (OutgoingEmail is string outgoing)
         {
             StagedImportCredentialPairStore.DeleteIfPresent(
-                Path.Combine(mailbox, outgoing + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix));
+                Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(outgoing) + FileSystemCredentialPairStore.IncomingSuffix));
         }
 
         return Result<Unit, string>.Success(Unit.Value);

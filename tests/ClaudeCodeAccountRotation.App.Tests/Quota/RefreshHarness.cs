@@ -199,6 +199,9 @@ internal sealed class RefreshHarness : IDisposable
             .AsObject()["claudeAiOauth"]!
             .AsObject();
 
+    public static async Task<string> ParkedRefreshTokenAsync(string folder, CancellationToken cancellationToken) =>
+        (await ParkedOAuthAsync(folder, cancellationToken))["refreshToken"]!.GetValue<string>();
+
     public RefreshOutcome? OutcomeFor(string email) => State.OutcomeFor(Email(email));
 
     public void Dispose()

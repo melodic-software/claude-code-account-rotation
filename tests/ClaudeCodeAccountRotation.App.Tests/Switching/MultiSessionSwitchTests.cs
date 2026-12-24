@@ -1,9 +1,9 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -14,7 +14,16 @@ public sealed class MultiSessionSwitchTests
     private const string Alice = "alice@example.com";
     private const string Bob = "bob@example.com";
 
+    private static readonly SessionFamilyId _s2 = SessionFamilyId.Parse("s2").Value;
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private static async Task<string> ParkedS2Async(WslSwitchHarness harness, string refreshToken)
+    {
+        string folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), _s2);
+        await CredentialFiles.WriteAsync(folder, refreshToken, Token);
+        return folder;
+    }
 
     [Fact]
     public async Task WslTakesSecondaryParkedFamilyWhileWindowsStaysLiveOnDefaultAndParksBackToSecondarySlot()
@@ -29,10 +38,7 @@ public sealed class MultiSessionSwitchTests
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-win").Fingerprint, harness.Clock.GetUtcNow()),
             Token);
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
-        Directory.CreateDirectory(s2Folder);
-        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2", Token);
+        string s2Folder = await ParkedS2Async(harness, "refresh-alice-s2");
 
         _ = await harness.ParkedSlotAsync(Bob, "refresh-bob", Token);
         using WslSwitch coordinator = harness.Coordinator();
@@ -46,7 +52,7 @@ public sealed class MultiSessionSwitchTests
         HolderRecord? s2Holder = await HolderRecordFile.ReadAsync(s2Folder, Token);
         s2Holder.ShouldNotBeNull();
         s2Holder.Side.ShouldBe(SideName.Wsl);
-        s2Holder.SessionFamily.ShouldBe(s2);
+        s2Holder.SessionFamily.ShouldBe(_s2);
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Alice), Token))!.Side.ShouldBe(SideName.Windows);
         (await CredentialFiles.FingerprintAsync(harness.LiveDirectory, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-alice-win").Fingerprint);
@@ -78,10 +84,7 @@ public sealed class MultiSessionSwitchTests
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-wsl").Fingerprint, harness.Clock.GetUtcNow()),
             Token);
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
-        Directory.CreateDirectory(s2Folder);
-        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2", Token);
+        string s2Folder = await ParkedS2Async(harness, "refresh-alice-s2");
 
         LiveDirectorySwitch windowsSwitch = BuildWindowsSwitch(harness);
 
@@ -113,9 +116,7 @@ public sealed class MultiSessionSwitchTests
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync(Alice, "refresh-shared-dup", Token);
         await harness.IdentifiedSlotAsync(Alice, Token);
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
-        await CredentialFiles.WriteAsync(s2Folder, "refresh-shared-dup", Token);
+        string s2Folder = await ParkedS2Async(harness, "refresh-shared-dup");
 
         LiveDirectorySwitch windowsSwitch = BuildWindowsSwitch(harness);
         ReconciliationReport report = await windowsSwitch.ReconcileAsync(Token);
@@ -135,9 +136,7 @@ public sealed class MultiSessionSwitchTests
         await harness.IdentifiedSlotAsync(Alice, Token);
         await File.WriteAllTextAsync(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName), "{malformed", Token);
 
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
-        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-healthy", Token);
+        string s2Folder = await ParkedS2Async(harness, "refresh-alice-s2-healthy");
 
         LiveDirectorySwitch windowsSwitch = BuildWindowsSwitch(harness);
         Result<SwitchOutcome, SwitchRefusal> switched = await windowsSwitch.SwitchToAsync(WslSwitchHarness.Email(Alice), Token);
@@ -146,7 +145,7 @@ public sealed class MultiSessionSwitchTests
         switched.Value.Now.ShouldBe(WslSwitchHarness.Email(Alice));
         (await CredentialFiles.FingerprintAsync(harness.LiveDirectory, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-alice-s2-healthy").Fingerprint);
-        (await HolderRecordFile.ReadAsync(s2Folder, Token))!.SessionFamily.ShouldBe(SessionFamilyId.Parse("s2").Value);
+        (await HolderRecordFile.ReadAsync(s2Folder, Token))!.SessionFamily.ShouldBe(_s2);
     }
 
     [Fact]
@@ -160,9 +159,7 @@ public sealed class MultiSessionSwitchTests
             new HolderRecord(SideName.Windows, CredentialFiles.Pair("refresh-alice-win").Fingerprint, harness.Clock.GetUtcNow()),
             Token);
 
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
-        await CredentialFiles.WriteAsync(s2Folder, "refresh-alice-s2-parked", Token);
+        string s2Folder = await ParkedS2Async(harness, "refresh-alice-s2-parked");
         await SupersededFamilyFile.WriteAsync(
             s2Folder,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-wsl-foreign").Fingerprint, harness.Clock.GetUtcNow()),
@@ -200,7 +197,7 @@ public sealed class MultiSessionSwitchTests
             journal,
             harness.Gate,
             logins,
-            new StubAuthStatus(),
+            new CannedIdentity(),
             policy,
             recovery,
             harness.Quota,
@@ -208,12 +205,5 @@ public sealed class MultiSessionSwitchTests
             options,
             harness.Clock,
             NullLogger<LiveDirectorySwitch>.Instance);
-    }
-
-    private sealed class StubAuthStatus : IClaudeCliAuthStatus
-    {
-        public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ClaudeAuthStatus, string>.Success(
-                new ClaudeAuthStatus(LoggedIn: true, Email: null, AuthMethod: "claudeai", OrganizationName: null, SubscriptionType: "max", ProjectsDirectory: null)));
     }
 }

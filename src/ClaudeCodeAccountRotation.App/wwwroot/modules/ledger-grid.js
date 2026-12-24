@@ -1,16 +1,20 @@
 import { actionButton, buildMeterBar, el, iconTextButton } from "./dom.js";
 import {
+  accountDiagnostic,
+  ago,
   cellReading,
   compactNotice,
   countdown,
   credentialBlocked,
   fiveHourShown,
+  formatStaleAge,
   isBurnNow,
   loginExpired,
   loginOffered,
   loginSoon,
   meterTone,
   multiActiveBadge,
+  normalizeKey,
   paginateItems,
   percentText,
   recommended,
@@ -18,12 +22,14 @@ import {
   resetTitle,
   resetWindowOf,
   rowStatus,
+  STALE_SECONDS,
   secondsUntil,
   sentence,
   spent,
   stateChip,
   unbroken,
   uniqueName,
+  usageAge,
 } from "./domain.js";
 import {
   accountHolders,
@@ -33,6 +39,7 @@ import {
   hasPeerPullForLocalSwitch,
   isOnlineHolder,
   localMachineLabel,
+  scopeMachineGroups,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
@@ -134,7 +141,53 @@ function appendMobileHolderBadges(badgeRow, allHolders, dashboard, state) {
   badgeRow.appendChild(mobileWrap);
 }
 
-function appendStatusBadges(badgeRow, account, at, dashboard) {
+function appendCrossMachineBadges(badgeRow, allHolders, dashboard, state) {
+  const selected = state?.selectedMachine;
+  if (!selected || selected === "all") {
+    return;
+  }
+  const otherOnline = allHolders.filter((holder) => {
+    if (!isOnlineHolder(holder, dashboard)) {
+      return false;
+    }
+    if (selected === "local") {
+      return !holder.isLocal;
+    }
+    return normalizeKey(holder.machineId) !== normalizeKey(selected);
+  });
+  if (!otherOnline.length) {
+    return;
+  }
+  const machineNames = collectMachineNames(dashboard, allHolders);
+  const sharedTip = sharedHoldersTooltip(allHolders);
+  const wrap = el("span", "cross-machine-badges");
+  for (const holder of otherOnline) {
+    const cls = holder.isLocal ? "badge live" : "badge holder-remote";
+    const pill = wrap.appendChild(el("span", cls, compactHolderLabel(holder, machineNames)));
+    pill.title = sharedTip || formatHolderLabel(holder);
+  }
+  badgeRow.appendChild(wrap);
+}
+
+function appendStaleAndDiagBadges(badgeRow, account, at, dashboard, policy) {
+  const staleLimit = policy?.staleThresholdMinutes
+    ? Number(policy.staleThresholdMinutes) * 60
+    : STALE_SECONDS;
+  const age = usageAge(account, at);
+  if (age !== null && age > staleLimit) {
+    const stalePill = badgeRow.appendChild(el("span", "badge stale-badge", formatStaleAge(age)));
+    stalePill.title = `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * 1000).toISOString(), at)}`;
+  }
+  const diag = accountDiagnostic(account, dashboard, at);
+  if (diag && diag.code !== "needs_login" && diag.code !== "paused") {
+    const diagCls = diag.tone === "crit" ? "badge diag-crit" : "badge diag-warn";
+    const diagPill = badgeRow.appendChild(el("span", diagCls, diag.label));
+    diagPill.title = `${diag.hint} (${diag.code})`;
+  }
+  return diag;
+}
+
+function appendStatusBadges(badgeRow, account, at, dashboard, policy) {
   if (hasPeerPullForLocalSwitch(account)) {
     const pullPill = badgeRow.appendChild(
       el("span", "badge peer-pull", `Available via ${account.peerPullAvailableFrom}`),
@@ -144,10 +197,14 @@ function appendStatusBadges(badgeRow, account, at, dashboard) {
   if (account.roster?.paused) {
     badgeRow.appendChild(el("span", "badge paused", "Paused"));
   }
+  const diag = appendStaleAndDiagBadges(badgeRow, account, at, dashboard, policy);
   const chip = stateChip(account, at, dashboard);
   if (chip && !["live", "ready", "paused"].includes(chip)) {
     const label = chip.charAt(0).toUpperCase() + chip.slice(1);
-    badgeRow.appendChild(el("span", `badge ${chip.replace(/ /g, "-")}`, label));
+    const alreadyShown = diag && diag.label.toLowerCase() === label.toLowerCase();
+    if (!alreadyShown) {
+      badgeRow.appendChild(el("span", `badge ${chip.replace(/ /g, "-")}`, label));
+    }
   }
   if (!account.roster) {
     badgeRow.appendChild(el("span", "badge off-roster", "Not on roster"));
@@ -157,44 +214,59 @@ function appendStatusBadges(badgeRow, account, at, dashboard) {
 function appendRowFixAction(badgeRow, account, at, api, dashboard) {
   const roster = account.roster;
   if (roster && !account.isLive && loginOffered(account, at, dashboard)) {
-    badgeRow.appendChild(
-      actionButton(
-        account.hasCredentials ? "Sign in again" : "Sign in",
-        "btn secondary fix row-inline-fix",
-        (event) => {
-          event.stopPropagation();
-          api.startLogin(account.email);
-        },
-      ),
+    const key = `login:${account.email}`;
+    const btn = actionButton(
+      account.hasCredentials ? "Sign in again" : "Sign in",
+      "btn secondary fix row-inline-fix",
+      (event) => {
+        event.stopPropagation();
+        api.startLogin(account.email);
+      },
     );
+    btn.dataset.actionKey = key;
+    if (api?.isActionInFlight?.(key)) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    }
+    badgeRow.appendChild(btn);
     return;
   }
   if (roster && account.loggedOutOn) {
-    badgeRow.appendChild(
-      actionButton("Sign in again", "btn secondary fix row-inline-fix", (event) => {
-        event.stopPropagation();
-        api.loginFromSide(account.loggedOutOn, account.email);
-      }),
-    );
+    const key = `release:${account.loggedOutOn}`;
+    const btn = actionButton("Sign in again", "btn secondary fix row-inline-fix", (event) => {
+      event.stopPropagation();
+      api.loginFromSide(account.loggedOutOn, account.email);
+    });
+    btn.dataset.actionKey = key;
+    if (api?.isActionInFlight?.(key)) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    }
+    badgeRow.appendChild(btn);
     return;
   }
   if (!roster && account.isLive) {
-    badgeRow.appendChild(
-      actionButton("Adopt", "btn secondary row-inline-fix", (event) => {
-        event.stopPropagation();
-        api.adopt(account.email);
-      }),
-    );
+    const key = `adopt:${account.email}`;
+    const btn = actionButton("Adopt", "btn secondary row-inline-fix", (event) => {
+      event.stopPropagation();
+      api.adopt(account.email);
+    });
+    btn.dataset.actionKey = key;
+    if (api?.isActionInFlight?.(key)) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    }
+    badgeRow.appendChild(btn);
   }
 }
 
 function buildRowBadges(options) {
-  const { account, accounts, dashboard, at, state, api, isNext, burnNow } = options;
+  const { account, accounts, dashboard, at, state, api, isNext, burnNow, policy } = options;
   const badgeRow = el("span", "account-badges");
   if (isNext) {
     badgeRow.appendChild(el("span", "badge next", "Next up"));
   }
-  if (burnNow && !isNext) {
+  if (burnNow) {
     badgeRow.appendChild(el("span", "badge burn-now", "Burn now"));
   }
   const allHolders = accountHolders(account, dashboard);
@@ -207,8 +279,9 @@ function buildRowBadges(options) {
     );
     pill.title = multi?.title || sharedHoldersTooltip(onlineHolders);
   }
+  appendCrossMachineBadges(badgeRow, allHolders, dashboard, state);
   appendMobileHolderBadges(badgeRow, allHolders, dashboard, state);
-  appendStatusBadges(badgeRow, account, at, dashboard);
+  appendStatusBadges(badgeRow, account, at, dashboard, policy);
   appendRowFixAction(badgeRow, account, at, api, dashboard);
   if (state.showRoles) {
     const ciBadges = ciRoleBadges(account.roster, at, accounts, account.email);
@@ -334,14 +407,153 @@ function buildRowActionsCell(ctx) {
   return actCell;
 }
 
+function buildDiagLockBtn(opts) {
+  const btn = el("button", opts.cls);
+  btn.type = "button";
+  btn.dataset.actionKey = opts.actionKey;
+  btn.disabled = opts.busy || opts.locked;
+  if (opts.busy) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+  }
+  btn.appendChild(el("span", null, opts.label));
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    opts.onClick();
+  });
+  return btn;
+}
+
+function buildDiagActions({ account, dashboard, at, api, onInspect }) {
+  const actCol = el("div", "diag-actions");
+  const refreshKey = `refresh:${account.email}`;
+  const refreshLocked = Boolean(
+    dashboard.refresh?.inProgress ||
+      (dashboard.refresh?.lockedUntil && Date.parse(dashboard.refresh.lockedUntil) > at),
+  );
+  actCol.appendChild(
+    buildDiagLockBtn({
+      cls: "btn primary sm",
+      actionKey: refreshKey,
+      busy: Boolean(api?.isActionInFlight?.(refreshKey)),
+      locked: refreshLocked,
+      label: "Refresh usage",
+      onClick: () => api?.refreshAccount?.(account.email),
+    }),
+  );
+  if ((account.roster?.ciRoles || []).length > 0 && typeof api?.smartRotateCi === "function") {
+    const rotateKey = `ci:smart-rotate:${account.email}`;
+    const roles = account.roster.ciRoles
+      .map((role) => role.prefix || role.name || role.tokenSecret)
+      .filter(Boolean);
+    actCol.appendChild(
+      buildDiagLockBtn({
+        cls: "btn secondary sm",
+        actionKey: rotateKey,
+        busy: Boolean(api.isActionInFlight?.(rotateKey)),
+        locked: false,
+        label: "Rotate CI roles",
+        onClick: () =>
+          void api.smartRotateCi({
+            sourceAccount: account.email,
+            roles,
+            expectedCurrentAccount: account.email,
+          }),
+      }),
+    );
+  }
+  actCol.appendChild(
+    actionButton("Open inspector", "btn quiet sm", (event) => {
+      event.stopPropagation();
+      onInspect?.(account.email);
+    }),
+  );
+  return actCol;
+}
+
+function buildDiagnosticPane(options) {
+  const { account, dashboard, at, diagId } = options;
+  const diag = accountDiagnostic(account, dashboard, at);
+  const holders = accountHolders(account, dashboard);
+  const age = usageAge(account, at);
+  const pane = el("div", "ledger-diag-pane");
+  pane.id = diagId;
+  pane.setAttribute("role", "row");
+
+  const grid = buildCell("diag-grid");
+
+  const statusCol = el("div");
+  statusCol.appendChild(el("div", "diag-label", "Diagnostic status"));
+  statusCol.appendChild(el("div", "diag-title", diag ? diag.label : "Healthy, usage up to date"));
+  const healthyDetail =
+    age === null
+      ? "No usage snapshot captured yet."
+      : `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * 1000).toISOString(), at)}.`;
+  statusCol.appendChild(el("div", "diag-hint", diag ? diag.hint : healthyDetail));
+  grid.appendChild(statusCol);
+
+  const techCol = el("div");
+  techCol.appendChild(el("div", "diag-label", "Technical code & holder"));
+  const holderSummary = holders.length
+    ? holders.map(formatHolderLabel).join(", ")
+    : account.hasCredentials
+      ? "Parked locally"
+      : "No local credentials";
+  techCol.appendChild(el("div", "diag-code", `${diag ? diag.code : "ok"} \u00b7 ${holderSummary}`));
+  const ciSummaryText = account.roster?.ciTokenStoredOn
+    ? `CI token stored (${account.roster.ciTokenStoredOn})`
+    : "No CI token stored on this machine";
+  techCol.appendChild(el("div", "diag-hint", ciSummaryText));
+  grid.appendChild(techCol);
+
+  grid.appendChild(buildDiagActions(options));
+  pane.appendChild(grid);
+  return pane;
+}
+
+function buildRowClassName(opts) {
+  const { account, isNext, burnNow, hasAttention, paused, isExpanded, selected } = opts;
+  return [
+    "ledger-row",
+    account.isLive && !account.cliLoggedOut ? "is-live" : "",
+    isNext ? "is-next" : "",
+    burnNow ? "is-burn-now" : "",
+    hasAttention ? "is-attention" : "",
+    spent(account) ? "is-spent" : "",
+    paused ? "is-paused" : "",
+    isExpanded ? "is-expanded" : "",
+    selected ? "is-selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function buildAccountRow(ctx) {
-  const { item, dashboard, sides, accounts, at, state, api, nextEmail, show5h, onInspect } = ctx;
+  const {
+    item,
+    rowIndex,
+    dashboard,
+    sides,
+    accounts,
+    at,
+    state,
+    policy,
+    api,
+    nextEmail,
+    show5h,
+    onStateChange,
+    onInspect,
+  } = ctx;
   const account = item.account;
   const paused = Boolean(account.roster?.paused);
   const say = sentence(account, at, dashboard);
   const brief = rowStatus(account, at, dashboard);
-  const burnNow = isBurnNow(account, at, sides, dashboard);
+  const burnNow = isBurnNow(account, at, sides, dashboard, policy?.burnNowWindowHours);
   const isNext = account.email === nextEmail;
+  const isExpanded = state.expandedEmail === account.email;
+  const diagId = `diag-row-${rowIndex}`;
   const notices = rowNotices(account, dashboard, at, accounts).filter(
     (text) => text !== brief.text && text !== say.text,
   );
@@ -354,20 +566,18 @@ function buildAccountRow(ctx) {
     Boolean(account.cliLoggedOut) ||
     loginExpired(account, at);
 
-  const rowClasses = [
-    "ledger-row",
-    account.isLive && !account.cliLoggedOut ? "is-live" : "",
-    isNext ? "is-next" : "",
-    burnNow ? "is-burn-now" : "",
-    hasAttention ? "is-attention" : "",
-    spent(account) ? "is-spent" : "",
-    paused ? "is-paused" : "",
-    state.inspector === account.email ? "is-selected" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const rowEl = el("div", rowClasses);
+  const rowEl = el(
+    "div",
+    buildRowClassName({
+      account,
+      isNext,
+      burnNow,
+      hasAttention,
+      paused,
+      isExpanded,
+      selected: state.inspector === account.email,
+    }),
+  );
   rowEl.setAttribute("role", "row");
   rowEl.dataset.email = account.email;
 
@@ -378,6 +588,19 @@ function buildAccountRow(ctx) {
   const idCell = buildCell("cell cell-account");
   const nameRow = el("div", "account-name-row");
   const label = uniqueName(account, accounts);
+
+  const expandBtn = el("button", "row-expand-btn", isExpanded ? "\u25be" : "\u25b8");
+  expandBtn.type = "button";
+  expandBtn.setAttribute("aria-expanded", String(isExpanded));
+  expandBtn.setAttribute("aria-controls", diagId);
+  expandBtn.setAttribute("aria-label", `Toggle diagnostics for ${label}`);
+  expandBtn.title = isExpanded ? "Hide diagnostics" : "Show diagnostics";
+  expandBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onStateChange?.({ expandedEmail: isExpanded ? null : account.email });
+  });
+  nameRow.appendChild(expandBtn);
+
   const openBtn = el("button", "account-open-btn");
   openBtn.type = "button";
   openBtn.title = `Inspect ${label}`;
@@ -393,6 +616,7 @@ function buildAccountRow(ctx) {
     api,
     isNext,
     burnNow,
+    policy,
   });
   if (badgeRow.children.length) {
     nameRow.appendChild(badgeRow);
@@ -420,7 +644,11 @@ function buildAccountRow(ctx) {
     onInspect(account.email);
   });
 
-  return rowEl;
+  const diagPane = isExpanded
+    ? buildDiagnosticPane({ account, dashboard, at, api, onInspect, diagId })
+    : null;
+
+  return { rowEl, diagPane };
 }
 
 function buildPager(paged, state, onStateChange) {
@@ -580,26 +808,33 @@ function buildLedgerBody(ctx) {
   );
   const nextEmail = next ? next.email : null;
   let lastGroup = null;
+  let rowIndex = 0;
   for (const item of paged.slice) {
     if (state.group && item.groupHeading && item.groupHeading.key !== lastGroup) {
       body.appendChild(buildGroupHeader(item.groupHeading));
       lastGroup = item.groupHeading.key;
     }
-    body.appendChild(
-      buildAccountRow({
-        item,
-        groups,
-        dashboard,
-        sides: sides || [],
-        accounts,
-        at,
-        state,
-        api,
-        nextEmail,
-        show5h,
-        onInspect,
-      }),
-    );
+    const { rowEl, diagPane } = buildAccountRow({
+      item,
+      rowIndex,
+      groups,
+      dashboard,
+      sides: sides || [],
+      accounts,
+      at,
+      state,
+      policy: ctx.policy,
+      api,
+      nextEmail,
+      show5h,
+      onStateChange,
+      onInspect,
+    });
+    rowIndex += 1;
+    body.appendChild(rowEl);
+    if (diagPane) {
+      body.appendChild(diagPane);
+    }
   }
   return body;
 }
@@ -635,13 +870,18 @@ function buildPaceLegend(state, dashboard, accounts) {
 }
 
 export function renderLedgerGrid(options) {
-  const { items, dashboard, sides, state, api, onStateChange, onInspect, onAddAccount } = options;
+  const { items, dashboard, sides, state, policy, api, onStateChange, onInspect, onAddAccount } =
+    options;
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const show5h = fiveHourShown(accounts);
-  const groups = buildFleetMachineGroups(dashboard, sides).filter(
+  const allGroups = buildFleetMachineGroups(dashboard, sides).filter(
     (group) => group.lanes.length > 0,
   );
+  const groups =
+    state?.selectedMachine === undefined
+      ? allGroups
+      : scopeMachineGroups(allGroups, state.selectedMachine);
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
   const matrixScroll = totalLanes >= 5 || groups.length >= 3;
 
@@ -670,6 +910,7 @@ export function renderLedgerGrid(options) {
       sides,
       groups,
       state,
+      policy,
       api,
       show5h,
       at,

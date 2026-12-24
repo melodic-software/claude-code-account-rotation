@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -60,6 +61,7 @@ internal static class SideEndpoints
             RosterFile rosterFile,
             ParkedFamilyHandoffService handoffService,
             PeerSyncTrigger syncTrigger,
+            AppEventBus eventBus,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -91,13 +93,27 @@ internal static class SideEndpoints
                 }
             }
 
-            if (outcome.IsSuccess || await coordinator.HandOffInFlightAsync(cancellationToken))
+            bool handOffInFlight = !outcome.IsSuccess && await coordinator.HandOffInFlightAsync(cancellationToken);
+            if (outcome.IsSuccess || handOffInFlight)
             {
                 PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
-                state.Publish(current => current.WithSidePreSwitchWindows(named, windows));
+                string? inTransitBanner = handOffInFlight
+                    ? target.Value.Value + " is in transit to " + named.Value + "; waiting for " + named.Value + " to reconcile"
+                    : null;
+                state.Publish(current => current.WithSidePreSwitchWindows(named, windows) with
+                {
+                    HandOffBanner = handOffInFlight ? (current.HandOffBanner ?? inTransitBanner) : null,
+                });
                 if (outcome.IsSuccess)
                 {
                     syncTrigger.NotifyLocalMutation();
+                    _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+                    {
+                        ["scope"] = "side",
+                        ["side"] = named.Value,
+                        ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
+                        ["previousAccount"] = outcome.Value.ParkedAs?.Value,
+                    });
                 }
             }
 
@@ -115,14 +131,22 @@ internal static class SideEndpoints
             string side,
             bool? quarantineForeignFamily,
             WslSwitch coordinator,
+            DashboardState state,
             PeerSyncTrigger syncTrigger,
             CancellationToken cancellationToken) =>
         {
+            SideName named = new(side);
             Result<WslSwitchOutcome, SwitchRefusal> outcome =
-                await coordinator.ReleaseAsync(new SideName(side), quarantineForeignFamily == true, cancellationToken);
+                await coordinator.ReleaseAsync(named, quarantineForeignFamily == true, cancellationToken);
             if (outcome.IsSuccess)
             {
+                state.Publish(current => current with { HandOffBanner = null });
                 syncTrigger.NotifyLocalMutation();
+            }
+            else if (await coordinator.HandOffInFlightAsync(cancellationToken))
+            {
+                string inTransitBanner = "A release from " + named.Value + " is in transit; waiting for " + named.Value + " to reconcile";
+                state.Publish(current => current with { HandOffBanner = current.HandOffBanner ?? inTransitBanner });
             }
 
             return View(outcome);
@@ -149,10 +173,11 @@ internal static class SideEndpoints
 
         routes.MapGet("/api/sides", static async (
             WslSwitch coordinator,
+            WslReconciliationScheduler reconciler,
             FleetRuntimeConfig runtimeConfig,
             CancellationToken cancellationToken) =>
         {
-            _ = await coordinator.ReconcileAsync(cancellationToken);
+            reconciler.Trigger();
             string machineLabel = runtimeConfig.DashboardMachineLabel;
             return Results.Ok((await coordinator.ReadSidesAsync(cancellationToken))
                 .Select(state => new SideLineView(
@@ -167,9 +192,13 @@ internal static class SideEndpoints
                 .ToList());
         });
 
-        routes.MapGet("/api/sides/{side}", static async (string side, WslSwitch coordinator, CancellationToken cancellationToken) =>
+        routes.MapGet("/api/sides/{side}", static async (
+            string side,
+            WslSwitch coordinator,
+            WslReconciliationScheduler reconciler,
+            CancellationToken cancellationToken) =>
         {
-            _ = await coordinator.ReconcileAsync(cancellationToken);
+            reconciler.Trigger();
             WslSideState state = await coordinator.ReadSideAsync(new SideName(side), cancellationToken);
             return Results.Ok(new SideStateView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.VersionDrift));
         });
@@ -259,6 +288,18 @@ internal static class SideEndpoints
 
         Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
             await remoteSwitch.SwitchToAsync(target, parsedEmail.Value, cancellationToken);
+        if (outcome.IsSuccess && http.RequestServices.GetService<AppEventBus>() is AppEventBus eventBus)
+        {
+            _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+            {
+                ["scope"] = "remote",
+                ["machine"] = outcome.Value.Target.Machine.Value,
+                ["side"] = outcome.Value.Target.Side.Value,
+                ["account"] = outcome.Value.Now.Value,
+                ["previousAccount"] = outcome.Value.ParkedAs?.Value,
+            });
+        }
+
         return outcome.Match(
             static done => Results.Ok(new RemoteSideSwitchView(
                 done.Target.Machine.Value,
@@ -313,6 +354,17 @@ internal static class SideEndpoints
             string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
             DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
             await syncService.SyncPeerBestEffortAsync(target.Machine, cancellationToken);
+            if (services.GetService<AppEventBus>() is AppEventBus eventBus)
+            {
+                _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+                {
+                    ["scope"] = "remote",
+                    ["machine"] = target.Machine.Value,
+                    ["side"] = target.Side.Value,
+                    ["account"] = nowEmail,
+                    ["previousAccount"] = parkedAs,
+                });
+            }
 
             return Results.Ok(new RemoteSideSwitchView(
                 target.Machine.Value,

@@ -211,20 +211,31 @@ public sealed class OldCredentialEndpointTests
         File.Exists(path).ShouldBeTrue();
     }
 
-    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
-    public async Task ASymbolicLinkInsideTheQuarantineIsNeitherListedNorFollowed()
+    private static async Task<(string Outside, string Victim)> SeedOutsideVictimAsync(AppFactory factory)
     {
-        await using AppFactory factory = new();
         string outside = Path.Combine(factory.Root, "outside");
         Directory.CreateDirectory(outside);
         string victim = Path.Combine(outside, ".credentials.json");
         await File.WriteAllTextAsync(victim, "{}", TestContext.Current.CancellationToken);
         Directory.CreateDirectory(Full(factory, "quarantine"));
-        Directory.CreateSymbolicLink(Full(factory, "quarantine/linked"), outside);
-        using HttpClient client = factory.CreateMutatingClient();
+        return (outside, victim);
+    }
 
+    private static async Task<(JsonArray Listed, JsonObject Result)> ListThenDeleteLinkedAsync(AppFactory factory)
+    {
+        using HttpClient client = factory.CreateMutatingClient();
         JsonArray listed = (await client.GetFromJsonAsync<JsonArray>(_list, TestContext.Current.CancellationToken))!;
         JsonObject result = await DeleteAsync(client, new { paths = _linkedOnly, confirm = true }, HttpStatusCode.OK);
+        return (listed, result);
+    }
+
+    [Fact(SkipUnless = nameof(OnUnix), Skip = "Directory symbolic links need no privilege on Unix")]
+    public async Task ASymbolicLinkInsideTheQuarantineIsNeitherListedNorFollowed()
+    {
+        await using AppFactory factory = new();
+        (string outside, string victim) = await SeedOutsideVictimAsync(factory);
+        Directory.CreateSymbolicLink(Full(factory, "quarantine/linked"), outside);
+        (JsonArray listed, JsonObject result) = await ListThenDeleteLinkedAsync(factory);
 
         listed.ShouldBeEmpty();
         result["refused"]![0]!["reason"]!.GetValue<string>().ShouldBe("NotListed");
@@ -235,11 +246,7 @@ public sealed class OldCredentialEndpointTests
     public async Task AJunctionInsideTheQuarantineIsNeitherListedNorFollowed()
     {
         await using AppFactory factory = new();
-        string outside = Path.Combine(factory.Root, "outside");
-        Directory.CreateDirectory(outside);
-        string victim = Path.Combine(outside, ".credentials.json");
-        await File.WriteAllTextAsync(victim, "{}", TestContext.Current.CancellationToken);
-        Directory.CreateDirectory(Full(factory, "quarantine"));
+        (string outside, string victim) = await SeedOutsideVictimAsync(factory);
         string junction = Full(factory, "quarantine/linked");
         if (!WindowsJunction.TryCreate(junction, outside))
         {
@@ -248,9 +255,7 @@ public sealed class OldCredentialEndpointTests
 
         try
         {
-            using HttpClient client = factory.CreateMutatingClient();
-            JsonArray listed = (await client.GetFromJsonAsync<JsonArray>(_list, TestContext.Current.CancellationToken))!;
-            JsonObject result = await DeleteAsync(client, new { paths = _linkedOnly, confirm = true }, HttpStatusCode.OK);
+            (JsonArray listed, JsonObject result) = await ListThenDeleteLinkedAsync(factory);
 
             listed.ShouldBeEmpty();
             result["refused"]![0]!["reason"]!.GetValue<string>().ShouldBe("NotListed");

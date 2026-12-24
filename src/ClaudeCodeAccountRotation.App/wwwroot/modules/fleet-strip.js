@@ -25,6 +25,7 @@ import {
   isActiveOnAnyLane,
   isOnlineHolder,
   sameEmail,
+  scopeMachineGroups,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
 import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
@@ -108,30 +109,74 @@ function buildChipHead(lane, account, say, hasPrompt) {
   return head;
 }
 
+function isLaneActionBusy(api, actionKey) {
+  if (typeof api?.isActionInFlight === "function") {
+    return Boolean(actionKey && api.isActionInFlight(actionKey));
+  }
+  return Boolean(api?.isBusy?.());
+}
+
 function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
   const targetName = uniqueName(candidate, accounts);
   const laneTitle = laneTitleOf(lane);
-  const btn = actionButton(`Switch to ${targetName}`, "btn secondary lane-action-btn", () =>
-    switchLane(api, lane, candidate.email, targetName),
-  );
+  const actionKey =
+    lane.isLocal && lane.isNative
+      ? `switch:local:${candidate.email}`
+      : lane.isLocal
+        ? `switch:${lane.side}:${candidate.email}`
+        : `switch:${lane.machineId}:${lane.side}:${candidate.email}`;
+  const inFlight = isLaneActionBusy(api, actionKey);
+  const btn = el("button", "btn secondary lane-action-btn");
+  btn.type = "button";
+  btn.dataset.actionKey = actionKey;
+  if (inFlight) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+    btn.appendChild(el("span", null, `Switch to ${targetName}`));
+  } else {
+    btn.textContent = `Switch to ${targetName}`;
+  }
+  btn.addEventListener("click", () => {
+    if (btn.disabled) {
+      return;
+    }
+    switchLane(api, lane, candidate.email, targetName);
+  });
   btn.title = `Switch ${laneTitle} to ${targetName}`;
   btn.disabled =
     lane.isLocal && lane.isNative
-      ? switchBlocked(candidate, dashboard, api.isBusy())
-      : Boolean(dashboard.banner) || api.isBusy();
+      ? switchBlocked(candidate, dashboard, inFlight)
+      : Boolean(dashboard.banner) || inFlight;
   return btn;
 }
 
 function buildReleaseIconButton(lane, accountName, dashboard, api) {
   const laneTitle = laneTitleOf(lane);
+  const actionKey = lane.isLocal
+    ? `release:${lane.side}`
+    : `release:${lane.machineId}:${lane.side}`;
+  const inFlight = isLaneActionBusy(api, actionKey);
   const btn = el("button", "btn quiet lane-release-btn");
   btn.type = "button";
+  btn.dataset.actionKey = actionKey;
   btn.setAttribute("aria-label", `Release ${laneTitle}`);
   btn.title = `Release ${accountName} from ${laneTitle}`;
-  btn.disabled = Boolean(dashboard?.banner) || Boolean(api.isBusy());
-  btn.appendChild(icon("x", { size: 13 }));
+  btn.disabled = Boolean(dashboard?.banner) || inFlight;
+  if (inFlight) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+  } else {
+    btn.appendChild(icon("x", { size: 13 }));
+  }
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
+    if (btn.disabled) {
+      return;
+    }
     releaseLane(api, lane, lane.liveAccount, accountName);
   });
   return btn;
@@ -393,7 +438,11 @@ export function renderFleetStrip(options) {
   const prompts = switchPrompts(accounts, sideList, at);
   const showRemote = state?.showRemotePeersInRail ?? true;
   const allGroups = buildFleetMachineGroups(dashboard, sideList);
-  const groups = showRemote ? allGroups : allGroups.filter((group) => group.isLocal);
+  const visibleGroups = showRemote ? allGroups : allGroups.filter((group) => group.isLocal);
+  const groups =
+    state?.selectedMachine === undefined
+      ? visibleGroups
+      : scopeMachineGroups(visibleGroups, state.selectedMachine);
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
   const totalChips = groups.reduce((sum, group) => sum + Math.max(1, group.lanes.length), 0);
   const isCarousel = totalChips >= 5;

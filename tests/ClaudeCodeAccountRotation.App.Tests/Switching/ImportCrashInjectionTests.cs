@@ -84,7 +84,7 @@ public sealed class ImportCrashInjectionTests
     /// the journal still reads <c>Exported</c>, and reconciliation must continue
     /// F6 to F8 rather than unwind a swap that already happened.
     /// </summary>
-    private static bool SwapHadLanded(string injection) => injection switch
+    internal static bool SwapHadLanded(string injection) => injection switch
     {
         "Planned" or "Planned:before-journal" => false,
         "Staged" or "Staged:before-journal" => false,

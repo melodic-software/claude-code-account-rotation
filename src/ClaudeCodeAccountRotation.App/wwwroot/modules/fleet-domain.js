@@ -549,3 +549,27 @@ export function machineFilterLabel(machineFilter, dashboard) {
   }
   return `Machine: ${peerLabelForMachine(machineFilter, dashboard)}`;
 }
+
+export function resolveSelectedMachine(selectedMachine, dashboard) {
+  const clean = String(selectedMachine || "local").trim();
+  if (!clean || clean === "local" || clean === "all") {
+    return clean || "local";
+  }
+  const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
+  const needle = normalizeKey(clean);
+  const exists = peers.some((peer) => normalizeKey(peerMachineId(peer)) === needle);
+  return exists ? clean : "local";
+}
+
+export function scopeMachineGroups(groups, selectedMachine) {
+  const list = Array.isArray(groups) ? groups : [];
+  if (!selectedMachine || selectedMachine === "all") {
+    return list;
+  }
+  if (selectedMachine === "local") {
+    return list.filter((group) => group.isLocal);
+  }
+  const needle = normalizeKey(selectedMachine);
+  const matched = list.filter((group) => normalizeKey(group.machineId) === needle);
+  return matched.length ? matched : list.filter((group) => group.isLocal);
+}

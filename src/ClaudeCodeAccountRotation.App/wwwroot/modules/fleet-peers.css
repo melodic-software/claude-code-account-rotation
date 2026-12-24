@@ -625,6 +625,10 @@
     color: var(--faint);
     cursor: not-allowed;
   }
+  .seg-opt[aria-busy="true"] {
+    opacity: 0.72;
+    cursor: progress;
+  }
   .seg-switch[data-lanes="1"] .seg-opt {
     inline-size: 84px;
   }

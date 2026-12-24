@@ -1,0 +1,225 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
+
+namespace ClaudeCodeAccountRotation.App.Endpoints;
+
+internal static partial class AutomationEndpoints
+{
+    private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
+
+    private static async Task HandleEventsSseAsync(
+        HttpContext http,
+        int? replay,
+        AppEventBus eventBus,
+        IHostApplicationLifetime lifetime,
+        CancellationToken cancellationToken)
+    {
+        http.Response.StatusCode = StatusCodes.Status200OK;
+        http.Response.Headers.ContentType = "text/event-stream; charset=utf-8";
+        http.Response.Headers.CacheControl = "no-cache";
+        http.Response.Headers["X-Accel-Buffering"] = "no";
+
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.ApplicationStopping);
+        CancellationToken effectiveToken = stopCts.Token;
+
+        using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
+        long lastReplayedSequence = 0;
+
+        try
+        {
+            await WriteSseCommentAsync(http.Response, "connected", effectiveToken);
+
+            int replayCount = replay is int r && r > 0 ? Math.Min(r, 100) : 0;
+            if (replayCount > 0)
+            {
+                foreach (AppEvent past in eventBus.Recent(replayCount))
+                {
+                    await WriteSseEventAsync(http.Response, past, effectiveToken);
+                    lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        while (!effectiveToken.IsCancellationRequested)
+        {
+            using var keepaliveCts = CancellationTokenSource.CreateLinkedTokenSource(effectiveToken);
+            keepaliveCts.CancelAfter(_sseKeepaliveInterval);
+            try
+            {
+                if (!await subscription.Reader.WaitToReadAsync(keepaliveCts.Token))
+                {
+                    break;
+                }
+
+                while (subscription.Reader.TryRead(out AppEvent? evt))
+                {
+                    if (evt.Sequence <= lastReplayedSequence)
+                    {
+                        continue;
+                    }
+
+                    await WriteSseEventAsync(http.Response, evt, effectiveToken);
+                }
+            }
+            catch (OperationCanceledException) when (!effectiveToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await WriteSseCommentAsync(http.Response, "keepalive", effectiveToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private static async Task<IResult> HandleStopFailureAsync(
+        HttpContext http,
+        AppEventBus eventBus,
+        AppTelemetry telemetry,
+        DiagnosticsRingBuffer diagnostics,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        JsonObject? body;
+        try
+        {
+            body = await JsonNode.ParseAsync(http.Request.Body, cancellationToken: cancellationToken) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest(new { error = "request body must be a JSON object" });
+        }
+
+        if (body is null)
+        {
+            return Results.BadRequest(new { error = "request body must be a JSON object" });
+        }
+
+        string sessionId = ReadString(body, "session_id") ?? ReadString(body, "sessionId") ?? string.Empty;
+        string errorType = ReadString(body, "error_type") ?? ReadString(body, "errorType") ?? "unknown";
+        int interruptedSubagents = ReadInt(body, "interrupted_subagents") ?? ReadInt(body, "interruptedSubagents") ?? 0;
+        string timestamp = ReadString(body, "timestamp") ?? clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+
+        telemetry.RecordStopFailure(errorType);
+        diagnostics.Record(new DiagnosticEntry(
+            clock.GetUtcNow(),
+            "warning",
+            "StopFailureHook",
+            $"Claude Code stop failure ({errorType}) on session '{sessionId}' with {interruptedSubagents.ToString(CultureInfo.InvariantCulture)} interrupted subagent(s).",
+            Refusal: "StopFailure"));
+
+        AppEvent published = eventBus.Publish(AppEventTypes.StopFailure, new JsonObject
+        {
+            ["event"] = AppEventTypes.StopFailure,
+            ["session_id"] = sessionId,
+            ["error_type"] = errorType,
+            ["timestamp"] = timestamp,
+            ["interrupted_subagents"] = interruptedSubagents,
+        });
+
+        return Results.Ok(new
+        {
+            accepted = true,
+            id = published.Sequence,
+            @event = AppEventTypes.StopFailure,
+            sessionId,
+            errorType,
+            interruptedSubagents,
+        });
+    }
+
+    private static async Task<IResult> HandleMachineRefreshAsync(
+        string machine,
+        bool? wait,
+        string? email,
+        HttpContext http,
+        FleetRuntimeConfig runtimeConfig,
+        RemotePeerRegistry remotePeers,
+        IPeerTransport peerTransport,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        string normalized = machine.Trim();
+        string localId = runtimeConfig.Machine.Id.Value;
+
+        if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, localId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+                return parsed.IsFailure
+                    ? Results.BadRequest(new { error = parsed.Error })
+                    : await RefreshEndpoints.RefreshAccountAsync(parsed.Value, http.RequestServices, cancellationToken, wait == true);
+            }
+
+            return await RefreshEndpoints.RefreshAllAsync(http.RequestServices, wait == true, cancellationToken);
+        }
+
+        RemotePeerConfiguration? peer = remotePeers.All.FirstOrDefault(p =>
+            string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
+        if (peer is null)
+        {
+            return Results.NotFound(new { error = "unknown machine '" + normalized + "'" });
+        }
+
+        JsonObject payload = new() { ["wait"] = wait == true };
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            payload["email"] = email.Trim();
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
+            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/v2/refresh", bytes, clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Refused("PeerUnreachable", response.Error);
+        }
+
+        string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
+        return Results.Content(
+            string.IsNullOrWhiteSpace(text) ? "{}" : text,
+            "application/json; charset=utf-8",
+            Encoding.UTF8,
+            response.Value.StatusCode);
+    }
+
+    private static async Task WriteSseEventAsync(HttpResponse response, AppEvent evt, CancellationToken cancellationToken)
+    {
+        string frame = $"id: {evt.Sequence.ToString(CultureInfo.InvariantCulture)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
+        await response.WriteAsync(frame, cancellationToken);
+        await response.Body.FlushAsync(cancellationToken);
+    }
+
+    private static async Task WriteSseCommentAsync(HttpResponse response, string comment, CancellationToken cancellationToken)
+    {
+        await response.WriteAsync(": " + comment + "\n\n", cancellationToken);
+        await response.Body.FlushAsync(cancellationToken);
+    }
+}

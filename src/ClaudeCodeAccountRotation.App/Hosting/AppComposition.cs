@@ -134,6 +134,11 @@ internal static partial class AppComposition
             return Result<bool, string>.Failure("configuration refused (" + configPath + "): " + verdict.Error);
         }
 
+        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken) is Result<bool, string> cliHandled)
+        {
+            return cliHandled;
+        }
+
         if (arguments.ReadCiUsage)
         {
             using HttpClient client = new() { Timeout = CiUsageTrigger.ClientTimeout };
@@ -203,11 +208,14 @@ internal static partial class AppComposition
             static options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
         if (configuration.Role == RotationRole.Follower)
         {
+            ComposeObservability(builder, configuration, isFollower: true);
             ComposeFollower(services, configuration);
             ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
             services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
             return Result<bool, string>.Success(true);
         }
+
+        ComposeObservability(builder, configuration, isFollower: false);
 
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CliLogoutMonitor>();
@@ -324,11 +332,14 @@ internal static partial class AppComposition
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton<WslSwitch>();
+        services.AddSingleton<WslReconciliationScheduler>();
         Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
             return Result<bool, string>.Failure(peerKeyCheck.Error);
         }
+
+        ComposeLeaderAutomationAndFailover(services, configuration, gh);
         services.AddSingleton<DashboardState>();
         services.AddSingleton<DashboardAssembler>();
         AddRefresh(services);
@@ -348,7 +359,6 @@ internal static partial class AppComposition
         services.AddSingleton<CiRoleWaitDelay>(static (ceiling, cancellationToken) => Task.Delay(ceiling, cancellationToken));
         services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<ApiKeyAutoRotationSchedule>();
-        services.AddHealthChecks();
 
         MeshListenEndpoint? meshEndpoint = null;
         X509Certificate2? meshCertificate = null;
@@ -432,9 +442,10 @@ internal static partial class AppComposition
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
 
-        app.MapHealthChecks("/healthz");
+        bool isFollower = app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower;
+        MapHealthAndAutomationRoutes(app, isFollower);
 
-        if (app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower)
+        if (isFollower)
         {
             ImportEndpoints.Map(app);
             ShutdownEndpoints.Map(app);

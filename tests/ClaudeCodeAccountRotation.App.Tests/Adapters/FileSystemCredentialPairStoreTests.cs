@@ -207,7 +207,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         promoted.IsSuccess.ShouldBeTrue(promoted.IsFailure ? promoted.Error : "");
         (await CredentialFiles.FingerprintAsync(Folder("a@example.com"), TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        File.Exists(Mailbox("a@example.com" + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix)).ShouldBeFalse();
+        File.Exists(IncomingExport("a@example.com")).ShouldBeFalse();
     }
 
     [Fact]
@@ -220,7 +220,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
 
         promoted.IsFailure.ShouldBeTrue();
         File.Exists(Path.Combine(Folder("a@example.com"), FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
-        File.Exists(Mailbox("a@example.com" + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix)).ShouldBeTrue();
+        File.Exists(IncomingExport("a@example.com")).ShouldBeTrue();
     }
 
     [Fact]
@@ -235,12 +235,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     [Fact]
     public async Task APromoteOfATruncatedExportIsARefusalRatherThanAFault()
     {
-        string mailbox = FileSystemCredentialPairStore.MailboxPath(_profilesRoot, SideName.Wsl);
-        Directory.CreateDirectory(mailbox);
-        await File.WriteAllTextAsync(
-            Mailbox("a@example.com" + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix),
-            "{ truncated",
-            TestContext.Current.CancellationToken);
+        await WriteExportTextAsync("a@example.com", "{ truncated");
 
         Result<Unit, string> promoted = await _store.PromoteFromMailboxAsync(
             Folder("a@example.com"), SideName.Wsl, CredentialFiles.Pair("refresh-a").Fingerprint, TestContext.Current.CancellationToken);
@@ -249,14 +244,17 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         File.Exists(Path.Combine(Folder("a@example.com"), FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
     }
 
-    private async Task WriteExportAsync(string folderName, string refreshToken)
+    private string IncomingExport(string folderName) =>
+        Mailbox(folderName + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix);
+
+    private Task WriteExportAsync(string folderName, string refreshToken) =>
+        WriteExportTextAsync(folderName, CredentialFiles.Shape(refreshToken).ToJsonString());
+
+    private async Task WriteExportTextAsync(string folderName, string text)
     {
         string mailbox = FileSystemCredentialPairStore.MailboxPath(_profilesRoot, SideName.Wsl);
         Directory.CreateDirectory(mailbox);
-        await File.WriteAllTextAsync(
-            Mailbox(folderName + FileSystemCredentialPairStore.FileName + FileSystemCredentialPairStore.IncomingSuffix),
-            CredentialFiles.Shape(refreshToken).ToJsonString(),
-            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(IncomingExport(folderName), text, TestContext.Current.CancellationToken);
     }
 
     public static bool OnUnix => !OperatingSystem.IsWindows();
@@ -308,16 +306,13 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         Func<string, long?> deviceId = path =>
             Path.GetFullPath(path).StartsWith(_liveDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? 1L : 2L;
         var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, deviceId);
-        string parked = Path.Combine(Folder("a"), CredentialFiles.FileName);
 
         InvalidOperationException refusal = await Should.ThrowAsync<InvalidOperationException>(
             () => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
 
         refusal.Message.ShouldContain("different volumes");
         refusal.Message.ShouldContain("never a copy");
-        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
-        File.Exists(parked).ShouldBeFalse();
-        CopiesOf("refresh-a").ShouldBe(1);
+        ShouldStillBeLiveOnly();
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "rename(2) EXDEV is the Unix refusal; Windows compares drive roots")]
@@ -330,16 +325,13 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
             TimeProvider.System,
             static _ => 1L,
             static (_, _) => SameVolume.CrossDeviceError);
-        string parked = Path.Combine(Folder("a"), CredentialFiles.FileName);
 
         InvalidOperationException refusal = await Should.ThrowAsync<InvalidOperationException>(
             () => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
 
         refusal.Message.ShouldContain("different volumes");
         refusal.Message.ShouldContain("never a copy");
-        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
-        File.Exists(parked).ShouldBeFalse();
-        CopiesOf("refresh-a").ShouldBe(1);
+        ShouldStillBeLiveOnly();
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "A missing device id fails closed on Unix; Windows compares drive roots")]
@@ -350,9 +342,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
 
         await Should.ThrowAsync<InvalidOperationException>(() => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
 
-        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
-        File.Exists(Path.Combine(Folder("a"), CredentialFiles.FileName)).ShouldBeFalse();
-        CopiesOf("refresh-a").ShouldBe(1);
+        ShouldStillBeLiveOnly();
     }
 
     [Fact(SkipUnless = nameof(OnLinux64), Skip = "stat is implemented for linux-x64 and linux-arm64")]
@@ -376,14 +366,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         string link = Path.Combine(_profilesRoot, "a");
         Directory.CreateSymbolicLink(link, outside);
 
-        ArgumentException refusal = await Should.ThrowAsync<ArgumentException>(
-            () => _store.MoveLiveToParkedAsync(link, TestContext.Current.CancellationToken));
-
-        refusal.Message.ShouldContain("symbolic link");
-        refusal.Message.ShouldNotContain(link);
-        refusal.Message.ShouldNotContain(outside);
-        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
-        File.Exists(Path.Combine(outside, CredentialFiles.FileName)).ShouldBeFalse();
+        (await LinkedFolderRefusalAsync(link, outside)).ShouldContain("symbolic link");
     }
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Junctions are a Windows reparse point")]
@@ -398,14 +381,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
             Assert.Skip("This process cannot create a directory junction.");
         }
 
-        ArgumentException refusal = await Should.ThrowAsync<ArgumentException>(
-            () => _store.MoveLiveToParkedAsync(junction, TestContext.Current.CancellationToken));
-
-        refusal.Message.ShouldContain("junction");
-        refusal.Message.ShouldNotContain(junction);
-        refusal.Message.ShouldNotContain(outside);
-        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
-        File.Exists(Path.Combine(outside, CredentialFiles.FileName)).ShouldBeFalse();
+        (await LinkedFolderRefusalAsync(junction, outside)).ShouldContain("junction");
     }
 
     [Fact(SkipUnless = nameof(OnLinux64), Skip = "stat is implemented for linux-x64 and linux-arm64")]
@@ -427,6 +403,25 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
             Path.Combine(_liveDirectory, CredentialFiles.FileName),
             Path.Combine(_profilesRoot, "a", CredentialFiles.FileName),
             SameVolume.DeviceId).ShouldBeTrue();
+    }
+
+    private void ShouldStillBeLiveOnly()
+    {
+        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
+        File.Exists(Path.Combine(Folder("a"), CredentialFiles.FileName)).ShouldBeFalse();
+        CopiesOf("refresh-a").ShouldBe(1);
+    }
+
+    private async Task<string> LinkedFolderRefusalAsync(string link, string outside)
+    {
+        ArgumentException refusal = await Should.ThrowAsync<ArgumentException>(
+            () => _store.MoveLiveToParkedAsync(link, TestContext.Current.CancellationToken));
+
+        refusal.Message.ShouldNotContain(link);
+        refusal.Message.ShouldNotContain(outside);
+        File.Exists(Path.Combine(_liveDirectory, CredentialFiles.FileName)).ShouldBeTrue();
+        File.Exists(Path.Combine(outside, CredentialFiles.FileName)).ShouldBeFalse();
+        return refusal.Message;
     }
 
     private int CopiesOf(string refreshToken) =>

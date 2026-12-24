@@ -33,8 +33,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         DateOnly before = new(2026, 6, 1);
-        RosterEntry held = (await RosterAsync(factory)).Find(Parse(Email))!;
-        await SeedAsync(factory, held.ClaimingToken(_prUnblock, before, null).ClaimingToken(_prVerify, before, null));
+        await HoldAsync(factory, held => held.ClaimingToken(_prUnblock, before, null).ClaimingToken(_prVerify, before, null));
         AnswerAll(reader, "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY");
         return (factory, reader);
     }
@@ -71,52 +70,50 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Logs.Lines.ShouldContain(static line => line.Contains(KeyCreditReset.Name + " is not set in org octo", StringComparison.Ordinal) && line.Contains("never creates it", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task AFailedVisibilityReadOrPatchLeavesThePushAnswerAsItWas()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedVisibilityReadOrPatchLeavesThePushAnswerAsItWas(bool patchFails)
     {
-        foreach (bool patchFails in new[] { false, true })
+        (AppFactory factory, PathReader reader) = await BothRolesAsync();
+        await using AppFactory host = factory;
+        if (patchFails)
         {
-            (AppFactory factory, PathReader reader) = await BothRolesAsync();
-            await using AppFactory host = factory;
-            if (patchFails)
-            {
-                reader.Answers[ResetPath] = ResetVariable("all");
-                factory.Variables.Answer = Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403));
-            }
-            else
-            {
-                reader.Answers[ResetPath] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500));
-            }
-
-            using HttpClient client = factory.CreateMutatingClient();
-
-            using HttpResponseMessage pushed = await PushAsync(client);
-
-            pushed.StatusCode.ShouldBe(HttpStatusCode.OK, patchFails.ToString());
-            JsonNode answer = JsonNode.Parse(await pushed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
-            answer["message"]!.GetValue<string>().ShouldEndWith(" from " + Email + ".");
-            answer["failed"]!.GetValue<int>().ShouldBe(0);
-            factory.Variables.Calls.Count.ShouldBe(patchFails ? 1 : 0);
-            factory.Logs.Lines.ShouldContain(static line => line.Contains(KeyCreditReset.Name + " in org octo not reset: GitHub answered HTTP", StringComparison.Ordinal));
+            reader.Answers[ResetPath] = ResetVariable("all");
+            factory.Variables.Answer = Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 403", RateLimited: false, 403));
         }
+        else
+        {
+            reader.Answers[ResetPath] = Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500));
+        }
+
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpResponseMessage pushed = await PushAsync(client);
+
+        pushed.StatusCode.ShouldBe(HttpStatusCode.OK, patchFails.ToString());
+        JsonNode answer = JsonNode.Parse(await pushed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        answer["message"]!.GetValue<string>().ShouldEndWith(" from " + Email + ".");
+        answer["failed"]!.GetValue<int>().ShouldBe(0);
+        factory.Variables.Calls.Count.ShouldBe(patchFails ? 1 : 0);
+        factory.Logs.Lines.ShouldContain(static line => line.Contains(KeyCreditReset.Name + " in org octo not reset: GitHub answered HTTP", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task APushStoppedByARateLimitOrSettingNothingLeavesTheResetAlone()
+    [Theory]
+    [InlineData(GhSecretWriter.RateLimitMessage)]
+    [InlineData("gh secret set exited with code 1")]
+    public async Task APushStoppedByARateLimitOrSettingNothingLeavesTheResetAlone(string error)
     {
-        foreach (string error in new[] { GhSecretWriter.RateLimitMessage, "gh secret set exited with code 1" })
-        {
-            (AppFactory factory, PathReader reader) = await BothRolesAsync();
-            await using AppFactory host = factory;
-            reader.Answers[ResetPath] = ResetVariable("all");
-            factory.Secrets.SetError = error;
-            using HttpClient client = factory.CreateMutatingClient();
+        (AppFactory factory, PathReader reader) = await BothRolesAsync();
+        await using AppFactory host = factory;
+        reader.Answers[ResetPath] = ResetVariable("all");
+        factory.Secrets.SetError = error;
+        using HttpClient client = factory.CreateMutatingClient();
 
-            using HttpResponseMessage pushed = await PushAsync(client);
+        using HttpResponseMessage pushed = await PushAsync(client);
 
-            factory.Variables.Calls.ShouldBeEmpty(error);
-            reader.Paths.ShouldNotContain(ResetPath);
-        }
+        factory.Variables.Calls.ShouldBeEmpty(error);
+        reader.Paths.ShouldNotContain(ResetPath);
     }
 
     [Fact]
@@ -140,7 +137,7 @@ public sealed partial class CiTokenRoleEndpointTests
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
         await using AppFactory host = factory;
-        AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
+        AnswerBothRoles(reader);
         reader.Answers[ResetPath] = ResetVariable("private");
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -151,38 +148,35 @@ public sealed partial class CiTokenRoleEndpointTests
     }
 
     [Fact]
-    public async Task GeneratingATokenForATokenOnlyRoleOrStoppedByARateLimitLeavesTheResetAlone()
+    public async Task GeneratingATokenForATokenOnlyRoleLeavesTheResetAlone()
     {
-        foreach (bool rateLimited in new[] { false, true })
-        {
-            (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
-            await using AppFactory host = factory;
-            reader.Answers[ResetPath] = ResetVariable("all");
-            object body;
-            if (rateLimited)
-            {
-                AnswerAll(reader, "PR_UNBLOCK_CLAUDE_CODE_OAUTH_TOKEN", "PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN", "PR_VERIFY_CLAUDE_API_KEY");
-                factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
-                body = _bothRoles;
-            }
-            else
-            {
-                AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
-                body = new { roles = new[] { new { prefix = "REVIEWS", organization = "octo" } } };
-            }
+        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        await using AppFactory host = factory;
+        reader.Answers[ResetPath] = ResetVariable("all");
+        AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
+        using HttpClient client = factory.CreateMutatingClient();
 
-            using HttpClient client = factory.CreateMutatingClient();
+        await AssignAsync(client, Roles("REVIEWS"), TestContext.Current.CancellationToken);
 
-            await AssignAsync(client, body, TestContext.Current.CancellationToken);
+        factory.Variables.Calls.ShouldBeEmpty();
+        reader.Paths.ShouldNotContain(ResetPath);
+    }
 
-            if (rateLimited)
-            {
-                factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldContain("PR_UNBLOCK_CLAUDE_API_KEY");
-            }
+    [Fact]
+    public async Task GeneratingATokenStoppedByARateLimitLeavesTheResetAlone()
+    {
+        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        await using AppFactory host = factory;
+        reader.Answers[ResetPath] = ResetVariable("all");
+        AnswerBothRoles(reader);
+        factory.Secrets.SetErrorFor = static secret => secret.Name == "PR_VERIFY_CLAUDE_CODE_OAUTH_TOKEN" ? GhSecretWriter.RateLimitMessage : null;
+        using HttpClient client = factory.CreateMutatingClient();
 
-            factory.Variables.Calls.ShouldBeEmpty(rateLimited.ToString());
-            reader.Paths.ShouldNotContain(ResetPath, rateLimited.ToString());
-        }
+        await AssignAsync(client, _bothRoles, TestContext.Current.CancellationToken);
+
+        factory.Secrets.Sets.Select(static set => set.Secret.Name).ShouldContain("PR_UNBLOCK_CLAUDE_API_KEY");
+        factory.Variables.Calls.ShouldBeEmpty();
+        reader.Paths.ShouldNotContain(ResetPath);
     }
 
     [Fact]
