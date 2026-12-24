@@ -218,6 +218,7 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
         "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
 
+    // Exit code 1 without a login: https://code.claude.com/docs/en/cli-reference
     [Theory]
     [InlineData(1)]
     [InlineData(0)]
