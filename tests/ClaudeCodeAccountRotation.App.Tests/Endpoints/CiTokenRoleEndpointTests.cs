@@ -519,8 +519,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // A roster an earlier release wrote may hold a role in one repository; Push
-    // reads it but sends that role nothing.
     [Fact]
     public async Task PushSendsNothingToARoleInOneRepositoryAnEarlierRosterHolds()
     {
@@ -557,7 +555,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.Count.ShouldBe(4);
         Roster roster = await RosterAsync(factory);
         roster.Find(Parse(Email))!.CiRoles.Select(static held => (held.Role, held.HasToken, held.HasKey)).ShouldBe([(_prUnblock, true, false), (_prVerify, true, true)]);
-        // The key secret still holds the previous holder's key, so that half stays theirs.
         roster.Find(Parse(Previous))!.CiRoles.ShouldBe([new CiRoleAssignment(_prUnblock, KeySetOn: before)]);
         string message = JsonNode.Parse(bodies[^1])!["message"]!.GetValue<string>();
         message.ShouldContain("PR_UNBLOCK key (PR_UNBLOCK_CLAUDE_API_KEY in org octo): gh secret set exited with code 1");
@@ -602,7 +599,6 @@ public sealed partial class CiTokenRoleEndpointTests
         Roster roster = await RosterAsync(factory);
         roster.Find(Parse(Previous))!.CiRoles.ShouldBe([new CiRoleAssignment(_prUnblock, before)]);
         roster.Find(Parse(Email))!.CiRoles.Single().HasKey.ShouldBeTrue();
-        // The key stayed with the same account and the token never moved, so no half changed hands.
         (File.Exists(history) ? await File.ReadAllTextAsync(history, TestContext.Current.CancellationToken) : string.Empty).ShouldNotContain("\"half\":\"token\"");
     }
 
@@ -732,7 +728,6 @@ public sealed partial class CiTokenRoleEndpointTests
         bodies.Add(await client.GetStringAsync(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken));
         bodies.Add(await client.GetStringAsync(new Uri("/api/lane-history", UriKind.Relative), TestContext.Current.CancellationToken));
         factory.Secrets.Sets.Count.ShouldBe(6);
-        // Every file the run left, but the instance lock, which the host holds open and which holds only its own token.
         string[] files = [.. Directory.EnumerateFiles(factory.Root, "*", SearchOption.AllDirectories)
             .Where(static path => Path.GetFileName(path) != InstanceLock.FileName)
             .Select(ReadShared)];
@@ -789,8 +784,6 @@ public sealed partial class CiTokenRoleEndpointTests
         (await RosterAsync(factory)).Find(Parse(Email))!.CostSettingsConfirmedOn.ShouldBeNull();
     }
 
-    // The usage response's extra_usage block is the one setting this tool can
-    // read; a read that says it is on outranks the owner's answer.
     [Fact]
     public async Task PushIsRefusedWhenTheUsageReadSaysExtraUsageIsOnWhateverTheOwnerAnswered()
     {
@@ -808,9 +801,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    // Both off, and a usage read that says extra usage is off: the picked role's
-    // key secret is set once, in the organization, visible to all repositories,
-    // and the day is recorded on the account.
     [Fact]
     public async Task PushToAPickedRoleSetsItsKeySecretOnceWhenBothAreOffAndRecordsTheDay()
     {
@@ -853,8 +843,6 @@ public sealed partial class CiTokenRoleEndpointTests
         roster.Find(Parse(Email))!.CiRoles.Single().HasKey.ShouldBeTrue();
     }
 
-    // The picker's roles keep Generate CI token's refusal of one repository,
-    // whatever extra field the body carries.
     [Theory]
     [InlineData("""{"roles":[{"prefix":"PR_VERIFY","repository":"octo/repo"}]}""")]
     [InlineData("""{"roles":[{"prefix":"PR_VERIFY","organization":"octo"},{"prefix":"INTAKE","repository":"octo/repo","allowRepoScope":true}],"force":true}""")]
