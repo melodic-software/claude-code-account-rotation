@@ -12,3 +12,7 @@ gates:
     cmd: "if [ \"$(uname -s)\" = Linux ]; then bash eng/smoke-linux-publish.sh; else echo 'linux-publish-smoke: skipped, it runs only on Linux'; fi"
     run-from: repo-root
     remediation: "The linux-x64 publish does not build or does not serve the follower dashboard. Correct the project setting or follower code that the script's last lines name. Not a fix: removing this gate or a check in eng/smoke-linux-publish.sh."
+    requires:
+      - name: Node.js
+        probe: "command -v node"
+        hint: "install the version that .node-version names (https://nodejs.org)"
