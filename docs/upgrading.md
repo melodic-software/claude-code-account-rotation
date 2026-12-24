@@ -12,8 +12,9 @@ available" line. Compare `claude-code-account-rotation --version` with
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.
 
 If a tool such as chezmoi installs a pinned release on the machine, raise the pin and let that tool
-install it, instead of the steps below. A binary replaced by hand looks to it like a local change,
-which can stop its next run.
+download and replace the files. A binary replaced by hand looks to it like a local change, which can
+stop its next run. On Windows, still stop the leader before the tool runs and start it afterwards,
+as in step 2, unless the tool does that too.
 
 Install the two sides in either order. Neither install has to wait for the other, and neither
 has to stop the other side.
