@@ -182,7 +182,9 @@ function buildAssignHeader(options) {
 
   if (typeof api?.smartRotateCi === "function") {
     const rotateKey = "ci:smart-rotate";
-    const rotateBusy = Boolean(api.isActionInFlight?.(rotateKey));
+    const rotateBusy = Boolean(
+      api.isActionInFlight?.(rotateKey) || api.isActionInFlight?.("ci:smart-rotate:preview"),
+    );
     const rotateBtn = el("button", "btn primary sm");
     rotateBtn.type = "button";
     rotateBtn.dataset.actionKey = rotateKey;
@@ -738,7 +740,6 @@ export function createAssignView() {
       await api.smartRotateCi?.(baseBody);
       return;
     }
-    // Its own key: the rotation that follows takes "ci:smart-rotate".
     await api.runAction("ci:smart-rotate:preview", () => previewAndRotate(api, baseBody));
   }
 

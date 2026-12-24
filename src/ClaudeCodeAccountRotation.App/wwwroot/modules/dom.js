@@ -531,7 +531,6 @@ export function checkLimitStops(options) {
   });
 }
 
-/** Call before a rerender; the returned function reopens the keyed disclosures that were open. */
 export function keepOpenDisclosures(container) {
   const keyed = () => [...(container.querySelectorAll?.("details[data-disclosure-key]") || [])];
   const open = new Set(

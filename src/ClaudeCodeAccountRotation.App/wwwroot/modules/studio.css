@@ -403,10 +403,12 @@
     background: var(--surface-2);
     font: var(--text-sm);
   }
-  .ks-row.ks-warn {
+  .ks-row.ks-warn,
+  .role-check-row.check-warn {
     border-color: color-mix(in oklch, var(--warn-fill) 42%, var(--line));
   }
-  .ks-row.ks-crit {
+  .ks-row.ks-crit,
+  .role-check-row.check-crit {
     border-color: color-mix(in oklch, var(--crit-fill) 42%, var(--line));
   }
   .ks-row-info {

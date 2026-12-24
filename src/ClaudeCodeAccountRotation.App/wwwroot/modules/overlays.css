@@ -433,8 +433,8 @@
       padding: 8px 12px;
       border-block-end: 1px solid var(--line);
     }
-    .assign-row th,
-    .assign-row td {
+    .assign-table .assign-row th,
+    .assign-table .assign-row td {
       padding: 4px 0;
       border: 0;
     }
