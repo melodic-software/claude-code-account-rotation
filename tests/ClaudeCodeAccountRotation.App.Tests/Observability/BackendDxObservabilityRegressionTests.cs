@@ -35,7 +35,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Observability;
 public sealed class BackendDxObservabilityRegressionTests
 {
     private const int TestSpanRingCapacity = 500;
-    private const int OversizedStopFailureBytes = 17 * 1024;
     private const int BareLaneHistoryOverflowCount = 220;
     private const int ExpectedBareLaneHistoryCap = 200;
 
@@ -509,13 +508,6 @@ public sealed class BackendDxObservabilityRegressionTests
         bareHistory.Count.ShouldBe(ExpectedBareLaneHistoryCap);
         bareHistory[0]!["account"]!.GetValue<string>().ShouldBe("u20@example.com");
         bareHistory[^1]!["account"]!.GetValue<string>().ShouldBe("u219@example.com");
-
-        string hugeSession = new('x', OversizedStopFailureBytes);
-        using HttpResponseMessage oversizedStop = await client.PostAsJsonAsync(
-            new Uri("/api/events/stop-failure", UriKind.Relative),
-            new { session_id = hugeSession, error_type = "rate_limit" },
-            Token);
-        oversizedStop.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
 
         catalogReader.Answers.Enqueue(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("catalog unreachable", RateLimited: false, Status: 502)));
         using HttpResponseMessage catalogFail = await client.PostAsync(

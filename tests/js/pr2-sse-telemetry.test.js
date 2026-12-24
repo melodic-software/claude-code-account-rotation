@@ -212,12 +212,7 @@ test("event-stream maintains parity with AppEventBus.cs, coalesces burst invalid
     "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/event-stream.js"
   );
   const serverEvents = parseServerEventTypes();
-  const webhookAlertOnly = new Set([
-    "burn_now",
-    "ci_threshold_hit",
-    "ci_exhausted",
-    "stop_failure",
-  ]);
+  const webhookAlertOnly = new Set(["burn_now", "ci_threshold_hit", "ci_exhausted"]);
   const expectedInvalidationEvents = serverEvents
     .filter((name) => !webhookAlertOnly.has(name))
     .sort((a, b) => a.localeCompare(b));

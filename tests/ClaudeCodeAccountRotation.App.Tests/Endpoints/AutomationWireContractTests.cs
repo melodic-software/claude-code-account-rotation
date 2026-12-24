@@ -48,9 +48,6 @@ public sealed class AutomationWireContractTests
     }
 
     [Theory]
-    [InlineData("/api/events/stop-failure", "", HttpStatusCode.BadRequest, "request body must be a JSON object")]
-    [InlineData("/api/events/stop-failure", "{", HttpStatusCode.BadRequest, "request body must be a JSON object")]
-    [InlineData("/api/events/stop-failure", "[]", HttpStatusCode.BadRequest, "request body must be a JSON object")]
     [InlineData("/api/telemetry/ui", "", HttpStatusCode.BadRequest, "request body must be a JSON object")]
     [InlineData("/api/telemetry/ui", "{", HttpStatusCode.BadRequest, "request body must be a valid JSON object")]
     [InlineData("/api/telemetry/ui", "[]", HttpStatusCode.BadRequest, "request body must be a valid JSON object")]
@@ -67,8 +64,6 @@ public sealed class AutomationWireContractTests
     }
 
     [Theory]
-    [InlineData("/api/events/stop-failure", "stop-failure payload exceeds 16 KB limit", false)]
-    [InlineData("/api/events/stop-failure", "stop-failure payload exceeds 16 KB limit", true)]
     [InlineData("/api/telemetry/ui", "UI telemetry payload exceeds 16 KB limit", false)]
     [InlineData("/api/telemetry/ui", "UI telemetry payload exceeds 16 KB limit", true)]
     public async Task OversizedEventBodiesAreRefusedWithOrWithoutADeclaredLength(string path, string error, bool chunked)

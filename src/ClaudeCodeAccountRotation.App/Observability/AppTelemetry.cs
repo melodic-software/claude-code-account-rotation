@@ -51,9 +51,6 @@ internal sealed class AppTelemetry : IDisposable
         GhRequeuedRunsTotal = Meter.CreateCounter<long>(
             "gh_requeued_runs_total",
             description: "Total GitHub Actions workflow runs requeued after CI rotation.");
-        StopFailuresTotal = Meter.CreateCounter<long>(
-            "stop_failures_total",
-            description: "Total Claude Code StopFailure hook notifications received.");
     }
 
     public ActivitySource ActivitySource { get; }
@@ -71,8 +68,6 @@ internal sealed class AppTelemetry : IDisposable
     public Counter<long> CiRotationsTotal { get; }
 
     public Counter<long> GhRequeuedRunsTotal { get; }
-
-    public Counter<long> StopFailuresTotal { get; }
 
     public string AccountTag(string email) => FormatAccountTag(email, _hashAccountEmails);
 
@@ -166,9 +161,6 @@ internal sealed class AppTelemetry : IDisposable
 
         GhRequeuedRunsTotal.Add(count, new KeyValuePair<string, object?>("repository", repository));
     }
-
-    public void RecordStopFailure(string errorType) =>
-        StopFailuresTotal.Add(1, new KeyValuePair<string, object?>("error_type", string.IsNullOrWhiteSpace(errorType) ? "unknown" : errorType));
 
     public void RegisterGauges(
         QuotaState quota,

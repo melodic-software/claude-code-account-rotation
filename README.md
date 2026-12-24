@@ -385,8 +385,7 @@ app is not running. It posts to `POST /api/hooks/rate-limit` with the headers `P
 takes. It answers 202 when a read started, or 409 with one of these `refusal` values:
 `NoLiveAccount` (no account is logged in on this side), `RateLimited` (the account was read inside
 the last minute, or the usage endpoint's lockout is still running), or `RefreshInProgress` (a
-refresh is already running). For subagent interruption checkpointing and `--resume --allow-account-switch`
-recovery hooks, see [`hooks/claude-code/README.md`](hooks/claude-code/README.md).
+refresh is already running).
 
 ## Usage alerts
 

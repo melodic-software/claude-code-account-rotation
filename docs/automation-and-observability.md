@@ -70,8 +70,6 @@ guard):
 - `GET /api/events` — Server-Sent Events stream of every app event: the webhook event types listed
   under `ciAutomation` below, internal events such as `quota_updated`, and `resync_required` when
   missed events cannot be replayed.
-- `POST /api/events/stop-failure` — records a local Claude Code `StopFailure` hook notification and
-  publishes an event (16 KiB payload cap).
 - `POST /api/refresh?wait=true`, `POST /api/accounts/{email}/refresh?wait=true`,
   `POST /api/machines/{machine}/refresh` — bounded on-demand usage refresh passes locally or via
   paired-peer proxy.
@@ -115,7 +113,7 @@ guard):
   `GET /api/diagnostics` (`webhookConfigured` / `webhookSource`) and the Fleet diagnostics panel
   without exposing the URL itself. Outbound webhooks emit only documented event types (`burn_now`,
   `ci_threshold_hit`, `ci_exhausted`, `refresh_failed`, `peer_offline`, `ci_rotated`,
-  `account_switched`, `stop_failure` — internal `quota_updated` events never leave the machine),
+  `account_switched` — internal `quota_updated` events never leave the machine),
   sending `{ id, type, timestamp, payload }` with account email fields (`account`, `targetAccount`,
   `nextCiPick`, `previousAccount`, `email`) and email addresses inside all string values
   recursively SHA-256 hashed (`sha256:<16-hex>`) by default unless
