@@ -278,18 +278,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     {
         lock (_mutex)
         {
-            if (!_deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks))
-            {
-                marks = [];
-                _deadLogins[account] = marks;
-            }
-
-            if (marks.Count >= MaxTrackedFamiliesPerAccount && !marks.ContainsKey(fingerprint))
-            {
-                marks.Remove(marks.Keys.First());
-            }
-
-            marks[fingerprint] = until;
+            FamiliesWithRoomFor(_deadLogins, account, fingerprint)[fingerprint] = until;
         }
     }
 
@@ -308,19 +297,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     {
         lock (_mutex)
         {
-            if (fingerprint is not RefreshTokenFingerprint fp)
-            {
-                _deadLogins.Remove(account);
-            }
-            else if (_deadLogins.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, DateTimeOffset?>? marks))
-            {
-                marks.Remove(fp);
-                if (marks.Count == 0)
-                {
-                    _deadLogins.Remove(account);
-                }
-            }
-
+            ForgetFamily(_deadLogins, account, fingerprint);
             if (_outcomes.GetValueOrDefault(account) is { Kind: RefreshOutcomeKind.LoginDead })
             {
                 _outcomes.Remove(account);
@@ -343,17 +320,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     {
         lock (_mutex)
         {
-            if (!_badRequests.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, int>? runs))
-            {
-                runs = [];
-                _badRequests[account] = runs;
-            }
-
-            if (runs.Count >= MaxTrackedFamiliesPerAccount && !runs.ContainsKey(fingerprint))
-            {
-                runs.Remove(runs.Keys.First());
-            }
-
+            Dictionary<RefreshTokenFingerprint, int> runs = FamiliesWithRoomFor(_badRequests, account, fingerprint);
             int count = runs.GetValueOrDefault(fingerprint) + 1;
             runs[fingerprint] = count;
             return count;
@@ -364,20 +331,40 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     {
         lock (_mutex)
         {
-            if (fingerprint is not RefreshTokenFingerprint fp)
-            {
-                _badRequests.Remove(account);
-                return;
-            }
+            ForgetFamily(_badRequests, account, fingerprint);
+        }
+    }
 
-            if (_badRequests.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, int>? runs))
-            {
-                runs.Remove(fp);
-                if (runs.Count == 0)
-                {
-                    _badRequests.Remove(account);
-                }
-            }
+    private static Dictionary<RefreshTokenFingerprint, TValue> FamiliesWithRoomFor<TValue>(
+        Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, TValue>> tracked,
+        AccountEmail account,
+        RefreshTokenFingerprint fingerprint)
+    {
+        if (!tracked.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, TValue>? families))
+        {
+            families = [];
+            tracked[account] = families;
+        }
+
+        if (families.Count >= MaxTrackedFamiliesPerAccount && !families.ContainsKey(fingerprint))
+        {
+            families.Remove(families.Keys.First());
+        }
+
+        return families;
+    }
+
+    private static void ForgetFamily<TValue>(
+        Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, TValue>> tracked,
+        AccountEmail account,
+        RefreshTokenFingerprint? fingerprint)
+    {
+        if (fingerprint is not RefreshTokenFingerprint known
+            || (tracked.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, TValue>? families)
+                && families.Remove(known)
+                && families.Count == 0))
+        {
+            tracked.Remove(account);
         }
     }
 

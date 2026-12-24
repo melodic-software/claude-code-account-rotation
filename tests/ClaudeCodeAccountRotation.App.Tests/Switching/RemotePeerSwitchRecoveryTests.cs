@@ -38,30 +38,19 @@ public sealed class RemotePeerSwitchRecoveryTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            TargetId target = new(_laptopMachine, RemoteLocalSide);
-            string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
-            Directory.CreateDirectory(desktop.Coordinator.RemoteMailboxPath(target));
-            string exportPath = desktop.Coordinator.RemoteExportPath(target, outgoingFolder);
-            await File.WriteAllTextAsync(exportPath, CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        TargetId target = new(_laptopMachine, RemoteLocalSide);
+        string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
+        Directory.CreateDirectory(desktop.Coordinator.RemoteMailboxPath(target));
+        string exportPath = desktop.Coordinator.RemoteExportPath(target, outgoingFolder);
+        await File.WriteAllTextAsync(exportPath, CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
 
-            RemoteSwitchReconciliation reconciled = await desktop.Coordinator.ReconcileAsync(Token);
+        RemoteSwitchReconciliation reconciled = await desktop.Coordinator.ReconcileAsync(Token);
 
-            reconciled.Resolved.ShouldBeTrue(reconciled.Outcome);
-            File.Exists(exportPath).ShouldBeFalse();
-            File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
-            Directory.Exists(desktop.Coordinator.RemoteMailboxPath(target)).ShouldBeFalse();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        reconciled.Resolved.ShouldBeTrue(reconciled.Outcome);
+        File.Exists(exportPath).ShouldBeFalse();
+        File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        Directory.Exists(desktop.Coordinator.RemoteMailboxPath(target)).ShouldBeFalse();
     }
 
     [Fact]
@@ -78,54 +67,28 @@ public sealed class RemotePeerSwitchRecoveryTests
             OAuthAccountBlock.FromJson(AppFactory.AccountJson(ActualOutgoing)),
             Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(
-                root,
-                desktopKeys,
-                laptopKeys,
-                laptop,
-                dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import/commit"));
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import/commit"));
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName),
-                CredentialFiles.Shape("refresh-b").ToJsonString(),
-                Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName),
-                AppFactory.AccountJson(Incoming).ToJsonString(),
-                Token);
+        TargetId target = new(_laptopMachine, RemoteLocalSide);
+        Result<RemoteSwitchOutcome, SwitchRefusal> stalled =
+            await desktop.Coordinator.SwitchToAsync(target, new AccountEmail(Incoming), Token);
 
-            TargetId target = new(_laptopMachine, RemoteLocalSide);
-            Result<RemoteSwitchOutcome, SwitchRefusal> stalled =
-                await desktop.Coordinator.SwitchToAsync(target, new AccountEmail(Incoming), Token);
+        stalled.IsFailure.ShouldBeTrue();
+        stalled.Error.ShouldBe(SwitchRefusal.SideOffline);
 
-            stalled.IsFailure.ShouldBeTrue();
-            stalled.Error.ShouldBe(SwitchRefusal.SideOffline);
+        RemoteSwitchJournalEntry? openJournal = await desktop.Journal.ReadOpenAsync(Token);
+        openJournal.ShouldNotBeNull();
+        openJournal.Outgoing.ShouldNotBeNull();
+        openJournal.Outgoing.Email.Value.ShouldBe(ActualOutgoing);
+        File.Exists(desktop.Coordinator.RemoteExportPath(target, desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing)))).ShouldBeTrue();
+        File.Exists(desktop.Coordinator.RemoteExportPath(target, desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing)))).ShouldBeFalse();
 
-            RemoteSwitchJournalEntry? openJournal = await desktop.Journal.ReadOpenAsync(Token);
-            openJournal.ShouldNotBeNull();
-            openJournal.Outgoing.ShouldNotBeNull();
-            openJournal.Outgoing.Email.Value.ShouldBe(ActualOutgoing);
-            File.Exists(desktop.Coordinator.RemoteExportPath(target, desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing)))).ShouldBeTrue();
-            File.Exists(desktop.Coordinator.RemoteExportPath(target, desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing)))).ShouldBeFalse();
-
-            RemoteSwitchReconciliation reconciled = await desktop.Coordinator.ReconcileAsync(Token);
-            reconciled.Resolved.ShouldBeTrue(reconciled.Outcome);
-            CredentialPair? parkedActual = await desktop.Pairs.ReadParkedAsync(desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing)), Token);
-            parkedActual.ShouldNotBeNull();
-            parkedActual.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-real").Fingerprint);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        RemoteSwitchReconciliation reconciled = await desktop.Coordinator.ReconcileAsync(Token);
+        reconciled.Resolved.ShouldBeTrue(reconciled.Outcome);
+        CredentialPair? parkedActual = await desktop.Pairs.ReadParkedAsync(desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing)), Token);
+        parkedActual.ShouldNotBeNull();
+        parkedActual.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-real").Fingerprint);
     }
 
     [Fact]
@@ -191,39 +154,19 @@ public sealed class RemotePeerSwitchRecoveryTests
 
         await using AppFactory laptop = RemoteNodes.CreateRelay(laptopKeys, desktopKeys, laptopWsl, new SideEndpointTests.PeerLink());
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName),
-                CredentialFiles.Shape("refresh-b").ToJsonString(),
-                Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName),
-                AppFactory.AccountJson(Incoming).ToJsonString(),
-                Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
-            Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
-                await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, SideName.Wsl), new AccountEmail(Incoming), Token);
+        Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
+            await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, SideName.Wsl), new AccountEmail(Incoming), Token);
 
-            outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
-            outcome.Value.ParkedAs.ShouldBe(new AccountEmail(ActualOutgoing));
+        outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
+        outcome.Value.ParkedAs.ShouldBe(new AccountEmail(ActualOutgoing));
 
-            string actualFolder = desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing));
-            OAuthAccountBlock? parkedProfile = await desktop.Profiles.ReadAccountAsync(actualFolder, Token);
-            parkedProfile.ShouldNotBeNull();
-            parkedProfile.Email.ShouldBe(new AccountEmail(ActualOutgoing));
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        string actualFolder = desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing));
+        OAuthAccountBlock? parkedProfile = await desktop.Profiles.ReadAccountAsync(actualFolder, Token);
+        parkedProfile.ShouldNotBeNull();
+        parkedProfile.Email.ShouldBe(new AccountEmail(ActualOutgoing));
     }
 
     [Fact]
@@ -300,61 +243,40 @@ public sealed class RemotePeerSwitchRecoveryTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a-superseded", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            await CredentialFiles.WriteAsync(Path.Combine(root, "live"), "refresh-a-live-replacement", Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(root, ".claude.json"),
-                JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }),
-                Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        await CredentialFiles.WriteAsync(desktop.Options.LiveConfigDirectory, "refresh-a-live-replacement", Token);
+        await File.WriteAllTextAsync(
+            desktop.Options.StateFilePath,
+            JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }),
+            Token);
 
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName),
-                CredentialFiles.Shape("refresh-b").ToJsonString(),
-                Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName),
-                AppFactory.AccountJson(Incoming).ToJsonString(),
-                Token);
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
-            string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
-            Directory.CreateDirectory(outgoingFolder);
-            await SupersededFamilyFile.WriteAsync(
-                outgoingFolder,
-                new HolderRecord(RemoteLocalSide, CredentialFiles.Pair("refresh-a-superseded").Fingerprint, laptop.Clock.GetUtcNow(), _laptopMachine),
-                Token);
+        string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
+        Directory.CreateDirectory(outgoingFolder);
+        await SupersededFamilyFile.WriteAsync(
+            outgoingFolder,
+            new HolderRecord(RemoteLocalSide, CredentialFiles.Pair("refresh-a-superseded").Fingerprint, laptop.Clock.GetUtcNow(), _laptopMachine),
+            Token);
 
-            TargetId target = new(_laptopMachine, RemoteLocalSide);
-            Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
-                await desktop.Coordinator.SwitchToAsync(target, new AccountEmail(Incoming), Token);
+        TargetId target = new(_laptopMachine, RemoteLocalSide);
+        Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
+            await desktop.Coordinator.SwitchToAsync(target, new AccountEmail(Incoming), Token);
 
-            outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
-            File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
-            (await SupersededFamilyFile.ReadAsync(outgoingFolder, Token)).ShouldBeNull();
+        outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
+        File.Exists(Path.Combine(outgoingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+        (await SupersededFamilyFile.ReadAsync(outgoingFolder, Token)).ShouldBeNull();
 
-            string supersededFpPrefix = CredentialFiles.Pair("refresh-a-superseded").Fingerprint.Sha256Hex[..12];
-            string quarantinedFile = Path.Combine(
-                root,
-                "appdata",
-                "quarantine",
-                "superseded",
-                Outgoing,
-                supersededFpPrefix,
-                FileSystemCredentialPairStore.FileName);
-            File.Exists(quarantinedFile).ShouldBeTrue();
-            Directory.Exists(desktop.Coordinator.RemoteMailboxPath(target)).ShouldBeFalse();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        string supersededFpPrefix = CredentialFiles.Pair("refresh-a-superseded").Fingerprint.Sha256Hex[..12];
+        string quarantinedFile = Path.Combine(
+            desktop.Options.AppDataDirectory,
+            "quarantine",
+            "superseded",
+            Outgoing,
+            supersededFpPrefix,
+            FileSystemCredentialPairStore.FileName);
+        File.Exists(quarantinedFile).ShouldBeTrue();
+        Directory.Exists(desktop.Coordinator.RemoteMailboxPath(target)).ShouldBeFalse();
     }
 
     [Theory]
@@ -431,38 +353,18 @@ public sealed class RemotePeerSwitchRecoveryTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            DateTimeOffset expiredAt = laptop.Clock.GetUtcNow().AddMinutes(-5);
-            JsonObject expiredShape = CredentialFiles.Shape("refresh-expired");
-            expiredShape["claudeAiOauth"]!["refreshTokenExpiresAt"] = expiredAt.ToUnixTimeMilliseconds();
-            string pairPath = Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName);
-            await File.WriteAllTextAsync(pairPath, expiredShape.ToJsonString(), Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName),
-                AppFactory.AccountJson(Incoming).ToJsonString(),
-                Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
+        await desktop.SeedParkedAsync(Incoming, "refresh-expired", Token, loginExpiresAt: laptop.Clock.GetUtcNow().AddMinutes(-5));
 
-            Result<RemoteSwitchOutcome, SwitchRefusal> refused =
-                await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
+        Result<RemoteSwitchOutcome, SwitchRefusal> refused =
+            await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
 
-            refused.IsFailure.ShouldBeTrue();
-            refused.Error.ShouldBe(SwitchRefusal.TargetLoginExpired);
-            (await desktop.Journal.ReadOpenAsync(Token)).ShouldBeNull();
-            (await HolderRecordFile.ReadAsync(incomingFolder, Token)).ShouldBeNull();
-            File.Exists(pairPath).ShouldBeTrue();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        refused.IsFailure.ShouldBeTrue();
+        refused.Error.ShouldBe(SwitchRefusal.TargetLoginExpired);
+        (await desktop.Journal.ReadOpenAsync(Token)).ShouldBeNull();
+        (await HolderRecordFile.ReadAsync(incomingFolder, Token)).ShouldBeNull();
+        File.Exists(Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
     }
 
     [Fact]
@@ -493,8 +395,8 @@ public sealed class RemotePeerSwitchRecoveryTests
             lateCommit.IsFailure.ShouldBeTrue();
             lateCommit.Error.ShouldContain("commit budget elapsed");
             handler.HasPendingWork.ShouldBeFalse();
-            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))!
-                .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))
+                .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
 
             (await handler.ImportAsync(_desktopMachine, importBody, Token, TimeSpan.FromSeconds(5))).IsSuccess.ShouldBeTrue();
             clock.Advance(TimeSpan.FromSeconds(6));
@@ -503,8 +405,8 @@ public sealed class RemotePeerSwitchRecoveryTests
             lateMismatch.IsFailure.ShouldBeTrue();
             lateMismatch.Error.ShouldContain("does not match commit target");
             handler.HasPendingWork.ShouldBeFalse();
-            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))!
-                .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))
+                .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
         }
     }
 
@@ -549,48 +451,29 @@ public sealed class RemotePeerSwitchRecoveryTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName),
-                CredentialFiles.Shape("refresh-b").ToJsonString(),
-                Token);
-            await File.WriteAllTextAsync(
-                Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName),
-                AppFactory.AccountJson(Incoming).ToJsonString(),
-                Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
-            await new SwitchJournal(Path.Combine(root, "appdata")).WriteAsync(
-                new SwitchJournalEntry(
-                    new AccountEmail(Outgoing),
-                    CredentialFiles.Pair("refresh-a").Fingerprint,
-                    desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing)),
-                    new AccountEmail(Incoming),
-                    CredentialFiles.Pair("refresh-b").Fingerprint,
-                    incomingFolder,
-                    SwitchStep.Planned,
-                    laptop.Clock.GetUtcNow()),
-                Token);
+        await new SwitchJournal(desktop.Options.AppDataDirectory).WriteAsync(
+            new SwitchJournalEntry(
+                new AccountEmail(Outgoing),
+                CredentialFiles.Pair("refresh-a").Fingerprint,
+                desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing)),
+                new AccountEmail(Incoming),
+                CredentialFiles.Pair("refresh-b").Fingerprint,
+                incomingFolder,
+                SwitchStep.Planned,
+                laptop.Clock.GetUtcNow()),
+            Token);
 
-            Result<RemoteSwitchOutcome, SwitchRefusal> refused =
-                await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
+        Result<RemoteSwitchOutcome, SwitchRefusal> refused =
+            await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
 
-            refused.IsFailure.ShouldBeTrue();
-            refused.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
-            (await desktop.Journal.ReadOpenAsync(Token)).ShouldBeNull();
-            File.Exists(Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
+        refused.IsFailure.ShouldBeTrue();
+        refused.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
+        (await desktop.Journal.ReadOpenAsync(Token)).ShouldBeNull();
+        File.Exists(Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
     }
 
     [Fact]
@@ -602,100 +485,23 @@ public sealed class RemotePeerSwitchRecoveryTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a-only-copy", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
-        {
-            using RemoteCoordinatorFixture desktop = new(root, desktopKeys, laptopKeys, laptop);
-            string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName), CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
-            await File.WriteAllTextAsync(Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(Incoming).ToJsonString(), Token);
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop);
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
-            string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
-            Directory.CreateDirectory(outgoingFolder);
-            await SupersededFamilyFile.WriteAsync(
-                outgoingFolder,
-                new HolderRecord(RemoteLocalSide, CredentialFiles.Pair("refresh-a-only-copy").Fingerprint, laptop.Clock.GetUtcNow(), _laptopMachine),
-                Token);
+        string outgoingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing));
+        Directory.CreateDirectory(outgoingFolder);
+        await SupersededFamilyFile.WriteAsync(
+            outgoingFolder,
+            new HolderRecord(RemoteLocalSide, CredentialFiles.Pair("refresh-a-only-copy").Fingerprint, laptop.Clock.GetUtcNow(), _laptopMachine),
+            Token);
 
-            Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
-                await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
+        Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
+            await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, RemoteLocalSide), new AccountEmail(Incoming), Token);
 
-            outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
-            (await SupersededFamilyFile.ReadAsync(outgoingFolder, Token)).ShouldBeNull();
-            CredentialPair? parked = await desktop.Pairs.ReadParkedAsync(outgoingFolder, Token);
-            parked.ShouldNotBeNull();
-            parked.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a-only-copy").Fingerprint);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
-    }
-
-    private sealed class RemoteCoordinatorFixture : IDisposable
-    {
-        private readonly HttpClient _http;
-        private readonly CredentialMutationGate _gate = new();
-
-        public RemoteCoordinatorFixture(
-            string root,
-            PeerKeyMaterial leaderKeys,
-            PeerKeyMaterial remoteKeys,
-            AppFactory remote,
-            Func<string, bool>? dropOperation = null)
-        {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-
-            _http = remote.CreateAnonymousClient();
-            RemotePeerConfiguration remotePeer = new(
-                _laptopMachine,
-                "Laptop",
-                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, _http.BaseAddress!, remoteKeys.PublicBundle.ToPinnedString()),
-                new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-            RemotePeerRegistry registry = new([remotePeer]);
-            EcdsaEcdhPeerCrypto crypto = new(leaderKeys, registry.PinnedBundles());
-            IPeerTransport inner = new DirectMeshHttpsTransport(crypto, _http, registry, remote.Clock);
-            IPeerTransport transport = dropOperation is null ? inner : new InterceptingTransport(inner, dropOperation: dropOperation);
-
-            SwitchOptions options = new(live, Path.Combine(root, ".claude.json"), profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            Pairs = new FileSystemCredentialPairStore(live, profiles, remote.Clock);
-            Profiles = new ProfileFolderStore(profiles, NullLogger<ProfileFolderStore>.Instance);
-            Journal = new RemoteSwitchJournal(appData);
-            QuotaState quota = new();
-            Coordinator = new RemotePeerSwitch(
-                transport,
-                crypto,
-                new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, options)
-                {
-                    Logins = new NoLoginsRunning(),
-                    Recovery = new RecoveryFiles(options, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance),
-                    Quota = quota,
-                },
-                remote.Clock);
-        }
-
-        public FileSystemCredentialPairStore Pairs { get; }
-
-        public ProfileFolderStore Profiles { get; }
-
-        public RemoteSwitchJournal Journal { get; }
-
-        public RemotePeerSwitch Coordinator { get; }
-
-        public void Dispose()
-        {
-            Coordinator.Dispose();
-            _gate.Dispose();
-            _http.Dispose();
-        }
+        outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
+        (await SupersededFamilyFile.ReadAsync(outgoingFolder, Token)).ShouldBeNull();
+        CredentialPair? parked = await desktop.Pairs.ReadParkedAsync(outgoingFolder, Token);
+        parked.ShouldNotBeNull();
+        parked.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a-only-copy").Fingerprint);
     }
 }

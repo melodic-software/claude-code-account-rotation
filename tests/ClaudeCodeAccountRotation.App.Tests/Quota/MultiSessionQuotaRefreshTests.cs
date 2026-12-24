@@ -213,4 +213,24 @@ public sealed class MultiSessionQuotaRefreshTests
         harness.OutcomeFor(Alice)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
         harness.Usage.Calls.ShouldBe(0);
     }
+
+    [Fact]
+    public void LoginMarksKeepTheLatestSixteenSessionsOfAnAccount()
+    {
+        QuotaState state = new();
+        AccountEmail account = AccountEmail.Parse(Alice).Value;
+        DateTimeOffset now = new(2026, 9, 20, 9, 0, 0, TimeSpan.Zero);
+        RefreshTokenFingerprint[] sessions = [.. Enumerable.Range(0, 17).Select(static index => CredentialFiles.Pair("refresh-" + index).Fingerprint)];
+        foreach (RefreshTokenFingerprint session in sessions)
+        {
+            state.RecordLoginDead(account, session);
+            state.RecordRefreshBadRequest(account, session).ShouldBe(1);
+        }
+
+        state.ClearLoginDead(account, sessions[1]);
+        state.ClearRefreshBadRequests(account, sessions[1]);
+
+        sessions.Select(session => state.IsLoginDead(account, session, now)).ShouldBe([false, false, .. Enumerable.Repeat(true, 15)]);
+        sessions[1..].Select(session => state.RecordRefreshBadRequest(account, session)).ShouldBe([1, .. Enumerable.Repeat(2, 15)]);
+    }
 }

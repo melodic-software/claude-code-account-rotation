@@ -81,15 +81,9 @@ internal sealed class PeerDrainCoordinator : IDisposable
                     return new PeerDrainPrepareResult(false, null, "a switch or import is in flight");
                 }
 
-                AssignJobs? closed = null;
-                if (_assignJobs is not null)
+                if (_assignJobs?.TryCloseAdmission() == false)
                 {
-                    if (!_assignJobs.TryCloseAdmission())
-                    {
-                        return new PeerDrainPrepareResult(false, null, "an assign job is running");
-                    }
-
-                    closed = _assignJobs;
+                    return new PeerDrainPrepareResult(false, null, "an assign job is running");
                 }
 
                 string token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -100,11 +94,11 @@ internal sealed class PeerDrainCoordinator : IDisposable
                     if (_disposed)
                     {
                         timer.Dispose();
-                        closed?.ReopenAdmission();
+                        _assignJobs?.ReopenAdmission();
                         return new PeerDrainPrepareResult(false, null, "drain coordinator is disposed");
                     }
 
-                    _lease = new ActiveLease(token, permit, expiresAt, closed, timer);
+                    _lease = new ActiveLease(token, permit, expiresAt, timer);
                     permit = null;
                 }
 
@@ -286,10 +280,10 @@ internal sealed class PeerDrainCoordinator : IDisposable
         }
     }
 
-    private static void ReleaseLeaseResources(ActiveLease lease)
+    private void ReleaseLeaseResources(ActiveLease lease)
     {
         lease.Timer.Dispose();
-        lease.ClosedAdmission?.ReopenAdmission();
+        _assignJobs?.ReopenAdmission();
         lease.Permit.Dispose();
     }
 
@@ -312,6 +306,5 @@ internal sealed class PeerDrainCoordinator : IDisposable
         string Token,
         IDisposable Permit,
         DateTimeOffset ExpiresAt,
-        AssignJobs? ClosedAdmission,
         ITimer Timer);
 }

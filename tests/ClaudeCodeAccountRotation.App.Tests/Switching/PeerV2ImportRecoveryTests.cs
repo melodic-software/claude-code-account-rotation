@@ -139,8 +139,8 @@ public sealed class PeerV2ImportRecoveryTests
                 new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value },
                 Token));
 
-            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))!
-                .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))
+                .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
             (await fixture.Gate.AcquireAsync(TimeSpan.Zero, Token)).Dispose();
             Directory.Exists(Path.Combine(fixture.Live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
 
@@ -273,10 +273,7 @@ public sealed class PeerV2ImportRecoveryTests
             returnCommit.IsSuccess.ShouldBeTrue(returnCommit.IsFailure ? returnCommit.Error : null);
             returnCommit.Value.AlreadyImported.ShouldBeFalse();
 
-            CredentialPair? liveNow = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
-            liveNow.ShouldNotBeNull();
-            liveNow.Fingerprint.ShouldBe(incomingFp);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token)).ShouldBe(incomingFp);
             (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Incoming);
         }
     }
@@ -362,10 +359,8 @@ public sealed class PeerV2ImportRecoveryTests
             handler.HasPendingWork.ShouldBeFalse();
             File.Exists(Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
 
-            CredentialPair? liveStill = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
-            liveStill.ShouldNotBeNull();
-            liveStill.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))
+                .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
             (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
 
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> statusRejected =
@@ -412,10 +407,7 @@ public sealed class PeerV2ImportRecoveryTests
                 Token);
             committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
 
-            CredentialPair? liveNow = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
-            liveNow.ShouldNotBeNull();
-            liveNow.Fingerprint.ShouldBe(incomingFp);
+            (await FollowerRoots.FingerprintOfAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token)).ShouldBe(incomingFp);
         }
     }
 
@@ -542,10 +534,8 @@ public sealed class PeerV2ImportRecoveryTests
 
         refused.IsFailure.ShouldBeTrue();
         refused.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
-        CredentialPair? liveStill = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(factory.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);
-        liveStill.ShouldNotBeNull();
-        liveStill.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(factory.LiveDirectory, FileSystemCredentialPairStore.FileName), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
     }
 
     [Fact]
