@@ -1,0 +1,44 @@
+name: On Work Implement
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: Number of the open issue that the agent implements.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify-trigger:
+    name: Verify Trigger
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && vars.AUTOMATION_LANES_ENABLED == 'true'
+      && vars.AUTOMATION_LANES_REPO_ENABLED == 'true'
+    cache-mode: none
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+    uses: melodic-software/ci-workflows/.github/workflows/verify-trigger.yml@main
+
+  implement-work-item:
+    name: Implement Work Item
+    needs: [verify-trigger]
+    if: ${{ needs.verify-trigger.outputs.proceed == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ inputs['issue-number'] }}
+      cancel-in-progress: false
+    cache-mode: none
+    permissions:
+      contents: read
+      id-token: write
+    uses: melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main
+    with:
+      issue-number: ${{ inputs['issue-number'] }}
+      options-json: ${{ format('{{"config-path":"automation.json","broker-url":{0},"broker-audience":{1},"traceparent":{2}}}', toJSON(vars.LANES_BROKER_URL), toJSON(vars.LANES_BROKER_AUDIENCE), toJSON(needs.verify-trigger.outputs.traceparent)) }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN }}
+      FALLBACK_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.FALLBACK_CLAUDE_CODE_OAUTH_TOKEN }}
