@@ -146,7 +146,7 @@ internal static partial class AssignEndpoints
         Services services,
         CancellationToken cancellationToken)
     {
-        if (guards.ConflictPolicy == ConflictPolicy.AvoidLiveHolders && services.Holders is not null)
+        if (guards.ConflictPolicy == ConflictPolicy.AvoidLiveHolders)
         {
             IReadOnlyList<FleetHolder> activeHolders = await services.Holders.ReadActiveHoldersAsync(cancellationToken);
             AssignRow? conflicting = rows.FirstOrDefault(r => BurnOrderPlanner.IsHeldByOnlineHolder(r.Account, activeHolders));

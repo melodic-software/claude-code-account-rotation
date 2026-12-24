@@ -32,7 +32,7 @@ internal sealed partial class CiFailoverCoordinator
             search.ActiveHolders,
             search.Excluded,
             search.Now,
-            new BurnPolicy(BurnNowWindowHours: Policy.BurnNowWindowHours),
+            CiSpareRules.From(Policy).Burn,
             search.ConflictPolicy,
             new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey));
     }

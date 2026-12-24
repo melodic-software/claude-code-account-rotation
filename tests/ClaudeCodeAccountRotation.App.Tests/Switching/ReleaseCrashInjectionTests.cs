@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
-using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 

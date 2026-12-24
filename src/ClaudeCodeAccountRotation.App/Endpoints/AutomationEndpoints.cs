@@ -308,7 +308,7 @@ internal static partial class AutomationEndpoints
 
     private static AccountFindings FindAccountIssues(DashboardView dash, QuotaState quota, DateTimeOffset now, CiAutomationOptions policy)
     {
-        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
+        BurnPolicy? burnPolicy = CiSpareRules.From(policy).Burn;
         List<object> burnNow = [];
         List<object> stale = [];
         List<object> stableStale = [];
@@ -397,7 +397,7 @@ internal static partial class AutomationEndpoints
     {
         DateTimeOffset now = clock.GetUtcNow();
         CiAutomationOptions policy = runtimeConfig.CiAutomation;
-        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
+        var spareRules = CiSpareRules.From(policy);
         Roster roster = await rosterFile.ReadAsync(cancellationToken);
         IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
 
@@ -409,18 +409,17 @@ internal static partial class AutomationEndpoints
             candidates.Add(BurnCandidate.From(entry, limits, now, rosterOrder: order++));
         }
 
-        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, burnPolicy);
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, spareRules.Burn);
         BurnRankedAccount? localPick = ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable && !item.IsHeldLiveOnOnlineSide)
             ?? ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable);
 
-        ConflictPolicy conflictPolicy = CiSpareRules.From(policy).Conflict;
         HashSet<AccountEmail> excludeLocal = localPick is null ? [] : [localPick.Candidate.Email];
 
-        CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy };
+        CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
             ?? await failover.SelectNextCiAccountAsync(search, cancellationToken)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, conflictPolicy)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, conflictPolicy);
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, spareRules.Burn, spareRules.Conflict)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, spareRules.Burn, spareRules.Conflict);
 
         return Results.Ok(new
         {

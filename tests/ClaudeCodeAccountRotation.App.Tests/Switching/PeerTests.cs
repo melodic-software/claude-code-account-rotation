@@ -7,7 +7,6 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
-using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 

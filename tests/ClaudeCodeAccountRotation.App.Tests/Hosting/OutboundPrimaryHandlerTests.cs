@@ -1,4 +1,3 @@
-using System.Net.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Hosting;
 using Microsoft.Extensions.DependencyInjection;

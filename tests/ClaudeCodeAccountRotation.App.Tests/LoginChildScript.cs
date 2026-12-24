@@ -9,7 +9,19 @@ internal sealed class LoginChildScript
 {
     public const string AuthorizeBase = "https://claude.com/cai/oauth/authorize";
 
-    public List<ScriptedLoginChild> Children { get; } = [];
+    private readonly Lock _childrenGate = new();
+    private readonly List<ScriptedLoginChild> _children = [];
+
+    public IReadOnlyList<ScriptedLoginChild> Children
+    {
+        get
+        {
+            lock (_childrenGate)
+            {
+                return [.. _children];
+            }
+        }
+    }
 
     public ScriptedLoginChild Last => Children[^1];
 
@@ -42,7 +54,11 @@ internal sealed class LoginChildScript
         }
 
         ScriptedLoginChild child = new(this, arguments, configDirectory);
-        Children.Add(child);
+        lock (_childrenGate)
+        {
+            _children.Add(child);
+        }
+
         return Result<ILoginChild, string>.Success(child);
     }
 }

@@ -1,4 +1,3 @@
-using System.Net.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;

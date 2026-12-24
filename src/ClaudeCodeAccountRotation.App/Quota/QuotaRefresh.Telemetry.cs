@@ -10,6 +10,8 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 
 internal sealed partial class QuotaRefresh
 {
+    private CiSpareRules SpareRules => CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
+
     private async Task NotifySnapshotObservedAsync(AccountEmail account, UsageSnapshot snapshot)
     {
         if (_attribution is not null)
@@ -21,9 +23,7 @@ internal sealed partial class QuotaRefresh
         if (_eventBus is not null)
         {
             DateTimeOffset now = _timeProvider.GetUtcNow();
-            int burnHours = _fleetRuntimeConfig?.CiAutomation.BurnNowWindowHours
-                ?? CiAutomationOptions.DefaultBurnNowWindowHours;
-            if (BurnOrderPlanner.IsBurnNow(snapshot.Limits, now, new BurnPolicy(BurnNowWindowHours: burnHours)))
+            if (BurnOrderPlanner.IsBurnNow(snapshot.Limits, now, SpareRules.Burn))
             {
                 _ = _eventBus.Publish(AppEventTypes.BurnNow, new JsonObject
                 {
