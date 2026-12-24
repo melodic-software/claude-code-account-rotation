@@ -17,11 +17,6 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Loopback-authenticated in-app fleet and peer management routes for viewing
-/// machine pairing bundles, toggling isolation / auto-rotation, and hot-reloading
-/// paired remote peers without hand-editing <c>config.json</c>.
-/// </summary>
 internal static class FleetManagementEndpoints
 {
     private static readonly string[] _bundleOverrideFields = ["label", "scope", "sides", "inboundSides", "paused"];

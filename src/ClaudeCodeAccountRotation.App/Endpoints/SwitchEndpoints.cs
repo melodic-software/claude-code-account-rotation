@@ -19,10 +19,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Holds a Windows switch from its Remote Control read through its restart, so
-/// a second switch cannot read or change the account mid-restart.
-/// </summary>
 internal sealed class RemoteControlRestartLock : IDisposable
 {
     private readonly SemaphoreSlim _semaphore = new(1, 1);
@@ -201,7 +197,6 @@ internal static class SwitchEndpoints
             warning));
     }
 
-    /// <summary>Why the CLI named no account after the switch: its read failed, or it answered that nobody is logged in or without an account.</summary>
     private static string? CliError(Result<ClaudeAuthStatus, string> verification)
     {
         if (verification.IsFailure)
@@ -217,15 +212,6 @@ internal static class SwitchEndpoints
         return string.IsNullOrWhiteSpace(verification.Value.Email) ? "claude auth status names no account" : null;
     }
 
-    /// <summary>
-    /// Restarts Remote Control under the incoming account, after the switch has
-    /// released its gate and only once the CLI reports that account: a restart
-    /// on any other answer would bind Remote Control to the wrong login. Never
-    /// fails the switch, which is already committed; a restart that cannot run
-    /// comes back as a warning with the commands that do it by hand. The
-    /// request's token is not consulted, for the switch's own reason: an aborted
-    /// request must not leave the task ended and not started again.
-    /// </summary>
     internal static async Task<(bool Restarted, string? Warning)> RestartRemoteControlAsync(IRemoteControlTask remoteControl, SwitchOutcome done, bool startIfStopped)
     {
         string manual = "; restart it by hand: Stop-ScheduledTask " + remoteControl.Name

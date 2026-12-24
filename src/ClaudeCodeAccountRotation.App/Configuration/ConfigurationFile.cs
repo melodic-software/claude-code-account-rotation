@@ -7,12 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>
-/// <c>config.json</c> under app data. A missing file is created on first run
-/// from the embedded template, with the defaults resolved for this user, so
-/// what the user edits is what the tool runs with; an existing file overrides
-/// the defaults key by key, and a null or absent key keeps the default.
-/// </summary>
 internal static class ConfigurationFile
 {
     private const double MaxRefreshLockWaitSeconds = 86_400;
@@ -489,11 +483,6 @@ internal static class ConfigurationFile
         return node is JsonValue jsonValue && jsonValue.TryGetValue(out value);
     }
 
-    /// <summary>
-    /// <c>laneCatalog</c>: <c>repository</c> and <c>path</c> strings, trimmed,
-    /// and an optional <c>ref</c> string, blank for the default branch; null
-    /// for any other shape. The validator holds each part to GitHub's rules.
-    /// </summary>
     private static LaneCatalogSource? LaneCatalog(JsonNode node)
     {
         if (node is not JsonObject source
@@ -511,26 +500,8 @@ internal static class ConfigurationFile
             string.IsNullOrEmpty(refText) ? null : refText);
     }
 
-    /// <summary>
-    /// <c>laneRepositories</c>: <c>owner/name</c> entries, trimmed, blanks
-    /// skipped. The load has already refused any shape but an array of
-    /// strings; the validator holds each entry to GitHub's repository rule.
-    /// </summary>
     private static List<string>? LaneRepositories(JsonObject raw) => TrimmedStringList(raw, "laneRepositories");
 
-    /// <summary>
-    /// <c>peers[]</c>: the other sides of this machine. An entry missing
-    /// <c>side</c>, a usable <c>baseAddress</c>, or <c>storePathFromPeer</c> is
-    /// dropped rather than failing the whole file, because the alternative is a
-    /// tool that will not start over a key that only disables one lane. The
-    /// dropped entry shows up as a side that is simply not on the page.
-    /// <para>
-    /// <c>distribution</c>, <c>user</c>, and <c>configPath</c> sit beside
-    /// <c>launch</c>. They name a follower the operator started. A distribution
-    /// without a user, or a user without a distribution, is stored as neither,
-    /// and the entry stays. <c>configPath</c> is kept either way.
-    /// </para>
-    /// </summary>
     private static List<PeerConfiguration>? Peers(JsonObject raw)
     {
         if (raw["peers"] is not JsonArray entries)
@@ -565,10 +536,6 @@ internal static class ConfigurationFile
         return peers;
     }
 
-    /// <summary>
-    /// Peer-level <c>distribution</c> and <c>user</c>. Either one without the
-    /// other is neither: the entry stays, and nothing is recorded as identity.
-    /// </summary>
     private static (string? Distribution, string? User) DistributionAndUser(JsonObject peer)
     {
         string? distribution = Text(peer, "distribution");
@@ -576,17 +543,6 @@ internal static class ConfigurationFile
         return distribution is not null && user is not null ? (distribution, user) : (null, null);
     }
 
-    /// <summary>
-    /// A side names a directory under the store's <c>.transit/</c> and a
-    /// directory in the peer's own namespace, so a hand-edited one has to be a
-    /// single path segment before anything joins it to a root. A value with a
-    /// separator, a rooted path, a traversal, or a character the file system
-    /// refuses would otherwise reach <c>Path.Combine</c> — where <c>../</c>
-    /// escapes the store and an invalid character throws — and both
-    /// <c>MailboxPath</c> and <c>Peer.InPeerNamespace</c> would carry it.
-    /// Dropped like every other malformed key here rather than failing the
-    /// file: the side simply does not appear on the page.
-    /// </summary>
     private static bool IsUsableAsPathSegment(string side) =>
         !string.IsNullOrWhiteSpace(side)
         && side == side.Trim()
@@ -603,32 +559,14 @@ internal static class ConfigurationFile
             ? new PeerLaunch(distribution, user, executablePath, (int)port, Text(launch, "configPath"))
             : null;
 
-    /// <summary>
-    /// <c>store.shared</c>: whether the two sides of this machine share one
-    /// account store. Nested under <c>store</c> because the follower's own keys
-    /// join it there, and absent or malformed means the default, which is off.
-    /// </summary>
     private static bool? SharedStore(JsonObject raw) =>
         raw["store"] is JsonObject store ? Flag(store, "shared") : null;
 
-    /// <summary>
-    /// <c>role</c>: <c>follower</c> puts this process on the WSL side, and
-    /// anything else — including an absent or unrecognized value — leaves it the
-    /// leader. A machine that mistypes its role gets the side that owns the
-    /// store and refuses nothing it could do before, rather than a process with
-    /// no roster and no page.
-    /// </summary>
     private static RotationRole? Role(JsonObject raw) =>
         Text(raw, "role") is string role && role.Trim().Equals("follower", StringComparison.OrdinalIgnoreCase)
             ? RotationRole.Follower
             : null;
 
-    /// <summary>
-    /// <c>browserExecutables</c>: a browser name (<c>chrome</c>, <c>edge</c>,
-    /// <c>brave</c>) to the full path of its executable. Matched
-    /// case-insensitively, so the operator's capitalization never decides
-    /// whether an override is found.
-    /// </summary>
     private static Dictionary<string, string>? BrowserExecutables(JsonObject raw)
     {
         if (raw["browserExecutables"] is not JsonObject overrides)

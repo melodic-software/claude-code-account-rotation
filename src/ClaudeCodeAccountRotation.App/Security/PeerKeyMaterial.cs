@@ -7,10 +7,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Public signing and key-agreement bundle for a peer machine, with a
-/// deterministic SHA-256 key identifier derived from both SPKI keys.
-/// </summary>
 internal sealed record PeerPublicKeyBundle(
     string SigningSpkiBase64,
     string EncryptionSpkiBase64,
@@ -122,10 +118,6 @@ internal sealed record PeerPublicKeyBundle(
         && string.Equals(curve.Oid.Value, ECCurve.NamedCurves.nistP256.Oid.Value, StringComparison.Ordinal);
 }
 
-/// <summary>
-/// Per-machine NIST P-256 signing and ECDH private keys. Private key bytes
-/// are never logged and are cleared when disposed.
-/// </summary>
 internal sealed class PeerKeyMaterial : IDisposable
 {
     private readonly ECDsa _signing;

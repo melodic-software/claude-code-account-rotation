@@ -17,22 +17,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Browser-assisted login: the three calls that get an account the machine has
-/// never seen onto the machine without a terminal.
-/// <para>
-/// Start runs the CLI under the account's own folder, captures the sign-in URL
-/// it prints, and opens that URL in the browser profile the roster maps to the
-/// account, so ten accounts do not fight over one signed-in browser profile. A
-/// browser that could not be opened is reported beside the URL rather than
-/// failing the login: the operator can still paste the URL.
-/// </para>
-/// <para>
-/// The code call carries the one-time code in the body and hands it to the
-/// child's standard input. It is never echoed back, never logged, and never an
-/// argument.
-/// </para>
-/// </summary>
 internal static class LoginEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -234,7 +218,6 @@ internal static class LoginEndpoints
         return BrowserTargetParser.Parse(text);
     }
 
-    /// <summary>Opens the sign-in URL in the account's mapped browser profile, or says why it could not.</summary>
     internal static string? OpenSignIn(IBrowserLauncher browsers, RosterEntry entry, LoginSession session) =>
         entry.Browser is BrowserFamily browser
             ? browsers.Launch(browser, entry.BrowserProfileDirectory, session.SignInUrl!).Match<string?>(static _ => null, static error => error)

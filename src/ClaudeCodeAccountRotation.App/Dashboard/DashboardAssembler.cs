@@ -18,18 +18,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-/// <summary>
-/// Builds the page's model from three sources that only partly overlap: the
-/// live directory, the profile folders on disk, and the roster the operator
-/// edits. An account gets one card whichever of the three it appears in, so a
-/// roster entry that has never been logged in still shows up (as "needs
-/// login") and a folder that predates the roster still shows up (with Adopt
-/// offered). Every read first repairs a state file a session wrote a stale
-/// block back into, so the page never shows the outgoing account as live for
-/// long. The cards come out in the order the accounts free up, which is the Core
-/// availability order and not one computed here; the ranked queue of switch
-/// candidates, a filter and a truncation over that same order, joins later.
-/// </summary>
 internal sealed partial class DashboardAssembler(
     ClaudeStateFile stateFile,
     ICredentialPairStore pairs,
@@ -59,18 +47,8 @@ internal sealed partial class DashboardAssembler(
     private readonly SubscriptionTierPolicy _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
     private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, slots, recovery, quota);
     private readonly LiveOwnerRecord _liveOwner = new(options.AppDataDirectory, timeProvider, logger);
-    /// <summary>
-    /// The live e-mail whose adopt-live seat was already judged, and whether
-    /// that judgment was a refusal. One reference, swapped whole, so a poll
-    /// cannot pair one e-mail with another poll's verdict.
-    /// </summary>
     private LiveSeatJudgment? _liveSeatJudgment;
 
-    /// <summary>
-    /// Folders whose credential file has already produced one unreadable warning.
-    /// A stuck file must not log on every ten-second poll. A later successful
-    /// read removes the folder, so a new failure warns once.
-    /// </summary>
     private readonly Lock _unreadableWarningGate = new();
 
     private readonly HashSet<string> _unreadableFoldersWarned = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -81,22 +59,8 @@ internal sealed partial class DashboardAssembler(
 
     private const string AddSentence = "Use Add an account, then Login.";
 
-    /// <summary>
-    /// How long a CLI tier judgment stands. The adopt route reads the CLI
-    /// again on every click, so a process-lifetime memory would keep naming
-    /// Adopt after the same address became Enterprise, or Add after it became
-    /// Max. A minute is long enough that the ten-second poll does not spawn
-    /// the CLI every time, and short enough that the sentence catches the
-    /// route. A change to <c>organizationRateLimitTier</c> drops the memory
-    /// immediately, without waiting out the minute.
-    /// </summary>
     internal static readonly TimeSpan LiveSeatJudgmentLifetime = TimeSpan.FromMinutes(1);
 
-    /// <summary>
-    /// The roster entry as the page reads it, with each role keyed by
-    /// <paramref name="keyed"/>: <see cref="LaneCatalogStore.IsKeyedNow"/> at
-    /// every caller, so no card view keys a role differently from the dashboard.
-    /// </summary>
     public static RosterEntryView? View(RosterEntry? entry, Func<CiRole, bool> keyed, DateTimeOffset? now = null)
     {
         if (entry is null)
@@ -130,8 +94,6 @@ internal sealed partial class DashboardAssembler(
                 assignment.Role.Scope == CiSecretScope.Repository ? assignment.Role.Owner : null,
                 assignment.Role.Scope == CiSecretScope.Organization ? assignment.Role.Owner : null,
                 assignment.Role.TokenSecretName,
-                // A token-only role's lanes read no key, so a key half an
-                // earlier release recorded is not shown.
                 keyed(assignment.Role) ? assignment.Role.KeySecretName : null,
                 assignment.TokenSetOn,
                 assignment.TokenSetAt,
@@ -362,21 +324,12 @@ internal sealed partial class DashboardAssembler(
             CiLaneAttribution: ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt));
     }
 
-    /// <summary>The prefixes the page treats as token-only: the catalog's unkeyed roles once it is read, else the fixed list.</summary>
     private static IReadOnlyList<string> TokenOnlyPrefixes(LaneCatalog? catalog) => catalog is null
         ? CiRole.TokenOnlyPrefixes
         : [.. catalog.Roles
             .Where(role => catalog.IsKeyed(new CiRole(role.Prefix, CiSecretScope.Organization, catalog.Organization)) == false)
             .Select(static role => role.Prefix)];
 
-    /// <summary>
-    /// The first-run sentence, or null once the roster holds an account the
-    /// operator can use: one that is not paused and is either live or already
-    /// has credentials. Adopt, then Login, then Add, in that order, because
-    /// the machine is usually already logged in and Adopt is the step that
-    /// ends that. A live seat adopt-live would refuse as not Max is not
-    /// offered Adopt; the sentence falls through to Login or to Add.
-    /// </summary>
     private async Task<string?> SetupSentenceAsync(
         List<AccountCardView> cards,
         OAuthAccountBlock? liveAccount,
@@ -403,15 +356,6 @@ internal sealed partial class DashboardAssembler(
         return AddSentence;
     }
 
-    /// <summary>
-    /// Whether adopt-live would answer 409 for this live seat. The account
-    /// block can admit a Max tier and can never refuse one, which is the
-    /// admission rule the adopt route already uses, so the CLI is asked only
-    /// when the block does not already admit. A Max or refused judgment is
-    /// remembered for that e-mail and that <c>organizationRateLimitTier</c>,
-    /// and only for <see cref="LiveSeatJudgmentLifetime"/>. An unknown read
-    /// is not remembered.
-    /// </summary>
     private async Task<bool> LiveSeatRefusedAsync(
         OAuthAccountBlock liveAccount,
         AccountEmail live,
@@ -445,16 +389,8 @@ internal sealed partial class DashboardAssembler(
         && string.Equals(judged.RateLimitTier, liveAccount.OrganizationRateLimitTier, StringComparison.Ordinal)
         && timeProvider.GetUtcNow() - judged.ReadAt < LiveSeatJudgmentLifetime;
 
-    /// <summary>One live e-mail, the tier string it was read against, and when.</summary>
     private sealed record LiveSeatJudgment(string Email, string? RateLimitTier, bool Refused, DateTimeOffset ReadAt);
 
-    /// <summary>
-    /// One card, whichever of the three sources it came from, beside the standing
-    /// the ordering keys on. Both come out of one merge, called once here: a
-    /// second call would let the rows the operator reads and the figures the
-    /// order was computed from drift apart on the live card, which is exactly the
-    /// disagreement the merged snapshot exists to make impossible.
-    /// </summary>
     private (AccountCardView Card, AccountStanding Standing, bool HasUsableParkedFamily) Card(
         AccountEmail email,
         bool isLive,
@@ -568,7 +504,6 @@ internal sealed partial class DashboardAssembler(
             hasUsableParkedFamily);
     }
 
-    /// <summary>One account's slot as the plain word the wire has carried since the store was shared.</summary>
     private static string? Word(SlotSnapshot? slot) => slot?.State switch
     {
         null => null,
@@ -579,26 +514,6 @@ internal sealed partial class DashboardAssembler(
         _ => "never-logged-in",
     };
 
-    /// <summary>
-    /// The login expiry inside one parked folder's credential file, or null when
-    /// the folder holds no file or the file cannot be read.
-    /// <para>
-    /// Any failure to read or parse the file, whatever its shape, costs the card
-    /// one blank line and the log one warning, never the page: a missing key, a
-    /// value of the wrong type, an epoch outside the range an instant can hold, a
-    /// torn write, a permission error, or whatever the next writer into a profile
-    /// folder invents. The kinds are not listed in the filter, because the list is
-    /// what would go stale; only cancellation is let through.
-    /// </para>
-    /// <para>
-    /// The folder's own leaf reaches the log beside the store's reason. The reason
-    /// can name the file path, since it is the store's own exception message, and a
-    /// framework exception can quote the argument it rejected, so it can name a
-    /// number the file holds, but never a secret the file holds. The first warning
-    /// is the one that is kept: a folder that stays unreadable does not log again
-    /// on every poll.
-    /// </para>
-    /// </summary>
     private async Task<CredentialPair?> ReadParkedPairAsync(ParkedProfile profile, CancellationToken cancellationToken)
     {
         if (!profile.HasCredentials)
@@ -619,14 +534,6 @@ internal sealed partial class DashboardAssembler(
         }
     }
 
-    /// <summary>
-    /// The live pair, or an unreadable flag when the file is there and cannot
-    /// be parsed. Absence is a null pair and a clear flag: the card then says
-    /// the account needs a login. A torn file keeps the card and drops the
-    /// expiry, which is the same degradation a parked folder already has. A
-    /// file that lacks tokens is neither of those: the logout monitor already
-    /// recorded it, and the exception is not logged because it names the path.
-    /// </summary>
     private async Task<(CredentialPair? Pair, bool Unreadable)> ReadLivePairAsync(CancellationToken cancellationToken)
     {
         try
@@ -673,13 +580,6 @@ internal sealed partial class DashboardAssembler(
         }
     }
 
-    /// <summary>
-    /// One line per superseded family the store took in and may not use, read
-    /// off the quarantine directory itself rather than from anything held in
-    /// memory. That is what makes it survive a restart and outlive the switch
-    /// that put the file there: nothing clears this line but the operator
-    /// deciding what to do with the file it names.
-    /// </summary>
     private IEnumerable<string> QuarantinedFamilies()
     {
         string root = options.SupersededQuarantineDirectory;
@@ -706,24 +606,6 @@ internal sealed partial class DashboardAssembler(
     [LoggerMessage(Level = LogLevel.Warning, Message = "live credentials unreadable: {Reason}")]
     private partial void LogLiveCredentialsUnreadable(string reason);
 
-    /// <summary>
-    /// The merged numbers as the card shows them: the five-hour and seven-day
-    /// rows first, then every scoped row, then anything the endpoint has added
-    /// since this build shipped.
-    /// <para>
-    /// The merge itself belongs to the Core rule that the ordering also keys on,
-    /// so nothing about which figure wins is decided here. What is decided here
-    /// is what the page owes a reader: a bucket no source carries is still
-    /// emitted, unknown, so the card admits what it does not know instead of
-    /// showing a shorter list, and the rows come out in the order the page lists
-    /// them rather than the order the sources happened to arrive in.
-    /// </para>
-    /// <para>
-    /// A row whose window has reset since it was captured loses its percentage,
-    /// because a figure from the window before this one measures nothing the
-    /// operator can act on.
-    /// </para>
-    /// </summary>
     internal static UsageView Usage(MergedUsage? merged, DateTimeOffset capturedAt)
     {
         if (merged is null)
@@ -769,10 +651,6 @@ internal sealed partial class DashboardAssembler(
             WindowReset: reset);
     }
 
-    /// <summary>
-    /// A bucket the account's plan does not have, dated by the full read that
-    /// listed no such window, so the page can tell how current that is.
-    /// </summary>
     private static UsageLimitView NotApplicable(UsageLimit bucket, UsageSnapshot read, UsageSnapshot card)
     {
         bool own = ReferenceEquals(read, card);
@@ -788,7 +666,6 @@ internal sealed partial class DashboardAssembler(
         ? null
         : new UsageCreditsView(credits.IsEnabled, credits.DisabledReason, credits.SpendLimitReached);
 
-    /// <summary>The order the page lists the buckets in; ties keep the order the sources gave them.</summary>
     private static int Position(LimitKind kind) => kind switch
     {
         LimitKind.Session => 0,
@@ -797,7 +674,6 @@ internal sealed partial class DashboardAssembler(
         _ => 3,
     };
 
-    /// <summary>An alert's level as the page spells it.</summary>
     private static string Wire(AlertLevel level) => level switch
     {
         AlertLevel.Warning => "warning",
@@ -805,7 +681,6 @@ internal sealed partial class DashboardAssembler(
         _ => throw new ArgumentOutOfRangeException(nameof(level)),
     };
 
-    /// <summary>A source as the page spells it. No JSON enum converter is configured, so every enum crosses the wire as a word.</summary>
     private static string Wire(QuotaSource source) => source switch
     {
         QuotaSource.StatuslineSnapshot => "snapshot",
@@ -813,17 +688,6 @@ internal sealed partial class DashboardAssembler(
         _ => "cached",
     };
 
-    /// <summary>
-    /// Where an account stands, as the page spells it. The word a card cannot
-    /// derive for itself: a page holding only an instant cannot tell an account
-    /// that is free now from one nobody has read.
-    /// <para>
-    /// Every member is named and the default throws, because a member added later
-    /// would otherwise reach the page as "no usage read yet": the one word that
-    /// tells the operator nothing is known about an account, said about an account
-    /// this code simply has no word for yet.
-    /// </para>
-    /// </summary>
     private static string Wire(AvailabilityStanding standing) => standing switch
     {
         AvailabilityStanding.Usable => "usable",
@@ -835,12 +699,6 @@ internal sealed partial class DashboardAssembler(
         _ => throw new ArgumentOutOfRangeException(nameof(standing)),
     };
 
-    /// <summary>
-    /// One card's refresh state. A folder holding a recovery file is stranded
-    /// whatever the last outcome said: the strand outlives the pass that caused
-    /// it and is what the page disables Switch on, so a later budget refusal must
-    /// not paper over it.
-    /// </summary>
     private RefreshStateView Refresh(AccountEmail email, string? folder)
     {
         if (folder is string stranded && recovery.HasRecoveryFor(stranded))
@@ -857,7 +715,6 @@ internal sealed partial class DashboardAssembler(
         return Refresh(quota.OutcomeFor(email));
     }
 
-    /// <summary>An account's last outcome as the wire reads it, or idle before it has one.</summary>
     internal static RefreshStateView Refresh(RefreshOutcome? outcome) => outcome is null
         ? RefreshStateView.Idle
         : new RefreshStateView(
@@ -868,11 +725,6 @@ internal sealed partial class DashboardAssembler(
             RecordedAt: outcome.RecordedAt,
             RecoveryHint: outcome.EffectiveRecoveryHint);
 
-    /// <summary>
-    /// An outcome kind as the wire spells it: <c>SessionWillRefresh</c> becomes
-    /// <c>session-will-refresh</c>. Derived rather than listed in a switch, so a
-    /// kind added later cannot reach the page under a name nobody updated.
-    /// </summary>
     private static string Kebab(RefreshOutcomeKind kind)
     {
         string name = kind.ToString();
@@ -890,15 +742,6 @@ internal sealed partial class DashboardAssembler(
         return kebab.ToString();
     }
 
-    /// <summary>
-    /// Keeps every other side's tee observation under the account it names, so
-    /// the card for that account still has it after the side moves on. The
-    /// same pre-switch rule as <see cref="Attribute"/>: a tee still carrying
-    /// the windows that side's tee held when the leader switched it belongs to
-    /// the account that left, whatever name it carries, and is not kept. The
-    /// marker is cleared by the first observation of the incoming account whose
-    /// windows differ.
-    /// </summary>
     private void ObserveSides(IReadOnlyList<WslSideState> sides, DashboardSnapshot published)
     {
         foreach (WslSideState side in sides)
@@ -925,22 +768,6 @@ internal sealed partial class DashboardAssembler(
         }
     }
 
-    /// <summary>
-    /// Decides whether the tee's observation belongs to <paramref name="account"/>.
-    /// The tee file is last-writer-wins across every session on the machine, so a
-    /// snapshot is only ever shown on the card it names, and there are four ways
-    /// it names nothing usable:
-    /// <list type="number">
-    /// <item>no snapshot at all (the file is absent, unreadable, or carries no
-    /// <c>rate_limits</c>): the card simply has no numbers;</item>
-    /// <item>the snapshot carries no <c>account.email</c>, because the writer
-    /// predates that field or could not attribute the observation;</item>
-    /// <item>the snapshot names another account;</item>
-    /// <item>the snapshot names this account but still carries the windows the
-    /// outgoing account left behind, which is what a session mid-turn at switch
-    /// time writes.</item>
-    /// </list>
-    /// </summary>
     private (UsageSnapshot? Observed, string? Note) Attribute(
         StatuslineSnapshot? snapshot,
         AccountEmail account,

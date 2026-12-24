@@ -18,7 +18,6 @@ internal static class PeerAuthHeaders
     public const string ProtocolVersionHeader = "X-Ccar-Protocol-Version";
 }
 
-/// <summary>Capability checked against <see cref="PeerScopePolicy"/> on a peer-v2 route.</summary>
 internal enum PeerCapability
 {
     ReportTelemetry,
@@ -31,10 +30,8 @@ internal enum PeerCapability
     CiSecrets,
 }
 
-/// <summary>Authenticated remote peer identity and scope attached to <see cref="HttpContext.Items"/>.</summary>
 internal sealed record AuthenticatedPeerContext(RemotePeerConfiguration Peer, string KeyId);
 
-/// <summary>Thread-safe, hot-reloadable lookup table of configured remote peers by machine ID and pinned key ID.</summary>
 internal sealed class RemotePeerRegistry
 {
     private readonly Lock _lock = new();
@@ -48,7 +45,6 @@ internal sealed class RemotePeerRegistry
         ReplaceAll(peers);
     }
 
-    /// <summary>Raised whenever a peer is added, updated, removed, or the set is replaced.</summary>
     public event Action<MachineId?>? Changed;
 
     public IReadOnlyList<RemotePeerConfiguration> All
@@ -470,7 +466,6 @@ internal sealed class PeerRequestAuthenticator
         MachineId TargetMachine);
 }
 
-/// <summary>Endpoint filter applying <see cref="PeerRequestAuthenticator"/> with a fixed capability requirement.</summary>
 internal sealed class PeerCapabilityFilter(
     PeerRequestAuthenticator authenticator,
     PeerCapability capability) : IEndpointFilter

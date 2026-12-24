@@ -4,13 +4,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Starts <see cref="KeyCreditReset"/> for each organization a key secret was
-/// set in, and returns without waiting for it: the mark only logs, so no answer
-/// waits on its read and PATCH, and the PATCH still goes through the gh write
-/// gate. Nothing starts after a rate limit, or for a repository secret, which
-/// no organization variable covers.
-/// </summary>
 internal sealed partial class KeyCreditMarks(IGhApiReader github, IGhVariableWriter variables, TimeProvider clock, ILogger<KeyCreditMarks> logger)
 {
     public void Start(IEnumerable<CiTokenSecret> set, bool rateLimited)

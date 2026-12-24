@@ -9,10 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-/// <summary>
-/// Per-card multi-session aggregation computed by <see cref="SessionFamilyAssembler"/>
-/// for <see cref="DashboardAssembler"/>.
-/// </summary>
 internal sealed record CardSessionSummary(
     SlotSnapshot? PrimarySlot,
     int SessionFamilyCount,
@@ -28,10 +24,6 @@ internal sealed record CardSessionSummary(
     public bool HasUsableParkedFamily => UsableParkedPair is not null;
 }
 
-/// <summary>
-/// Reads and reconciles all session family slots for one account and builds the
-/// token-free dashboard projection (<see cref="CardSessionSummary"/>).
-/// </summary>
 internal sealed class SessionFamilyAssembler(
     ICredentialPairStore pairs,
     SharedStoreSlots slots,
@@ -192,7 +184,6 @@ internal sealed class SessionFamilyAssembler(
         return new SessionFamilyView(slot.Id.Value, state, HolderLabel(slot, detail, formatHolder));
     }
 
-    /// <summary>Who holds the slot, or is moving it, as the page names them; null for a slot nobody holds.</summary>
     private static string? HolderLabel(
         SessionFamilySlot slot,
         SessionFamilySlotDetail? detail,

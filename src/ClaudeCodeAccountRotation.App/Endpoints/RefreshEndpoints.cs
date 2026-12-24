@@ -14,37 +14,10 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>Waits out <see cref="RefreshEndpoints.CiRoleWait"/>. Its own type, so a test can end the wait.</summary>
 internal delegate Task CiRoleWaitDelay(TimeSpan ceiling, CancellationToken cancellationToken);
 
-/// <summary>
-/// The ways a refresh starts: every account, every account backing a CI role,
-/// one card's button, or the
-/// Claude Code <c>StopFailure</c> hook with matcher <c>rate_limit</c>, whose
-/// payload names no account and so reads this side's live one.
-/// <para>
-/// All answer at once and start nothing themselves. The pass is a credential
-/// operation that outlives its request — a browser navigating away mid-rotation
-/// would strand a pair — so the route hands the work to the hosted worker and
-/// returns 202, and the page's existing ten-second poll watches each card land
-/// through <c>GET /api/dashboard</c>. The CI-role route's <c>?wait=true</c>
-/// is the one exception, and it waits on the worker's pass rather than running it.
-/// </para>
-/// <para>
-/// Every refusal is 409 with a refusal token, the shape every refusal on this
-/// page takes, and never 429: the page has no 429 handling and a lockout is this
-/// tool declining to send, not the endpoint declining to answer.
-/// </para>
-/// </summary>
 internal static class RefreshEndpoints
 {
-    /// <summary>
-    /// How long <c>?wait=true</c> holds the request. A CI-role account's turn is
-    /// at worst a token refresh and a usage read of
-    /// <see cref="Adapters.Http.AnthropicEndpoints.RequestTimeout"/> each, plus
-    /// the gate wait and the spacing, so about 45 seconds: this covers four such
-    /// accounts all at their worst, and an ordinary pass ends in seconds.
-    /// </summary>
     public static readonly TimeSpan CiRoleWait = TimeSpan.FromMinutes(3);
 
     public static void Map(IEndpointRouteBuilder routes)
@@ -204,16 +177,10 @@ internal static class RefreshEndpoints
             statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
     }
 
-    /// <summary>
-    /// The lockout first, then the claim. A lockout means every read the pass
-    /// would make is already refused, so starting one would burn the single run
-    /// slot on a pass that sends nothing.
-    /// </summary>
     internal static IResult Start(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request) =>
         Claim(worker, state, timeProvider, request)
             ?? Results.Json(new { started = true }, statusCode: StatusCodes.Status202Accepted);
 
-    /// <summary>Starts the pass, or returns the 409 that says why not.</summary>
     internal static IResult? Claim(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
@@ -225,12 +192,6 @@ internal static class RefreshEndpoints
         return worker.TryStart(request) ? null : Refused("RefreshInProgress", "A refresh is already running");
     }
 
-    /// <summary>
-    /// Whether this machine knows the account at all: it is the live one, it has
-    /// a profile folder, or the roster names it. A roster entry with no folder
-    /// counts, because its card exists and its Refresh button must answer with
-    /// "no credentials" rather than with a 404 the page has no card to attach.
-    /// </summary>
     internal static async Task<bool> KnownAsync(
         AccountEmail account,
         ClaudeStateFile stateFile,

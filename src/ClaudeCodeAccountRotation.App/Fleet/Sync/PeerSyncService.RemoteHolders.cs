@@ -30,13 +30,6 @@ internal sealed partial class PeerSyncService
         }
     }
 
-    /// <summary>
-    /// Drops stale remote-machine <c>holder.json</c> records whenever fresh
-    /// online telemetry collected after the holder was written proves that
-    /// remote side is now live on a different account (or holding nothing).
-    /// Never touches a slot with credentials, transit files, a running login,
-    /// or an open remote hand-off journal.
-    /// </summary>
     private async Task ReconcileRemoteHoldersAsync(
         PeerTelemetrySnapshot snapshot,
         DateTimeOffset observedNotBefore,

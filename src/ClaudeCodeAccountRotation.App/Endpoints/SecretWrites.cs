@@ -4,13 +4,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Sequential writes to GitHub Actions secrets shared by Push API key and
-/// Assign to role / Assign roles. Secrets are written one at a time; a failed
-/// write leaves the rest to run, except a rate limit or a refusal by
-/// <c>maySend</c>, asked before each write, which marks every later write not
-/// sent without calling <see cref="ICiSecretWriter"/> again.
-/// </summary>
 internal static class SecretWrites
 {
     public const string RateLimitStop = "not sent, because an earlier write hit GitHub's rate limit";
@@ -62,10 +55,6 @@ internal static class SecretWrites
         return new SecretWriteBatch<TItem>(sent, failed, rateLimited);
     }
 
-    /// <summary>
-    /// Formats what was set and what was not, in the phrasing the endpoints
-    /// return to the page.
-    /// </summary>
     public static string Describe<TItem>(
         SecretWriteBatch<TItem> batch,
         AccountEmail account,
@@ -81,11 +70,6 @@ internal static class SecretWrites
     }
 }
 
-/// <summary>
-/// One batch of sequential secret writes: each write that succeeded with its
-/// UTC instant, each failure message, and whether any write hit GitHub's rate
-/// limit.
-/// </summary>
 internal sealed record SecretWriteBatch<TItem>(
     IReadOnlyList<(TItem Item, SecretTarget Secret, DateTimeOffset SetAt)> Sent,
     IReadOnlyList<string> Failed,

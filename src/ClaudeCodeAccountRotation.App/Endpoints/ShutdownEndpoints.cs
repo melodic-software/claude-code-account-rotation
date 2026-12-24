@@ -11,30 +11,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// <c>POST /api/shutdown</c> stops this process after the response is written.
-/// Both roles map it. The follower is started by the leader over <c>wsl.exe</c>
-/// and has no other stop path.
-/// <para>
-/// A switch or import that is in flight, an Assign roles job still sending
-/// (the leader's <see cref="AssignJobs"/>), or any other credential change
-/// holding the mutation gate, is refused with 409 and the process keeps running.
-/// Past the job check the leader admits no new Assign roles job, and admits
-/// them again if the stop is then refused (<see cref="AssignJobs.TryCloseAdmission"/>). The
-/// journals are only read. Startup reconciliation finishes or unwinds an open
-/// one; shutdown never rewrites it. A login does not hold the gate for the
-/// session, and this route does not ask whether one is running.
-/// </para>
-/// <para>
-/// <c>POST /api/stop</c> is the leader's alone and stops every configured side
-/// as well. The leader takes its gate and checks its journals first, so no
-/// switch can start between the two stops, then sends each side its own
-/// <c>/api/shutdown</c>. A side's 409 refuses the whole stop and the leader
-/// keeps running. A side that does not answer has nothing to drain, so the
-/// leader stops anyway. With more than one side configured it refuses before
-/// asking any of them.
-/// </para>
-/// </summary>
 internal static class ShutdownEndpoints
 {
     private const string SwitchOrImportInFlight = "a switch or import is in flight";
@@ -143,13 +119,8 @@ internal static class ShutdownEndpoints
         }
     }
 
-    /// <summary>What one side said to the leader's stop: <c>stopped</c>, or why it did not.</summary>
     internal sealed record SideStopView(string Side, string Detail);
 
-    /// <summary>
-    /// The journals this role registered. The follower has no switch journal,
-    /// and the leader has no import journal; resolving the other would throw.
-    /// </summary>
     private static async Task<bool> JournalOpenAsync(
         ClaudeCodeAccountRotationConfiguration configuration,
         IServiceProvider services,
@@ -163,7 +134,6 @@ internal static class ShutdownEndpoints
         return await LeaderJournalOpenAsync(services, cancellationToken);
     }
 
-    /// <summary>Whether any of the leader's switch journals is open.</summary>
     internal static async Task<bool> LeaderJournalOpenAsync(IServiceProvider services, CancellationToken cancellationToken) =>
         await services.GetRequiredService<SwitchJournal>().ReadOpenAsync(cancellationToken) is not null
         || await services.GetRequiredService<WslSwitchJournal>().ReadOpenAsync(cancellationToken) is not null

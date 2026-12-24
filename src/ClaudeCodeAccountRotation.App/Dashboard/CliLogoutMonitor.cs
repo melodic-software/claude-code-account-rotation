@@ -8,18 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-/// <summary>
-/// Remembers the one transition the live credential file can make from a parsed
-/// pair to a file that lacks tokens. The dashboard refresh and the state-file
-/// repair already read that file; this records what those reads find and does
-/// not poll on its own.
-/// <para>
-/// A missing file and a half-written file are not the transition. A later read
-/// that still lacks tokens does not log again and does not move the recorded
-/// time. A later read that parses a pair clears the record, so a following
-/// disappearance can be recorded again.
-/// </para>
-/// </summary>
 internal sealed partial class CliLogoutMonitor(
     ClaudeStateFile stateFile,
     SwitchOptions options,
@@ -31,7 +19,6 @@ internal sealed partial class CliLogoutMonitor(
     private bool _logged;
     private DateTimeOffset? _loggedOutAt;
 
-    /// <summary>When the logout was recorded, or null when none stands.</summary>
     public DateTimeOffset? LoggedOutAt
     {
         get
@@ -43,14 +30,12 @@ internal sealed partial class CliLogoutMonitor(
         }
     }
 
-    /// <summary>Whether <paramref name="exception"/> is the lacks-tokens failure. The message also names the file, so callers do not log it.</summary>
     public static bool IsTokenAbsence(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
         return exception.Message.Contains(CredentialPair.LacksTokensReason, StringComparison.Ordinal);
     }
 
-    /// <summary>A live read parsed a pair. Clears a recorded logout.</summary>
     public void ObservePair()
     {
         lock (_gate)
@@ -61,11 +46,6 @@ internal sealed partial class CliLogoutMonitor(
         }
     }
 
-    /// <summary>
-    /// A live read failed because the file lacks tokens. Records the time and
-    /// logs once when a pair was parsed before this, naming the account when
-    /// the state file or the owner record still has an address.
-    /// </summary>
     public async Task ObserveTokenAbsenceAsync(CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -107,11 +87,6 @@ internal sealed partial class CliLogoutMonitor(
         }
     }
 
-    /// <summary>
-    /// The card sentence for a recorded logout, measured against
-    /// <paramref name="now"/>. Same UTC day, the time of day; any other day, the
-    /// date with it, because a time alone reads as today.
-    /// </summary>
     public string? Sentence(DateTimeOffset now)
     {
         if (LoggedOutAt is not DateTimeOffset loggedOutAt)

@@ -9,16 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-/// <summary>
-/// What the page renders. No token field exists on any of these types.
-/// <para>
-/// <c>Banner</c> is the reconciliation banner. The page treats it as a warning
-/// and disables every Switch while it is set. <c>Setup</c> is a different
-/// field: one sentence naming the next control while the roster has no
-/// account that is not paused and is either live or already logged in. It
-/// disables nothing, and it is not a warnings-list entry.
-/// </para>
-/// </summary>
 internal sealed record DashboardView(
     LiveAccountView? LiveAccount,
     IReadOnlyList<AccountCardView> Accounts,
@@ -41,7 +31,6 @@ internal sealed record DashboardView(
     string? LocalSide = null,
     IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null);
 
-/// <summary>One reported side on a paired remote peer, sourced non-blockingly from <see cref="Fleet.PeerTelemetryCache"/>.</summary>
 internal sealed record RemotePeerSideView(
     string Side,
     bool Online,
@@ -49,7 +38,6 @@ internal sealed record RemotePeerSideView(
     string? Detail,
     bool CanRelease = false);
 
-/// <summary>Cached live status and sides of one paired remote peer for the dashboard rail and Fleet view.</summary>
 internal sealed record RemotePeerDashboardView(
     string MachineId,
     string Label,
@@ -63,7 +51,6 @@ internal sealed record RemotePeerDashboardView(
     IReadOnlyList<RemotePeerSideView> Sides,
     bool CanRemoteSwitch = false);
 
-/// <summary>One machine/side currently holding an account active across the fleet.</summary>
 internal sealed record AccountHolderView(
     string MachineId,
     string MachineLabel,
@@ -71,7 +58,6 @@ internal sealed record AccountHolderView(
     bool IsLocal,
     bool Online);
 
-/// <summary>Per-remote-side switch and release readiness for one account card.</summary>
 internal sealed record RemoteSwitchTargetView(
     string MachineId,
     string MachineLabel,
@@ -81,7 +67,6 @@ internal sealed record RemoteSwitchTargetView(
     bool CanRelease,
     string? Reason = null);
 
-/// <summary>Opt-in CI Console API key auto-rotation status as the page reads it.</summary>
 internal sealed record ApiKeyAutoRotationView(
     bool Enabled,
     int PollIntervalMinutes,
@@ -91,12 +76,6 @@ internal sealed record ApiKeyAutoRotationView(
     string? LastSummary,
     string? LastError);
 
-/// <summary>
-/// The lane catalog as the store holds it, never read for this view: whether
-/// one is configured and where, when it was read, the last read's failure,
-/// and each role, with no key secret for a role that is not keyed, then each
-/// configured extra token secret the catalog does not already list.
-/// </summary>
 internal sealed record LaneCatalogView(
     bool Configured,
     LaneCatalogSource? Source,
@@ -136,11 +115,9 @@ internal sealed record LaneCatalogView(
                 extra.TokenSecretName.ToLowerInvariant(), extra.Prefix, extra.Owner, extra.TokenSecretName, null, Keyed: false, ExtraCategory, [])))]);
     }
 
-    /// <summary>The category of an extra token secret, which the catalog does not list.</summary>
     public const string ExtraCategory = "extra";
 }
 
-/// <summary>One catalog role as the page reads it.</summary>
 internal sealed record LaneCatalogRoleView(
     string Id,
     string Prefix,
@@ -152,99 +129,10 @@ internal sealed record LaneCatalogRoleView(
     IReadOnlyList<string> Lanes,
     int CanonicalLaneCount = 0);
 
-/// <summary>
-/// One account's window past a threshold: <c>Window</c> is the window's label
-/// (5-hour, 7-day, or a model's weekly window), <c>Level</c> is <c>warning</c>
-/// or <c>critical</c>, and <c>Threshold</c> the percentage that level stands
-/// for. <c>AlertsComputedAt</c> on the dashboard says when the list was
-/// computed, null before it ever was; <c>AlertThresholds</c> are where a CI-role
-/// account's 7-day meter marks them. <c>BestSpare</c> is the account
-/// <see cref="UsageAlerts.BestSpare"/> names, the one the desktop notification
-/// names, from the figures the cards show now; null when none qualifies. The
-/// page offers Assign to best spare for it.
-/// </summary>
 internal sealed record AlertView(string Account, string Level, decimal Percent, decimal Threshold, string Window, string? BestSpare);
 
 internal sealed record LiveAccountView(string? Email, bool HasCredentials, string? Fingerprint);
 
-/// <summary>
-/// One account as the page renders it.
-/// <para>
-/// <c>Standing</c> and <c>NextResetAt</c> say where the server placed this card
-/// in the list and why, so the page states the wait without re-deriving it.
-/// <c>Standing</c> is the group the account is in, a lower-case word because the
-/// app configures no JSON enum converter, and <c>NextResetAt</c> is the instant
-/// the card sorted by: when the account frees up, or null when there is no wait
-/// to state or none that can be dated. <c>LimitedModel</c> is the label of the
-/// spent model-scoped window ("Fable") on a <c>model-limited</c> card, else null.
-/// </para>
-/// <para>
-/// <c>LoginExpiresAt</c> is when the login itself runs out: the
-/// <c>refreshTokenExpiresAt</c> of the account's credential pair, live or
-/// parked. <c>LoggedInAt</c> is when that login was last made: the
-/// <c>profileFetchedAt</c> the CLI stamped on the account block, read from the
-/// state file for the live account and from <c>profile.json</c> for a parked
-/// one. Either is null when its source is absent, carries no such instant, or
-/// cannot be read, and the page leaves that half of its line off.
-/// <c>LoginDead</c> says the token endpoint refused this card's parked refresh
-/// token whatever <c>LoginExpiresAt</c> says, so the page treats the login as
-/// expired: no Switch, and the login offered.
-/// <c>LoginPaused</c> says the pair holds the lapsing mark a run of
-/// unexplained 400s leaves: Switch stays offered, because the switch retries
-/// the login first, and the login is offered beside it.
-/// <c>LiveOn</c> names an online side that reports this parked account as its
-/// live one, or null. The page then offers no login here: that side holds a
-/// live family of the account, and a second one here is the duplicate the
-/// store refuses. A dead pair parked here is set aside by the next hand-off.
-/// </para>
-/// <para>
-/// <c>Slot</c> is what this account's slot in the shared store holds, as one
-/// plain lower-case word, or null when the store is not shared. It says where
-/// the pair is; <c>Chip</c> is how the page says it, in the vocabulary design
-/// 12 fixes: <c>live here</c>, <c>parked</c>, <c>in use by wsl</c> (with
-/// <c>(offline)</c> when that side is not answering) and
-/// <c>in transit to wsl</c>. A slot nothing has ever been parked in carries no
-/// chip, because the card's own credential word already says "needs login".
-/// </para>
-/// <para>
-/// <c>CanSwitchHere</c> and <c>OfferedTo</c> are the two switch controls'
-/// enabled state, decided here rather than in the browser: this side's Switch
-/// button, and the sides whose picker may offer this account. Both are false
-/// or empty for a pair another side holds or one in transit, which is R6's
-/// "the page disables the button"; the planner refuses it anyway when the
-/// button is bypassed.
-/// </para>
-/// <para>
-/// <c>HeldAway</c> is the one fact the page still branches on: a slot whose
-/// pair is on the other side has no login to renew and nothing to remove here.
-/// </para>
-/// <para>
-/// <c>CliLoggedOut</c> is the live card's blocking sentence when the live
-/// credential file went from a parsed pair to one that lacks tokens, or null.
-/// The sentence carries the UTC time of that read. While a logout stands, no
-/// card offers Switch: <c>CanSwitchHere</c> is false and <c>OfferedTo</c> is
-/// empty. Refresh and Pause are left as they are for every other blocking state.
-/// </para>
-/// <para>
-/// <c>LoggedOutOn</c> names the side whose CLI logged out of this account while
-/// that side held it, or null. <c>CliLoggedOut</c> then carries that side's
-/// sentence, and the page offers the login: a release of that side first,
-/// which frees the slot, then the ordinary login.
-/// </para>
-/// <para>
-/// <c>BrowserProfileWarning</c> is set when another roster entry names the same
-/// browser and browser profile directory as this card's roster entry, naming
-/// every other address that shares it so the operator can change one in Edit
-/// before logging in; null otherwise.
-/// </para>
-/// <para>
-/// Every optional member carries a default, so a route that hands back a card
-/// for an account nothing has read constructs one unchanged.
-/// </para>
-/// </summary>
-/// <summary>
-/// Token-free summary of one OAuth session family belonging to an account.
-/// </summary>
 internal sealed record SessionFamilyView(
     string Id,
     string State,
@@ -286,17 +174,6 @@ internal sealed record AccountCardView(
     string? PeerPullAvailableFrom = null,
     IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null);
 
-/// <summary>
-/// The roster entry behind a card, or null when the account is on the machine
-/// but not on the roster: that is the state Adopt exists to end.
-/// <para>
-/// <see cref="CiRoles"/> are the CI roles the account backs.
-/// <see cref="CiTokenGeneratedOn"/> is the date of its newest CI token, and is
-/// null on every card but those backing a token half or carrying a marker set
-/// by hand. <see cref="CiTokenSecret"/> names the token secret set last, and is
-/// null for a marker set by hand.
-/// </para>
-/// </summary>
 internal sealed record RosterEntryView(
     string Email,
     string? Alias,
@@ -317,14 +194,8 @@ internal sealed record RosterEntryView(
     bool ApiCreditExhausted = false,
     DateTimeOffset? ApiCreditResetsAt = null);
 
-/// <summary>A CI secret as the page reads it: its name, and exactly one of a repository or an organization.</summary>
 internal sealed record CiTokenSecretView(string Name, string? Repository, string? Organization);
 
-/// <summary>
-/// One CI role an account backs, as the page reads it: what to call it, where
-/// its secrets live, their names (no key secret for a token-only role), and when
-/// each half was set from this account.
-/// </summary>
 internal sealed record CiRoleView(
     string Name,
     string Prefix,
@@ -337,39 +208,14 @@ internal sealed record CiRoleView(
     DateOnly? KeySetOn,
     DateTimeOffset? KeySetAt);
 
-/// <summary>
-/// One browser profile the machine already has, for the roster's profile
-/// picker. The browser is lowercased the way a roster entry's is, so the page
-/// compares the two without knowing about .NET enum casing.
-/// </summary>
 internal sealed record BrowserProfileView(string Browser, string Directory, string Name, string? Email);
 
-/// <summary>
-/// One account's quota as the card shows it: where the newest figures came
-/// from, when they were taken, one row per bucket, and the usage-credits line.
-/// <para>
-/// A card is merged per bucket across every source that has numbers for the
-/// account (the live session's statusline tee, an on-demand read, a cached read
-/// from before the last restart), so <see cref="Source"/> and
-/// <see cref="CapturedAt"/> name the newest source that contributed a row and a
-/// row taken from an older one says so itself. Letting the newest whole snapshot
-/// win instead would blank the scoped row every time a live session writes the
-/// tee, which carries only two of the buckets.
-/// </para>
-/// </summary>
 internal sealed record UsageView(
     string? Source,
     DateTimeOffset? CapturedAt,
     IReadOnlyList<UsageLimitView> Limits,
     UsageCreditsView? Credits)
 {
-    /// <summary>
-    /// The card of an account nothing has numbers for: the rows the page always
-    /// shows, every one of them unknown, and no "as of" line. Shared, so a card
-    /// handed back by a roster edit carries the same shape a refreshed one does
-    /// and the always-three-rows invariant lives on the server rather than in the
-    /// browser.
-    /// </summary>
     public static UsageView Unread { get; } = new(
         Source: null,
         CapturedAt: null,
@@ -377,28 +223,6 @@ internal sealed record UsageView(
         Credits: null);
 }
 
-/// <summary>
-/// One bucket on a card: the generic row the page renders whatever the endpoint
-/// calls the window.
-/// <para>
-/// Three flags say what the row knows, and the page reads them in this order.
-/// <see cref="NotApplicable"/> true means the account's newest live usage read
-/// (not one restored from the cache) lists no such window, and nothing newer carries one: the plan has none (an
-/// Ultra plan has no 5-hour window), which renders as "n/a". The row is dated
-/// by that read, and <see cref="Known"/> stays false, so a page that predates
-/// the flag still reads it as unknown. <see cref="Known"/> false otherwise means
-/// no source carried this bucket at all, which renders as "unknown".
-/// <see cref="WindowReset"/> true means a source did carry
-/// it but the window has reset since it was captured, so <see cref="Percent"/>
-/// is null and the card says so rather than showing a figure that now measures
-/// nothing. Otherwise the percentage stands.
-/// </para>
-/// <para>
-/// <see cref="Source"/> and <see cref="CapturedAt"/> are set only when this row
-/// came from a different source than the card's own; otherwise the card's one
-/// "as of" line speaks for it.
-/// </para>
-/// </summary>
 internal sealed record UsageLimitView(
     string Kind,
     string Label,
@@ -411,7 +235,6 @@ internal sealed record UsageLimitView(
     bool WindowReset,
     bool NotApplicable = false)
 {
-    /// <summary>A row for a bucket no source carried: named and ordered, and admittedly unknown.</summary>
     public static UsageLimitView Unknown(UsageLimit bucket)
     {
         ArgumentNullException.ThrowIfNull(bucket);
@@ -428,7 +251,6 @@ internal sealed record UsageLimitView(
     }
 }
 
-/// <summary>The usage-credits block: whether extra usage is on, why not, and whether the spend limit stopped it.</summary>
 internal sealed record UsageCreditsView(bool Enabled, string? DisabledReason, bool SpendLimitReached);
 
 internal sealed record RefreshStateView(
@@ -439,28 +261,11 @@ internal sealed record RefreshStateView(
     DateTimeOffset? RecordedAt = null,
     string? RecoveryHint = null)
 {
-    /// <summary>Nothing has read this account yet, and nothing refused to.</summary>
     public static RefreshStateView Idle { get; } = new("idle", Message: null, RetryAt: null);
 }
 
-/// <summary>
-/// The pass as a whole rather than one card's share of it: whether one is
-/// running, when the host lockout that refuses every read lifts, and one line on
-/// what the last pass came to.
-/// </summary>
 internal sealed record RefreshView(bool InProgress, DateTimeOffset? LockedUntil, string? Summary);
 
-/// <summary>
-/// The buckets a card always shows a row for, in the order it shows them, as
-/// empty limits whose only job is to name and label a row no source carried.
-/// The raw kinds are the usage endpoint's own words, which is what lets a
-/// placeholder and a real row be recognized as the same bucket.
-/// <para>
-/// The scoped bucket is the generic weekly-scoped window with no display name,
-/// which <see cref="UsageLimit.Label"/> renders as "scoped". The model behind it
-/// is never named here: a card says what the endpoint called it, or nothing.
-/// </para>
-/// </summary>
 internal static class UsageBuckets
 {
     public static UsageLimit Session { get; } = Empty("session", LimitKind.Session);
@@ -475,12 +280,6 @@ internal static class UsageBuckets
         new(rawKind, kind, Group: null, Percent: 0, Severity: null, ResetsAt: null, ScopeDisplayName: null, IsActive: false);
 }
 
-/// <summary>
-/// A completed switch. <c>RemoteControlRestarted</c> is true when the switch
-/// restarted the Remote Control task under the incoming account;
-/// <c>RemoteControlWarning</c> says why a task that was running was not
-/// restarted, with the commands that restart it by hand.
-/// </summary>
 internal sealed record SwitchOutcomeView(
     string Now,
     string? ParkedAs,
@@ -491,25 +290,8 @@ internal sealed record SwitchOutcomeView(
     bool RemoteControlRestarted = false,
     string? RemoteControlWarning = null);
 
-/// <summary>
-/// The Remote Control task the page asks about before a switch: its name, or
-/// null when none is configured; whether it is running, or null with
-/// <c>Error</c> when that could not be read.
-/// </summary>
 internal sealed record RemoteControlView(string? Task, bool? Running, string? Error = null);
 
-/// <summary>
-/// A refused switch as the page reads it: the enum name, which is the stable
-/// handle an operator can search for, and one sentence saying what happened.
-/// <para>
-/// Every route that refuses a switch answers in this vocabulary, so the same
-/// refusal reads the same whether it came from this side's switch or the other
-/// side's. Every member is named and the default throws, following
-/// <see cref="DashboardAssembler"/>'s own rule for the wire: a member added
-/// later would otherwise reach the page as its bare enum name, which is the
-/// thing this type exists to stop.
-/// </para>
-/// </summary>
 internal sealed record SwitchRefusalView(
     string Refusal,
     string Message,
@@ -556,11 +338,6 @@ internal sealed record SwitchRefusalView(
     };
 }
 
-/// <summary>
-/// A login in flight, as the page sees it. The sign-in URL is an authorize URL
-/// and carries no token; the message comes from the runner's fixed vocabulary,
-/// so neither the one-time code nor the CLI's own output ever reaches here.
-/// </summary>
 internal sealed record LoginSessionView(
     string Id,
     string Email,
@@ -571,84 +348,37 @@ internal sealed record LoginSessionView(
     DateTimeOffset ExpiresAt,
     string? SessionFamily = null);
 
-/// <summary>
-/// One publication of the values held across requests. A reader that takes this
-/// reference sees the reconciliation report, the hand-off line, and the
-/// pre-switch windows together.
-/// <para>
-/// <c>HandOffBanner</c> is what the last hand-off reconciliation left
-/// standing, or null when it left nothing: a claim the other side has not
-/// answered for is a pair the operator can see nowhere else, since the slot is
-/// claimed and neither side holds it yet. It is a warning rather than the
-/// banner because it blocks nothing on this side; the account's own card
-/// already says <c>in-transit</c>.
-/// </para>
-/// <para>
-/// <c>PreSwitchWindows</c> is the windows the tee held immediately before
-/// the last switch this tool performed. A session that was mid-turn at switch
-/// time bills its response to the outgoing account and then writes those
-/// windows under the incoming account's name, so a snapshot still carrying
-/// these reset times belongs to the account that just left, whatever it says.
-/// Cleared by the first snapshot whose reset times differ.
-/// ponytail: in memory, like the reconciliation report beside it. A restart
-/// forgets the stash, and the worst case is one stale card until the next
-/// statusline write.
-/// </para>
-/// </summary>
 internal sealed record DashboardSnapshot(
     ReconciliationReport? LastReconciliation,
     string? HandOffBanner,
     PreSwitchWindows? PreSwitchWindows,
     ImmutableDictionary<SideName, PreSwitchWindows>? SidePreSwitchWindows = null)
 {
-    /// <summary>Nothing published yet.</summary>
     public static DashboardSnapshot Empty { get; } = new(null, null, null);
 
-    /// <summary>
-    /// The same marker for another side of this machine: the windows that
-    /// side's tee held just before the leader switched it. A session there that
-    /// was mid-turn writes them back under the incoming account's name exactly
-    /// as on Windows. Null removes the side's marker.
-    /// </summary>
     public DashboardSnapshot WithSidePreSwitchWindows(SideName side, PreSwitchWindows? windows)
     {
         ImmutableDictionary<SideName, PreSwitchWindows> markers = SidePreSwitchWindows ?? ImmutableDictionary<SideName, PreSwitchWindows>.Empty;
         return this with { SidePreSwitchWindows = windows is null ? markers.Remove(side) : markers.SetItem(side, windows) };
     }
 
-    /// <summary>Drops a side's marker when it is still the instance <paramref name="observed"/> names.</summary>
     public DashboardSnapshot WithoutObservedSidePreSwitchWindows(SideName side, PreSwitchWindows observed) =>
         SidePreSwitchWindows is { } markers && markers.TryGetValue(side, out PreSwitchWindows? current) && ReferenceEquals(current, observed)
             ? this with { SidePreSwitchWindows = markers.Remove(side) }
             : this;
 
-    /// <summary>
-    /// Drops the pre-switch marker when it is the instance <paramref name="observed"/>
-    /// names. A later switch can publish the same two reset times in a new instance;
-    /// record equality would treat that as the marker this poll observed and clear it.
-    /// </summary>
     public DashboardSnapshot WithoutObservedPreSwitchWindows(PreSwitchWindows observed) =>
         ReferenceEquals(PreSwitchWindows, observed)
             ? this with { PreSwitchWindows = null }
             : this;
 }
 
-/// <summary>
-/// The slot those values are published through. Writers swap in one
-/// <see cref="DashboardSnapshot"/>; readers copy that reference out.
-/// </summary>
 internal sealed class DashboardState
 {
     private DashboardSnapshot _published = DashboardSnapshot.Empty;
 
-    /// <summary>The latest publication.</summary>
     public DashboardSnapshot Read() => Volatile.Read(ref _published);
 
-    /// <summary>
-    /// Publishes the snapshot <paramref name="update"/> builds from the
-    /// publication it replaces. The function may run again when another write
-    /// lands first, so it only builds the next snapshot.
-    /// </summary>
     public void Publish(Func<DashboardSnapshot, DashboardSnapshot> update)
     {
         ArgumentNullException.ThrowIfNull(update);
@@ -667,7 +397,6 @@ internal sealed class DashboardState
     }
 }
 
-/// <summary>The outgoing account's last known reset times, kept only to disown them.</summary>
 internal sealed record PreSwitchWindows(DateTimeOffset? FiveHourResetsAt, DateTimeOffset? SevenDayResetsAt)
 {
     public bool StillCarriedBy(StatuslineSnapshot snapshot) =>

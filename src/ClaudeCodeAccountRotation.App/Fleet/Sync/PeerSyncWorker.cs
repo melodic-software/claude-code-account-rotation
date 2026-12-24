@@ -3,13 +3,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-/// <summary>Waits one interval or debounce window in <see cref="PeerSyncWorker"/>.</summary>
 internal delegate Task PeerSyncDelay(TimeSpan interval, CancellationToken cancellationToken);
 
-/// <summary>
-/// Background peer-sync loop running on a 15-second cadence plus immediate
-/// debounced pushes after local roster, usage, or switch mutations.
-/// </summary>
 internal sealed partial class PeerSyncWorker(
     PeerSyncService syncService,
     PeerSyncTrigger trigger,

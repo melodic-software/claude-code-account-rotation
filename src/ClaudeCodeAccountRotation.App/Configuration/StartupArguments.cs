@@ -4,7 +4,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>The command line: <c>--config &lt;path&gt;</c>, <c>--port &lt;n&gt;</c>, <c>--open</c>, <c>--read-ci-usage</c>, JSON CLI subcommands (<c>status</c>, <c>refresh</c>, <c>plan</c>, <c>rotate-ci</c>, <c>diagnostics</c>), <c>mcp</c>, <c>--version</c>, <c>--help</c>.</summary>
 internal sealed record StartupArguments(
     string? ConfigPath,
     int? Port,
