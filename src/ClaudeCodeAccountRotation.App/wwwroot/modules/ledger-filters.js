@@ -6,6 +6,8 @@ import { arrange } from "./roles.js";
 import { FILTER_RESET, MACHINE_FILTER_BUILTINS } from "./store.js";
 
 const MACHINE_DROPDOWN_PEER_THRESHOLD = 4;
+const SEARCH_DEBOUNCE_MS = 120;
+let flyoutSeq = 0;
 
 export function resolveEffectiveMachineFilter(machineFilter, dashboard) {
   const filter = String(machineFilter || "all").trim();
@@ -52,14 +54,24 @@ function baseMachineChoices(hasRemotePeers) {
 
 export function buildSearchBox(state, onStateChange, { focusKey, placeholder, label }) {
   const box = el("label", "search-box");
-  box.appendChild(icon("search", { size: 15, className: "search-icon" }));
+  box.appendChild(icon("search", { size: 14, className: "search-icon" }));
   const search = el("input");
   search.type = "search";
   search.setAttribute("data-focus-key", focusKey);
   search.placeholder = placeholder;
   search.setAttribute("aria-label", label);
   search.value = state.search || "";
-  search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
+  let timer = null;
+  search.addEventListener("input", () => {
+    const value = search.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (typeof document === "undefined") {
+        return;
+      }
+      onStateChange({ search: value, page: 1 });
+    }, SEARCH_DEBOUNCE_MS);
+  });
   box.appendChild(search);
   return box;
 }
@@ -73,6 +85,7 @@ export function buildMachineFilterControl(dashboard, state, onStateChange) {
     const label = el("label", "inline-select machine-filter-dropdown");
     label.appendChild(el("span", "select-prefix", "Machine"));
     const select = el("select", "machine-filter-select");
+    select.setAttribute("data-focus-key", "machine-filter-select");
     select.setAttribute("aria-label", "Filter by machine or readiness");
     for (const [val, text] of baseChoices) {
       const opt = el("option", null, text);
@@ -119,8 +132,14 @@ export function buildStatusChips(state, counts, onStateChange) {
   );
 }
 
-function appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailToggle) {
-  pop.appendChild(el("p", "flyout-heading", "Display options"));
+function appendDisplayToggles(options) {
+  const { pop, dashboard, state, onStateChange, includeRailToggle, headingId } = options;
+  const heading = el("p", "flyout-heading", "Display options");
+  heading.id = headingId;
+  pop.appendChild(heading);
+  const group = el("div", "flyout-toggle-group");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-labelledby", headingId);
   const hasPeers = (dashboard?.remotePeers || []).length > 0;
   const toggles = [
     ["group", "Group by standing", ""],
@@ -146,12 +165,15 @@ function appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailT
     box.addEventListener("change", () => onStateChange({ [key]: box.checked }));
     row.appendChild(box);
     row.appendChild(el("span", null, label));
-    pop.appendChild(row);
+    group.appendChild(row);
   }
+  pop.appendChild(group);
 }
 
 export function buildFiltersFlyout(options) {
   const { dashboard, state, onStateChange, filterFlyoutOpen, counts, includeRailToggle } = options;
+  flyoutSeq += 1;
+  const seq = flyoutSeq;
   const flyout = el("details", "filter-flyout");
   flyout.open = Boolean(filterFlyoutOpen);
   const summary = el("summary", "btn secondary sm");
@@ -164,26 +186,49 @@ export function buildFiltersFlyout(options) {
   flyout.appendChild(summary);
 
   const pop = el("div", "flyout-popover");
-  pop.appendChild(el("p", "flyout-heading", "Status"));
-  pop.appendChild(buildStatusChips(state, counts, onStateChange));
+  const statusHeading = el("p", "flyout-heading", "Status");
+  statusHeading.id = `flyout-status-${seq}`;
+  pop.appendChild(statusHeading);
+  const statusGroup = buildStatusChips(state, counts, onStateChange);
+  statusGroup.setAttribute("role", "group");
+  statusGroup.setAttribute("aria-labelledby", statusHeading.id);
+  pop.appendChild(statusGroup);
 
-  pop.appendChild(el("p", "flyout-heading", "Location and role"));
+  const locHeading = el("p", "flyout-heading", "Location and role");
+  locHeading.id = `flyout-loc-${seq}`;
+  pop.appendChild(locHeading);
   const locations = [
     ["all", "All"],
     ["live", "Active now"],
     ["parked", "Parked"],
     ["ci", "CI enabled"],
   ];
-  pop.appendChild(
-    appendFilterChips(el("div", "chip-group"), locations, state.locationFilter, (locationFilter) =>
-      onStateChange({ locationFilter, page: 1 }),
-    ),
+  const locGroup = appendFilterChips(
+    el("div", "chip-group"),
+    locations,
+    state.locationFilter,
+    (locationFilter) => onStateChange({ locationFilter, page: 1 }),
   );
+  locGroup.setAttribute("role", "group");
+  locGroup.setAttribute("aria-labelledby", locHeading.id);
+  pop.appendChild(locGroup);
 
-  pop.appendChild(el("p", "flyout-heading", "Machine and readiness"));
-  pop.appendChild(buildMachineFilterControl(dashboard, state, onStateChange));
+  const machineHeading = el("p", "flyout-heading", "Machine and readiness");
+  machineHeading.id = `flyout-machine-${seq}`;
+  pop.appendChild(machineHeading);
+  const machineCtrl = buildMachineFilterControl(dashboard, state, onStateChange);
+  machineCtrl.setAttribute("role", "group");
+  machineCtrl.setAttribute("aria-labelledby", machineHeading.id);
+  pop.appendChild(machineCtrl);
 
-  appendDisplayToggles(pop, dashboard, state, onStateChange, includeRailToggle);
+  appendDisplayToggles({
+    pop,
+    dashboard,
+    state,
+    onStateChange,
+    includeRailToggle,
+    headingId: `flyout-display-${seq}`,
+  });
 
   const resetRow = el("div", "flyout-foot");
   resetRow.appendChild(

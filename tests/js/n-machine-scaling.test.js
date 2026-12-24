@@ -414,7 +414,7 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
   const { liveHoldersMap, refused, smartFillAssignments } = await loadMod("assign-logic.js");
   const { buildQuickActionsSection } = await loadMod("drawer-forms.js");
 
-  assert.equal(refused(null), "Refused: unknown reason");
+  assert.equal(refused(null), "Could not complete action. Try again or check Fleet diagnostics.");
   assert.equal(localMachineLabel({}), "This machine");
   assert.equal(localNativeSideName({}), "local");
   assert.equal(shortSideLabel(""), "Local");
@@ -532,7 +532,7 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
     ["offline-held@example.com"],
   );
   assert.equal(fleetSummary(dash.accounts, NOW, dash).usable, 2);
-  assert.equal(sentence(offlineHeld, NOW, dash).text, "Needs login");
+  assert.equal(sentence(offlineHeld, NOW, dash).text, "Needs sign-in");
   assert.equal(sentence(onlineHeld, NOW, dash).text, "Usable now");
 
   const normalizedOfflineHolders = accountHolders(offlineHeld, dash);

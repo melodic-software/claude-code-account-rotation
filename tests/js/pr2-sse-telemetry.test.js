@@ -680,7 +680,7 @@ test("refreshLiveAgoNodes updates elapsed text while preserving prefix and suffi
     assert.equal(diagHint.textContent, "Last usage read 15\u00a0min ago.");
 
     const usageReadDd = host.findAll((n) => Boolean(n.dataset?.liveAgo))[0];
-    assert.match(usageReadDd.textContent, /^as of .+, 15\u00a0min ago via refresh$/);
+    assert.match(usageReadDd.textContent, /^As of .+, 15\u00a0min ago via refresh$/);
   } finally {
     globalThis.document = prevDoc;
   }

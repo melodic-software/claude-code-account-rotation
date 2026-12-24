@@ -176,9 +176,12 @@ internal sealed partial class RosterFile : IDisposable
                 _path,
                 ToJson(result.Merged.Roster, result.Merged.Metadata),
                 cancellationToken);
-            changedBefore = local.Roster;
-            changedAfter = result.Merged.Roster;
-            rolesChanged = RolesDiffer(local.Roster, result.Merged.Roster);
+            if (!local.Roster.Entries.SequenceEqual(result.Merged.Roster.Entries))
+            {
+                changedBefore = local.Roster;
+                changedAfter = result.Merged.Roster;
+                rolesChanged = RolesDiffer(local.Roster, result.Merged.Roster);
+            }
         }
         finally
         {

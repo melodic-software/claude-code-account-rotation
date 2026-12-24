@@ -54,7 +54,7 @@ import { buildSmartRotatePayload } from "./ui/usage-alerts.js";
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
     return icon("alertCircle", {
-      size: 15,
+      size: 14,
       className: "glyph crit",
       title: "Critical issue",
       label: "Critical issue",
@@ -62,7 +62,7 @@ function statusGlyph(tone, burnNow, isPaused) {
   }
   if (tone === "warn" || tone === "high") {
     return icon("alertTriangle", {
-      size: 15,
+      size: 14,
       className: `glyph ${tone}`,
       title: "Needs attention",
       label: "Needs attention",
@@ -70,7 +70,7 @@ function statusGlyph(tone, burnNow, isPaused) {
   }
   if (burnNow) {
     return icon("flame", {
-      size: 15,
+      size: 14,
       className: "glyph burn",
       title: "Burn now: expiring headroom",
       label: "Burn now",
@@ -403,7 +403,7 @@ function buildRowActionsCell(ctx) {
   inspectBtn.type = "button";
   inspectBtn.setAttribute("aria-label", `Inspect ${uniqueName(account, accounts)}`);
   inspectBtn.title = "Account details and actions";
-  inspectBtn.appendChild(icon("chevronRight", { size: 15 }));
+  inspectBtn.appendChild(icon("chevronRight", { size: 14 }));
   inspectBtn.addEventListener("click", (event) => {
     event.stopPropagation();
     onInspect(account.email);
@@ -417,6 +417,12 @@ function buildDiagLockBtn(opts) {
   btn.type = "button";
   btn.dataset.actionKey = opts.actionKey;
   btn.disabled = opts.busy || opts.locked;
+  if (opts.locked) {
+    btn.setAttribute("data-base-disabled", "true");
+  }
+  if (opts.title) {
+    btn.title = opts.title;
+  }
   if (opts.busy) {
     btn.setAttribute("aria-busy", "true");
     const spin = el("span", "spinner");
@@ -444,6 +450,9 @@ function buildDiagActions({ account, dashboard, at, api, onInspect }) {
       actionKey: refreshKey,
       busy: Boolean(api?.isActionInFlight?.(refreshKey)),
       locked: refreshLocked,
+      title: refreshLocked
+        ? "Refresh already running or cooling down"
+        : "Refresh usage for this account",
       label: "Refresh usage",
       onClick: () => api?.refreshAccount?.(account.email),
     }),
@@ -474,7 +483,7 @@ function buildDiagActions({ account, dashboard, at, api, onInspect }) {
 }
 
 function buildDiagnosticPane(options) {
-  const { account, dashboard, at, diagId } = options;
+  const { account, dashboard, at, diagId, colSpan } = options;
   const diag = accountDiagnostic(account, dashboard, at);
   const holders = accountHolders(account, dashboard);
   const age = usageAge(account, at);
@@ -483,6 +492,7 @@ function buildDiagnosticPane(options) {
   pane.setAttribute("role", "row");
 
   const grid = buildCell("diag-grid");
+  grid.setAttribute("aria-colspan", String(colSpan));
 
   const statusCol = el("div");
   statusCol.appendChild(el("div", "diag-label", "Diagnostic status"));
@@ -615,7 +625,9 @@ function buildAccountRow(ctx) {
   const expandBtn = el("button", "row-expand-btn", isExpanded ? "\u25be" : "\u25b8");
   expandBtn.type = "button";
   expandBtn.setAttribute("aria-expanded", String(isExpanded));
-  expandBtn.setAttribute("aria-controls", diagId);
+  if (isExpanded) {
+    expandBtn.setAttribute("aria-controls", diagId);
+  }
   expandBtn.setAttribute("aria-label", `Toggle diagnostics for ${label}`);
   expandBtn.title = isExpanded ? "Hide diagnostics" : "Show diagnostics";
   expandBtn.addEventListener("click", (event) => {
@@ -667,8 +679,9 @@ function buildAccountRow(ctx) {
     onInspect(account.email);
   });
 
+  const colSpan = show5h ? 6 : 5;
   const diagPane = isExpanded
-    ? buildDiagnosticPane({ account, dashboard, at, api, onInspect, diagId })
+    ? buildDiagnosticPane({ account, dashboard, at, api, onInspect, diagId, colSpan })
     : null;
 
   return { rowEl, diagPane };
@@ -764,10 +777,11 @@ function buildLedgerHeader(show5h, sort, groups) {
   return header;
 }
 
-function buildGroupHeader(heading) {
+function buildGroupHeader(heading, colSpan) {
   const gh = el("div", `ledger-group ${heading.key}`);
   gh.setAttribute("role", "row");
   const cell = buildCell();
+  cell.setAttribute("aria-colspan", String(colSpan));
   cell.appendChild(el("span", "g-label", heading.label));
   cell.appendChild(el("span", "g-count", ` \u00b7 ${heading.count}`));
   if (heading.meaning) {
@@ -777,51 +791,52 @@ function buildGroupHeader(heading) {
   return gh;
 }
 
+function buildLedgerEmptyRow({ accounts, colSpan, onStateChange, onAddAccount }) {
+  const empty = el("div", "ledger-empty");
+  empty.setAttribute("role", "row");
+  const msgCell = buildCell();
+  if (accounts.length) {
+    msgCell.setAttribute("aria-colspan", String(colSpan - 1));
+    msgCell.appendChild(el("p", null, "No accounts match the active filters."));
+    empty.appendChild(msgCell);
+    const resetCell = buildCell();
+    resetCell.appendChild(
+      actionButton("Reset filters", "btn secondary sm", () => onStateChange({ ...FILTER_RESET })),
+    );
+    empty.appendChild(resetCell);
+    return empty;
+  }
+  msgCell.setAttribute("aria-colspan", String(onAddAccount ? colSpan - 1 : colSpan));
+  msgCell.appendChild(
+    el(
+      "p",
+      null,
+      "No accounts on the roster yet. Add an account to start tracking quota and switching.",
+    ),
+  );
+  empty.appendChild(msgCell);
+  if (onAddAccount) {
+    const ctaCell = buildCell();
+    ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
+    empty.appendChild(ctaCell);
+  }
+  return empty;
+}
+
 function buildLedgerBody(ctx) {
-  const {
-    paged,
-    accounts,
-    dashboard,
-    sides,
-    groups,
-    state,
-    api,
-    show5h,
-    at,
-    onStateChange,
-    onInspect,
-    onAddAccount,
-  } = ctx;
+  const { paged, accounts, dashboard, sides, groups, state, api, show5h, at, onStateChange } = ctx;
+  const colSpan = show5h ? 6 : 5;
   const body = el("div", "ledger-body");
   body.setAttribute("role", "rowgroup");
   if (!paged.slice.length) {
-    const empty = el("div", "ledger-empty");
-    empty.setAttribute("role", "row");
-    const msgCell = buildCell();
-    if (accounts.length) {
-      msgCell.appendChild(el("p", null, "No accounts match the active filters."));
-      empty.appendChild(msgCell);
-      const resetCell = buildCell();
-      resetCell.appendChild(
-        actionButton("Reset filters", "btn secondary sm", () => onStateChange({ ...FILTER_RESET })),
-      );
-      empty.appendChild(resetCell);
-    } else {
-      msgCell.appendChild(
-        el(
-          "p",
-          null,
-          "No accounts on the roster yet. Add an account to start tracking quota and switching.",
-        ),
-      );
-      empty.appendChild(msgCell);
-      if (onAddAccount) {
-        const ctaCell = buildCell();
-        ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
-        empty.appendChild(ctaCell);
-      }
-    }
-    body.appendChild(empty);
+    body.appendChild(
+      buildLedgerEmptyRow({
+        accounts,
+        colSpan,
+        onStateChange,
+        onAddAccount: ctx.onAddAccount,
+      }),
+    );
     return body;
   }
   const next = recommended(
@@ -835,7 +850,7 @@ function buildLedgerBody(ctx) {
   let rowIndex = 0;
   for (const item of paged.slice) {
     if (state.group && item.groupHeading && item.groupHeading.key !== lastGroup) {
-      body.appendChild(buildGroupHeader(item.groupHeading));
+      body.appendChild(buildGroupHeader(item.groupHeading, colSpan));
       lastGroup = item.groupHeading.key;
     }
     const { rowEl, diagPane } = buildAccountRow({
@@ -852,7 +867,7 @@ function buildLedgerBody(ctx) {
       nextEmail,
       show5h,
       onStateChange,
-      onInspect,
+      onInspect: ctx.onInspect,
     });
     rowIndex += 1;
     body.appendChild(rowEl);
@@ -919,6 +934,7 @@ export function renderLedgerGrid(options) {
   if (matrixScroll) {
     wrapper.dataset.matrixScroll = "true";
     const hint = el("div", "ledger-scroll-hint", "Scroll right \u2192 to reach all peers");
+    hint.hidden = true;
     hint.setAttribute("aria-hidden", "true");
     wrapper.appendChild(hint);
   }

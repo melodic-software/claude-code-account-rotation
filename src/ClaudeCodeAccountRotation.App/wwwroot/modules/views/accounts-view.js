@@ -18,14 +18,15 @@ import { filterCounts, refused } from "../roles.js";
 
 const HISTORY_PAGE_LIMIT = 25;
 const HISTORY_LOOKBACK_DAYS = 30;
+const HISTORY_FILTER_DEBOUNCE_MS = 120;
 const MS_PER_DAY = 86400000;
 
 function oldCredentialReadLine(entries) {
   if (!Array.isArray(entries)) {
     const suffix = typeof entries?.failed === "number" ? ` (HTTP ${entries.failed})` : "";
-    return `Could not read the old credentials${suffix}`;
+    return `Could not read old credential files${suffix}. Click Reload to try again.`;
   }
-  return entries.length ? null : "No old credentials are kept.";
+  return entries.length ? null : "No old credential files found.";
 }
 
 function normalizeHistoryBatch(payload) {
@@ -169,10 +170,12 @@ function mergeDeduplicatedHistory(primary, secondary) {
   return combined.sort(compareHistoryDesc);
 }
 
-function populateHistoryList(list, historyState, historyFilter) {
+function populateHistoryList(list, historyState, historyFilter, onClearFilter) {
   if (!historyState?.ok) {
     const suffix = historyState?.status ? ` (HTTP ${historyState.status})` : "";
-    list.appendChild(el("li", null, `Could not read the history${suffix}`));
+    list.appendChild(
+      el("li", null, `Could not read role activity history${suffix}. Click Reload to try again.`),
+    );
     return;
   }
   const entries = historyState.entries || [];
@@ -189,7 +192,13 @@ function populateHistoryList(list, historyState, historyFilter) {
     const emptyMsg = historyState.hasMore
       ? "No match in the loaded entries. Load more to search older changes."
       : "No role changes match the current filter.";
-    list.appendChild(el("li", "muted", emptyMsg));
+    const li = el("li", "muted history-empty");
+    li.appendChild(el("span", null, emptyMsg));
+    if (needle && onClearFilter) {
+      li.appendChild(document.createTextNode(" "));
+      li.appendChild(actionButton("Clear filter", "btn quiet sm", onClearFilter));
+    }
+    list.appendChild(li);
     return;
   }
   for (const entry of matched) {
@@ -228,13 +237,99 @@ function buildCleanupItem(entry, selectedPaths, onSelectionChange) {
   return li;
 }
 
+async function fetchOldCredsPayload(api, signal) {
+  if (typeof api?.fetchOldCredentials === "function") {
+    return {
+      ok: true,
+      value: await api.fetchOldCredentials(signal ? { signal } : undefined),
+    };
+  }
+  if (typeof api?.send !== "function") {
+    return { ok: false, value: null };
+  }
+  try {
+    const res = signal
+      ? await api.send("/api/old-credentials", "GET", null, { signal })
+      : await api.send("/api/old-credentials", "GET", null);
+    return {
+      ok: true,
+      value: res?.ok ? res.body : { failed: res?.status || true },
+    };
+  } catch {
+    return signal?.aborted ? { ok: false, value: null } : { ok: true, value: { failed: true } };
+  }
+}
+
+function collectSelectedOldCreds(list, entries, selectedOldCredPaths) {
+  const checkedBoxes = Array.from(list.querySelectorAll?.("input:checked") || []);
+  if (checkedBoxes.length) {
+    return checkedBoxes.map((box) => ({
+      path: box.value,
+      area: box.dataset.area,
+    }));
+  }
+  return entries
+    .filter((entry) => selectedOldCredPaths.has(entry.path))
+    .map((entry) => ({ path: entry.path, area: entry.area }));
+}
+
+function reportDeleteOldCredsOutcome(api, res) {
+  if (!res.ok) {
+    api.showToast(refused(res.body), "error");
+    return;
+  }
+  const deletedCount = res.body.deleted.length;
+  const kept = res.body.refused.length;
+  const keptPart = kept ? `; ${kept} could not be deleted` : "";
+  api.showToast(
+    `Deleted ${pluralize(deletedCount, "old credential file")}${keptPart}.`,
+    kept ? "error" : "ok",
+  );
+}
+
+async function submitDeleteOldCreds(api, paths, actionKey) {
+  let handledOutcome = false;
+  try {
+    const result = await api.mutate(
+      "/api/old-credentials/delete",
+      "POST",
+      { paths, confirm: true },
+      (res) => {
+        handledOutcome = true;
+        reportDeleteOldCredsOutcome(api, res);
+      },
+      actionKey,
+    );
+    if (result?.skipped) {
+      api.showToast("Delete is already in progress. Try again in a moment.", "error");
+      return false;
+    }
+    if (result?.failed && !handledOutcome) {
+      api.showToast("Could not delete the selected old credential files.", "error");
+      return false;
+    }
+    return true;
+  } catch (error) {
+    if (!handledOutcome) {
+      api.showToast(
+        `Could not delete the selected old credential files: ${String(error?.message || error)}`,
+        "error",
+      );
+    }
+    return false;
+  }
+}
+
 export function createAccountsView() {
   let oldCreds = null;
   let oldCredsLoaded = false;
+  let oldCredsAbort = null;
+  let oldCredsGen = 0;
   let historyState = null;
   let historyLoaded = false;
   let historyTailLoaded = false;
   let historyFilter = "";
+  let historyFilterTimer = null;
   let historyLoadingMore = false;
   let historyGen = 0;
   let invalidationInFlight = false;
@@ -253,15 +348,17 @@ export function createAccountsView() {
   }
 
   async function reloadOldCreds(api) {
-    if (typeof api?.fetchOldCredentials === "function") {
-      oldCreds = await api.fetchOldCredentials();
-    } else if (typeof api?.send === "function") {
-      try {
-        const res = await api.send("/api/old-credentials", "GET", null);
-        oldCreds = res?.ok ? res.body : { failed: res?.status || true };
-      } catch {
-        oldCreds = { failed: true };
-      }
+    oldCredsAbort?.abort?.();
+    oldCredsAbort = typeof AbortController === "function" ? new AbortController() : null;
+    const signal = oldCredsAbort?.signal;
+    oldCredsGen += 1;
+    const gen = oldCredsGen;
+    const fetched = await fetchOldCredsPayload(api, signal);
+    if (gen !== oldCredsGen || signal?.aborted) {
+      return;
+    }
+    if (fetched.ok) {
+      oldCreds = fetched.value;
     }
     oldCredsLoaded = true;
     pruneSelectedOldCreds();
@@ -310,7 +407,7 @@ export function createAccountsView() {
   function mergeHistoryPage(nextPage, api) {
     if (!nextPage.ok) {
       api.showToast?.(
-        `Could not load more history${nextPage.status ? ` (HTTP ${nextPage.status})` : ""}.`,
+        `Could not load more history${nextPage.status ? ` (HTTP ${nextPage.status})` : ""}. Try again.`,
         "error",
       );
       return;
@@ -375,52 +472,77 @@ export function createAccountsView() {
   function buildCleanupFooter(entries, list, api, onRerender) {
     const foot = el("div", "cleanup-foot");
     const countLabel = el("span", "muted cleanup-count");
-    function updateCount() {
+    const deleteActionKey = "accounts:delete-old-creds";
+    let deleting = Boolean(api?.isActionInFlight?.(deleteActionKey));
+
+    const delBtn = el("button", "btn danger sm");
+    delBtn.type = "button";
+    delBtn.dataset.actionKey = deleteActionKey;
+    const setDeleteBusy = (busy) => {
+      deleting = busy;
+      delBtn.replaceChildren();
+      if (busy) {
+        delBtn.setAttribute("aria-busy", "true");
+        const spin = el("span", "spinner");
+        spin.setAttribute("aria-hidden", "true");
+        delBtn.appendChild(spin);
+      } else {
+        delBtn.removeAttribute("aria-busy");
+      }
+      delBtn.appendChild(el("span", null, "Delete selected"));
+    };
+    setDeleteBusy(deleting);
+
+    function currentSelectedCount() {
       const checkedCount = list.querySelectorAll
         ? list.querySelectorAll("input:checked").length
         : selectedOldCredPaths.size;
-      const count = checkedCount || selectedOldCredPaths.size;
-      countLabel.textContent = `${count} selected`;
+      return checkedCount || selectedOldCredPaths.size;
     }
-    updateCount();
-    foot.appendChild(countLabel);
 
-    const delBtn = actionButton("Delete selected", "btn danger sm", async () => {
-      const checkedBoxes = Array.from(list.querySelectorAll?.("input:checked") || []);
-      const chosen = checkedBoxes.length
-        ? checkedBoxes.map((box) => ({ path: box.value, area: box.dataset.area }))
-        : entries
-            .filter((entry) => selectedOldCredPaths.has(entry.path))
-            .map((entry) => ({ path: entry.path, area: entry.area }));
+    function updateCount() {
+      const count = currentSelectedCount();
+      countLabel.textContent = `${count} selected`;
+      const noneSelected = count === 0;
+      delBtn.toggleAttribute("data-base-disabled", noneSelected);
+      delBtn.disabled = noneSelected || deleting;
+      delBtn.title = noneSelected
+        ? "Select files to delete"
+        : `Delete ${pluralize(count, "selected old credential file")}`;
+    }
+
+    delBtn.addEventListener("click", async () => {
+      const chosen = collectSelectedOldCreds(list, entries, selectedOldCredPaths);
       const paths = chosen.map((entry) => entry.path);
       if (!paths.length) {
-        api.showToast("Select the files to delete first.", "error");
+        api.showToast("Select files to delete first.", "error");
         return;
       }
       const ask = api.confirm || confirmAction;
       const ok = await ask({
         title: `Delete ${pluralize(chosen.length, "old credential file")}?`,
         body: oldCredentialQuestion(chosen),
-        confirmLabel: "Delete files",
+        confirmLabel: chosen.length === 1 ? "Delete file" : "Delete files",
         tone: "danger",
       });
       if (!ok) {
         return;
       }
-      delBtn.disabled = true;
-      await api.mutate("/api/old-credentials/delete", "POST", { paths, confirm: true }, (res) => {
-        if (!res.ok) {
-          api.showToast(refused(res.body), "error");
-          return;
+      setDeleteBusy(true);
+      updateCount();
+      try {
+        if (await submitDeleteOldCreds(api, paths, deleteActionKey)) {
+          await reloadOldCreds(api);
         }
-        const kept = res.body.refused.length;
-        const keptPart = kept ? `; ${kept} could not be deleted` : "";
-        api.showToast(`Deleted ${res.body.deleted.length}${keptPart}.`, kept ? "error" : "ok");
-      });
-      await reloadOldCreds(api);
-      delBtn.disabled = false;
-      onRerender();
+      } finally {
+        setDeleteBusy(false);
+        updateCount();
+        onRerender();
+      }
     });
+
+    updateCount();
+    foot.appendChild(countLabel);
     foot.appendChild(delBtn);
     return { foot, updateCount };
   }
@@ -434,10 +556,12 @@ export function createAccountsView() {
       "btn secondary sm",
       async () => {
         loadBtn.disabled = true;
+        loadBtn.setAttribute("aria-busy", "true");
         try {
           await reloadOldCreds(api);
         } finally {
           loadBtn.disabled = false;
+          loadBtn.removeAttribute("aria-busy");
           onRerender();
         }
       },
@@ -485,10 +609,12 @@ export function createAccountsView() {
       "btn secondary sm",
       async () => {
         loadBtn.disabled = true;
+        loadBtn.setAttribute("aria-busy", "true");
         try {
           await reloadHistoryFirstPage(api);
         } finally {
           loadBtn.disabled = false;
+          loadBtn.removeAttribute("aria-busy");
           onRerender();
         }
       },
@@ -503,6 +629,9 @@ export function createAccountsView() {
       return card;
     }
 
+    const list = el("ul", "history-list");
+    list.dataset.scrollKey = "accounts-history-list";
+
     const toolbar = el("div", "history-toolbar");
     const filterInput = el("input", "history-filter-input");
     filterInput.type = "search";
@@ -510,16 +639,30 @@ export function createAccountsView() {
     filterInput.placeholder = "Filter by role, account, or org";
     filterInput.setAttribute("aria-label", "Filter role activity log");
     filterInput.value = historyFilter;
+
+    const refreshHistoryList = () => {
+      if (typeof document === "undefined") {
+        return;
+      }
+      list.replaceChildren();
+      populateHistoryList(list, historyState, historyFilter, () => {
+        clearTimeout(historyFilterTimer);
+        historyFilter = "";
+        filterInput.value = "";
+        refreshHistoryList();
+        filterInput.focus?.({ preventScroll: true });
+      });
+    };
+
     filterInput.addEventListener("input", () => {
       historyFilter = filterInput.value;
-      onRerender();
+      clearTimeout(historyFilterTimer);
+      historyFilterTimer = setTimeout(refreshHistoryList, HISTORY_FILTER_DEBOUNCE_MS);
     });
     toolbar.appendChild(filterInput);
     card.appendChild(toolbar);
 
-    const list = el("ul", "history-list");
-    list.dataset.scrollKey = "accounts-history-list";
-    populateHistoryList(list, historyState, historyFilter);
+    refreshHistoryList();
     card.appendChild(list);
 
     if (historyState?.ok && historyState.hasMore && historyState.nextCursor) {
@@ -539,6 +682,7 @@ export function createAccountsView() {
   }
 
   function render(ctx) {
+    clearTimeout(historyFilterTimer);
     const {
       dashboard,
       sides,

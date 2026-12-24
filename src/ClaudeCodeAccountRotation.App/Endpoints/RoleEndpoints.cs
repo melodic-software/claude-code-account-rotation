@@ -30,7 +30,7 @@ internal static partial class RoleEndpoints
             Result<LaneCatalog, string> read = await laneCatalog.RefreshAsync(cancellationToken);
             return read.IsSuccess
                 ? Results.Ok(LaneCatalogView.Of(laneCatalog))
-                : Results.Json(new { refusal = "CatalogUnreadable", error = read.Error }, statusCode: StatusCodes.Status409Conflict);
+                : EndpointRefusals.Refused("CatalogUnreadable", read.Error);
         });
 
         mutations.MapPost("/roles/check", static async (

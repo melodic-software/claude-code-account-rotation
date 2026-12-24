@@ -180,7 +180,10 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
         }
     }
 
-    public UsageSnapshot MergeSnapshot(UsageSnapshot incoming)
+    public UsageSnapshot MergeSnapshot(UsageSnapshot incoming) =>
+        MergeSnapshotWithStatus(incoming).Merged;
+
+    public (UsageSnapshot Merged, bool Updated) MergeSnapshotWithStatus(UsageSnapshot incoming)
     {
         ArgumentNullException.ThrowIfNull(incoming);
         UsageSnapshot mergedSnapshot;
@@ -195,6 +198,8 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
             mergedSnapshot = merged.Current;
             updated = prior is null
                 || mergedSnapshot.CapturedAt > prior.Current.CapturedAt
+                || mergedSnapshot.Source != prior.Current.Source
+                || mergedSnapshot.ExtraUsage != prior.Current.ExtraUsage
                 || !prior.Current.Limits.SequenceEqual(mergedSnapshot.Limits);
         }
 
@@ -206,7 +211,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
             });
         }
 
-        return mergedSnapshot;
+        return (mergedSnapshot, updated);
     }
 
     public UsageSnapshot? ObservedFor(AccountEmail account)

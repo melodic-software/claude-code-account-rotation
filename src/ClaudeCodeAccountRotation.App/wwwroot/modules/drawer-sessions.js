@@ -1,5 +1,118 @@
 import { actionButton, el, iconTextButton } from "./dom.js";
 import { MAX_SESSION_FAMILIES, multiActiveBadge } from "./domain.js";
+import { refused } from "./roles.js";
+
+let panelStatusSeq = 0;
+
+export function createPanelStatus(text = "") {
+  panelStatusSeq += 1;
+  const node = el("p", "muted panel-status", text);
+  node.id = `panel-status-${panelStatusSeq}`;
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-live", "polite");
+  return node;
+}
+
+export function setStatusInfo(status, text, input) {
+  status.className = "muted panel-status";
+  status.setAttribute("role", "status");
+  status.textContent = text;
+  if (input) {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+  }
+}
+
+export function setStatusError(status, text, input) {
+  status.className = "panel-status say crit";
+  status.setAttribute("role", "alert");
+  status.textContent = text;
+  if (input) {
+    input.setAttribute("aria-invalid", "true");
+    if (status.id) {
+      input.setAttribute("aria-describedby", status.id);
+    }
+    input.focus?.({ preventScroll: true });
+  }
+}
+
+export function clearInvalidOnInput(input) {
+  input.addEventListener("input", () => {
+    if (input.getAttribute("aria-invalid") === "true") {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  });
+}
+
+function waitWithAbort(ms, signal) {
+  if (signal?.aborted) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const done = (ok) => {
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => done(false);
+    const timer = setTimeout(() => done(true), ms);
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+  });
+}
+
+async function pollNextCiSession(options) {
+  const { id, status, api, pollIntervalMs, signal } = options;
+  setStatusInfo(status, "Still working: waiting on claude setup-token and gh...");
+  if (!(await waitWithAbort(pollIntervalMs, signal)) || signal?.aborted) {
+    return { aborted: true };
+  }
+  const next = await api.send(`/api/ci-token-sessions/${encodeURIComponent(id)}`, "GET", null, {
+    signal,
+  });
+  if (signal?.aborted) {
+    return { aborted: true };
+  }
+  if (!next.ok) {
+    setStatusError(status, refused(next.body));
+    return { failed: true };
+  }
+  return { session: next.body };
+}
+
+export async function pollCiTokenSettlement(options) {
+  const { initialSession, status, account, api, maxSettleMs, signal, onClose } = options;
+  const startedAt = Date.now();
+  let current = initialSession;
+  while (current.state === "Pending") {
+    if (signal?.aborted) {
+      return;
+    }
+    if (Date.now() - startedAt >= maxSettleMs) {
+      setStatusError(
+        status,
+        "Timed out waiting for claude setup-token and gh to finish. Refresh and check your secrets, then try again if needed.",
+      );
+      return;
+    }
+    const step = await pollNextCiSession(options);
+    if (!step.session) {
+      return;
+    }
+    current = step.session;
+  }
+  if (signal?.aborted) {
+    return;
+  }
+  if (current.state !== "Completed") {
+    setStatusError(status, current.message || "That did not work. Start again.");
+    await api.refresh(true);
+    return;
+  }
+  api.showToast(current.message || `CI token set from ${account.email}`, "ok");
+  onClose();
+  await api.refresh(true);
+}
 
 function sessionStateMeta(family) {
   if (family.state === "active") {
@@ -26,14 +139,53 @@ function buildFamilyRow(account, family, api) {
   row.appendChild(info);
 
   if (family.id !== "default" && family.state === "parked") {
-    const removeBtn = actionButton("Remove", "btn quiet sm", () =>
-      api.removeSessionFamily(account.email, family.id),
-    );
-    removeBtn.disabled = api.isBusy();
+    const actionKey = `remove-session:${account.email}:${family.id}`;
+    const inFlight =
+      typeof api?.isActionInFlight === "function"
+        ? Boolean(api.isActionInFlight(actionKey))
+        : Boolean(api?.isBusy?.());
+    const removeBtn = actionButton("Remove", "btn quiet sm", () => {
+      if (!removeBtn.disabled) {
+        api.removeSessionFamily(account.email, family.id);
+      }
+    });
+    removeBtn.dataset.actionKey = actionKey;
+    removeBtn.disabled = inFlight;
+    if (inFlight) {
+      removeBtn.setAttribute("aria-busy", "true");
+    }
     removeBtn.setAttribute("aria-label", `Remove token family ${family.id}`);
     row.appendChild(removeBtn);
   }
   return row;
+}
+
+function buildAddSessionButton(account, dashboard, api, onLoginSession) {
+  const actions = el("div", "action-grid");
+  const actionKey = `session-login:${account.email}`;
+  const inFlight =
+    typeof api?.isActionInFlight === "function"
+      ? Boolean(api.isActionInFlight(actionKey))
+      : Boolean(api?.isBusy?.());
+  const bannerBlocked = Boolean(dashboard.banner);
+  const addBtn = iconTextButton("Add token family", "plus", "btn secondary sm icon-inline", () => {
+    if (!addBtn.disabled) {
+      api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session));
+    }
+  });
+  addBtn.dataset.actionKey = actionKey;
+  if (bannerBlocked) {
+    addBtn.setAttribute("data-base-disabled", "true");
+  }
+  addBtn.disabled = bannerBlocked || inFlight;
+  if (inFlight) {
+    addBtn.setAttribute("aria-busy", "true");
+  }
+  addBtn.title = bannerBlocked
+    ? "Switching is currently paused"
+    : "Sign in once more so several sides can use this account at the same time";
+  actions.appendChild(addBtn);
+  return actions;
 }
 
 export function buildSessionsSection(account, dashboard, api, onLoginSession) {
@@ -62,6 +214,7 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
 
   if (families.length) {
     const list = el("ul", "session-family-list");
+    list.dataset.scrollKey = "drawer-session-families";
     for (const family of families) {
       list.appendChild(buildFamilyRow(account, family, api));
     }
@@ -73,14 +226,7 @@ export function buildSessionsSection(account, dashboard, api, onLoginSession) {
   }
 
   if (canAdd) {
-    const actions = el("div", "action-grid");
-    const addBtn = iconTextButton("Add token family", "plus", "btn secondary sm icon-inline", () =>
-      api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session)),
-    );
-    addBtn.disabled = Boolean(dashboard.banner) || api.isBusy();
-    addBtn.title = "Sign in once more so several sides can use this account at the same time";
-    actions.appendChild(addBtn);
-    sec.appendChild(actions);
+    sec.appendChild(buildAddSessionButton(account, dashboard, api, onLoginSession));
   }
 
   return sec;

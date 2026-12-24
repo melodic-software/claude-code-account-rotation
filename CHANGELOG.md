@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.19.0] - 2026-12-24
+
+### Added
+
+- **Accessibility, keyboard focus, and modal hardening:**
+  - Added shared modal focus trapping (`trapDrawerTab`) and `#app-shell.inert` background
+    isolation for both Studio and Account Inspector drawers, persisted WCAG 2.1.4 keyboard
+    shortcut toggle (`keyboardShortcuts`), `tabindex="-1"` skip-link target, scroll-padding
+    against sticky/fixed overlays, `>= 24x24px` interactive target sizing, `forced-colors`
+    switch/selection parity, and accessible `aria-label`/`aria-describedby`/`aria-colspan`
+    semantics across views, popovers, and forms.
+- **API, CLI, and MCP observability ergonomics:**
+  - Added `minLevel` (`>=` severity threshold) filtering on `GET /api/logs/recent` and
+    `get_recent_logs` MCP tool, explicit 200-entry default bound on bare `GET /api/lane-history`,
+    16 KiB body cap on `POST /api/events/stop-failure`, `ReadOnlyAnnotations` on read-only MCP
+    tools, and updated `docs/automation-and-observability.md`.
+
+### Fixed
+
+- **Backend OpenTelemetry, CRDT sync, and CLI diagnostics:**
+  - Enriched ASP.NET Core's `HttpRequestIn` server span in-place instead of emitting duplicate
+    root server spans with mismatched `traceId`s, aligned HTTP server span status with OpenTelemetry
+    semantic conventions (`Unset` for 1xx-4xx, `Error` for 5xx), and subscribed `OtlpJsonExporter`
+    to `Microsoft.AspNetCore`.
+  - Fixed the 15-second no-op CRDT `peer_merge` loop (`RosterCrDT`, `RosterFile`, `PeerSyncService`)
+    that emitted spurious `roster_changed` and `peer_synced` events, batched `usage-cache.json`
+    writes only for changed snapshots, excluded successful `/api/peer/sync` and `/api/telemetry/ui`
+    heartbeats from flooding JSONL rolling logs and `/api/actions`, resolved blank `""` legacy roles
+    in `laneAttribution`, preserved non-zero CLI exit codes in `Program.cs`, and routed CLI config
+    notices and HTTP errors to `stderr`.
+- **Visual craft, responsive layout, zero-CLS, and interaction reliability:**
+  - Fixed translucent `.explainer-popover` bleed-through, clipped `Reset filters` in `.flyout-popover`,
+    sidebar `.settings-popover` clipping, topbar overflow below `1360px`, shadowed `--sticky-nav-h`,
+    boot-time theme/shell/density restoration, `Pair a machine` modal scrolling, `320px`-`1440px`
+    reflow, WCAG 2.2 AA contrast on pace/alert ticks, borders, and light-theme bars, unified
+    `<select>` heights/alignment, and compact density parity in matrix-scroll mode.
+  - Eliminated double-negative kill-switch copy, preserved billing-safety checkboxes, draft labels,
+    pasted secrets, scroll position, and focus across live SSE updates, fixed `syncActionButtons`
+    and in-flight locks across all tabs and drawers, added Studio unsaved-policy dirty guards,
+    redacted PII/paths in client telemetry, and standardized `Intl` pluralization and local-time
+    formatting.
+
 ## [3.18.0] - 2026-12-24
 
 ### Added

@@ -160,6 +160,7 @@ internal sealed class McpStdioServer(
                         "/api/logs/recent",
                         ("limit", FormatPositiveInt(ReadInt(args, "limit"))),
                         ("level", ReadString(args, "level")),
+                        ("minLevel", ReadString(args, "minLevel")),
                         ("traceId", ReadString(args, "traceId")),
                         ("category", ReadString(args, "category"))),
                     null)),
@@ -256,7 +257,8 @@ internal sealed class McpStdioServer(
                     ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
                     ["ifNoneMatch"] = new JsonObject { ["type"] = "string", ["description"] = "Optional ETag for 304 Not Modified conditional check." },
                 },
-            }),
+            },
+            annotations: ReadOnlyAnnotations()),
         ToolDef(
             "get_diagnostics",
             "Returns recent warning/error/409 refusal ring-buffer entries, rolling JSONL log retention stats, and health status. Pass machine to query a remote peer on demand.",
@@ -268,7 +270,8 @@ internal sealed class McpStdioServer(
                     ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
                     ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum diagnostic entries to return." },
                 },
-            }),
+            },
+            annotations: ReadOnlyAnnotations()),
         ToolDef(
             "get_burn_plan",
             "Returns the authoritative burn-order queue plus disjoint local and CI account recommendations.",
@@ -276,7 +279,8 @@ internal sealed class McpStdioServer(
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject(),
-            }),
+            },
+            annotations: ReadOnlyAnnotations()),
         ToolDef(
             "refresh_account",
             "Triggers a budget-safe quota refresh for one account, one machine, or all accounts.",
@@ -343,14 +347,15 @@ internal sealed class McpStdioServer(
             annotations: ReadOnlyAnnotations()),
         ToolDef(
             "get_recent_logs",
-            "Returns recent structured JSONL log entries from the rolling log store with optional level, traceId, and category filters.",
+            "Returns recent structured JSONL log entries from the rolling log store with optional level, minLevel, traceId, and category filters.",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
                     ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum log entries to return." },
-                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional log level filter (e.g. Warning, Error, Information)." },
+                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional exact log level filter (trace, debug, info, warning, error, critical)." },
+                    ["minLevel"] = new JsonObject { ["type"] = "string", ["description"] = "Optional minimum log severity threshold (trace, debug, info, warning, error, critical)." },
                     ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
                     ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Optional logger category substring filter." },
                 },

@@ -38,7 +38,7 @@ if (composed.IsFailure)
 
 if (!composed.Value)
 {
-    return 0;
+    return Environment.ExitCode;
 }
 
 WebApplication app = builder.Build();

@@ -503,7 +503,8 @@ test("notices show index of total, burn alerts scope Smart rotate CI per account
     ),
     "utf8",
   );
-  assert.match(overlaysCss, /body:has\(\.studio-drawer\.open\)\s+\.toast-stack/);
+  assert.match(overlaysCss, /body:has\([^)]*\.studio-drawer\.open\)\s+\.toast-stack/);
+  assert.match(overlaysCss, /body:has\(#inspector-host:not\(\[hidden\]\)\)\s+\.toast-stack/);
 });
 
 test("smartRotateCi toasts total failure, partial failure, rate limit, dry-run, and non-rotated states accurately", async () => {
@@ -885,7 +886,7 @@ test("smart rotate shows a refused forced preview instead of prompting", async (
 
   assert.equal(calls.prompts.length, 0);
   assert.equal(calls.rotations.length, 0);
-  assert.deepEqual(calls.toasts, [{ text: "Refused: No eligible account.", kind: "error" }]);
+  assert.deepEqual(calls.toasts, [{ text: "No eligible account.", kind: "error" }]);
 });
 
 test("smart rotate shows a toast when the preview request rejects", async () => {

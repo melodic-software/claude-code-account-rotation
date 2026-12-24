@@ -121,7 +121,7 @@ internal sealed partial class PeerSyncService : IDisposable
         }
 
         DateTimeOffset now = _clock.GetUtcNow();
-        await MergeIncomingPayloadAsync(caller.Peer, requestBody, now, cancellationToken);
+        bool changed = await MergeIncomingPayloadAsync(caller.Peer, requestBody, now, cancellationToken);
 
         DateTimeOffset? wantSince = PeerSyncJson.ParseInstant(PeerSyncJson.Text(requestBody, "wantLaneHistorySince"));
         string? wantAfterKey = PeerSyncJson.Text(requestBody, "wantLaneHistoryAfterKey");
@@ -142,7 +142,11 @@ internal sealed partial class PeerSyncService : IDisposable
                 new JsonObject { ["error"] = "local sync response failed sanitization check" });
         }
 
-        PublishPeerSynced(caller.Peer, pages: 1, direction: "inbound");
+        if (changed)
+        {
+            PublishPeerSynced(caller.Peer, pages: 1, direction: "inbound");
+        }
+
         return new IncomingSyncResult(200, responseObj);
     }
 
@@ -227,11 +231,12 @@ internal sealed partial class PeerSyncService : IDisposable
                 return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: false, Skipped: true, PagesExchanged: 0, DurationMs: stopwatch.ElapsedMilliseconds);
             }
 
-            PeerSyncOutcome outcome = await ExchangePagesAsync(peer, stopwatch, cancellationToken);
-            if (outcome.Synced)
+            (PeerSyncOutcome outcome, bool anyChanged) = await ExchangePagesAsync(peer, stopwatch, cancellationToken);
+            if (outcome.Synced && anyChanged)
             {
                 PublishPeerSynced(peer, outcome.PagesExchanged, direction: "outbound");
             }
+
             return outcome;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -251,30 +256,34 @@ internal sealed partial class PeerSyncService : IDisposable
         }
     }
 
-    private async Task<PeerSyncOutcome> ExchangePagesAsync(
+    private async Task<(PeerSyncOutcome Outcome, bool Changed)> ExchangePagesAsync(
         RemotePeerConfiguration peer,
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
         int pages = 0;
         bool hasMore = true;
+        bool anyChanged = false;
         while (hasMore && pages < MaxPagesPerSyncPass)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Result<bool, string> exchanged = await ExchangePageAsync(peer, laneHistoryOnly: pages > 0, cancellationToken);
+            Result<PageExchangeResult, string> exchanged = await ExchangePageAsync(peer, laneHistoryOnly: pages > 0, cancellationToken);
             if (exchanged.IsFailure)
             {
-                return await RecordSyncFailureAsync(peer, exchanged.Error, pages, stopwatch, cancellationToken);
+                return (await RecordSyncFailureAsync(peer, exchanged.Error, pages, stopwatch, cancellationToken), anyChanged);
             }
 
-            hasMore = exchanged.Value;
+            hasMore = exchanged.Value.HasMore;
+            anyChanged |= exchanged.Value.Changed;
             pages++;
         }
 
-        return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: true, Skipped: false, PagesExchanged: pages, DurationMs: stopwatch.ElapsedMilliseconds);
+        return (
+            new PeerSyncOutcome(peer.Machine, peer.Label, Synced: true, Skipped: false, PagesExchanged: pages, DurationMs: stopwatch.ElapsedMilliseconds),
+            anyChanged);
     }
 
-    private async Task<Result<bool, string>> ExchangePageAsync(
+    private async Task<Result<PageExchangeResult, string>> ExchangePageAsync(
         RemotePeerConfiguration peer,
         bool laneHistoryOnly,
         CancellationToken cancellationToken)
@@ -290,26 +299,27 @@ internal sealed partial class PeerSyncService : IDisposable
 
         if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(requestObj))
         {
-            return Result<bool, string>.Failure("outbound sync payload failed sanitization check");
+            return Result<PageExchangeResult, string>.Failure("outbound sync payload failed sanitization check");
         }
 
         byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(requestObj);
         if (payloadBytes.Length > PeerRequestAuthenticator.MaxBodyBytes)
         {
-            return Result<bool, string>.Failure("outbound sync payload exceeded 256 KiB cap");
+            return Result<PageExchangeResult, string>.Failure("outbound sync payload exceeded 256 KiB cap");
         }
 
         DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
         Result<JsonObject, string> answered = await PostSyncAsync(peer.Machine, payloadBytes, cancellationToken);
         if (answered.IsFailure)
         {
-            return Result<bool, string>.Failure(answered.Error);
+            return Result<PageExchangeResult, string>.Failure(answered.Error);
         }
 
         JsonObject responseObj = answered.Value;
-        await MergeIncomingPayloadAsync(peer, responseObj, _clock.GetUtcNow(), cancellationToken, observedNotBefore);
+        bool changed = await MergeIncomingPayloadAsync(peer, responseObj, _clock.GetUtcNow(), cancellationToken, observedNotBefore);
         await AdvanceCursorsAsync(peer.Machine, outboundBatch, responseObj, cancellationToken);
-        return Result<bool, string>.Success(outboundBatch.HasMore || PeerSyncJson.Bool(responseObj, "laneHistoryHasMore"));
+        bool hasMore = outboundBatch.HasMore || PeerSyncJson.Bool(responseObj, "laneHistoryHasMore");
+        return Result<PageExchangeResult, string>.Success(new PageExchangeResult(hasMore, changed));
     }
 
     private async Task<Result<JsonObject, string>> PostSyncAsync(MachineId machine, byte[] payload, CancellationToken cancellationToken)
@@ -357,12 +367,17 @@ internal sealed partial class PeerSyncService : IDisposable
             cancellationToken);
     }
 
-    public async Task<PeerProbeOutcome> ProbePeerAsync(MachineId machine, CancellationToken cancellationToken)
+    public async Task<PeerProbeOutcome> ProbePeerAsync(MachineId machine, CancellationToken cancellationToken) =>
+        (await ProbePeerWithChangeAsync(machine, cancellationToken)).Outcome;
+
+    private async Task<(PeerProbeOutcome Outcome, bool TelemetryChanged)> ProbePeerWithChangeAsync(
+        MachineId machine,
+        CancellationToken cancellationToken)
     {
         RemotePeerConfiguration? peer = _peers.ForMachine(machine);
         if (peer is null)
         {
-            return new PeerProbeOutcome(machine, machine.Value, Reachable: false, StatusCode: null, LatencyMs: 0, AppVersion: null, VersionDrift: false, Error: "unknown remote peer");
+            return (new PeerProbeOutcome(machine, machine.Value, Reachable: false, StatusCode: null, LatencyMs: 0, AppVersion: null, VersionDrift: false, Error: "unknown remote peer"), false);
         }
 
         var stopwatch = Stopwatch.StartNew();
@@ -385,7 +400,7 @@ internal sealed partial class PeerSyncService : IDisposable
         {
             string? sanitized = PeerPayloadSanitizer.SanitizeErrorMessage(response.Error);
             await RecordOfflineTelemetryAsync(peer, sanitized, cancellationToken);
-            return new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: false, StatusCode: null, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: null, VersionDrift: false, Error: sanitized);
+            return (new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: false, StatusCode: null, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: null, VersionDrift: false, Error: sanitized), false);
         }
 
         int statusCode = response.Value.StatusCode;
@@ -393,10 +408,11 @@ internal sealed partial class PeerSyncService : IDisposable
         {
             string? error = PeerPayloadSanitizer.SanitizeErrorMessage(ExtractErrorMessage(response.Value.Payload.Span, statusCode));
             await RecordOfflineTelemetryAsync(peer, error, cancellationToken);
-            return new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: false, StatusCode: statusCode, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: null, VersionDrift: false, Error: error);
+            return (new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: false, StatusCode: statusCode, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: null, VersionDrift: false, Error: error), false);
         }
 
         string? appVersion = null;
+        bool telemetryChanged = false;
         try
         {
             if (JsonNode.Parse(response.Value.Payload.Span) is JsonObject obj && !PeerPayloadSanitizer.ContainsForbiddenSecretKey(obj))
@@ -406,6 +422,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 PeerTelemetrySnapshot? existing = _telemetryCache.TryGet(peer.Machine);
                 if (PeerSyncJson.TelemetryFromJson(obj, peer.Machine, peer.Label, now, existing?.LastSyncedAt) is PeerTelemetrySnapshot parsed)
                 {
+                    telemetryChanged = TelemetryStateChanged(existing, parsed);
                     _ = await _telemetryCache.UpsertAsync(parsed, cancellationToken);
                     if (observedNotBefore is DateTimeOffset bound)
                     {
@@ -423,7 +440,7 @@ internal sealed partial class PeerSyncService : IDisposable
 
         bool drift = !string.IsNullOrWhiteSpace(appVersion)
             && !string.Equals(appVersion, AppComposition.Version, StringComparison.Ordinal);
-        return new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: true, StatusCode: statusCode, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: appVersion, VersionDrift: drift);
+        return (new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: true, StatusCode: statusCode, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: appVersion, VersionDrift: drift), telemetryChanged);
     }
 
     public void Dispose()
@@ -441,8 +458,8 @@ internal sealed partial class PeerSyncService : IDisposable
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
-        PeerProbeOutcome probe = await ProbePeerAsync(peer.Machine, cancellationToken);
-        if (probe.Reachable)
+        (PeerProbeOutcome probe, bool telemetryChanged) = await ProbePeerWithChangeAsync(peer.Machine, cancellationToken);
+        if (probe.Reachable && telemetryChanged)
         {
             PublishPeerSynced(peer, pages: 1, direction: "telemetry");
         }
@@ -550,34 +567,49 @@ internal sealed partial class PeerSyncService : IDisposable
         return (payload, batch);
     }
 
-    private async Task MergeIncomingPayloadAsync(
+    private async Task<bool> MergeIncomingPayloadAsync(
         RemotePeerConfiguration peer,
         JsonObject payload,
         DateTimeOffset now,
         CancellationToken cancellationToken,
         DateTimeOffset? observedNotBefore = null)
     {
+        bool changed = false;
+
         if (payload["roster"] is JsonObject rosterObj
             && RosterFile.DeserializeFleetSnapshot(rosterObj) is RosterSnapshot remoteRoster)
         {
-            _ = await _rosterFile.MergeFromPeerAsync(remoteRoster, cancellationToken);
+            RosterMergeResult mergedRoster = await _rosterFile.MergeFromPeerAsync(remoteRoster, cancellationToken);
+            changed |= mergedRoster.Changed;
         }
 
         if (payload["usageSnapshots"] is JsonArray usageArray)
         {
+            List<UsageSnapshot> mergedSnapshots = [];
+            bool usageChanged = false;
             foreach (UsageSnapshot remoteUsage in usageArray.Select(PeerSyncJson.UsageSnapshotFromJson).OfType<UsageSnapshot>())
             {
-                UsageSnapshot merged = _quota.MergeSnapshot(remoteUsage);
-                _ = await _usageCache.MergeAsync(merged, cancellationToken);
+                (UsageSnapshot merged, bool updated) = _quota.MergeSnapshotWithStatus(remoteUsage);
+                mergedSnapshots.Add(merged);
+                usageChanged |= updated;
+
+                cancellationToken.ThrowIfCancellationRequested();
             }
+
+            if (mergedSnapshots.Count > 0)
+            {
+                _ = await _usageCache.MergeBatchAsync(mergedSnapshots, cancellationToken);
+            }
+
+            changed |= usageChanged;
         }
 
         if (payload["laneHistory"] is JsonArray historyArray)
         {
             List<LaneHistoryEntry> incoming = [.. historyArray.Select(LaneHistoryFile.ParseJson).OfType<LaneHistoryEntry>()];
-            if (incoming.Count > 0)
+            if (incoming.Count > 0 && await _rosterFile.History.MergeEntriesAsync(incoming, cancellationToken) > 0)
             {
-                _ = await _rosterFile.History.MergeEntriesAsync(incoming, cancellationToken);
+                changed = true;
             }
         }
 
@@ -585,6 +617,7 @@ internal sealed partial class PeerSyncService : IDisposable
             && PeerSyncJson.TelemetryFromJson(telemetryObj, peer.Machine, peer.Label, now, syncedAt: now) is PeerTelemetrySnapshot snapshot)
         {
             PeerTelemetrySnapshot? existing = _telemetryCache.TryGet(peer.Machine);
+            changed |= TelemetryStateChanged(existing, snapshot);
             _ = await _telemetryCache.UpsertAsync(snapshot, cancellationToken);
             if (observedNotBefore is DateTimeOffset bound)
             {
@@ -593,7 +626,34 @@ internal sealed partial class PeerSyncService : IDisposable
 
             PublishPeerOnlineIfTransitioned(peer, existing, snapshot);
         }
+
+        return changed;
     }
+
+    internal static bool TelemetryStateChanged(PeerTelemetrySnapshot? previous, PeerTelemetrySnapshot current)
+    {
+        if (previous is null)
+        {
+            return true;
+        }
+
+        if (previous.MachineId != current.MachineId
+            || !string.Equals(previous.Label, current.Label, StringComparison.Ordinal)
+            || previous.Online != current.Online
+            || !string.Equals(previous.LastSyncError, current.LastSyncError, StringComparison.Ordinal)
+            || !string.Equals(previous.AppVersion, current.AppVersion, StringComparison.Ordinal)
+            || previous.ApiKeyAutoRotation != current.ApiKeyAutoRotation)
+        {
+            return true;
+        }
+
+        return !previous.Sides.SequenceEqual(current.Sides)
+            || !previous.LoggedInAccounts.SequenceEqual(current.LoggedInAccounts, StringComparer.OrdinalIgnoreCase)
+            || !previous.StoredSecretAccounts.SequenceEqual(current.StoredSecretAccounts)
+            || !(previous.ParkedPullableAccounts ?? []).SequenceEqual(current.ParkedPullableAccounts ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly record struct PageExchangeResult(bool HasMore, bool Changed);
 
     private async Task<PeerSyncOutcome> RecordSyncFailureAsync(
         RemotePeerConfiguration peer,

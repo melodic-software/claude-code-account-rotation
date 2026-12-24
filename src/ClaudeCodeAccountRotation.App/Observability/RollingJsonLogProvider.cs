@@ -78,12 +78,17 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         int limit = DefaultRecentLimit,
         string? level = null,
         string? traceId = null,
-        string? category = null)
+        string? category = null,
+        string? minLevel = null)
     {
         int boundedLimit = Math.Clamp(limit, 1, MaxRecentLimit);
         string? normalizedLevel = NormalizeFilterLevel(level);
-        string? normalizedTraceId = string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim();
-        string? normalizedCategory = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
+        int? minLevelRank = TryParseLevelRank(minLevel);
+        LogReadFilter filter = new(
+            normalizedLevel,
+            minLevelRank,
+            string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim(),
+            string.IsNullOrWhiteSpace(category) ? null : category.Trim());
 
         string[] filePaths;
         lock (_writeLock)
@@ -111,13 +116,32 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
                 filePath,
                 boundedLimit,
                 remainingBudget,
-                normalizedLevel,
-                normalizedTraceId,
-                normalizedCategory,
+                filter,
                 matches);
         }
 
         return matches;
+    }
+
+    public static bool TryNormalizeFilterLevel(string? level, out string? canonical)
+    {
+        if (string.IsNullOrWhiteSpace(level))
+        {
+            canonical = null;
+            return true;
+        }
+
+        canonical = level.Trim().ToLowerInvariant() switch
+        {
+            "trace" => "trace",
+            "debug" => "debug",
+            "info" or "information" => "info",
+            "warn" or "warning" => "warning",
+            "error" => "error",
+            "critical" or "fatal" => "critical",
+            _ => null,
+        };
+        return canonical is not null;
     }
 
     public ILogger CreateLogger(string categoryName) =>
@@ -245,15 +269,24 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
             return null;
         }
 
-        string lowered = level.Trim().ToLowerInvariant();
-        return lowered switch
-        {
-            "warn" => "warning",
-            "information" => "info",
-            "fatal" => "critical",
-            _ => lowered,
-        };
+        return TryNormalizeFilterLevel(level, out string? canonical)
+            ? canonical
+            : level.Trim().ToLowerInvariant();
     }
+
+    private static int? TryParseLevelRank(string? level) =>
+        TryNormalizeFilterLevel(level, out string? canonical)
+            ? canonical switch
+            {
+                "trace" => (int)LogLevel.Trace,
+                "debug" => (int)LogLevel.Debug,
+                "info" => (int)LogLevel.Information,
+                "warning" => (int)LogLevel.Warning,
+                "error" => (int)LogLevel.Error,
+                "critical" => (int)LogLevel.Critical,
+                _ => null,
+            }
+            : null;
 
     private static int CompareNewestFirst(FileInfo left, FileInfo right)
     {
@@ -265,9 +298,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         string path,
         int limit,
         long maxBytesToScan,
-        string? level,
-        string? traceId,
-        string? category,
+        LogReadFilter filter,
         List<JsonObject> matches)
     {
         List<string> lines;
@@ -284,7 +315,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         for (int index = lines.Count - 1; index >= 0 && matches.Count < limit; index--)
         {
             JsonObject? parsed = TryParseEntry(lines[index]);
-            if (parsed is not null && MatchesFilters(parsed, level, traceId, category))
+            if (parsed is not null && MatchesFilters(parsed, filter))
             {
                 matches.Add(parsed);
             }
@@ -344,22 +375,33 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         }
     }
 
-    private static bool MatchesFilters(JsonObject entry, string? level, string? traceId, string? category)
+    private static bool MatchesFilters(JsonObject entry, LogReadFilter filter)
     {
-        if (level is not null && !string.Equals(ReadStringProperty(entry, "level"), level, StringComparison.OrdinalIgnoreCase))
+        if (filter.ExactLevel is not null
+            && !string.Equals(ReadStringProperty(entry, "level"), filter.ExactLevel, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (traceId is not null && !string.Equals(ReadStringProperty(entry, "traceId"), traceId, StringComparison.OrdinalIgnoreCase))
+        if (filter.MinLevelRank is int minRank)
+        {
+            int? entryRank = TryParseLevelRank(ReadStringProperty(entry, "level"));
+            if (entryRank is null || entryRank.Value < minRank)
+            {
+                return false;
+            }
+        }
+
+        if (filter.TraceId is not null
+            && !string.Equals(ReadStringProperty(entry, "traceId"), filter.TraceId, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        if (category is not null)
+        if (filter.Category is not null)
         {
             string? entryCategory = ReadStringProperty(entry, "category");
-            if (entryCategory is null || !entryCategory.Contains(category, StringComparison.OrdinalIgnoreCase))
+            if (entryCategory is null || !entryCategory.Contains(filter.Category, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -367,6 +409,12 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
 
         return true;
     }
+
+    private readonly record struct LogReadFilter(
+        string? ExactLevel,
+        int? MinLevelRank,
+        string? TraceId,
+        string? Category);
 
     private static string? ReadStringProperty(JsonObject entry, string key) =>
         entry[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;

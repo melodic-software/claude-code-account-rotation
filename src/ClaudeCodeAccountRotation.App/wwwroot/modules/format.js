@@ -38,10 +38,60 @@ export function normalizeKey(value) {
     .toLowerCase();
 }
 
+const listFormatter =
+  typeof Intl !== "undefined" && typeof Intl.ListFormat === "function"
+    ? new Intl.ListFormat("en", { style: "long", type: "conjunction" })
+    : null;
+
+const pluralRules =
+  typeof Intl !== "undefined" && typeof Intl.PluralRules === "function"
+    ? new Intl.PluralRules("en")
+    : null;
+
+const localTimeFormatter =
+  typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
+    ? new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      })
+    : null;
+
+const utcMonthDayFormatter =
+  typeof Intl !== "undefined" && typeof Intl.DateTimeFormat === "function"
+    ? new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" })
+    : null;
+
 export function joinNames(names) {
-  return names.length === 2
-    ? `${names[0]} and ${names[1]}`
-    : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  const list = Array.isArray(names) ? names.filter(Boolean).map(String) : [];
+  if (list.length <= 1) {
+    return list[0] || "";
+  }
+  if (listFormatter) {
+    return listFormatter.format(list);
+  }
+  return list.length === 2
+    ? `${list[0]} and ${list[1]}`
+    : `${list.slice(0, -1).join(", ")}, and ${list[list.length - 1]}`;
+}
+
+export function formatLocalTime(instant) {
+  if (!instant) {
+    return "";
+  }
+  const date = instant instanceof Date ? instant : new Date(instant);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return localTimeFormatter
+    ? localTimeFormatter.format(date)
+    : date.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
 }
 
 export function isAccountWindow(limit) {
@@ -350,7 +400,8 @@ export function capitalizeBrowser(name) {
 }
 
 export function pluralize(count, singular, plural) {
-  return `${count} ${count === 1 ? singular : plural || `${singular}s`}`;
+  const isOne = pluralRules ? pluralRules.select(count) === "one" : count === 1;
+  return `${count} ${isOne ? singular : plural || `${singular}s`}`;
 }
 
 export function browserLine(browser, profile) {
@@ -412,23 +463,11 @@ export function cellReading(limit) {
 }
 
 function shortIsoDay(isoDay) {
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  const parts = String(isoDay).split("-");
-  const month = months[Number(parts[1]) - 1];
-  return month ? `${month} ${Number(parts[2])}` : isoDay;
+  const parsed = new Date(`${String(isoDay)}T00:00:00Z`);
+  if (!Number.isNaN(parsed.getTime()) && utcMonthDayFormatter) {
+    return utcMonthDayFormatter.format(parsed);
+  }
+  return isoDay;
 }
 
 export function compactNotice(text) {

@@ -184,7 +184,8 @@ function setAttr(node, dataKey, attrName, value) {
   }
 }
 
-function stampTemporaryAttr(node, dataKey, attrName, value, durationMs) {
+function stampTemporaryAttr(node, attrSpec, durationMs, timerSet) {
+  const { dataKey, attrName, value } = attrSpec;
   setAttr(node, dataKey, attrName, value);
   let cleared = false;
   let timer = null;
@@ -193,11 +194,15 @@ function stampTemporaryAttr(node, dataKey, attrName, value, durationMs) {
       return;
     }
     cleared = true;
-    clearTimeout(timer);
+    if (timer !== null) {
+      clearTimeout(timer);
+      timerSet?.delete(timer);
+    }
     clearAttr(node, dataKey, attrName);
   }
   node.addEventListener?.("animationend", cleanup, { once: true });
   timer = setTimeout(cleanup, durationMs);
+  timerSet?.add(timer);
 }
 
 function normalizeActionList(inFlightActions) {
@@ -326,27 +331,47 @@ const SIDE_TARGET = {
   attrName: "data-side-key",
 };
 
-function stampKeyedFlashMap(root, target, flashMap, durationMs) {
+function stampKeyedFlashMap(root, target, flashMap, durationMs, timerSet) {
   if (!flashMap?.size) {
     return;
   }
   for (const node of root.querySelectorAll(target.selector)) {
     const tone = flashMap.get(readAttr(node, target.dataKey, target.attrName));
     if (tone) {
-      stampTemporaryAttr(node, "flash", "data-flash", tone, durationMs);
+      stampTemporaryAttr(
+        node,
+        { dataKey: "flash", attrName: "data-flash", value: tone },
+        durationMs,
+        timerSet,
+      );
     }
   }
 }
 
-export function stampEnteringAlerts(root, enteringAlerts, durationMs = FLASH_DURATION_MS) {
+export function stampEnteringAlerts(
+  root,
+  enteringAlerts,
+  durationMs = FLASH_DURATION_MS,
+  timerSet,
+) {
   if (!root || typeof root.querySelectorAll !== "function" || !enteringAlerts?.size) {
     return;
   }
   for (const node of root.querySelectorAll("[data-alert-key]")) {
     const alertKey = readAttr(node, "alertKey", "data-alert-key");
     if (enteringAlerts.has(alertKey)) {
-      stampTemporaryAttr(node, "entering", "data-entering", "true", durationMs);
-      stampTemporaryAttr(node, "flash", "data-flash", "warn", durationMs);
+      stampTemporaryAttr(
+        node,
+        { dataKey: "entering", attrName: "data-entering", value: "true" },
+        durationMs,
+        timerSet,
+      );
+      stampTemporaryAttr(
+        node,
+        { dataKey: "flash", attrName: "data-flash", value: "warn" },
+        durationMs,
+        timerSet,
+      );
     }
   }
 }
@@ -358,6 +383,14 @@ export function createChangeTracker(options = {}) {
   let prevAlerts = new Set();
   let hasSnapshot = false;
   let localMeta = { machineId: "local", nativeSide: "local" };
+  const activeTimers = new Set();
+
+  function clearActiveTimers() {
+    for (const timer of activeTimers) {
+      clearTimeout(timer);
+    }
+    activeTimers.clear();
+  }
 
   function diff(dashboard, sides) {
     localMeta = {
@@ -415,12 +448,13 @@ export function createChangeTracker(options = {}) {
   }
 
   function applyToRoot(root, changes, inFlightActions) {
+    clearActiveTimers();
     if (!root || typeof root.querySelectorAll !== "function") {
       return;
     }
-    stampKeyedFlashMap(root, ACCOUNT_TARGET, changes?.accountFlashes, durationMs);
-    stampKeyedFlashMap(root, SIDE_TARGET, changes?.sideFlashes, durationMs);
-    stampEnteringAlerts(root, changes?.enteringAlerts, durationMs);
+    stampKeyedFlashMap(root, ACCOUNT_TARGET, changes?.accountFlashes, durationMs, activeTimers);
+    stampKeyedFlashMap(root, SIDE_TARGET, changes?.sideFlashes, durationMs, activeTimers);
+    stampEnteringAlerts(root, changes?.enteringAlerts, durationMs, activeTimers);
     syncPendingState(root, inFlightActions);
   }
 
@@ -430,5 +464,5 @@ export function createChangeTracker(options = {}) {
     return changes;
   }
 
-  return { diff, applyToRoot, syncPendingState, diffAndMark };
+  return { diff, applyToRoot, syncPendingState, diffAndMark, destroy: clearActiveTimers };
 }

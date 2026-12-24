@@ -16,6 +16,7 @@
     background: var(--surface-2);
     max-inline-size: 100%;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
   }
   .machine-cockpit-switcher .seg-choice {
     min-block-size: 28px;
@@ -202,18 +203,29 @@
   .studio-backdrop {
     position: fixed;
     inset: 0;
-    background: oklch(0 0 0 / 0.48);
+    background: var(--scrim);
     z-index: 65;
     display: none;
+    opacity: 0;
+    transition:
+      opacity var(--dur-medium) var(--ease-out),
+      display var(--dur-medium) allow-discrete;
+    transition-behavior: allow-discrete;
   }
   .studio-backdrop.open {
     display: block;
+    opacity: 1;
+  }
+  @starting-style {
+    .studio-backdrop.open {
+      opacity: 0;
+    }
   }
   .studio-drawer {
     position: fixed;
     inset-block: 0;
     inset-inline-end: 0;
-    inline-size: min(420px, 100vw);
+    inline-size: min(420px, 100%);
     background: var(--surface-overlay);
     border-inline-start: 1px solid var(--line-strong);
     z-index: 70;
@@ -252,6 +264,8 @@
     color: var(--muted);
   }
   .studio-body {
+    container-type: inline-size;
+    container-name: studio;
     flex: 1;
     min-block-size: 0;
     overflow-y: auto;
@@ -308,7 +322,7 @@
     min-inline-size: 0;
   }
   .studio-switch-title {
-    font: 500 12.5px / 17px var(--sans);
+    font: 500 0.8125rem / 1.125rem var(--sans);
     color: var(--text);
   }
   .studio-switch-sub {
@@ -321,7 +335,7 @@
     border: 1px solid var(--line);
     background: var(--bg);
     color: var(--muted);
-    font: 11.5px / 16px var(--mono);
+    font: 0.75rem / 1rem var(--mono);
     max-block-size: 240px;
     overflow: auto;
     overscroll-behavior: contain;
@@ -389,7 +403,7 @@
     border-radius: var(--radius-md);
     background: var(--bg);
     color: var(--text);
-    font: 12.5px / 18px var(--mono);
+    font: 0.75rem / 1.125rem var(--mono);
     max-block-size: 280px;
     overflow: auto;
     overscroll-behavior: contain;
@@ -431,7 +445,7 @@
     border-radius: var(--radius-full);
     background: var(--surface);
     color: var(--info);
-    font: 500 11.5px / 1 var(--mono);
+    font: 500 0.6875rem / 1 var(--mono);
     cursor: pointer;
     white-space: nowrap;
   }
@@ -455,7 +469,7 @@
   .history-toolbar input {
     flex: 1 1 200px;
     min-inline-size: 0;
-    block-size: 32px;
+    block-size: var(--ctl-h-sm);
     padding: 0 10px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
@@ -573,8 +587,22 @@
 }
 
 @layer layout {
-  :root[data-density="compact"] .ledger-row {
-    padding-block: 5px;
+  :root[data-density="compact"] {
+    --row-pad-y: 5px;
+  }
+  .ledger-diag-pane .diag-grid {
+    max-inline-size: min(calc(100cqi - 60px), 100%);
+  }
+
+  @container studio (max-width: 400px) {
+    .studio-two-col {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container studio (max-width: 300px) {
+    .studio-preset-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   @media (max-width: 760px) {
@@ -583,6 +611,9 @@
     }
     .ledger-diag-pane {
       padding: 10px 12px;
+    }
+    .ledger-diag-pane .diag-grid {
+      max-inline-size: min(calc(100cqi - 24px), 100%);
     }
     .diag-actions {
       justify-content: flex-start;
@@ -607,6 +638,20 @@
     .explainer-trigger,
     .explainer-popover {
       border: 1px solid ButtonText;
+    }
+    .switch-thumb {
+      background: ButtonText;
+      border: 1px solid ButtonText;
+      forced-color-adjust: none;
+    }
+    .switch-btn[aria-checked="true"] {
+      background: Highlight;
+      border-color: Highlight;
+      forced-color-adjust: none;
+    }
+    .switch-btn[aria-checked="true"] .switch-thumb {
+      background: HighlightText;
+      border-color: HighlightText;
     }
   }
 }

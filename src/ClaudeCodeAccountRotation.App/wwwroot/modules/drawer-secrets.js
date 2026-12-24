@@ -9,6 +9,13 @@ import {
   profileCardLabel,
 } from "./dom.js";
 import {
+  clearInvalidOnInput,
+  createPanelStatus,
+  pollCiTokenSettlement,
+  setStatusError,
+  setStatusInfo,
+} from "./drawer-sessions.js";
+import {
   apiCreditNotice,
   apiKeyBody,
   assignHalves,
@@ -31,22 +38,24 @@ import {
 
 const CONSOLE_KEY_NAME = "github-actions";
 const CI_SESSION_POLL_MS = 2000;
+const CI_SETTLE_MAX_MS = 300000;
+const NETWORK_ERROR_COPY =
+  "Could not reach the local service. Ensure Account rotation is running and try again.";
 
 function keyKind(admin) {
-  if (admin) {
-    return {
-      path: "/admin-key",
-      title: "Admin key",
-      label: "Admin key",
-      page: { name: "admin-keys", title: "Admin keys" },
-    };
-  }
-  return {
-    path: "/api-key",
-    title: "Console API key",
-    label: "API key",
-    page: { name: "keys", title: "API keys" },
-  };
+  return admin
+    ? {
+        path: "/admin-key",
+        title: "Admin key",
+        label: "admin key",
+        page: { name: "admin-keys", title: "Admin keys" },
+      }
+    : {
+        path: "/api-key",
+        title: "Console API key",
+        label: "API key",
+        page: { name: "keys", title: "API keys" },
+      };
 }
 
 function submitRow(form, label, onCancel) {
@@ -98,21 +107,21 @@ export function buildLoginCodePanel(email, session, api, onDone) {
     panel.appendChild(node);
   }
 
-  const status = el(
-    "p",
-    "muted panel-status",
+  const status = createPanelStatus(
     "Sign in, then paste the code that page shows. This login expires in ten minutes.",
   );
   panel.appendChild(status);
 
   const { form, code, submit } = buildCodeForm(onDone);
+  clearInvalidOnInput(code);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const trimmed = code.value.trim();
     if (!trimmed) {
+      setStatusError(status, "Paste the sign-in code from the browser page first.", code);
       return;
     }
-    status.textContent = "Checking that code...";
+    setStatusInfo(status, "Checking that code...", code);
     submit.disabled = true;
     try {
       const result = await api.send(
@@ -120,20 +129,20 @@ export function buildLoginCodePanel(email, session, api, onDone) {
         "POST",
         { code: trimmed },
       );
-      code.value = "";
       if (!result.ok) {
-        status.textContent = refused(result.body);
+        setStatusError(status, refused(result.body), code);
         return;
       }
+      code.value = "";
       if (result.body.state !== "Completed") {
-        status.textContent = result.body.message || "Still waiting on the sign-in page.";
+        setStatusInfo(status, result.body.message || "Still waiting on the sign-in page.", code);
         return;
       }
       api.showToast(result.body.message || `${email} is logged in`, "ok");
       onDone();
       await api.refresh(true);
-    } catch (error) {
-      status.textContent = `Request failed: ${error}`;
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY, code);
     } finally {
       submit.disabled = false;
     }
@@ -146,20 +155,20 @@ export function buildLoginCodePanel(email, session, api, onDone) {
 function buildCatalogLoader(notice, api, onReload) {
   const box = el("div", "inline-notice");
   box.appendChild(el("p", "muted", notice));
-  const status = el("p", "muted");
+  const status = createPanelStatus();
   const btn = actionButton("Load lane catalog", "btn secondary sm", async () => {
     btn.disabled = true;
-    status.textContent = "Reading the lane catalog...";
+    setStatusInfo(status, "Reading the lane catalog...");
     try {
       const result = await api.send("/api/lane-catalog/refresh", "POST");
       if (!result.ok) {
-        status.textContent = refused(result.body);
+        setStatusError(status, refused(result.body));
         return;
       }
       api.updateCatalog(result.body);
       onReload();
-    } catch (error) {
-      status.textContent = `Request failed: ${error}`;
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY);
     } finally {
       btn.disabled = false;
     }
@@ -180,21 +189,21 @@ function buildInlineRoleCheck(api, onReload) {
   const check = el("button", "btn secondary sm", "Check roles");
   check.type = "submit";
   box.appendChild(check);
-  const status = el("p", "muted");
+  const status = createPanelStatus();
   box.appendChild(status);
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
     check.disabled = true;
-    status.textContent = "Reading GitHub secrets...";
+    setStatusInfo(status, "Reading GitHub secrets...");
     try {
       const result = await api.checkRoles(org.value);
       if (!result.ok) {
-        status.textContent = refused(result.body);
+        setStatusError(status, refused(result.body));
         return;
       }
       onReload();
-    } catch (error) {
-      status.textContent = `Request failed: ${error}`;
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY);
     } finally {
       check.disabled = false;
     }
@@ -249,31 +258,36 @@ function mountCiTokenCodeStage(options) {
   for (const node of signInNodes(session)) {
     panel.insertBefore(node, status);
   }
-  status.textContent = `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`;
+  setStatusInfo(
+    status,
+    `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`,
+  );
   const { form, code, submit } = buildCodeForm(onClose);
+  clearInvalidOnInput(code);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const trimmed = code.value.trim();
     if (!trimmed) {
+      setStatusError(status, "Paste the sign-in code from the browser page first.", code);
       return;
     }
     submit.disabled = true;
-    status.textContent = "Checking that code and setting the secret...";
+    setStatusInfo(status, "Checking that code and setting the secret...", code);
     try {
       const codeRes = await api.send(
         `/api/ci-token-sessions/${encodeURIComponent(session.id)}/code`,
         "POST",
         { code: trimmed },
       );
-      code.value = "";
       if (!codeRes.ok) {
-        status.textContent = refused(codeRes.body);
+        setStatusError(status, refused(codeRes.body), code);
         return;
       }
+      code.value = "";
       form.remove();
       await onSettle(session.id, codeRes.body);
-    } catch (err) {
-      status.textContent = `Request failed: ${err}`;
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY, code);
     } finally {
       submit.disabled = false;
     }
@@ -283,7 +297,21 @@ function mountCiTokenCodeStage(options) {
 }
 
 export function buildGenerateCiTokenPanel(ctx) {
-  const { account, dashboard, api, activeSession, onSessionStarted, onClose, onRerender } = ctx;
+  const { account, dashboard, api, activeSession, onSessionStarted, onClose, onRerender, signal } =
+    ctx;
+  let activeSettleController = null;
+  const abortSettle = () => {
+    activeSettleController?.abort();
+    activeSettleController = null;
+  };
+  const win = typeof window === "undefined" ? null : window;
+  const handleClose = () => {
+    abortSettle();
+    win?.removeEventListener?.("pagehide", abortSettle);
+    onClose?.();
+  };
+  signal?.addEventListener?.("abort", abortSettle, { once: true });
+  win?.addEventListener?.("pagehide", abortSettle, { once: true });
   const panel = el("section", "drawer-subpanel");
   panel.appendChild(el("h3", "subpanel-title", `Generate CI token for ${account.email}`));
 
@@ -331,7 +359,7 @@ export function buildGenerateCiTokenPanel(ctx) {
 
   const needsCostCheck = roles.some((role) => role.keyed) || !cataloged;
   const cost = needsCostCheck ? costQuestions(form, account) : null;
-  const start = submitRow(form, words.start, onClose);
+  const start = submitRow(form, words.start, handleClose);
 
   function syncCost() {
     if (!cost) {
@@ -354,33 +382,33 @@ export function buildGenerateCiTokenPanel(ctx) {
   }
   syncCost();
 
-  const status = el("p", "muted panel-status");
-
-  async function settleCiToken(id, session) {
-    if (session.state === "Pending") {
-      status.textContent = "Still working: waiting on claude setup-token and gh...";
-      await new Promise((resolve) => setTimeout(resolve, CI_SESSION_POLL_MS));
-      const next = await api.send(`/api/ci-token-sessions/${encodeURIComponent(id)}`, "GET");
-      if (!next.ok) {
-        status.textContent = refused(next.body);
-        return;
-      }
-      await settleCiToken(id, next.body);
-      return;
-    }
-    if (session.state !== "Completed") {
-      status.textContent = session.message || "That did not work. Start again.";
-      await api.refresh(true);
-      return;
-    }
-    api.showToast(session.message || `CI token set from ${account.email}`, "ok");
-    onClose();
-    await api.refresh(true);
-  }
+  const status = createPanelStatus();
+  const maxSettleMs = Number(ctx.maxSettleMs) > 0 ? Number(ctx.maxSettleMs) : CI_SETTLE_MAX_MS;
+  const pollIntervalMs =
+    Number(ctx.pollIntervalMs) > 0 ? Number(ctx.pollIntervalMs) : CI_SESSION_POLL_MS;
+  const settleCiToken = (id, initialSession) => {
+    abortSettle();
+    activeSettleController = typeof AbortController === "function" ? new AbortController() : null;
+    const settleSignal =
+      signal && activeSettleController && typeof AbortSignal?.any === "function"
+        ? AbortSignal.any([signal, activeSettleController.signal])
+        : activeSettleController?.signal || signal;
+    return pollCiTokenSettlement({
+      id,
+      initialSession,
+      status,
+      account,
+      api,
+      maxSettleMs,
+      pollIntervalMs,
+      signal: settleSignal,
+      onClose: handleClose,
+    });
+  };
 
   async function startSession(body) {
     start.disabled = true;
-    status.textContent = "Starting claude setup-token...";
+    setStatusInfo(status, "Starting claude setup-token...");
     try {
       const result = await api.send(
         `/api/accounts/${encodeURIComponent(account.email)}/ci-token`,
@@ -388,7 +416,7 @@ export function buildGenerateCiTokenPanel(ctx) {
         body,
       );
       if (!result.ok) {
-        status.textContent = refused(result.body);
+        setStatusError(status, refused(result.body));
         return;
       }
       const session = result.body;
@@ -401,10 +429,10 @@ export function buildGenerateCiTokenPanel(ctx) {
         account,
         api,
         onSettle: settleCiToken,
-        onClose,
+        onClose: handleClose,
       });
-    } catch (error) {
-      status.textContent = `Request failed: ${error}`;
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY);
     } finally {
       syncCost();
     }
@@ -426,7 +454,7 @@ export function buildGenerateCiTokenPanel(ctx) {
       return;
     }
     if (resolved.error) {
-      status.textContent = resolved.error;
+      setStatusError(status, resolved.error);
       return;
     }
     const sources = limitStopSources(resolved.picked, dashboard.accounts, account.email);
@@ -450,7 +478,7 @@ export function buildGenerateCiTokenPanel(ctx) {
       account,
       api,
       onSettle: settleCiToken,
-      onClose,
+      onClose: handleClose,
     });
     return panel;
   }
@@ -477,15 +505,16 @@ export function buildStoreCiTokenPanel(account, api, onClose) {
   field.spellcheck = false;
   labeled(form, "CI token", field);
   const save = submitRow(form, "Store", onClose);
-  const status = el("p", "muted panel-status");
+  const status = createPanelStatus();
+  clearInvalidOnInput(field);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = ciTokenValueBody(field.value);
-    field.value = "";
     if (!body) {
-      status.textContent = "Paste the token first.";
+      setStatusError(status, "Paste the token first.", field);
       return;
     }
+    setStatusInfo(status, "Storing CI token...", field);
     save.disabled = true;
     try {
       await api.mutate(
@@ -494,9 +523,10 @@ export function buildStoreCiTokenPanel(account, api, onClose) {
         body,
         (result) => {
           if (!result.ok) {
-            status.textContent = refused(result.body);
+            setStatusError(status, refused(result.body), field);
             return;
           }
+          field.value = "";
           onClose();
           api.showToast(`CI token stored for ${account.email} in ${result.body.storedIn}.`, "ok");
         },
@@ -524,10 +554,13 @@ function resolveApiKeySubmission(options) {
     body.costSettings = answered.costSettings;
   }
   if (!body && !stored) {
-    return { error: "Paste the key first." };
+    return { error: "Paste the key first.", field: "key" };
   }
   if (!body && !picked.length) {
-    return { error: "Paste a new key, or pick a role to send the stored one to." };
+    return {
+      error: "Paste a new key, or pick a role to send the stored one to.",
+      field: "key",
+    };
   }
   return { picked, body, costSettings: answered?.costSettings };
 }
@@ -557,7 +590,6 @@ async function executeApiKeySubmit(options) {
     onClose,
     syncCost,
   } = options;
-  field.value = "";
   save.disabled = true;
   const said = [];
   try {
@@ -565,9 +597,10 @@ async function executeApiKeySubmit(options) {
       ? await api.send(`/api/accounts/${encodeURIComponent(account.email)}${key.path}`, "PUT", body)
       : { ok: true, body: null };
     if (!saved.ok) {
-      status.textContent = refused(saved.body);
+      setStatusError(status, refused(saved.body), field);
       return;
     }
+    field.value = "";
     if (saved.body) {
       said.push(keyStoredWords(saved.body, admin));
     }
@@ -575,8 +608,8 @@ async function executeApiKeySubmit(options) {
     api.showToast(said.join(" "), allOk ? "ok" : "warn");
     onClose();
     await api.refresh(true);
-  } catch (error) {
-    status.textContent = `Request failed: ${error}`;
+  } catch {
+    setStatusError(status, NETWORK_ERROR_COPY, field);
   } finally {
     syncCost();
   }
@@ -596,6 +629,54 @@ async function pushSelectedApiKeyRoles(email, picked, costSettings, api, said) {
   }
   said.push(pushed.body.message);
   return !pushed.body.failed;
+}
+
+function buildOpenConsoleButton(account, key, status, api) {
+  const keyName = `console-page:${account.email}:${key.page.name}`;
+  const btn = actionButton("Open Console", "btn secondary sm", async () => {
+    if (btn.disabled) {
+      return;
+    }
+    const work = async () => {
+      setStatusInfo(status, "Opening the Console...");
+      try {
+        const res = await api.send(
+          `/api/accounts/${encodeURIComponent(account.email)}/console-page`,
+          "POST",
+          { page: key.page.name },
+          { actionKey: keyName },
+        );
+        if (res.ok) {
+          setStatusInfo(
+            status,
+            `Opened the Console's ${key.page.title} page in this account's browser profile. Create a key there, then paste it here.`,
+          );
+        } else {
+          setStatusError(status, refused(res.body));
+        }
+      } catch {
+        setStatusError(status, NETWORK_ERROR_COPY);
+      }
+    };
+    if (typeof api.runAction === "function") {
+      await api.runAction(keyName, work);
+      return;
+    }
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    try {
+      await work();
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+    }
+  });
+  btn.dataset.actionKey = keyName;
+  if (api?.isActionInFlight?.(keyName)) {
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+  }
+  return btn;
 }
 
 export function buildApiKeyPanel(ctx) {
@@ -643,7 +724,8 @@ export function buildApiKeyPanel(ctx) {
   save.type = "submit";
   actions.appendChild(save);
 
-  const status = el("p", "muted panel-status");
+  const status = createPanelStatus();
+  clearInvalidOnInput(field);
 
   function syncCost() {
     const anyPicked = boxes.some((box) => box.checked);
@@ -659,23 +741,7 @@ export function buildApiKeyPanel(ctx) {
   }
   syncCost();
 
-  actions.appendChild(
-    actionButton("Open Console", "btn secondary sm", async () => {
-      status.textContent = "Opening the Console...";
-      try {
-        const result = await api.send(
-          `/api/accounts/${encodeURIComponent(account.email)}/console-page`,
-          "POST",
-          { page: key.page.name },
-        );
-        status.textContent = result.ok
-          ? `Opened the Console's ${key.page.title} page in this account's browser profile. Create a key there, then paste it here.`
-          : refused(result.body);
-      } catch (error) {
-        status.textContent = `Request failed: ${error}`;
-      }
-    }),
-  );
+  actions.appendChild(buildOpenConsoleButton(account, key, status, api));
   actions.appendChild(actionButton("Cancel", "btn quiet sm", onClose));
   form.appendChild(actions);
 
@@ -690,9 +756,14 @@ export function buildApiKeyPanel(ctx) {
       email: account.email,
     });
     if (resolved.error) {
-      status.textContent = resolved.error;
+      if (resolved.field !== "key") {
+        field.removeAttribute("aria-invalid");
+        field.removeAttribute("aria-describedby");
+      }
+      setStatusError(status, resolved.error, resolved.field === "key" ? field : null);
       return;
     }
+    setStatusInfo(status, "", field);
     const sources = apiKeyLimitSources(resolved.picked, account.email);
     void checkLimitStops({
       sources,
@@ -722,7 +793,7 @@ export function buildApiKeyPanel(ctx) {
   if (!admin && !roster.adminKeySetOn) {
     const adminRow = el("p", "muted panel-link");
     adminRow.appendChild(
-      actionButton("Set Admin key (Console organizations only)", "btn quiet sm", onSwitchToAdmin),
+      actionButton("Set admin key (Console organizations only)", "btn quiet sm", onSwitchToAdmin),
     );
     panel.appendChild(adminRow);
   }
@@ -784,7 +855,7 @@ export function buildQuickAssignPanel(ctx) {
   const cost = costQuestions(form, account);
   const assignBtn = submitRow(form, "Assign", onClose);
 
-  const status = el("p", "muted panel-status");
+  const status = createPanelStatus();
   let running = false;
 
   function syncCost() {
@@ -815,7 +886,7 @@ export function buildQuickAssignPanel(ctx) {
     event.preventDefault();
     const role = roles[Number(picker.value)];
     if (!role || !halves.value) {
-      status.textContent = "Pick a role and what to send.";
+      setStatusError(status, "Pick a role and what to send.");
       return;
     }
     const body = {
@@ -826,7 +897,7 @@ export function buildQuickAssignPanel(ctx) {
       const reading = cost.read();
       const answered = costSettingsBody(reading.autoReload, reading.extraUsage, account.email);
       if (answered.error) {
-        status.textContent = answered.error;
+        setStatusError(status, answered.error);
         return;
       }
       body.costSettings[account.email] = answered.costSettings;
@@ -837,22 +908,21 @@ export function buildQuickAssignPanel(ctx) {
       try {
         const res = await postQuickAssignWithConflictRetry(api, body, account, role);
         if (!res.ok) {
-          status.textContent = refused(res.body);
-          status.className = "panel-status say crit";
+          setStatusError(status, refused(res.body));
           return;
         }
         const done = await api.followAssignJob(res.body, (job) => {
           const view = jobRowView(job.rows[0]);
           status.textContent = view.title || view.text;
           status.className = `panel-status say ${view.tone}`;
+          status.setAttribute("role", view.tone === "crit" ? "alert" : "status");
         });
         if (done) {
           const summary = jobSummary(done);
           api.showToast(summary.text, summary.tone);
         }
-      } catch (error) {
-        status.textContent = `Request failed: ${error}`;
-        status.className = "panel-status say crit";
+      } catch {
+        setStatusError(status, NETWORK_ERROR_COPY);
       } finally {
         running = false;
         syncCost();

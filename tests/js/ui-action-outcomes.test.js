@@ -81,7 +81,7 @@ async function firePeerActions(ok) {
   const paired = buildPairedMachinesCard(options);
   const [scope, target] = paired.findAll((node) => node.tagName === "SELECT");
   scope.dispatch("change");
-  await clickButtonsSequentially(paired, ["Pause", "Remove", "Switch", "Release"]);
+  await clickButtonsSequentially(paired, ["Pause", "Unpair", "Switch", "Release"]);
   return {
     toasts: api.toasts,
     reloads,
@@ -97,10 +97,10 @@ test("fleet actions report their own success text, reload the config, and rank c
       [
         "Machine label updated to Laptop.",
         "Isolated mode enabled; peer sync paused.",
-        "API key auto-rotation enabled on this machine.",
+        "Auto-rotate CI API keys enabled on this machine.",
         "Updated trust scope for Desktop.",
         "Paused sync with Desktop.",
-        "Removed Desktop.",
+        "Unpaired Desktop.",
         `Switched Desktop \u00b7 WSL to ${done.candidates[0]}.`,
         "Released Desktop \u00b7 WSL",
       ],
@@ -119,9 +119,7 @@ test("refused fleet actions report the refusal and leave the config alone", asyn
   await withFakeDocument(async () => {
     const failed = await firePeerActions(false);
     assert.equal(failed.toasts.length, 8);
-    assert.ok(
-      failed.toasts.every((toast) => toast.text === "Refused: busy" && toast.kind === "error"),
-    );
+    assert.ok(failed.toasts.every((toast) => toast.text === "busy" && toast.kind === "error"));
     assert.equal(failed.reloads, 0);
   });
 });

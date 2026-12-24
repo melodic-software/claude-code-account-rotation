@@ -433,7 +433,12 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
 
     const row1Btns = rows[1].findAll((n) => n.className.includes("seg-opt"));
     assert.equal(row1Btns[2].dataset.state, "needs-session");
-    assert.match(row1Btns[2].collectText(), /\+/);
+    assert.ok(
+      row1Btns[2].findAll(
+        (n) => n.tagName === "SVG" && String(n.getAttribute("class") || "").includes("seg-glyph"),
+      ).length === 1,
+      "needs-session renders plus SVG icon",
+    );
     row1Btns[2].click();
     assert.equal(calls[1][0], "inspect");
     assert.equal(calls[1][1], "busy@example.com");
@@ -633,7 +638,7 @@ test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and 
     });
 
     const text = view.collectText();
-    assert.equal(text.match(/API key auto-rotation/g).length, 1);
+    assert.equal(text.match(/Auto-rotate CI API keys/g).length, 1);
     assert.match(text, /All keys healthy/);
     assert.equal(view.findAll((n) => n.className.includes("fleet-rail")).length, 0);
     assert.equal(view.findAll((n) => n.className === "remote-side-line").length, 2);
@@ -671,7 +676,7 @@ test("CSS cascade layers, focus rings, sticky headers, and viewport safety hold"
   assert.equal(viewsCss.includes(".fleet-summary .figure + .figure::before"), false);
 
   const overlaysCss = fs.readFileSync(path.join(WWWROOT, "modules/overlays.css"), "utf8");
-  assert.ok(overlaysCss.includes("calc(100dvh - 160px)"));
+  assert.ok(overlaysCss.includes("calc(100dvh - 120px)"));
 
   const appCss = fs.readFileSync(path.join(WWWROOT, "app.css"), "utf8");
   assert.ok(appCss.includes("--btn-primary-disabled-bg"));

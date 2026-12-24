@@ -15,6 +15,11 @@
   const MS_PER_SECOND = 1000;
   const ASSIGN_JOB_MAX_MS = 300000;
   const HUE_MAX = 360;
+  const RADIUS_MIN = 4;
+  const RADIUS_MAX = 16;
+  const RADIUS_MD_STEP = 4;
+  const RADIUS_SM_MIN = 3;
+  const RADIUS_SM_STEP = 6;
   const ERROR_PREVIEW_CHARS = 200;
   const HTTP_UNAUTHORIZED = 401;
   const HTTP_NOT_FOUND = 404;
@@ -38,6 +43,7 @@
   let refreshPending = false;
   let sseRefreshPending = false;
   let retryTimer = null;
+  let bootstrapInFlight = null;
   let booted = false;
   let lastDashboard = null;
   let lastSides = [];
@@ -51,35 +57,41 @@
       globalThis.crypto.getRandomValues(bytes);
     } else {
       traceSeq += 1;
-      for (let i = 0; i < len; i += 1) {
-        bytes[i] = ((Date.now() + (traceSeq + i) * 31) ^ i) & 255;
-      }
+      for (let i = 0; i < len; i += 1) bytes[i] = ((Date.now() + (traceSeq + i) * 31) ^ i) & 255;
     }
-    if (bytes.every((b) => b === 0)) {
-      bytes[len - 1] = 1;
-    }
+    if (bytes.every((b) => b === 0)) bytes[len - 1] = 1;
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   function mintTraceContext() {
-    if (typeof hooks?.mintTraceContext === "function") {
-      return hooks.mintTraceContext();
-    }
+    if (typeof hooks?.mintTraceContext === "function") return hooks.mintTraceContext();
     const [traceId, spanId] = [randomHex(16), randomHex(8)];
     return { traceId, spanId, traceparent: `00-${traceId}-${spanId}-01` };
   }
 
   function applySavedPrefs(root, p) {
-    const mode = p.theme || p.mode;
-    if (mode === "light" || mode === "dark") {
-      root.setAttribute("data-theme", mode);
+    const attrs = [
+      ["data-theme", p.theme || p.mode, ["light", "dark"]],
+      ["data-preset", p.preset, ["anthropic", "obsidian", "forest", "high-contrast"]],
+      ["data-density", p.density, ["comfortable", "compact"]],
+      ["data-typography", p.typography, ["serif", "sans"]],
+    ];
+    for (const [name, val, allowed] of attrs) {
+      if (allowed.includes(val)) root.setAttribute(name, val);
     }
-    if (["anthropic", "obsidian", "forest", "high-contrast"].includes(p.preset)) {
-      root.setAttribute("data-preset", p.preset);
+    if (p.shell === "sidebar" || p.shell === "topbar") {
+      document.getElementById("app-shell")?.setAttribute("data-shell", p.shell);
     }
-    if (Number.isFinite(Number(p.accentHue)) && root.style?.setProperty) {
-      const hue = Math.max(0, Math.min(HUE_MAX, Math.round(Number(p.accentHue))));
-      root.style.setProperty("--hue", String(hue));
+    const setProp = root.style?.setProperty?.bind(root.style);
+    if (!setProp) return;
+    if (Number.isFinite(Number(p.accentHue))) {
+      setProp("--hue", String(Math.max(0, Math.min(HUE_MAX, Math.round(Number(p.accentHue))))));
+    }
+    if (Number.isFinite(Number(p.radiusLg))) {
+      const rad = Math.max(RADIUS_MIN, Math.min(RADIUS_MAX, Math.round(Number(p.radiusLg))));
+      setProp("--radius-lg", `${rad}px`);
+      setProp("--radius-md", `${Math.max(RADIUS_MIN, rad - RADIUS_MD_STEP)}px`);
+      setProp("--radius-sm", `${Math.max(RADIUS_SM_MIN, rad - RADIUS_SM_STEP)}px`);
     }
   }
 
@@ -89,9 +101,7 @@
         window.localStorage?.getItem("ccar.view.v2") ||
         window.localStorage?.getItem("ccar.view.v1");
       const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && typeof parsed === "object") {
-        applySavedPrefs(document.documentElement, parsed);
-      }
+      if (parsed && typeof parsed === "object") applySavedPrefs(document.documentElement, parsed);
     } catch {
       return;
     }
@@ -99,9 +109,7 @@
 
   function takeTokenFromHash(loc, hist) {
     const prefix = "#t=";
-    if (loc.hash.indexOf(prefix) !== 0) {
-      return "";
-    }
+    if (loc.hash.indexOf(prefix) !== 0) return "";
     const raw = loc.hash.slice(prefix.length);
     hist.replaceState(null, "", loc.pathname + loc.search);
     try {
@@ -119,9 +127,7 @@
     showToast(res.ok ? okText : refused(res.body), res.ok ? okKind : "error");
   const errorMessage = (error) => String(error?.message || error);
   const keptKeyToast = (done, res) => {
-    if (hooks?.keptKeyToast) {
-      return hooks.keptKeyToast(done, res);
-    }
+    if (hooks?.keptKeyToast) return hooks.keptKeyToast(done, res);
     const warn = res.body?.warning;
     return res.ok
       ? { text: warn ? `${done}. ${warn}` : done, kind: warn ? "warn" : "ok" }
@@ -130,9 +136,7 @@
   const switchedToast = (body) =>
     hooks?.switchedToast?.(body) || { text: `Switched to ${body.now}`, kind: "ok" };
   const remoteControlQuestion = (rc, name) => {
-    if (hooks?.remoteControlQuestion) {
-      return hooks.remoteControlQuestion(rc, name);
-    }
+    if (hooks?.remoteControlQuestion) return hooks.remoteControlQuestion(rc, name);
     const tail = `restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
     if (typeof rc?.running !== "boolean") {
       return `Switch to ${name}? Remote Control's state could not be read. If it is running, it ${tail}`;
@@ -142,7 +146,7 @@
   const accountPath = (email, suffix = "") => `/api/accounts/${encodeURIComponent(email)}${suffix}`;
   const sidePath = (side, suffix) => `/api/sides/${encodeURIComponent(side)}${suffix}`;
 
-  function askConfirm(options) {
+  const askConfirm = (options) => {
     const text =
       typeof options === "string"
         ? options
@@ -154,46 +158,38 @@
       hooks?.onConfirm?.(options, Boolean(confirmed));
       return confirmed;
     });
-  }
+  };
 
   function showToast(text, kind, options) {
     hooks?.onToast?.(text, kind || "info");
-    if (!toast) {
-      return;
-    }
+    if (!toast) return;
     if (hooks?.pushToast) {
       hooks.pushToast(toast, text, kind, options);
       return;
     }
-    const cls = `toast-item${kind ? ` ${kind}` : ""}`;
-    const item = mk("div", { className: cls, textContent: text });
-    item.setAttribute("role", kind === "error" ? "alert" : "status");
+    const item = mk("div", { className: `toast-item${kind ? ` ${kind}` : ""}`, textContent: text });
+    item.setAttribute("role", "status");
     toast.replaceChildren(item);
-    if (typeof Element === "undefined" || !(toast instanceof Element)) {
-      toast.textContent = text;
-    }
+    if (typeof Element === "undefined" || !(toast instanceof Element)) toast.textContent = text;
     toast.hidden = false;
   }
 
   const mk = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   const addChildren = (parent, items) => {
-    for (const item of items) {
-      parent.appendChild(item);
-    }
+    for (const item of items) parent.appendChild(item);
   };
   const loseToken = (rejected) => {
     instanceToken = "";
     hooks?.onAuthLost?.();
-    const msg = rejected
-      ? "That token was rejected. Copy the current token from instance.url (line 2) or reopen with --open."
-      : "";
-    showTokenForm(msg);
+    showTokenForm(
+      rejected
+        ? "That token was rejected. Copy the current token from instance.url (line 2) or reopen with --open."
+        : "",
+    );
   };
 
   function setTokenFormError(errNode, inputNode, text) {
-    if (!errNode) {
-      return;
-    }
+    if (!errNode) return;
     errNode.textContent = text || "";
     errNode.hidden = !text;
     if (text) {
@@ -205,6 +201,7 @@
   }
 
   function buildTokenForm() {
+    const main = mk("main", { id: "instance-token-main", className: "instance-token-main" });
     const form = mk("form", { id: "instance-token", className: "roster-form instance-token" });
     const label = mk("label", { className: "field" });
     const input = mk("input", {
@@ -217,44 +214,55 @@
     const err = mk("p", { id: "instance-token-error", className: "field-error", hidden: true });
     err.setAttribute("role", "alert");
     addChildren(label, [mk("span", { textContent: "Instance token" }), input]);
-    const intro = "Paste the instance token from instance.url (line 2) to open the dashboard.";
-    const btn = mk("button", { type: "submit", className: "btn primary", textContent: "Continue" });
-    const h1 = mk("h1", { textContent: "Account rotation" });
-    addChildren(form, [h1, mk("p", { className: "muted", textContent: intro }), label, err, btn]);
+    addChildren(form, [
+      mk("h1", { textContent: "Account rotation" }),
+      mk("p", {
+        className: "muted",
+        textContent: "Paste the instance token from instance.url (line 2) to open the dashboard.",
+      }),
+      label,
+      err,
+      mk("button", { type: "submit", className: "btn primary", textContent: "Continue" }),
+    ]);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = input.value.trim();
-      input.value = "";
       if (!value) {
-        const msg = "Paste the instance token from instance.url before continuing.";
-        setTokenFormError(err, input, msg);
+        setTokenFormError(
+          err,
+          input,
+          "Paste the instance token from instance.url before continuing.",
+        );
+        input.focus?.();
         return;
       }
       setTokenFormError(err, input, "");
       tokenAttempted = true;
       instanceToken = value;
       form.hidden = true;
+      main.hidden = true;
       void bootstrap();
     });
-    document.body.insertBefore(form, document.body.firstChild);
+    main.appendChild(form);
+    document.body.insertBefore(main, document.body.firstChild);
     return form;
   }
 
   const byId = (id) => document.getElementById(id);
   const setHidden = (id, hidden) => {
     const node = byId(id);
-    if (node) {
-      node.hidden = hidden;
-    }
+    if (node) node.hidden = hidden;
   };
   const revealAppShell = () => {
     setHidden("app-shell", false);
     setHidden("instance-token", true);
+    setHidden("instance-token-main", true);
   };
   const showTokenForm = (errorText) => {
     setHidden("app-shell", true);
     const form = byId("instance-token") || buildTokenForm();
     setTokenFormError(byId("instance-token-error"), byId("instance-token-input"), errorText);
+    setHidden("instance-token-main", false);
     form.hidden = false;
   };
 
@@ -272,15 +280,18 @@
 
   async function fetchWithTimeout(path, options, timeoutMs) {
     const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : READ_TIMEOUT_MS;
-    if (typeof AbortController !== "function") {
-      return fetch(path, options);
-    }
+    if (typeof AbortController !== "function") return fetch(path, options);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
+    const callerSignal = options?.signal;
+    const signal =
+      callerSignal && typeof AbortSignal?.any === "function"
+        ? AbortSignal.any([callerSignal, controller.signal])
+        : controller.signal;
     try {
-      return await fetch(path, { ...options, signal: controller.signal });
+      return await fetch(path, { ...options, signal });
     } catch (error) {
-      if (error?.name === "AbortError") {
+      if (error?.name === "AbortError" && controller.signal.aborted && !callerSignal?.aborted) {
         throw new Error(`Request timed out after ${Math.round(ms / MS_PER_SECOND)} s`);
       }
       throw error;
@@ -303,12 +314,10 @@
       .replace(/[^ -~]/g, "");
   }
 
-  function sanitizeColonAction(raw, colonIdx) {
-    const head = raw.slice(0, colonIdx).replace(SAFE_TOKEN, "") || "action";
-    const rest = raw.slice(colonIdx + 1);
-    if (/^[A-Za-z]:[\\/]|[\\/]|[^ -~]/.test(rest)) {
-      return `${head}:target`;
-    }
+  function sanitizeColonAction(raw, colon) {
+    const head = raw.slice(0, colon).replace(SAFE_TOKEN, "") || "action";
+    const rest = raw.slice(colon + 1);
+    if (/^[A-Za-z]:[\\/]|[\\/]|[^ -~]/.test(rest)) return `${head}:target`;
     const second = rest.split(":")[0];
     const safe = /(@|%40)/i.test(second) ? "target" : second.replace(SAFE_TOKEN, "") || "target";
     return clampAction(`${head}:${safe}`);
@@ -320,68 +329,62 @@
       const verb = String(method || "GET").toUpperCase();
       return clampAction(`${verb} ${sanitizeRoutePath(path)}`.trim()) || "request";
     }
-    const routeMatch = /^(GET|POST|PUT|PATCH|DELETE|HEAD)[:\s]+(\/.*)$/i.exec(raw);
-    if (routeMatch) {
-      return clampAction(`${routeMatch[1].toUpperCase()} ${sanitizeRoutePath(routeMatch[2])}`);
+    const route = /^(GET|POST|PUT|PATCH|DELETE|HEAD)[:\s]+(\/.*)$/i.exec(raw);
+    if (route) return clampAction(`${route[1].toUpperCase()} ${sanitizeRoutePath(route[2])}`);
+    const colon = raw.indexOf(":");
+    if (colon > 0) return sanitizeColonAction(raw, colon);
+    return /(@|%40|[\\/]|[^ -~])/i.test(raw)
+      ? "action"
+      : clampAction(raw.replace(SAFE_TOKEN, "")) || "request";
+  }
+
+  function recordActionOutcome(tp, opts, res) {
+    const tracked = tp && !opts.skipActionTrack ? actionOutcomes.get(tp) : null;
+    if (tracked) {
+      tracked.lastHttp = {
+        ok: res.ok,
+        status: res.status,
+        summary: res.ok ? undefined : refused(res.body),
+      };
     }
-    const colonIdx = raw.indexOf(":");
-    if (colonIdx > 0) {
-      return sanitizeColonAction(raw, colonIdx);
-    }
-    if (/(@|%40|[\\/]|[^ -~])/i.test(raw)) {
-      return "action";
-    }
-    return clampAction(raw.replace(SAFE_TOKEN, "")) || "request";
   }
 
   function buildSendInit(path, method, body, opts, traceparent) {
     const extra = opts.omitSameOrigin ? {} : { "X-Claude-Code-Account-Rotation": "1" };
-    if (body) {
-      extra["Content-Type"] = "application/json";
-    }
+    if (body) extra["Content-Type"] = "application/json";
     const headers = withBearer({
       Accept: "application/json",
       traceparent: traceparent || mintTraceContext().traceparent,
       "X-CCAR-Action": sanitizeActionHeader(opts.actionKey || activeActionCtx?.key, method, path),
       ...extra,
     });
-    const options = { method, headers };
-    if (body) {
-      options.body = typeof body === "string" ? body : JSON.stringify(body);
-    }
-    if (opts.keepalive) {
-      options.keepalive = true;
-    }
-    return options;
+    return {
+      method,
+      headers,
+      ...(body ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
+      ...(opts.keepalive ? { keepalive: true } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    };
   }
 
   const normalizeSendOpts = (t) => (t && typeof t === "object" ? t : { timeoutMs: t });
 
-  function recordActionOutcome(tp, opts, res) {
-    const tracked = tp && !opts.skipActionTrack ? actionOutcomes.get(tp) : null;
-    if (tracked) {
-      const summary = res.ok ? undefined : refused(res.body);
-      tracked.lastHttp = { ok: res.ok, status: res.status, summary };
-    }
-  }
-
   async function send(path, method, body, timeoutOrOptions) {
     const opts = normalizeSendOpts(timeoutOrOptions);
     if (!instanceToken) {
-      if (!opts.silent) {
-        showTokenForm();
-      }
+      if (!opts.silent) showTokenForm();
       return { ok: false, status: HTTP_UNAUTHORIZED, body: { error: "unauthorized" } };
     }
     const tp = opts.traceparent || activeActionCtx?.traceparent;
     const defaultMs = method === "GET" || method === "HEAD" ? READ_TIMEOUT_MS : MUTATION_TIMEOUT_MS;
     const init = buildSendInit(path, method, body, opts, tp);
     const response = await fetchWithTimeout(path, init, opts.timeoutMs || defaultMs);
-    if (response.status === HTTP_UNAUTHORIZED && !opts.silent) {
-      loseToken(tokenAttempted);
-    }
-    const payload = await readResponsePayload(response);
-    const res = { ok: response.ok, status: response.status, body: payload };
+    if (response.status === HTTP_UNAUTHORIZED && !opts.silent) loseToken(tokenAttempted);
+    const res = {
+      ok: response.ok,
+      status: response.status,
+      body: await readResponsePayload(response),
+    };
     recordActionOutcome(tp, opts, res);
     return res;
   }
@@ -435,36 +438,30 @@
   function mutate(path, method, body, onDone, actionKey) {
     return runAction(actionKey || `${method}:${path}`, (trace) =>
       send(path, method, body, { actionKey, traceparent: trace?.traceparent }).then((result) => {
-        if (onDone) {
-          return onDone(result, trace);
-        }
-        if (!result.ok) {
-          showToast(refused(result.body), "error");
-        }
+        if (onDone) return onDone(result, trace);
+        if (!result.ok) showToast(refused(result.body), "error");
         return null;
       }),
-    ).then((outcome) => (outcome?.skipped ? outcome : refresh(true)));
+    ).then((outcome) =>
+      outcome?.skipped
+        ? outcome
+        : refresh(true).then(() => (outcome?.failed ? outcome : undefined)),
+    );
   }
 
-  async function confirmAndMutate(confirmOpts, req) {
-    if (await askConfirm(confirmOpts)) {
-      return mutate(req.path, req.method, req.body ?? null, req.onDone, req.actionKey);
-    }
-  }
+  const confirmAndMutate = async (confirmOpts, req) =>
+    (await askConfirm(confirmOpts))
+      ? mutate(req.path, req.method, req.body ?? null, req.onDone, req.actionKey)
+      : undefined;
 
   async function maybeStartAdditionalSession(email, body) {
-    if (!body?.needsAdditionalSession) {
-      return false;
-    }
-    const q = `${body.message}\n\nSign in to ${email} once more now?`;
+    if (!body?.needsAdditionalSession) return false;
     const ok = await askConfirm({
       title: "Add another token family?",
-      body: q,
+      body: `${body.message}\n\nSign in to ${email} once more now?`,
       confirmLabel: "Add token family",
     });
-    if (!ok) {
-      return false;
-    }
+    if (!ok) return false;
     await startSessionLogin(email);
     return true;
   }
@@ -515,8 +512,9 @@
   }
 
   async function quarantineRetry(path, body, confirmLabel, formatOk, traceparent) {
-    const prompt = dangerConfirm("Quarantine superseded token family?", body, confirmLabel);
-    if (!(await askConfirm(prompt))) {
+    if (
+      !(await askConfirm(dangerConfirm("Quarantine superseded token family?", body, confirmLabel)))
+    ) {
       return false;
     }
     const retry = await send(`${path}?quarantineForeignFamily=true`, "POST", null, { traceparent });
@@ -525,9 +523,7 @@
   }
 
   function switchSide(side, email) {
-    if (!email) {
-      return Promise.resolve();
-    }
+    if (!email) return Promise.resolve();
     const path = sidePath(side, `/accounts/${encodeURIComponent(email)}/switch`);
     const onDone = async (res, trace) => {
       if (res.ok) {
@@ -548,10 +544,9 @@
 
   function releaseSide(side, holding) {
     const path = sidePath(side, "/release");
-    const body = `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and any side can take it.`;
     const confirmOpts = {
       title: `Release ${holding} from ${side}?`,
-      body,
+      body: `Hand ${holding} back to the store from the ${side} side?\n\nThat side keeps no login afterwards; the account is parked here and any side can take it.`,
       confirmLabel: "Release",
     };
     const onDone = async (result, trace) => {
@@ -568,9 +563,7 @@
       const ok =
         result.body?.refusal === "ForeignFamily" &&
         (await quarantineRetry(path, qBody, "Quarantine and release", fmt, trace?.traceparent));
-      if (!ok) {
-        showToast(refused(result.body), "error");
-      }
+      if (!ok) showToast(refused(result.body), "error");
     };
     return confirmAndMutate(confirmOpts, {
       path,
@@ -594,11 +587,11 @@
 
   async function trySupersedeLogin(email, message, onSession, traceparent) {
     const msg = `${message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
-    if (!(await askDanger(`Sign in to ${email} here anyway?`, msg, "Sign in anyway"))) {
-      return false;
-    }
-    const url = `${accountPath(email, "/login")}?supersede=true`;
-    deliverLogin(await send(url, "POST", null, { traceparent }), onSession);
+    if (!(await askDanger(`Sign in to ${email} here anyway?`, msg, "Sign in anyway"))) return false;
+    deliverLogin(
+      await send(`${accountPath(email, "/login")}?supersede=true`, "POST", null, { traceparent }),
+      onSession,
+    );
     return true;
   }
 
@@ -606,9 +599,8 @@
     runAction(`login:${email}`, async (trace) => {
       const tp = trace?.traceparent;
       const res = await send(accountPath(email, "/login"), "POST", null, { traceparent: tp });
-      if (res.ok) {
-        onSession(res.body);
-      } else if (
+      if (res.ok) onSession(res.body);
+      else if (
         res.body?.refusal !== "HeldByOtherSide" ||
         !(await trySupersedeLogin(email, res.body.message, onSession, tp))
       ) {
@@ -618,9 +610,12 @@
 
   const startSessionLogin = (email, onSession = openLoginSession(email)) =>
     runAction(`session-login:${email}`, async (trace) => {
-      const url = accountPath(email, "/sessions/login");
-      const res = await send(url, "POST", null, { traceparent: trace?.traceparent });
-      deliverLogin(res, onSession);
+      deliverLogin(
+        await send(accountPath(email, "/sessions/login"), "POST", null, {
+          traceparent: trace?.traceparent,
+        }),
+        onSession,
+      );
     });
 
   const REMOVE_REFUSALS = {
@@ -640,13 +635,9 @@
 
   async function retryRemoveOnRefusal(email, body, traceparent) {
     const r = body?.refusal;
-    if (!r || !Object.hasOwn(REMOVE_REFUSALS, r)) {
-      return false;
-    }
+    if (!r || !Object.hasOwn(REMOVE_REFUSALS, r)) return false;
     const [title, suffix, btn, query] = REMOVE_REFUSALS[r];
-    if (!(await askDanger(title, `${body?.message}\n\n${suffix}`, btn))) {
-      return false;
-    }
+    if (!(await askDanger(title, `${body?.message}\n\n${suffix}`, btn))) return false;
     const del = await send(`${accountPath(email)}?${query}`, "DELETE", null, { traceparent });
     const msg = keptKeyToast(`${email} removed`, del);
     showToast(msg.text, msg.kind);
@@ -658,18 +649,22 @@
       "The tool runs claude auth logout and deletes its profile folder. Its refresh token may stay valid server-side until its login expires.";
     const onDone = async (res, trace) => {
       if (res.ok) {
-        const verb = res.body.loggedOut ? "removed and logged out" : "removed";
-        const msg = keptKeyToast(`${email} ${verb}`, res);
-        showToast(msg.text, msg.kind);
-        return;
+        const msg = keptKeyToast(
+          `${email} ${res.body.loggedOut ? "removed and logged out" : "removed"}`,
+          res,
+        );
+        return showToast(msg.text, msg.kind);
       }
       if (!(await retryRemoveOnRefusal(email, res.body, trace?.traceparent))) {
         showToast(refused(res.body), "error");
       }
     };
-    const path = accountPath(email);
-    const req = { path, method: "DELETE", actionKey: `remove-account:${email}`, onDone };
-    return confirmAndMutate(dangerConfirm(`Remove ${email}?`, body, "Remove account"), req);
+    return confirmAndMutate(dangerConfirm(`Remove ${email}?`, body, "Remove account"), {
+      path: accountPath(email),
+      method: "DELETE",
+      actionKey: `remove-account:${email}`,
+      onDone,
+    });
   };
 
   async function stopService() {
@@ -677,8 +672,13 @@
     const also = names.length
       ? ` and its ${names.join(", ")} ${names.length === 1 ? "side" : "sides"}`
       : "";
-    const msg = `The page cannot restart the tool. ${RESTART}`;
-    if (!(await askDanger(`Stop Account rotation${also}?`, msg, "Stop service"))) {
+    if (
+      !(await askDanger(
+        `Stop Account rotation${also}?`,
+        `The page cannot restart the tool. ${RESTART}`,
+        "Stop service",
+      ))
+    ) {
       return;
     }
     return runAction("stop-service", async (trace) => {
@@ -710,19 +710,11 @@
       };
       const step = (current) => {
         show(current);
-        if (current.done) {
-          resolve(current);
-          return;
-        }
-        if (Date.now() - startedAt >= maxMs) {
-          lost("timed out waiting for role changes to finish");
-          return;
-        }
+        if (current.done) return resolve(current);
+        if (Date.now() - startedAt >= maxMs)
+          return lost("timed out waiting for role changes to finish");
         setTimeout(() => {
-          if (gone) {
-            resolve(null);
-            return;
-          }
+          if (gone) return resolve(null);
           send(`/api/assign/${encodeURIComponent(job.id)}`, "GET").then(
             (res) => (res.ok ? step(res.body) : lost(refused(res.body))),
             lost,
@@ -737,39 +729,44 @@
   }
 
   async function fetchJson(path, timeoutMs) {
-    const opts = { timeoutMs, actionKey: `GET ${path}`, omitSameOrigin: true };
-    const res = await send(path, "GET", null, opts);
+    const res = await send(path, "GET", null, {
+      timeoutMs,
+      actionKey: `GET ${path}`,
+      omitSameOrigin: true,
+    });
     const unauthorized = res.status === HTTP_UNAUTHORIZED;
-    const data = res.ok ? res.body : undefined;
-    return { ok: !unauthorized && res.ok, unauthorized, status: res.status, data };
+    return {
+      ok: !unauthorized && res.ok,
+      unauthorized,
+      status: res.status,
+      data: res.ok ? res.body : undefined,
+    };
   }
 
   const pollTick = () => !document.hidden && !refreshInFlight && void refresh(false);
   const refreshWhenVisible = () => !document.hidden && booted && void refresh(false);
-  const desiredPollMs = () => {
-    if (lastDashboard?.refresh?.inProgress) {
-      return FAST_POLL_MS;
-    }
-    return sseConnected ? SSE_HEARTBEAT_POLL_MS : POLL_MS;
-  };
+  const desiredPollMs = () =>
+    lastDashboard?.refresh?.inProgress
+      ? FAST_POLL_MS
+      : sseConnected
+        ? SSE_HEARTBEAT_POLL_MS
+        : POLL_MS;
 
   function syncPollCadence() {
     const nextMs = desiredPollMs();
-    if (!polling || nextMs === currentPollMs) {
-      return;
-    }
+    if (!polling || nextMs === currentPollMs) return;
     clearInterval(polling);
     currentPollMs = nextMs;
     polling = setInterval(pollTick, currentPollMs);
   }
 
   const okArray = (res) => (res.ok && Array.isArray(res.data) ? res.data : []);
+  const failRead = (error = "") => ({ ok: false, status: 0, data: null, error });
+  const readSafe = (p) => fetchJson(p).catch((e) => failRead(errorMessage(e)));
 
   async function loadAndPublishDashboard(force) {
     const dash = await fetchJson("/api/dashboard");
-    if (dash.unauthorized) {
-      return;
-    }
+    if (dash.unauthorized) return;
     if (!dash.ok) {
       hooks?.onConnectionState?.(false, `HTTP ${dash.status || "error"}`);
       return;
@@ -781,18 +778,14 @@
       lastSides = lastDashboard.sides;
     } else {
       const sidesRes = await fetchJson("/api/sides");
-      if (sidesRes.unauthorized) {
-        return;
-      }
+      if (sidesRes.unauthorized) return;
       lastSides = okArray(sidesRes);
     }
     hooks?.onDashboard(lastDashboard, lastSides, undefined, Boolean(force));
   }
 
   async function refresh(force = false) {
-    if (!instanceToken) {
-      return;
-    }
+    if (!instanceToken) return;
     if (refreshInFlight) {
       refreshPending = refreshPending || Boolean(force);
       return;
@@ -814,11 +807,8 @@
   }
 
   function queueSseRefresh() {
-    if (refreshInFlight) {
-      sseRefreshPending = true;
-      return;
-    }
-    void refresh(false);
+    if (refreshInFlight) sseRefreshPending = true;
+    else void refresh(false);
   }
 
   const api = {
@@ -845,17 +835,17 @@
       if (res.ok && Array.isArray(res.data)) {
         profileCatalog = res.data;
       } else if (!res.ok && !res.unauthorized) {
-        const detail = res.status ? `HTTP ${res.status}` : "request failed";
-        showToast(`Could not reload browser profiles (${detail}).`, "error");
+        showToast(
+          `Could not reload browser profiles (${res.status ? `HTTP ${res.status}` : "request failed"}).`,
+          "error",
+        );
       }
       return profileCatalog;
     },
     setSseState: (connected, opts) => {
       sseConnected = Boolean(connected);
       syncPollCadence();
-      if (sseConnected && opts?.isReconnect) {
-        queueSseRefresh();
-      }
+      if (sseConnected && opts?.isReconnect) queueSseRefresh();
     },
     isSseConnected: () => sseConnected,
     handleSseInvalidation: (types) => {
@@ -863,9 +853,7 @@
       hooks?.onDomainInvalidated?.(types);
     },
     updateCatalog: (cat) => {
-      if (lastDashboard) {
-        lastDashboard.laneCatalog = cat;
-      }
+      if (lastDashboard) lastDashboard.laneCatalog = cat;
     },
     setHooks: (nextHooks) => {
       hooks = nextHooks;
@@ -873,9 +861,7 @@
   };
 
   function ensurePolling() {
-    if (polling) {
-      return;
-    }
+    if (polling) return;
     currentPollMs = desiredPollMs();
     polling = setInterval(pollTick, currentPollMs);
     document.addEventListener("visibilitychange", refreshWhenVisible);
@@ -885,21 +871,41 @@
     );
   }
 
+  const setRetryBtnDisabled = (disabled) => {
+    const btn = byId("bootstrap-retry-btn");
+    if (btn && "disabled" in btn) btn.disabled = disabled;
+  };
+
   function scheduleBootstrapRetry(reason) {
     showToast(`Dashboard unavailable: ${reason}`, "error");
+    const skeleton = document.querySelector("#view-root .boot-skeleton");
+    skeleton?.setAttribute("aria-busy", "false");
     const loading = document.querySelector("#view-root .loading");
-    if (loading) {
-      loading.textContent = "Dashboard unavailable. Retrying...";
+    if (loading) loading.textContent = "Dashboard unavailable. Retrying automatically.";
+    const retryHost = skeleton || byId("view-root");
+    if (retryHost && !byId("bootstrap-retry-btn")) {
+      const btn = mk("button", {
+        id: "bootstrap-retry-btn",
+        type: "button",
+        className: "btn secondary sm",
+        textContent: "Retry now",
+      });
+      btn.addEventListener("click", () => {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        skeleton?.setAttribute("aria-busy", "true");
+        if (loading) loading.textContent = "Retrying...";
+        void bootstrap();
+      });
+      retryHost.appendChild(btn);
     }
+    setRetryBtnDisabled(false);
     revealAppShell();
     retryTimer ??= setTimeout(() => {
       retryTimer = null;
       void bootstrap();
     }, POLL_MS);
   }
-
-  const failRead = (error = "") => ({ ok: false, status: 0, data: null, error });
-  const readSafe = (p) => fetchJson(p).catch((e) => failRead(errorMessage(e)));
 
   const collectPartialFailures = (sidesRes, profilesRes, rcRes) =>
     [
@@ -912,12 +918,8 @@
 
   async function loadBootstrapState() {
     const dash = await fetchJson("/api/dashboard");
-    if (dash.unauthorized) {
-      return { unauthorized: true };
-    }
-    if (!dash.ok) {
-      return { error: `HTTP ${dash.status || "error"}` };
-    }
+    if (dash.unauthorized) return { unauthorized: true };
+    if (!dash.ok) return { error: `HTTP ${dash.status || "error"}` };
     const embedded = dash.data?.sides;
     const sidesReq = Array.isArray(embedded)
       ? Promise.resolve({ ok: true, status: 200, data: embedded })
@@ -955,40 +957,42 @@
       booted = true;
     }
     if (loaded.partialFailures?.length) {
-      const list = loaded.partialFailures.join(", ");
-      showToast(`Loaded with partial data: could not read ${list}.`, "warn");
+      showToast(
+        `Loaded with partial data: could not read ${loaded.partialFailures.join(", ")}.`,
+        "warn",
+      );
     }
     ensurePolling();
     hooks?.onBootstrapSuccess?.();
   }
-
-  async function bootstrap() {
-    if (!instanceToken) {
-      showTokenForm();
-      return;
-    }
+  async function runBootstrapOnce() {
     try {
       const loaded = await loadBootstrapState();
       if (loaded.unauthorized || loaded.error) {
-        if (loaded.error) {
-          scheduleBootstrapRetry(loaded.error);
-        }
+        if (loaded.error) scheduleBootstrapRetry(loaded.error);
         return;
       }
       tokenAttempted = false;
+      const tokenInput = byId("instance-token-input");
+      if (tokenInput && "value" in tokenInput) tokenInput.value = "";
       clearTimeout(retryTimer);
       retryTimer = null;
       await publishBootstrapped(loaded);
     } catch (error) {
       scheduleBootstrapRetry(errorMessage(error));
+    } finally {
+      bootstrapInFlight = null;
     }
   }
-
+  function bootstrap() {
+    if (!instanceToken) return Promise.resolve(showTokenForm());
+    if (bootstrapInFlight !== null) return bootstrapInFlight;
+    setRetryBtnDisabled(true);
+    bootstrapInFlight = runBootstrapOnce();
+    return bootstrapInFlight;
+  }
   const fromHash = takeTokenFromHash(window.location, window.history);
   instanceToken = instanceToken || fromHash;
-  if (instanceToken) {
-    void bootstrap();
-  } else {
-    showTokenForm();
-  }
+  if (instanceToken) void bootstrap();
+  else showTokenForm();
 })();

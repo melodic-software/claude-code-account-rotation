@@ -1,4 +1,4 @@
-import { actionButton, buildMeterBar, el } from "./dom.js";
+import { buildMeterBar, el } from "./dom.js";
 import {
   countdown,
   headroom,
@@ -204,7 +204,7 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
     spin.setAttribute("aria-hidden", "true");
     btn.appendChild(spin);
   } else {
-    btn.appendChild(icon("x", { size: 13 }));
+    btn.appendChild(icon("x", { size: 12 }));
   }
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -309,11 +309,29 @@ function buildIdleChipMain(main, options) {
     return;
   }
   if (!lane.online && lane.isLocal && lane.canStart) {
-    main.appendChild(
-      actionButton(`Start ${lane.label}`, "btn secondary lane-action-btn", () =>
-        api.startSide(lane.side),
-      ),
-    );
+    const startKey = `start:${lane.side}`;
+    const inFlight = isLaneActionBusy(api, startKey);
+    const label = `Start ${lane.label}`;
+    const btn = el("button", "btn secondary lane-action-btn");
+    btn.type = "button";
+    btn.dataset.actionKey = startKey;
+    btn.dataset.sideKey = sideKeyOf(lane);
+    btn.disabled = inFlight;
+    if (inFlight) {
+      btn.setAttribute("aria-busy", "true");
+      const spin = el("span", "spinner");
+      spin.setAttribute("aria-hidden", "true");
+      btn.appendChild(spin);
+      btn.appendChild(el("span", null, label));
+    } else {
+      btn.textContent = label;
+    }
+    btn.addEventListener("click", () => {
+      if (!btn.disabled) {
+        api.startSide(lane.side);
+      }
+    });
+    main.appendChild(btn);
     return;
   }
   if (lane.online && lane.canSwitch) {
@@ -482,7 +500,10 @@ function buildEmptyPeerChip(group, at) {
 
 function scrollTrackBy(track, delta) {
   if (typeof track.scrollBy === "function") {
-    track.scrollBy({ left: delta, behavior: "smooth" });
+    const reducedMotion = Boolean(
+      globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+    );
+    track.scrollBy({ left: delta, behavior: reducedMotion ? "auto" : "smooth" });
     return;
   }
   track.scrollLeft = Math.max(0, Number(track.scrollLeft || 0) + delta);

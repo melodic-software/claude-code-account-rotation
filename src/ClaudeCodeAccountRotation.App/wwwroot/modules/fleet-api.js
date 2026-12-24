@@ -38,16 +38,16 @@ function validateHttpsOrigin(rawUrl) {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    return "baseUrl must be a valid absolute HTTPS URL";
+    return "Base URL must be a valid absolute HTTPS URL.";
   }
   if (parsed.protocol !== "https:") {
-    return "baseUrl must use https://";
+    return "Base URL must use https://.";
   }
   if (parsed.username || parsed.password) {
-    return "baseUrl must not include credentials";
+    return "Base URL must not include credentials.";
   }
   if ((parsed.pathname && parsed.pathname !== "/") || parsed.search || parsed.hash) {
-    return "baseUrl must not include a path prefix, query, or fragment";
+    return "Base URL must not include a path prefix, query, or fragment.";
   }
   return null;
 }
@@ -91,7 +91,7 @@ export function parsePairingBundleText(input) {
     return { ok: false, error: "Pairing bundle is missing a valid machine ID." };
   }
   const baseUrl = typeof obj.baseUrl === "string" ? obj.baseUrl.trim() : "";
-  const urlError = baseUrl ? validateHttpsOrigin(baseUrl) : "Pairing bundle is missing baseUrl.";
+  const urlError = baseUrl ? validateHttpsOrigin(baseUrl) : "Pairing bundle is missing a base URL.";
   if (urlError) {
     return { ok: false, error: urlError };
   }
@@ -99,7 +99,7 @@ export function parsePairingBundleText(input) {
   if (!pinnedPublicKey.startsWith("v1:") || pinnedPublicKey.length < MIN_PINNED_PUBLIC_KEY_LENGTH) {
     return {
       ok: false,
-      error: "Pairing bundle is missing a valid v1: pinnedPublicKey.",
+      error: "Missing pinned public key (expected v1:...).",
     };
   }
   const label = typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : machine;

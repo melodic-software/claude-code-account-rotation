@@ -605,4 +605,34 @@ public sealed class RosterCrDTTests
         mergedBob.Notes.ShouldBe("updated-remotely");
         mergedBob.AcknowledgeSharedBrowserProfile.ShouldBeFalse();
     }
+
+    [Fact]
+    public void MergeWithEmptyEntryMetadataReportsUnchangedAndOmitsEmptyEntries()
+    {
+        AccountEmail alice = Email("alice@example.com");
+        AccountEmail bob = Email("bob@example.com");
+        Roster roster = Roster.Empty
+            .With(new RosterEntry(alice, Alias: "Alice", Notes: "legacy"))
+            .With(new RosterEntry(bob, Alias: "Bob"));
+
+        RosterSnapshot legacyLocal = new(roster, RosterSyncMetadata.Empty);
+        RosterSnapshot legacyRemote = new(roster, RosterSyncMetadata.Empty);
+
+        RosterMergeResult first = RosterCrDT.Merge(legacyLocal, legacyRemote, _t0);
+        first.Changed.ShouldBeFalse();
+        first.Merged.Metadata.Entries.ShouldBeEmpty();
+        first.Merged.Metadata.IsEmpty.ShouldBeTrue();
+
+        RosterSyncMetadata withExplicitEmpty = new(
+            ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Empty.Add(alice, RosterEntrySyncMetadata.Empty),
+            ImmutableDictionary<AccountEmail, AccountTombstone>.Empty);
+        withExplicitEmpty.Equals(RosterSyncMetadata.Empty).ShouldBeTrue();
+        RosterSyncMetadata.Empty.Equals(withExplicitEmpty).ShouldBeTrue();
+        withExplicitEmpty.GetHashCode().ShouldBe(RosterSyncMetadata.Empty.GetHashCode());
+        withExplicitEmpty.IsEmpty.ShouldBeTrue();
+
+        RosterMergeResult repeat = RosterCrDT.Merge(new RosterSnapshot(roster, withExplicitEmpty), legacyRemote, _t0.AddSeconds(15));
+        repeat.Changed.ShouldBeFalse();
+        repeat.Merged.Metadata.Entries.ShouldBeEmpty();
+    }
 }

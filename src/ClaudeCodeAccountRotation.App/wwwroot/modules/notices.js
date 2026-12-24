@@ -194,11 +194,14 @@ async function runDeleteNotice(notice, api, actionKey) {
 function buildNoticeActions(notice, api, isExpanded, onToggleExpand) {
   const controls = el("div", "notice-card-actions");
   const pathId = `notice-path-${notice.id}`;
-  const toggleBtn = actionButton(isExpanded ? "Hide path" : "Inspect path", "btn quiet sm", () =>
-    onToggleExpand?.(notice.id),
-  );
+  const targetLabel = notice.email || notice.id;
+  const toggleLabel = isExpanded ? "Hide path" : "Inspect path";
+  const toggleBtn = actionButton(toggleLabel, "btn quiet sm", () => onToggleExpand?.(notice.id));
   toggleBtn.setAttribute("aria-expanded", String(isExpanded));
-  toggleBtn.setAttribute("aria-controls", pathId);
+  toggleBtn.setAttribute("aria-label", `${toggleLabel} for ${targetLabel}`);
+  if (isExpanded) {
+    toggleBtn.setAttribute("aria-controls", pathId);
+  }
   controls.appendChild(toggleBtn);
 
   const actionKey = deleteNoticeKey(notice.path);
@@ -206,6 +209,7 @@ function buildNoticeActions(notice, api, isExpanded, onToggleExpand) {
   const delBtn = el("button", "btn danger sm");
   delBtn.type = "button";
   delBtn.dataset.actionKey = actionKey;
+  delBtn.setAttribute("aria-label", `Delete old credential for ${targetLabel}`);
   delBtn.disabled = isBusy;
   if (isBusy) {
     delBtn.setAttribute("aria-busy", "true");
@@ -225,12 +229,11 @@ function buildNoticeCard(notice, index, totalCount, ctx) {
   const { api, expandedIds, onToggleExpand } = ctx;
   const isExpanded = Boolean(expandedIds?.has?.(notice.id));
   const card = el("div", `notice-card${notice.isQuarantine ? " actionable" : ""}`);
-  card.setAttribute("role", "status");
   card.dataset.alertKey = noticeAlertKey(notice.warningText);
 
   const head = el("div", "notice-card-head");
   const left = el("div", "notice-card-title");
-  left.appendChild(icon("info", { size: 15, className: "glyph warn" }));
+  left.appendChild(icon("info", { size: 14, className: "glyph warn" }));
   left.appendChild(el("span", "badge drift", `Notice ${index + 1} of ${totalCount}`));
   left.appendChild(el("span", "notice-summary", notice.summary));
   head.appendChild(left);

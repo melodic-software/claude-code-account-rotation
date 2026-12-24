@@ -192,6 +192,7 @@ export const DEFAULT_VIEW_V2 = Object.freeze({
   showRoles: true,
   showPaceTick: true,
   assignGuard: true,
+  keyboardShortcuts: true,
   group: true,
   tab: "burn",
 });
@@ -220,6 +221,7 @@ export function parseViewV2(raw) {
     showRoles: onByDefault(stored.showRoles),
     showPaceTick: onByDefault(stored.showPaceTick),
     assignGuard: onByDefault(stored.assignGuard),
+    keyboardShortcuts: onByDefault(stored.keyboardShortcuts),
     group: onByDefault(stored.group),
     tab: pick(VIEW_TABS, stored.tab),
   };

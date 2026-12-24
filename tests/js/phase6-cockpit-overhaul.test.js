@@ -759,7 +759,7 @@ test("Theme & policy studio drawer, CI Smart Rotate, attribution, fleet config e
     assert.equal(drawerEl.inert, false);
 
     const switches = drawerEl.findAll((n) => n.getAttribute("role") === "switch");
-    assert.equal(switches.length, 4);
+    assert.equal(switches.length, 5);
     assert.equal(switches[0].getAttribute("aria-checked"), "true");
     switches[0].click();
     assert.equal(studio.getPolicy().avoidLocalLiveHolders, false);

@@ -6,11 +6,26 @@ import { usageAlertKey } from "./change-tracker.js";
 
 const DEFAULT_ROTATE_THRESHOLD = 95;
 const MAX_INLINE_ALERT_ROLES = 2;
+const DEFAULT_WEEKLY_THRESHOLDS = [70, 90];
+const DEFAULT_SESSION_THRESHOLDS = [50, 75];
+
+function formatThresholdPair(pair, fallback) {
+  if (Array.isArray(pair) && pair.length >= 2) {
+    return `${Math.round(Number(pair[0]))}%/${Math.round(Number(pair[pair.length - 1]))}%`;
+  }
+  return `${fallback[0]}%/${fallback[1]}%`;
+}
 
 export function buildSmartRotateConfirmBody(options) {
-  const { count, targetAccount, policy } = options || {};
+  const { count, targetAccount, policy, dashboard } = options || {};
   const threshold = policy?.rotateThresholdPercent ?? DEFAULT_ROTATE_THRESHOLD;
-  return `No CI role is at or above the ${threshold}% auto-rotate threshold yet (alerts warn earlier at 70%/90% 7-day and 50%/75% 5-hour). Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`;
+  const raw = dashboard?.alertThresholds;
+  const weekly = formatThresholdPair(
+    Array.isArray(raw) ? raw : (raw?.weekly ?? raw?.sevenDay),
+    DEFAULT_WEEKLY_THRESHOLDS,
+  );
+  const session = formatThresholdPair(raw?.session ?? raw?.fiveHour, DEFAULT_SESSION_THRESHOLDS);
+  return `No CI role is at or above the ${threshold}% auto-rotate threshold yet (alerts warn earlier at ${weekly} 7-day and ${session} 5-hour). Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`;
 }
 
 export function buildSmartRotatePayload(alertEmail, alertRoles, extra = {}) {
@@ -58,13 +73,22 @@ export async function previewAndSmartRotateCi(options) {
   const count = Number(forced.body?.rotatedCount || 0);
   const targetAccount = forced.body?.targetAccount;
   if (!count || !targetAccount) {
-    api.showToast?.(forced.body?.message || "No CI roles to rotate.", "warn");
+    api.showToast?.(
+      forced.body?.message ||
+        "No CI roles are eligible to rotate right now. Check Assign roles or refresh usage to verify current limits.",
+      "warn",
+    );
     return;
   }
   const ask = api.confirm || confirmAction;
   const confirmed = await ask({
     title: "Rotate CI roles now?",
-    body: buildSmartRotateConfirmBody({ count, targetAccount, policy }),
+    body: buildSmartRotateConfirmBody({
+      count,
+      targetAccount,
+      policy,
+      dashboard: options?.dashboard,
+    }),
     confirmLabel: "Rotate CI roles",
     tone: "primary",
   });
@@ -75,7 +99,9 @@ export async function previewAndSmartRotateCi(options) {
 
 function buildBusyAlertButton(options) {
   const { cls, actionKey, label, api, onClick, testId } = options;
-  const busy = Boolean(api?.isActionInFlight?.(actionKey));
+  const busy = Boolean(
+    api?.isActionInFlight?.(actionKey) || api?.isActionInFlight?.(`${actionKey}:preview`),
+  );
   const btn = el("button", cls);
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
@@ -135,7 +161,8 @@ function buildAlertSmartRotateButton(alert, dashboard, api, policy) {
     onClick: () => {
       if (needsPreviewConfirm) {
         const previewBody = buildSmartRotatePayload(alertEmail, alertRoles);
-        const work = () => previewAndSmartRotateCi({ api, baseBody: previewBody, policy });
+        const work = () =>
+          previewAndSmartRotateCi({ api, baseBody: previewBody, policy, dashboard });
         if (typeof api.runAction === "function") {
           void api.runAction(`${smartKey}:preview`, work);
         } else {
@@ -222,8 +249,8 @@ export function buildUsageAlertsSection(options) {
     section.appendChild(el("h2", "card-title", titleText));
   } else {
     const head = el("div", "ribbon-head");
-    head.appendChild(icon("alertTriangle", { size: 15, className: "glyph warn" }));
-    head.appendChild(el("span", "ribbon-title", titleText));
+    head.appendChild(icon("alertTriangle", { size: 14, className: "glyph warn" }));
+    head.appendChild(el("h2", "ribbon-title", titleText));
     section.appendChild(head);
   }
 

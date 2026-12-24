@@ -343,15 +343,13 @@ function resolveCellWithContext(ctx) {
 
 function appendCellPrefix(btn, prefix) {
   if (prefix === "check") {
-    btn.appendChild(icon("check", { size: 11, className: "seg-check" }));
+    btn.appendChild(icon("check", { size: 12, className: "seg-check" }));
   } else if (prefix === "handoff") {
     const glyph = el("span", "seg-glyph", "\u2199");
     glyph.setAttribute("aria-hidden", "true");
     btn.appendChild(glyph);
   } else if (prefix === "plus") {
-    const glyph = el("span", "seg-glyph", "+");
-    glyph.setAttribute("aria-hidden", "true");
-    btn.appendChild(glyph);
+    btn.appendChild(icon("plus", { size: 12, className: "seg-glyph" }));
   }
 }
 
@@ -500,7 +498,9 @@ export function buildDrawerFleetLanes(options) {
   for (const group of groups) {
     const row = el("div", "drawer-lane-row");
     const labelWrap = el("div", "drawer-lane-host");
-    labelWrap.appendChild(el("span", `dot ${group.online ? "ok" : "offline"}`));
+    const dot = el("span", `dot ${group.online ? "ok" : "offline"}`);
+    dot.setAttribute("aria-hidden", "true");
+    labelWrap.appendChild(dot);
     labelWrap.appendChild(el("span", "drawer-lane-name", group.machineLabel));
     if (group.paused) {
       labelWrap.appendChild(el("span", "muted", "Paused"));

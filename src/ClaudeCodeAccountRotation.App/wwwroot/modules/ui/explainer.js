@@ -1,7 +1,11 @@
-import { el } from "../dom.js";
+import { el, restoreFocus } from "../dom.js";
 
 const DEFAULT_ROTATE_THRESHOLD = 95;
 const DEFAULT_BURN_WINDOW_HOURS = 36;
+const DEFAULT_SESSION_WARN = 50;
+const DEFAULT_SESSION_CRIT = 75;
+const DEFAULT_WEEKLY_WARN = 70;
+const DEFAULT_WEEKLY_CRIT = 90;
 
 let explainerSeq = 0;
 
@@ -23,6 +27,7 @@ export function createExplainerButton(options) {
   const trigger = el("button", "explainer-trigger");
   trigger.type = "button";
   trigger.setAttribute("popovertarget", popId);
+  trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-label", heading);
   trigger.title = heading;
   if (topic) {
@@ -38,6 +43,7 @@ export function createExplainerButton(options) {
 
   const pop = el("div", "explainer-popover");
   pop.id = popId;
+  pop.tabIndex = -1;
   pop.setAttribute("popover", "auto");
   pop.setAttribute("role", "note");
   pop.setAttribute("aria-label", heading);
@@ -45,6 +51,15 @@ export function createExplainerButton(options) {
     pop.dataset.explainerTopic = String(topic);
     pop.dataset.testid = `explainer-popover-${topic}`;
   }
+  pop.addEventListener("toggle", (event) => {
+    const isOpen = event?.newState === "open";
+    trigger.setAttribute("aria-expanded", String(isOpen));
+    if (isOpen) {
+      restoreFocus(pop);
+    } else if (pop.contains?.(document.activeElement) || document.activeElement === pop) {
+      restoreFocus(trigger);
+    }
+  });
   pop.appendChild(el("p", "explainer-title", heading));
 
   const items = Array.isArray(lines) ? lines.filter(Boolean) : [];
@@ -72,18 +87,42 @@ export function createExplainerButton(options) {
   return wrap;
 }
 
+function readAlertPair(thresholds, fallbackWarn, fallbackCrit) {
+  if (Array.isArray(thresholds) && thresholds.length >= 2) {
+    const warn = Number(thresholds[0]);
+    const crit = Number(thresholds[thresholds.length - 1]);
+    if (Number.isFinite(warn) && Number.isFinite(crit)) {
+      return [Math.round(warn), Math.round(crit)];
+    }
+  }
+  return [fallbackWarn, fallbackCrit];
+}
+
 export function buildThresholdsExplainer(policy, options = {}) {
   const rotateThreshold = policy?.rotateThresholdPercent ?? DEFAULT_ROTATE_THRESHOLD;
   const burnWindow = policy?.burnNowWindowHours ?? DEFAULT_BURN_WINDOW_HOURS;
+  const rawThresholds = options.alertThresholds ?? options.dashboard?.alertThresholds;
+  const [sessionWarn, sessionCrit] = readAlertPair(
+    rawThresholds?.session ?? rawThresholds?.fiveHour,
+    DEFAULT_SESSION_WARN,
+    DEFAULT_SESSION_CRIT,
+  );
+  const [weeklyWarn, weeklyCrit] = readAlertPair(
+    Array.isArray(rawThresholds)
+      ? rawThresholds
+      : (rawThresholds?.weekly ?? rawThresholds?.sevenDay),
+    DEFAULT_WEEKLY_WARN,
+    DEFAULT_WEEKLY_CRIT,
+  );
   return createExplainerButton({
-    id: options.id || "explainer-thresholds",
+    id: options.id,
     topic: "thresholds",
     title: "How thresholds work",
     lines: [
-      "5-hour alerts: 50% warn / 75% crit",
-      "7-day alerts: 70% warn / 90% crit",
+      `5-hour alerts: ${sessionWarn}% warn / ${sessionCrit}% crit`,
+      `7-day alerts: ${weeklyWarn}% warn / ${weeklyCrit}% crit`,
       `CI auto-rotate: ${rotateThreshold}%`,
-      `Burn now: unused >=25% within ${burnWindow}h or >=30pp behind weekly pace`,
+      `Burn now: at least 25% unused within ${burnWindow}h, or 30% behind weekly pace`,
     ],
     linkLabel: options.linkLabel,
     onLink: options.onLink,
@@ -92,7 +131,7 @@ export function buildThresholdsExplainer(policy, options = {}) {
 
 export function buildMatrixLegendExplainer(options = {}) {
   return createExplainerButton({
-    id: options.id || "explainer-matrix-legend",
+    id: options.id,
     topic: "matrix-legend",
     title: "Switch matrix legend",
     lines: [
@@ -106,7 +145,7 @@ export function buildMatrixLegendExplainer(options = {}) {
 
 export function buildAssignGuardExplainer(options = {}) {
   return createExplainerButton({
-    id: options.id || "explainer-assign-guard",
+    id: options.id,
     topic: "assign-guard",
     title: "Avoid live holders",
     lines: [
@@ -121,13 +160,13 @@ export function buildAssignGuardExplainer(options = {}) {
 
 export function buildSharedProfileExplainer(options = {}) {
   return createExplainerButton({
-    id: options.id || "explainer-shared-profile",
+    id: options.id,
     topic: "shared-profile",
     title: "Shared browser profile",
     lines: [
       "Chromium browsers (Chrome, Edge, Brave) keep one claude.ai session cookie per profile directory.",
       "Sharing one profile across two accounts can cross-link OAuth sign-ins or log out the other account.",
-      "Create a dedicated non-synced Chrome or Edge profile (Profile menu -> Add -> Continue without an account), then click Reload profiles in Edit roster settings.",
+      "Create a dedicated non-synced Chrome or Edge profile (Profile menu \u2192 Add \u2192 Continue without an account), then click Reload profiles in Edit roster settings.",
     ],
   });
 }

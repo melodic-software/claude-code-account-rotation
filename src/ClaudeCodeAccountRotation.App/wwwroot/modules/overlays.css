@@ -89,7 +89,11 @@
     gap: 8px;
   }
   .alert-individual-roles > summary {
-    font: 500 12px / 18px var(--sans);
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 24px;
+    padding-block: 3px;
+    font: 500 0.75rem / 1.125rem var(--sans);
     color: var(--muted);
   }
   @media (hover: hover) and (pointer: fine) {
@@ -107,15 +111,17 @@
     inset-block-start: calc(100% + 6px);
     z-index: 35;
     inline-size: min(312px, calc(100vw - 32px));
-    max-block-size: min(calc(100dvh - 160px), 480px);
+    max-block-size: min(calc(100dvh - 120px), 560px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: var(--space-4);
+    scrollbar-gutter: stable;
+    padding: var(--space-4) var(--space-4) 0;
     background: var(--surface-overlay);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--inset-highlight), var(--shadow-overlay);
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--space-3);
     opacity: 1;
     transform: translateY(0);
@@ -124,6 +130,12 @@
       transform var(--dur-short) var(--ease-out),
       display var(--dur-short) allow-discrete;
   }
+  .flyout-popover:not(:has(.flyout-foot)) {
+    padding-block-end: var(--space-4);
+  }
+  .flyout-popover > * {
+    flex: none;
+  }
   @starting-style {
     .flyout-popover {
       opacity: 0;
@@ -131,15 +143,23 @@
     }
   }
   .app-shell[data-shell="sidebar"] .settings-popover {
+    position: fixed;
+    inset-inline-start: 12px;
     inset-inline-end: auto;
-    inset-inline-start: 0;
     inset-block-start: auto;
-    inset-block-end: calc(100% + 6px);
+    inset-block-end: 64px;
+    inline-size: min(312px, calc(100vw - 24px));
+    z-index: 40;
   }
   .flyout-foot {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
     display: flex;
     justify-content: flex-end;
-    padding-block-start: 4px;
+    margin-inline: calc(var(--space-4) * -1);
+    padding: var(--space-2) var(--space-4) var(--space-3);
+    background: var(--surface-overlay);
     border-block-start: 1px solid var(--line);
   }
 
@@ -161,7 +181,7 @@
     border: 1px solid var(--line-strong);
     background: var(--surface-2);
     color: var(--muted);
-    font: 600 12px / 1 var(--sans);
+    font: 500 0.75rem / 1 var(--sans);
     cursor: pointer;
     flex: none;
     transition:
@@ -189,14 +209,15 @@
     padding: var(--space-4);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-lg);
-    background: var(--surface-overlay);
+    background: var(--surface-2);
+    background-clip: padding-box;
+    isolation: isolate;
     color: var(--text);
     box-shadow: var(--inset-highlight), var(--shadow-overlay);
     font: var(--text-sm);
-    opacity: 0;
+    opacity: 1;
     transform: translateY(-4px);
     transition:
-      opacity var(--dur-short) var(--ease-out),
       transform var(--dur-short) var(--ease-out),
       overlay var(--dur-short) allow-discrete,
       display var(--dur-short) allow-discrete;
@@ -204,12 +225,13 @@
   .explainer-popover:popover-open {
     display: grid;
     gap: var(--space-2);
+    background: var(--surface-2);
     opacity: 1;
     transform: translateY(0);
   }
   @starting-style {
     .explainer-popover:popover-open {
-      opacity: 0;
+      opacity: 1;
       transform: translateY(-4px);
     }
   }
@@ -226,13 +248,16 @@
     color: var(--muted);
   }
   .explainer-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 24px;
     justify-self: start;
     margin-block-start: 4px;
     padding: 0;
     border: 0;
     background: transparent;
     color: var(--info);
-    font: 500 12px / 16px var(--sans);
+    font: 500 0.75rem / 1rem var(--sans);
     cursor: pointer;
     text-decoration: underline;
   }
@@ -248,15 +273,18 @@
     gap: 8px;
     max-inline-size: min(440px, calc(100vw - 32px));
     pointer-events: none;
-    transition: inset-inline-end var(--dur-medium) var(--ease-out);
+    transform: translateX(0);
+    transition: transform var(--dur-medium) var(--ease-out);
   }
-  body:has(.studio-drawer.open) .toast-stack {
-    inset-inline-end: calc(min(420px, 100vw) + 16px);
+  #toast:empty {
+    pointer-events: none;
   }
-  @media (max-width: 560px) {
-    body:has(.studio-drawer.open) .toast-stack {
-      inset-inline-end: 16px;
-      inset-block-end: 72px;
+  @media (min-width: 900px) {
+    body:has(#inspector-host:not([hidden])) .toast-stack {
+      transform: translateX(calc((min(460px, 92vw) + 16px) * -1));
+    }
+    body:has(#studio-host .studio-drawer.open) .toast-stack {
+      transform: translateX(calc((min(420px, 100vw) + 16px) * -1));
     }
   }
   .toast-item {
@@ -309,18 +337,19 @@
   }
   .toast-action-btn,
   .toast-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 24px;
     border: 0;
     border-radius: var(--radius-sm);
     background: color-mix(in oklch, currentColor 14%, transparent);
     color: inherit;
-    font: 500 12px / 1 var(--sans);
-    padding: 5px 8px;
+    font: 500 0.75rem / 1 var(--sans);
+    padding: 0 8px;
     cursor: pointer;
   }
   .toast-dismiss {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     inline-size: 24px;
     block-size: 24px;
     padding: 0;
@@ -362,7 +391,7 @@
     }
   }
   .confirm-dialog::backdrop {
-    background: oklch(0.14 0.005 80 / 0.52);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
     opacity: 0;
     transition:
@@ -458,8 +487,8 @@
     color: var(--muted);
   }
   .inline-form input {
-    min-inline-size: 220px;
-    block-size: 32px;
+    min-inline-size: min(220px, 100%);
+    block-size: var(--ctl-h-sm);
     padding: 0 11px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
@@ -471,12 +500,15 @@
   .assign-search {
     inline-size: auto;
     min-inline-size: 160px;
+    max-inline-size: 100%;
   }
   .assign-table-wrap {
     padding: 0;
     max-block-size: min(72dvh, 720px);
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scroll-padding-block-start: 44px;
   }
   .assign-table {
     inline-size: 100%;
@@ -516,7 +548,7 @@
   .assign-table .assign-fixed {
     display: inline-flex;
     align-items: center;
-    min-block-size: 36px;
+    min-block-size: var(--ctl-h-md);
     color: var(--muted);
   }
   .assign-row.changed > :is(th, td) {
@@ -540,6 +572,16 @@
   }
 
   @media (max-width: 760px) {
+    .flyout-popover,
+    .app-shell[data-shell="sidebar"] .settings-popover {
+      position: fixed;
+      inset-inline: 12px;
+      inset-block-start: auto;
+      inset-block-end: calc(68px + env(safe-area-inset-bottom));
+      inline-size: auto;
+      max-block-size: min(65dvh, 460px);
+      z-index: 50;
+    }
     .assign-table-wrap {
       max-block-size: none;
       overflow: visible;

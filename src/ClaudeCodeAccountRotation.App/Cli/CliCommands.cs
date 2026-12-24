@@ -33,17 +33,17 @@ internal static class CliCommands
             return await CliSnapshotCommand.RunSnapshotRedactedAsync(args, client, running, stdout, stderr, cancellationToken);
         }
 
-        if (running is not var (url, token))
-        {
-            await stderr.WriteLineAsync("No running leader instance found (instance.url missing or stale). Start the service first.".AsMemory(), cancellationToken);
-            return 1;
-        }
-
         Result<CliRequest, string> built = BuildRequest(command, args);
         if (built.IsFailure)
         {
             await stderr.WriteLineAsync(built.Error.AsMemory(), cancellationToken);
             return 2;
+        }
+
+        if (running is not var (url, token))
+        {
+            await stderr.WriteLineAsync("No running leader instance found (instance.url missing or stale). Start the service first.".AsMemory(), cancellationToken);
+            return 1;
         }
 
         Result<CliResponse, string> response = await SendAsync(client, url, token, built.Value, cancellationToken);
@@ -53,7 +53,8 @@ internal static class CliCommands
             return 1;
         }
 
-        await stdout.WriteLineAsync(response.Value.Body.AsMemory(), cancellationToken);
+        TextWriter target = response.Value.IsSuccess ? stdout : stderr;
+        await target.WriteLineAsync(response.Value.Body.AsMemory(), cancellationToken);
         return response.Value.IsSuccess ? 0 : 1;
     }
 
@@ -61,7 +62,7 @@ internal static class CliCommands
         command switch
         {
             "status" => BuildStatusRequest(args),
-            "plan" => Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, "/api/recommendations", null)),
+            "plan" => BuildPlanRequest(args),
             "diagnostics" => BuildDiagnosticsRequest(args),
             "refresh" => BuildRefreshRequest(args),
             "rotate-ci" => BuildRotateCiRequest(args),
@@ -129,15 +130,33 @@ internal static class CliCommands
         int index = 0;
         while (index < args.Count)
         {
-            if (args[index] == "--machine" && index + 1 < args.Count)
+            string arg = args[index];
+            switch (arg)
             {
-                machine = args[++index];
+                case "--machine" when OptionValue(args, index) is string parsedMachine:
+                    machine = parsedMachine;
+                    index++;
+                    break;
+                case "--machine":
+                    return Result<CliRequest, string>.Failure("--machine requires a machine id");
+                case "--json":
+                    break;
+                default:
+                    return Result<CliRequest, string>.Failure("unknown status option: " + arg);
             }
 
             index++;
         }
 
         return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildStatusPath(machine), null));
+    }
+
+    private static Result<CliRequest, string> BuildPlanRequest(IReadOnlyList<string> args)
+    {
+        string? unknown = args.FirstOrDefault(static arg => !string.Equals(arg, "--json", StringComparison.Ordinal));
+        return unknown is not null
+            ? Result<CliRequest, string>.Failure("unknown plan option: " + unknown)
+            : Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, "/api/recommendations", null));
     }
 
     internal static string BuildStatusPath(string? machine) =>
@@ -173,13 +192,27 @@ internal static class CliCommands
         int index = 0;
         while (index < args.Count)
         {
-            if (args[index] == "--limit" && index + 1 < args.Count)
+            string arg = args[index];
+            switch (arg)
             {
-                limit = args[++index];
-            }
-            else if (args[index] == "--machine" && index + 1 < args.Count)
-            {
-                machine = args[++index];
+                case "--limit" when OptionValue(args, index) is string parsedLimit
+                    && int.TryParse(parsedLimit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int numericLimit)
+                    && numericLimit > 0:
+                    limit = numericLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    index++;
+                    break;
+                case "--limit":
+                    return Result<CliRequest, string>.Failure("--limit requires a positive integer");
+                case "--machine" when OptionValue(args, index) is string parsedMachine:
+                    machine = parsedMachine;
+                    index++;
+                    break;
+                case "--machine":
+                    return Result<CliRequest, string>.Failure("--machine requires a machine id");
+                case "--json":
+                    break;
+                default:
+                    return Result<CliRequest, string>.Failure("unknown diagnostics option: " + arg);
             }
 
             index++;
@@ -197,19 +230,26 @@ internal static class CliCommands
         int index = 0;
         while (index < args.Count)
         {
-            switch (args[index])
+            string arg = args[index];
+            switch (arg)
             {
-                case "--account" when index + 1 < args.Count:
-                    account = args[++index];
+                case "--account" when OptionValue(args, index) is string parsedAccount:
+                    account = parsedAccount;
+                    index++;
                     break;
-                case "--machine" when index + 1 < args.Count:
-                    machine = args[++index];
+                case "--account":
+                    return Result<CliRequest, string>.Failure("--account requires an email address");
+                case "--machine" when OptionValue(args, index) is string parsedMachine:
+                    machine = parsedMachine;
+                    index++;
                     break;
+                case "--machine":
+                    return Result<CliRequest, string>.Failure("--machine requires a machine id");
                 case "--wait":
                     wait = true;
                     break;
                 default:
-                    break;
+                    return Result<CliRequest, string>.Failure("unknown refresh option: " + arg);
             }
 
             index++;

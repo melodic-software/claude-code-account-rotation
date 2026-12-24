@@ -15,7 +15,8 @@ export const SEND_CHOICES = [
 const ROLE_ACRONYMS = { pr: "PR", ci: "CI", api: "API" };
 
 export function refused(body) {
-  return `Refused: ${body?.message || body?.error || body?.refusal || "unknown reason"}`;
+  const detail = String(body?.message || body?.error || body?.refusal || "").trim();
+  return detail || "Could not complete action. Try again or check Fleet diagnostics.";
 }
 
 export function costSettingsBody(autoReload, extraUsage, email) {
@@ -333,7 +334,7 @@ export function seededChoices(roles, email, send, prior) {
 }
 
 const ROLE_CHECK_WORDS = {
-  ok: "ok",
+  ok: "OK",
   changed: "changed outside the tool",
   unknown: "unknown",
   missing: "missing",
@@ -383,7 +384,7 @@ function formatRoleCheckEntry(role) {
     organization: role.organization,
     halves,
     holder: role.holder || "No holder",
-    verdictSummary: verdictParts.join(" \u00b7 ") || "ok",
+    verdictSummary: verdictParts.join(" \u00b7 ") || "OK",
   };
 }
 
@@ -406,14 +407,46 @@ export function roleCheckLines(view) {
   return lines;
 }
 
-function killSwitchMessage(item) {
+function killSwitchFriendlyName(name) {
+  const stripped = String(name || "").replace(/_(?:DISABLED|ENABLED)$/i, "");
+  return (stripped || String(name || ""))
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map(
+      (part, idx) =>
+        ROLE_ACRONYMS[part] || (idx === 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part),
+    )
+    .join(" ");
+}
+
+function killSwitchBadge(item) {
   if (item.error) {
-    return `could not be read: ${item.error}`;
+    return "Error";
+  }
+  if (item.state === "running") {
+    return "Running";
+  }
+  if (item.state === "stopped") {
+    return "Stopped";
   }
   if (item.state === "not set") {
-    return "not set, or not visible to this sign-in";
+    return "Not set";
   }
-  return `${item.state} (${item.exists ? item.value : "not set"})`;
+  if (item.state === "unexpected value") {
+    return "Unexpected value";
+  }
+  return item.state ? item.state.charAt(0).toUpperCase() + item.state.slice(1) : "OK";
+}
+
+function killSwitchDetail(item) {
+  if (item.error) {
+    return `Could not be read: ${item.error}`;
+  }
+  if (item.state === "not set") {
+    return `${item.name} is not set, or not visible to this sign-in`;
+  }
+  return `${item.name}=${item.exists ? item.value : "not set"}`;
 }
 
 function killSwitchToggle(item) {
@@ -422,10 +455,12 @@ function killSwitchToggle(item) {
   if (!canToggle) {
     return null;
   }
-  const verb = item.state === "stopped" ? "Start" : "Stop";
+  const verb = item.state === "stopped" ? "Resume" : "Pause";
+  const friendly = killSwitchFriendlyName(item.name);
   return {
-    label: verb,
-    question: `${verb} every lane ${item.name} governs in org ${item.owner}?\n\nThis sets the organization variable ${item.name} to ${item.toggleValue} on GitHub, sending back the visibility it has now.`,
+    label: `${verb} ${friendly}`,
+    verb,
+    question: `Sets org variable ${item.name}=${item.toggleValue} in ${item.owner} while keeping current repository visibility.`,
     body: { org: item.owner, name: item.name, value: item.toggleValue },
   };
 }
@@ -441,16 +476,22 @@ export function killSwitchRows(view) {
   return (view.killSwitches || []).map((item) => {
     const where = item.scope === "repository" ? ` in ${item.owner}` : ` in org ${item.owner}`;
     const readOnly = item.writable ? "" : " \u00b7 read-only";
-    const statusText = killSwitchMessage(item);
+    const statusText = killSwitchBadge(item);
+    const statusDetail = killSwitchDetail(item);
+    const rawValue = item.error ? "unknown" : item.exists ? item.value : "not set";
     return {
       kind: killSwitchKind(item),
-      text: `${item.name}${where} \u00b7 ${statusText}${readOnly}`,
+      text: `${item.name}${where} \u00b7 ${statusText} (${rawValue})${readOnly}`,
       toggle: killSwitchToggle(item),
       name: item.name,
+      label: killSwitchFriendlyName(item.name),
       owner: item.owner,
       scope: item.scope || "organization",
       state: item.state || (item.error ? "error" : "not set"),
+      value: rawValue,
       statusText,
+      statusDetail,
+      error: item.error || null,
       writable: Boolean(item.writable),
     };
   });

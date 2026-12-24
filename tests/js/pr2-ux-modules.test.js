@@ -714,7 +714,7 @@ test("fleet-peers enriches select options, sets no-release class, shares fleet-a
     )[0];
     const removeBtn = collectNodes(
       card,
-      (n) => n.tagName === "BUTTON" && n.textContent === "Remove",
+      (n) => n.tagName === "BUTTON" && n.textContent === "Unpair",
     )[0];
     assert.equal(testBtn.dataset.actionKey, peerTestActionKey("laptop-01"));
     assert.equal(pauseBtn.dataset.actionKey, peerPatchActionKey("laptop-01"));
@@ -817,8 +817,12 @@ test("assign-view uses plain Weekly CI usage share copy, wires Avoid live holder
     const attrCard = collectNodes(dom, (n) => n.dataset?.testid === "ci-attribution-card")[0];
     assert.ok(attrCard);
     const attrText = textOf(attrCard);
-    assert.match(attrText, /Weekly CI usage share/);
+    assert.match(attrText, /7-day quota share by CI lane/);
+    assert.equal(attrText.includes("Weekly CI usage share"), false);
     assert.equal(attrText.includes("ci_lane_usage_delta_percent"), false);
+    const meter = collectNodes(attrCard, (n) => n.getAttribute("role") === "meter")[0];
+    assert.ok(meter);
+    assert.equal(meter.getAttribute("aria-valuenow"), "42");
 
     const guardPop = collectNodes(
       dom,

@@ -37,12 +37,15 @@ test("search input focus, selection, and filtered group counts survive input-tri
       dashboard: makeSampleDashboard(accounts),
     });
 
+    const waitDebounce = () => new Promise((resolve) => setTimeout(resolve, 150));
+
     const burnSearch = viewRoot.querySelector('[data-focus-key="burn-search"]');
     assert.ok(burnSearch);
     burnSearch.focus();
     burnSearch.value = "al";
     burnSearch.setSelectionRange(2, 2, "forward");
     burnSearch.dispatch("input");
+    await waitDebounce();
 
     const burnSearchAfter = viewRoot.querySelector('[data-focus-key="burn-search"]');
     assert.ok(burnSearchAfter);
@@ -70,6 +73,7 @@ test("search input focus, selection, and filtered group counts survive input-tri
     assignSearch.value = "rev";
     assignSearch.setSelectionRange(3, 3, "forward");
     assignSearch.dispatch("input");
+    await waitDebounce();
     const assignSearchAfter = viewRoot.querySelector('[data-focus-key="assign-search"]');
     assert.equal(fakeDocument.activeElement, assignSearchAfter);
     assert.equal(assignSearchAfter.selectionStart, 3);
@@ -82,6 +86,7 @@ test("search input focus, selection, and filtered group counts survive input-tri
     accountsSearch.value = "be";
     accountsSearch.setSelectionRange(2, 2, "forward");
     accountsSearch.dispatch("input");
+    await waitDebounce();
     const accountsSearchAfter = viewRoot.querySelector('[data-focus-key="accounts-search"]');
     assert.equal(fakeDocument.activeElement, accountsSearchAfter);
     assert.equal(accountsSearchAfter.selectionStart, 2);
@@ -359,17 +364,21 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
     ksToggle.dispatch("click");
     await flushTicks(2);
 
-    const stopBtn = viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Stop")[0];
+    const stopBtn = viewRoot.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Pause Claude lanes",
+    )[0];
     assert.ok(stopBtn);
     stopBtn.dispatch("click");
     await flushTicks(6);
-    assert.match(viewRoot.collectText(), /stopped \(false\)/);
+    assert.match(viewRoot.collectText(), /Stopped/);
 
     pollCallbacks[0]();
     await flushTicks(6);
     const textAfterPoll = viewRoot.collectText();
-    assert.match(textAfterPoll, /stopped \(false\)/);
-    assert.ok(viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Start")[0]);
+    assert.match(textAfterPoll, /Stopped/);
+    assert.ok(
+      viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Resume Claude lanes")[0],
+    );
   });
 });
 

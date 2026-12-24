@@ -479,7 +479,19 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
 
     private static List<string> RolesOf(RosterEntry? entry) => entry is null
         ? []
-        : [.. entry.CiRoles.Select(static assignment => NormalizeRole(assignment.Role.Prefix)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        : [.. entry.CiRoles.Select(static assignment => RoleKeyOf(assignment.Role)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+
+    private static string RoleKeyOf(CiRole role)
+    {
+        if (!string.IsNullOrWhiteSpace(role.Prefix))
+        {
+            return NormalizeRole(role.Prefix);
+        }
+
+        return !string.IsNullOrWhiteSpace(role.TokenSecretOverride)
+            ? NormalizeRole(role.TokenSecretOverride)
+            : "legacy";
+    }
 
     private static bool RolesEqual(IReadOnlyList<string> left, List<string> right)
     {

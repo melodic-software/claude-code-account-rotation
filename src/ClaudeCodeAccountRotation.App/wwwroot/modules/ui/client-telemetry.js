@@ -1,7 +1,9 @@
 import { actionButton, el } from "../dom.js";
+import { formatLocalTime } from "../format.js";
 
 const TELEMETRY_FLUSH_MS = 2000;
 const TELEMETRY_MAX_BYTES = 16384;
+const TELEMETRY_KEEPALIVE_BUDGET = 65536;
 const TELEMETRY_MAX_BATCH = 50;
 
 const TRACE_ID_BYTES = 16;
@@ -18,8 +20,6 @@ const MAX_RECENT_TOASTS = 10;
 const MAX_JS_ERRORS = 25;
 const MAX_SUMMARY_CHARS = 240;
 const UTF16_WORST_BYTES_PER_CHAR = 2;
-const ISO_TIME_START = 11;
-const ISO_TIME_END = 19;
 const SHORT_TRACE_CHARS = 8;
 const HTTP_BAD_REQUEST = 400;
 const HTTP_SERVER_ERROR = 500;
@@ -35,6 +35,24 @@ const ALLOWED_UI_KINDS = new Set([
 ]);
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|apikey|api_key)/i;
+const TOKEN_VALUE_PATTERN =
+  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,})\b/gi;
+const EMAIL_VALUE_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const WIN_PATH_VALUE_PATTERN = /[A-Za-z]:\\[^\s"'<>|]+/g;
+const POSIX_PATH_VALUE_PATTERN = /\/(?:home|Users|tmp|var|opt|root|etc)\/[^\s"'<>|]+/g;
+
+function redactTelemetryText(value, limit = MAX_SUMMARY_CHARS) {
+  const raw = trimText(value, limit * 2);
+  if (raw === undefined) {
+    return undefined;
+  }
+  const redacted = raw
+    .replace(TOKEN_VALUE_PATTERN, "[redacted-token]")
+    .replace(EMAIL_VALUE_PATTERN, ":account")
+    .replace(WIN_PATH_VALUE_PATTERN, ":path")
+    .replace(POSIX_PATH_VALUE_PATTERN, ":path");
+  return trimText(redacted, limit);
+}
 
 let fallbackSeq = 0;
 
@@ -98,7 +116,7 @@ function scrubData(raw) {
     if (SENSITIVE_KEY_PATTERN.test(key) || val === undefined || val === null) {
       continue;
     }
-    clean[key] = typeof val === "string" ? trimText(val) || "" : String(val);
+    clean[key] = typeof val === "string" ? redactTelemetryText(val) || "" : String(val);
     hasAny = true;
   }
   return hasAny ? clean : undefined;
@@ -110,14 +128,14 @@ function normalizeEvent(input, activeTab) {
   }
   const item = { kind: input.kind };
   const fields = [
-    ["action", trimText(input.action)],
-    ["target", trimText(input.target)],
+    ["action", redactTelemetryText(input.action)],
+    ["target", redactTelemetryText(input.target)],
     ["tab", trimText(input.tab || activeTab)],
     ["level", trimText(input.level)],
-    ["summary", trimText(input.summary)],
+    ["summary", redactTelemetryText(input.summary)],
     ["traceId", trimText(input.traceId)],
     ["spanId", trimText(input.spanId)],
-    ["source", trimText(input.source)],
+    ["source", redactTelemetryText(input.source)],
   ];
   for (const [key, val] of fields) {
     if (val !== undefined) {
@@ -132,10 +150,12 @@ function normalizeEvent(input, activeTab) {
     item.data = cleanData;
   }
   if (Array.isArray(input.renderedAlerts)) {
-    item.renderedAlerts = input.renderedAlerts.map((entry) => trimText(entry)).filter(Boolean);
+    item.renderedAlerts = input.renderedAlerts
+      .map((entry) => redactTelemetryText(entry))
+      .filter(Boolean);
   }
   if (input.lastToast && typeof input.lastToast === "object") {
-    const message = trimText(input.lastToast.message);
+    const message = redactTelemetryText(input.lastToast.message);
     if (message) {
       item.lastToast = { level: trimText(input.lastToast.level) || "info", message };
     }
@@ -245,6 +265,35 @@ export function createClientTelemetry(options = {}) {
     return true;
   }
 
+  function sendSingleChunk(keepalive) {
+    const body = fitChunkToByteCap(queue, maxBatch, maxBytes);
+    if (!body) {
+      return 0;
+    }
+    const ctx = mintTraceContext();
+    try {
+      const pending = sendBatch(body, {
+        keepalive,
+        traceparent: ctx.traceparent,
+      });
+      void Promise.resolve(pending).catch(() => null);
+    } catch {
+      return 0;
+    }
+    return byteSizeOf(body);
+  }
+
+  function flushKeepaliveRemainder(initialBytes) {
+    let sentBytes = initialBytes;
+    while (queue.length && sentBytes + maxBytes <= TELEMETRY_KEEPALIVE_BUDGET) {
+      const nextBytes = sendSingleChunk(true);
+      if (!nextBytes) {
+        break;
+      }
+      sentBytes += nextBytes;
+    }
+  }
+
   function flush(flushOptions = {}) {
     if (timer !== null) {
       clearTimeout(timer);
@@ -253,21 +302,14 @@ export function createClientTelemetry(options = {}) {
     if (!queue.length || typeof sendBatch !== "function") {
       return false;
     }
-    const body = fitChunkToByteCap(queue, maxBatch, maxBytes);
-    if (!body) {
+    const keepalive = Boolean(flushOptions.keepalive);
+    const sentBytes = sendSingleChunk(keepalive);
+    if (!sentBytes) {
       return false;
     }
-    const ctx = mintTraceContext();
-    try {
-      const pending = sendBatch(body, {
-        keepalive: Boolean(flushOptions.keepalive),
-        traceparent: ctx.traceparent,
-      });
-      void Promise.resolve(pending).catch(() => null);
-    } catch {
-      return false;
-    }
-    if (queue.length && !flushOptions.keepalive) {
+    if (keepalive) {
+      flushKeepaliveRemainder(sentBytes);
+    } else if (queue.length) {
       armTimer();
     }
     return true;
@@ -301,6 +343,12 @@ export function createClientTelemetry(options = {}) {
     flush({ keepalive: true });
   }
 
+  function handleVisibilityChange() {
+    if (doc?.visibilityState === "hidden" || doc?.hidden) {
+      flush({ keepalive: true });
+    }
+  }
+
   function handleClick(event) {
     const picked = findClickTarget(event?.target);
     if (!picked) {
@@ -321,6 +369,7 @@ export function createClientTelemetry(options = {}) {
     win?.addEventListener?.("error", handleWindowError);
     win?.addEventListener?.("unhandledrejection", handleUnhandledRejection);
     win?.addEventListener?.("pagehide", handlePageHide);
+    doc?.addEventListener?.("visibilitychange", handleVisibilityChange);
     doc?.addEventListener?.("click", handleClick);
   }
 
@@ -336,6 +385,7 @@ export function createClientTelemetry(options = {}) {
     win?.removeEventListener?.("error", handleWindowError);
     win?.removeEventListener?.("unhandledrejection", handleUnhandledRejection);
     win?.removeEventListener?.("pagehide", handlePageHide);
+    doc?.removeEventListener?.("visibilitychange", handleVisibilityChange);
     doc?.removeEventListener?.("click", handleClick);
   }
 
@@ -447,9 +497,11 @@ function actionStatusTone(entry) {
 
 function buildTimelineRow(entry, selectedTraceId, onSelectTrace) {
   const li = el("li", "action-timeline-row");
-  const stamp = String(entry.timestamp || "").slice(ISO_TIME_START, ISO_TIME_END);
+  const stamp = formatLocalTime(entry.timestamp);
   if (stamp) {
-    li.appendChild(el("span", "muted mono", stamp));
+    const stampNode = el("span", "muted mono", stamp);
+    stampNode.title = String(entry.timestamp || "");
+    li.appendChild(stampNode);
   }
   li.appendChild(el("span", "badge", entry.actor || "auto"));
   const label = el("span", "mono", entry.action || entry.path || "action");
@@ -463,12 +515,12 @@ function buildTimelineRow(entry, selectedTraceId, onSelectTrace) {
   );
   if (entry.traceId) {
     const active = selectedTraceId === entry.traceId;
-    const chip = actionButton(
-      entry.traceId.slice(0, SHORT_TRACE_CHARS),
-      `action-trace-chip mono${active ? " active" : ""}`,
-      () => onSelectTrace(entry.traceId),
+    const shortId = entry.traceId.slice(0, SHORT_TRACE_CHARS);
+    const chip = actionButton(shortId, `action-trace-chip mono${active ? " active" : ""}`, () =>
+      onSelectTrace(entry.traceId),
     );
     chip.title = `Filter spans and logs for trace ${entry.traceId}`;
+    chip.setAttribute("aria-label", `Filter trace ${shortId}`);
     chip.setAttribute("aria-pressed", String(active));
     li.appendChild(chip);
   }

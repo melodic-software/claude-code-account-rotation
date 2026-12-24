@@ -4,6 +4,8 @@ export const SSE_DEBOUNCE_MS = 200;
 const EVENT_SOURCE_CLOSED = 2;
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
+const JITTER_MIN = 0.8;
+const JITTER_SPAN = 0.4;
 
 export const SSE_INVALIDATION_EVENTS = Object.freeze([
   "roster_changed",
@@ -61,12 +63,15 @@ export function createEventStream(options = {}) {
     : RECONNECT_MAX_MS;
   const onInvalidate = options.onInvalidate;
   const onConnectionChange = options.onConnectionChange;
+  const win = options.win ?? (typeof window === "undefined" ? null : window);
+  const doc = options.doc ?? (typeof document === "undefined" ? null : document);
 
   let source = null;
   let connected = false;
   let hasConnectedOnce = false;
   let sawError = false;
   let stopped = false;
+  let listenersBound = false;
   let debounceTimer = null;
   let reconnectTimer = null;
   let reconnectAttempt = 0;
@@ -92,7 +97,9 @@ export function createEventStream(options = {}) {
     if (stopped || reconnectTimer) {
       return;
     }
-    const delay = Math.min(reconnectMaxMs, reconnectBaseMs * 2 ** reconnectAttempt);
+    const baseDelay = Math.min(reconnectMaxMs, reconnectBaseMs * 2 ** reconnectAttempt);
+    const jittered = Math.round(baseDelay * (JITTER_MIN + Math.random() * JITTER_SPAN));
+    const delay = Math.max(1, Math.min(reconnectMaxMs, jittered));
     reconnectAttempt += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -100,6 +107,48 @@ export function createEventStream(options = {}) {
         start();
       }
     }, delay);
+  }
+
+  function handlePageHide() {
+    if (source) {
+      source.close?.();
+      source = null;
+    }
+    if (connected) {
+      connected = false;
+      onConnectionChange?.(false, { isReconnect: false });
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (stopped || doc?.hidden) {
+      return;
+    }
+    if (!source || source.readyState === EVENT_SOURCE_CLOSED) {
+      if (source) {
+        source.close?.();
+        source = null;
+      }
+      start();
+    }
+  }
+
+  function bindLifecycleListeners() {
+    if (listenersBound) {
+      return;
+    }
+    listenersBound = true;
+    win?.addEventListener?.("pagehide", handlePageHide);
+    doc?.addEventListener?.("visibilitychange", handleVisibilityChange);
+  }
+
+  function unbindLifecycleListeners() {
+    if (!listenersBound) {
+      return;
+    }
+    listenersBound = false;
+    win?.removeEventListener?.("pagehide", handlePageHide);
+    doc?.removeEventListener?.("visibilitychange", handleVisibilityChange);
   }
 
   function handleOpen() {
@@ -128,6 +177,7 @@ export function createEventStream(options = {}) {
     stopped = false;
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    bindLifecycleListeners();
     if (source) {
       return true;
     }
@@ -146,6 +196,7 @@ export function createEventStream(options = {}) {
 
   function stop() {
     stopped = true;
+    unbindLifecycleListeners();
     clearTimeout(debounceTimer);
     debounceTimer = null;
     clearTimeout(reconnectTimer);

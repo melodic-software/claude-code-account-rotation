@@ -27,11 +27,11 @@ internal sealed record StartupArguments(
     public const string Usage = """
         claude-code-account-rotation [subcommand] [--config <path>] [--port <n>] [--sandbox <dir> [--provider fake|replay] [--scenario <path>]] [--open] [--read-ci-usage [--emails] [--all-accounts]] [--version] [--help]
 
-          status            print compact JSON fleet status from the running leader and exit
+          status            print compact JSON fleet status from the running leader (--machine <id>, --json) and exit
           refresh           trigger a budget-safe quota refresh (--account <email>, --machine <id>, --wait) and exit
-          plan              print burn-order queue and local/CI recommendations JSON and exit
+          plan              print burn-order queue and local/CI recommendations JSON (--json) and exit
           rotate-ci         execute Smart Rotate CI (--dry-run, --allow-overlap, --no-requeue, --force, --role <prefix>) and exit
-          diagnostics       print diagnostics ring-buffer, log retention stats, and health JSON and exit
+          diagnostics       print diagnostics ring-buffer, log retention stats, and health JSON (--machine <id>, --limit <n>, --json) and exit
           snapshot-redacted capture an anonymized sandbox scenario JSON from the running leader and exit
           mcp               run the built-in stdio MCP JSON-RPC 2.0 server backed by the running leader
 
@@ -78,7 +78,13 @@ internal sealed record StartupArguments(
             }
             else
             {
-                parsed = parsed.WithSwitch(current);
+                Result<StartupArguments, string> switched = parsed.WithSwitch(current);
+                if (switched.IsFailure)
+                {
+                    return switched;
+                }
+
+                parsed = switched.Value;
             }
         }
 
@@ -89,7 +95,8 @@ internal sealed record StartupArguments(
 
     private Result<StartupArguments, string>? WithValue(string option, string? value) => option switch
     {
-        "--config" when value is not null => Result<StartupArguments, string>.Success(this with { ConfigPath = value }),
+        "--config" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { ConfigPath = value }),
+        "--config" => Result<StartupArguments, string>.Failure("--config requires a file path"),
         "--port" when ParsePort(value) is int port => Result<StartupArguments, string>.Success(this with { Port = port }),
         "--port" => Result<StartupArguments, string>.Failure("--port expects a number between 0 and 65535"),
         "--sandbox" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { SandboxDirectory = value }),
@@ -99,8 +106,44 @@ internal sealed record StartupArguments(
         "--provider" => Result<StartupArguments, string>.Failure("--provider expects 'fake' or 'replay'"),
         "--scenario" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { ScenarioPath = value }),
         "--scenario" => Result<StartupArguments, string>.Failure("--scenario requires a JSON file path"),
+        _ when IsKnownHostKey(option) && value is not null => Result<StartupArguments, string>.Success(this),
+        _ when IsKnownHostKey(option) => Result<StartupArguments, string>.Failure(option + ": missing value"),
         _ => null,
     };
+
+    private static readonly string[] _knownHostKeys =
+    [
+        "--environment",
+        "--contentRoot",
+        "--applicationName",
+        "--urls",
+    ];
+
+    private static readonly string[] _knownHostConfigPrefixes =
+    [
+        "--ClaudeCodeAccountRotation:",
+        "--Logging:",
+    ];
+
+    private static readonly string[] _knownHostAssignmentPrefixes =
+    [
+        "--environment=",
+        "--contentRoot=",
+        "--applicationName=",
+        "--urls=",
+        "--ClaudeCodeAccountRotation=",
+    ];
+
+    private static bool IsKnownHostKey(string option) =>
+        _knownHostKeys.Any(key => option.Equals(key, StringComparison.OrdinalIgnoreCase))
+        || (IsKnownHostConfigPrefix(option) && !option.Contains('=', StringComparison.Ordinal));
+
+    private static bool IsKnownHostAssignment(string argument) =>
+        _knownHostAssignmentPrefixes.Any(prefix => argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        || (IsKnownHostConfigPrefix(argument) && argument.Contains('=', StringComparison.Ordinal));
+
+    private static bool IsKnownHostConfigPrefix(string argument) =>
+        _knownHostConfigPrefixes.Any(prefix => argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static int? ParsePort(string? text) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is >= 0 and <= 65535
@@ -109,17 +152,19 @@ internal sealed record StartupArguments(
 
     private static bool IsHelp(string argument) => argument is "--help" or "-h" or "/?";
 
-    private StartupArguments WithSwitch(string argument) => argument switch
+    private Result<StartupArguments, string> WithSwitch(string argument) => argument switch
     {
-        "--open" => this with { Open = true },
-        "--read-ci-usage" => this with { ReadCiUsage = true },
-        "--emails" => this with { Emails = true },
-        "--all-accounts" => this with { AllAccounts = true },
-        "--version" => this with { ShowVersion = true },
-        _ when IsHelp(argument) => this with { ShowHelp = true },
+        "--open" => Result<StartupArguments, string>.Success(this with { Open = true }),
+        "--read-ci-usage" => Result<StartupArguments, string>.Success(this with { ReadCiUsage = true }),
+        "--emails" => Result<StartupArguments, string>.Success(this with { Emails = true }),
+        "--all-accounts" => Result<StartupArguments, string>.Success(this with { AllAccounts = true }),
+        "--version" => Result<StartupArguments, string>.Success(this with { ShowVersion = true }),
+        _ when IsHelp(argument) => Result<StartupArguments, string>.Success(this with { ShowHelp = true }),
+        _ when IsKnownHostAssignment(argument) => Result<StartupArguments, string>.Success(this),
         _ when CliCommands.IsSubcommand(argument)
-            || string.Equals(argument, CliSnapshotCommand.SubcommandName, StringComparison.Ordinal) => this with { Subcommand = argument },
-        _ => this,
+            || string.Equals(argument, CliSnapshotCommand.SubcommandName, StringComparison.Ordinal) =>
+            Result<StartupArguments, string>.Success(this with { Subcommand = argument }),
+        _ => Result<StartupArguments, string>.Failure("unknown option or subcommand: " + argument),
     };
 
     private Result<StartupArguments, string> Validated()

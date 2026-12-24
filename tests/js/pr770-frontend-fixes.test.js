@@ -487,10 +487,10 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
     await flushTicks();
 
     const autoRotToggle = fakeDocument.body
-      .findAll((n) => n.tagName === "LABEL" && String(n.className).includes("fleet-toggle-row"))
-      .find((lbl) => lbl.collectText().includes("API key auto-rotation"))
+      .findAll((n) => String(n.className).includes("fleet-toggle-row"))
+      .find((row) => row.collectText().includes("Auto-rotate CI API keys"))
       ?.findAll((n) => n.tagName === "INPUT")[0];
-    assert.ok(autoRotToggle, "Fleet API key auto-rotation toggle should render");
+    assert.ok(autoRotToggle, "Fleet Auto-rotate CI API keys toggle should render");
 
     requests.length = 0;
     autoRotToggle.checked = false;

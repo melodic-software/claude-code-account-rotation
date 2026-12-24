@@ -1,12 +1,17 @@
 import { actionButton, confirmAction, el, labeled } from "../dom.js";
 import { killSwitchRows, refused, roleCheckLines, roleTitle, toggleKillSwitch } from "../roles.js";
 
+const SERVICE_UNREACHABLE_MSG =
+  "Could not reach the local service. Ensure Account rotation is running and try again.";
+
 function killSwitchLabel(name) {
-  return String(name || "")
+  const stripped = String(name || "").replace(/_(?:DISABLED|ENABLED)$/i, "");
+  return (stripped || String(name || ""))
     .toLowerCase()
     .split("_")
+    .filter(Boolean)
     .map((part, idx) =>
-      part === "api" || part === "pr"
+      part === "api" || part === "pr" || part === "ci"
         ? part.toUpperCase()
         : idx === 0
           ? part.charAt(0).toUpperCase() + part.slice(1)
@@ -15,67 +20,128 @@ function killSwitchLabel(name) {
     .join(" ");
 }
 
-async function handleKillSwitchToggle(row, toggleBtn, api, onRerender) {
-  toggleBtn.disabled = true;
-  try {
-    const ask = api.confirm || confirmAction;
-    const res = await toggleKillSwitch(
-      row.toggle,
-      (question) =>
-        ask({
-          title: `${row.toggle.label} ${row.toggle.body.name}?`,
-          body: question,
-          confirmLabel: row.toggle.label,
-          tone: row.toggle.label === "Stop" ? "danger" : "primary",
-        }),
-      (path, method, body) => api.send(path, method, body),
-    );
-    if (!res) {
-      return;
-    }
-    if (!res.ok) {
-      api.showToast(refused(res.body), "error");
-      return;
-    }
-    api.updateKillSwitch?.(res.body);
-    onRerender();
-  } catch (error) {
-    api.showToast(`Request failed: ${error}`, "error");
-  } finally {
-    toggleBtn.disabled = false;
+function killSwitchActionKey(row) {
+  return `kill-switch:${row.owner || "org"}:${row.name || "var"}`;
+}
+
+function setButtonBusy(btn, busy, label) {
+  btn.disabled = busy;
+  if (busy) {
+    btn.setAttribute("aria-busy", "true");
+    btn.replaceChildren();
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+    btn.appendChild(el("span", null, label));
+  } else {
+    btn.removeAttribute("aria-busy");
+    btn.textContent = label;
   }
+}
+
+async function handleKillSwitchToggle(row, toggleBtn, api, onRerender) {
+  const actionKey = killSwitchActionKey(row);
+  const isPause = row.toggle.verb === "Pause" || row.toggle.label.startsWith("Pause");
+  const ask = api.confirm || confirmAction;
+  const runToggle = async () => {
+    setButtonBusy(toggleBtn, true, row.toggle.label);
+    try {
+      const res = await toggleKillSwitch(
+        row.toggle,
+        (question) =>
+          ask({
+            title: `${row.toggle.label}?`,
+            body: question,
+            confirmLabel: row.toggle.label,
+            tone: isPause ? "danger" : "primary",
+          }),
+        (path, method, body) => api.send(path, method, body),
+      );
+      if (!res) {
+        return;
+      }
+      if (!res.ok) {
+        api.showToast(refused(res.body), "error");
+        return;
+      }
+      api.updateKillSwitch?.(res.body);
+      onRerender();
+    } catch {
+      api.showToast(SERVICE_UNREACHABLE_MSG, "error");
+    } finally {
+      setButtonBusy(toggleBtn, false, row.toggle.label);
+    }
+  };
+  if (typeof api.runAction === "function") {
+    await api.runAction(actionKey, runToggle);
+    return;
+  }
+  await runToggle();
+}
+
+function buildKillSwitchToggleButton(row, scopeLabel, api, onRerender) {
+  const isPause = row.toggle.verb === "Pause" || row.toggle.label.startsWith("Pause");
+  const actionKey = killSwitchActionKey(row);
+  const toggleBtn = actionButton(
+    row.toggle.label,
+    isPause ? "btn secondary sm" : "btn primary sm",
+    () => {
+      if (!toggleBtn.disabled) {
+        void handleKillSwitchToggle(row, toggleBtn, api, onRerender);
+      }
+    },
+  );
+  toggleBtn.dataset.actionKey = actionKey;
+  toggleBtn.setAttribute(
+    "aria-label",
+    row.owner ? `${row.toggle.label} in ${scopeLabel}` : row.toggle.label,
+  );
+  if (api?.isActionInFlight?.(actionKey)) {
+    setButtonBusy(toggleBtn, true, row.toggle.label);
+  }
+  return toggleBtn;
+}
+
+function buildKillSwitchMeta(row, scopeLabel) {
+  const meta = el("div", "ks-row-meta");
+  if (row.owner) {
+    meta.appendChild(el("span", "muted", scopeLabel));
+  }
+  const badgeTone = row.kind === "crit" ? "error" : row.kind === "warn" ? "overlap" : "peer-pull";
+  const statusBadge = el("span", `badge ${badgeTone}`, row.statusText || row.state || "OK");
+  if (row.statusDetail) {
+    statusBadge.title = row.statusDetail;
+  }
+  meta.appendChild(statusBadge);
+  if (!row.writable) {
+    meta.appendChild(el("span", "badge", "Read-only"));
+  }
+  return meta;
 }
 
 function buildKillSwitchItem(row, api, onRerender) {
   const item = el("li", `ks-row ${row.kind === "ok" ? "" : `ks-${row.kind}`}`.trim());
   const info = el("div", "ks-row-info");
   const titleLine = el("div", "ks-row-title");
-  titleLine.appendChild(el("span", "ks-label", killSwitchLabel(row.name || row.text)));
+  titleLine.appendChild(el("span", "ks-label", row.label || killSwitchLabel(row.name || row.text)));
   if (row.name) {
-    titleLine.appendChild(el("code", "ks-var", row.name));
+    const code = el("code", "ks-var", row.name);
+    if (row.statusDetail) {
+      code.title = row.statusDetail;
+    }
+    titleLine.appendChild(code);
   }
   info.appendChild(titleLine);
 
-  const meta = el("div", "ks-row-meta");
   const scopeLabel = row.scope === "repository" ? row.owner : `org ${row.owner}`;
-  if (row.owner) {
-    meta.appendChild(el("span", "muted", scopeLabel));
+  info.appendChild(buildKillSwitchMeta(row, scopeLabel));
+  if ((row.error || row.kind === "crit") && row.statusDetail) {
+    info.appendChild(el("p", "say crit ks-error-detail", row.statusDetail));
   }
-  const badgeTone = row.kind === "crit" ? "error" : row.kind === "warn" ? "overlap" : "peer-pull";
-  meta.appendChild(el("span", `badge ${badgeTone}`, row.statusText || row.state || "ok"));
-  if (!row.writable) {
-    meta.appendChild(el("span", "badge", "Read-only"));
-  }
-  info.appendChild(meta);
   item.appendChild(info);
 
   if (row.toggle) {
-    const toggleBtn = actionButton(
-      row.toggle.label,
-      row.toggle.label === "Stop" ? "btn secondary sm" : "btn primary sm",
-      () => handleKillSwitchToggle(row, toggleBtn, api, onRerender),
-    );
-    item.appendChild(toggleBtn);
+    item.appendChild(buildKillSwitchToggleButton(row, scopeLabel, api, onRerender));
   }
   return item;
 }
@@ -96,24 +162,21 @@ export function buildKillSwitchesCard(options) {
   head.appendChild(titles);
 
   const actions = el("div", "header-actions");
-  const refreshBtn = actionButton(
-    lastCheck?.killSwitches?.length ? "Refresh" : "Load kill switches",
-    "btn secondary sm",
-    async () => {
-      refreshBtn.disabled = true;
-      try {
-        const res = await api.checkRoles(checkOrg);
-        if (!res.ok) {
-          api.showToast(refused(res.body), "error");
-        }
-        onRerender();
-      } catch (error) {
-        api.showToast(`Request failed: ${error}`, "error");
-      } finally {
-        refreshBtn.disabled = false;
+  const refreshLabel = lastCheck?.killSwitches?.length ? "Refresh" : "Load kill switches";
+  const refreshBtn = actionButton(refreshLabel, "btn secondary sm", async () => {
+    setButtonBusy(refreshBtn, true, refreshLabel);
+    try {
+      const res = await api.checkRoles(checkOrg);
+      if (!res.ok) {
+        api.showToast(refused(res.body), "error");
       }
-    },
-  );
+      onRerender();
+    } catch {
+      api.showToast(SERVICE_UNREACHABLE_MSG, "error");
+    } finally {
+      setButtonBusy(refreshBtn, false, refreshLabel);
+    }
+  });
   actions.appendChild(refreshBtn);
   actions.appendChild(actionButton("Hide", "btn quiet sm", onClose));
   head.appendChild(actions);
@@ -125,7 +188,7 @@ export function buildKillSwitchesCard(options) {
       el(
         "p",
         "muted",
-        "No kill switches loaded yet. Click Load kill switches above to read organization variables from GitHub.",
+        "No kill switches loaded yet. Use Load kill switches to read organization variables from GitHub.",
       ),
     );
     return card;
@@ -213,6 +276,8 @@ export function buildRoleCheckCard(options) {
   card.appendChild(form);
 
   const status = el("p", "muted panel-status", checkStatus);
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
   card.appendChild(status);
 
   const resultsList = el("ul", "check-results");
@@ -228,6 +293,7 @@ export function buildRoleCheckCard(options) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     runBtn.disabled = true;
+    runBtn.setAttribute("aria-busy", "true");
     const reading = "Reading GitHub secrets...";
     onStatusChange(reading);
     status.textContent = reading;
@@ -245,12 +311,12 @@ export function buildRoleCheckCard(options) {
         : "No role secrets found.";
       onStatusChange(doneMsg);
       onRerender();
-    } catch (error) {
-      const failMsg = `Request failed: ${error}`;
-      onStatusChange(failMsg);
-      status.textContent = failMsg;
+    } catch {
+      onStatusChange(SERVICE_UNREACHABLE_MSG);
+      status.textContent = SERVICE_UNREACHABLE_MSG;
     } finally {
       runBtn.disabled = false;
+      runBtn.removeAttribute("aria-busy");
     }
   });
 

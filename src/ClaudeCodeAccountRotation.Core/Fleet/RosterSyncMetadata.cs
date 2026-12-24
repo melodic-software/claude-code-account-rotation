@@ -145,7 +145,9 @@ public sealed record RosterSyncMetadata(
         ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Empty,
         ImmutableDictionary<AccountEmail, AccountTombstone>.Empty);
 
-    public bool IsEmpty => Entries.IsEmpty && Tombstones.IsEmpty;
+    public bool IsEmpty =>
+        !Entries.Values.Any(static meta => !meta.Equals(RosterEntrySyncMetadata.Empty))
+        && Tombstones.IsEmpty;
 
     public RosterEntrySyncMetadata MetadataFor(AccountEmail email) =>
         Entries.GetValueOrDefault(email) ?? RosterEntrySyncMetadata.Empty;
@@ -180,11 +182,15 @@ public sealed record RosterSyncMetadata(
                 ? meta.DeletedBefore
                 : FieldStamp.Zero;
 
-            entries[email] = meta with
+            RosterEntrySyncMetadata prunedEntry = meta with
             {
                 DeletedBefore = deletedBefore,
                 CiRoleHalves = halves.ToImmutable(),
             };
+            if (!prunedEntry.Equals(RosterEntrySyncMetadata.Empty))
+            {
+                entries[email] = prunedEntry;
+            }
         }
 
         return new RosterSyncMetadata(entries.ToImmutable(), tombstones.ToImmutable());
@@ -195,10 +201,41 @@ public sealed record RosterSyncMetadata(
     public bool Equals(RosterSyncMetadata? other) =>
         ReferenceEquals(this, other)
         || (other is not null
-            && RosterEntrySyncMetadata.DictionaryEquals(Entries, other.Entries)
+            && NonEmptyEntriesEqual(Entries, other.Entries)
             && RosterEntrySyncMetadata.DictionaryEquals(Tombstones, other.Tombstones));
 
-    public override int GetHashCode() => HashCode.Combine(Entries.Count, Tombstones.Count);
+    public override int GetHashCode() =>
+        HashCode.Combine(
+            Entries.Values.Count(static meta => !meta.Equals(RosterEntrySyncMetadata.Empty)),
+            Tombstones.Count);
+
+    private static bool NonEmptyEntriesEqual(
+        ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata> left,
+        ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata> right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        int leftNonEmpty = 0;
+        foreach ((AccountEmail key, RosterEntrySyncMetadata value) in left)
+        {
+            if (value.Equals(RosterEntrySyncMetadata.Empty))
+            {
+                continue;
+            }
+
+            leftNonEmpty++;
+            if (!right.TryGetValue(key, out RosterEntrySyncMetadata? otherValue) || !value.Equals(otherValue))
+            {
+                return false;
+            }
+        }
+
+        int rightNonEmpty = right.Values.Count(static value => !value.Equals(RosterEntrySyncMetadata.Empty));
+        return leftNonEmpty == rightNonEmpty;
+    }
 }
 
 public sealed record RosterSnapshot(Roster Roster, RosterSyncMetadata Metadata)
