@@ -7,7 +7,6 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -168,7 +167,7 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         exporter.StartListeners();
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
+        builder.ListenOnLoopback();
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton(spanRing);
@@ -180,7 +179,7 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         app.MapGet("/api/ping", static () => Results.Ok(new { ok = true }));
 
         await app.StartAsync(Token);
-        using HttpClient client = app.GetTestClient();
+        using HttpClient client = app.CreateSingleConnectionClient();
 
         string incomingTraceId = ActivityTraceId.CreateRandom().ToString();
         string incomingParentSpanId = ActivitySpanId.CreateRandom().ToString();

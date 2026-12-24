@@ -25,7 +25,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -66,7 +65,7 @@ public sealed class BackendDxObservabilityRegressionTests
             var uiStore = new UiTelemetryStore(clock, actionRing, spanRing);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
+            builder.ListenOnLoopback();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<TimeProvider>(clock);
             builder.Services.AddSingleton(spanRing);
@@ -86,7 +85,7 @@ public sealed class BackendDxObservabilityRegressionTests
             api.MapGet("/boom", () => Results.StatusCode(StatusCodes.Status500InternalServerError));
 
             await app.StartAsync(Token);
-            using HttpClient client = app.GetTestClient();
+            using HttpClient client = app.CreateSingleConnectionClient();
 
             using HttpResponseMessage okResp = await client.GetAsync(new Uri("/api/items/42", UriKind.Relative), Token);
             okResp.StatusCode.ShouldBe(HttpStatusCode.OK);
