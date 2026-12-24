@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -96,10 +95,7 @@ public sealed class PeerV2SecurityRegressionTests
         peerACommit.IsSuccess.ShouldBeTrue();
         peerACommit.Value.StatusCode.ShouldBe(200);
 
-        CredentialPair? liveNow = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName),
-            Token);
-        liveNow!.Fingerprint.ShouldBe(incomingFp);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token)).ShouldBe(incomingFp);
     }
 
     [Fact]
@@ -145,68 +141,26 @@ public sealed class PeerV2SecurityRegressionTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using RemotePeerSwitchTests.LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, intercept: answer =>
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-
-            using HttpClient http = laptop.CreateAnonymousClient();
-            (DirectMeshHttpsTransport inner, EcdsaEcdhPeerCrypto crypto) = CreateClient(desktopKeys, laptopKeys, http, laptop.Clock);
-            InterceptingTransport tampering = new(inner, intercept: answer =>
+            if (answer.Operation is not ("POST /api/peer/import" or "POST /api/peer/import/commit"))
             {
-                if (answer.Operation is not ("POST /api/peer/import" or "POST /api/peer/import/commit"))
-                {
-                    return answer.Response;
-                }
-
-                JsonObject body = JsonNode.Parse(answer.Response.Payload.Span)!.AsObject();
-                body["outgoingAccount"] = AppFactory.AccountJson(Attacker);
-                return new PeerTransportResponse(answer.Response.StatusCode, Encoding.UTF8.GetBytes(body.ToJsonString()));
-            });
-
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, Path.Combine(root, ".claude.json"), profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            FileSystemCredentialPairStore pairs = new(live, profiles, laptop.Clock);
-            ProfileFolderStore profileStore = new(profiles, NullLogger<ProfileFolderStore>.Instance);
-            RemoteSwitchJournal journal = new(appData);
-            QuotaState quota = new();
-            using RemotePeerSwitch coordinator = new(
-                tampering,
-                crypto,
-                new RemotePeerSwitchStorage(pairs, profileStore, journal, gate, options)
-                {
-                    Logins = new NoLoginsRunning(),
-                    Recovery = new RecoveryFiles(options, pairs, profileStore, quota, NullLogger<RecoveryFiles>.Instance),
-                    Quota = quota,
-                },
-                laptop.Clock);
-
-            string incomingFolder = profileStore.FolderPathFor(new AccountEmail(Incoming));
-            Directory.CreateDirectory(incomingFolder);
-            await File.WriteAllTextAsync(Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName), CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
-            await File.WriteAllTextAsync(Path.Combine(incomingFolder, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(Incoming).ToJsonString(), Token);
-
-            Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
-                await coordinator.SwitchToAsync(new TargetId(_laptop, RemoteLocalSide), new AccountEmail(Incoming), Token);
-
-            outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
-            string outgoingFolder = profileStore.FolderPathFor(new AccountEmail(Outgoing));
-            OAuthAccountBlock? parkedBlock = await profileStore.ReadAccountAsync(outgoingFolder, Token);
-            parkedBlock.ShouldNotBeNull();
-            parkedBlock.Email.ShouldBe(new AccountEmail(Outgoing));
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
+                return answer.Response;
             }
-        }
+
+            JsonObject body = JsonNode.Parse(answer.Response.Payload.Span)!.AsObject();
+            body["outgoingAccount"] = AppFactory.AccountJson(Attacker);
+            return new PeerTransportResponse(answer.Response.StatusCode, Encoding.UTF8.GetBytes(body.ToJsonString()));
+        });
+        await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
+
+        Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
+            await desktop.Coordinator.SwitchToAsync(new TargetId(_laptop, RemoteLocalSide), new AccountEmail(Incoming), Token);
+
+        outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
+        OAuthAccountBlock? parkedBlock = await desktop.Profiles.ReadAccountAsync(desktop.Profiles.FolderPathFor(new AccountEmail(Outgoing)), Token);
+        parkedBlock.ShouldNotBeNull();
+        parkedBlock.Email.ShouldBe(new AccountEmail(Outgoing));
     }
 
     [Fact]
@@ -364,11 +318,8 @@ public sealed class PeerV2SecurityRegressionTests
         commit.IsSuccess.ShouldBeTrue();
         commit.Value.StatusCode.ShouldBe(409);
 
-        CredentialPair? liveAfter = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName),
-            Token);
-        liveAfter.ShouldNotBeNull();
-        liveAfter.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-fresh-cli-login").Fingerprint);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-fresh-cli-login").Fingerprint);
     }
 
     [Fact]
@@ -498,11 +449,8 @@ public sealed class PeerV2SecurityRegressionTests
         (await HolderRecordFile.ReadAsync(incomingSlot, Token)).ShouldNotBeNull();
 
         string outgoingSlot = Path.Combine(desktop.ProfilesRoot, ProfileFolderName.FromEmail(new AccountEmail(Outgoing)));
-        CredentialPair? parkedOutgoing = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(outgoingSlot, FileSystemCredentialPairStore.FileName),
-            Token);
-        parkedOutgoing.ShouldNotBeNull();
-        parkedOutgoing.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(outgoingSlot, FileSystemCredentialPairStore.FileName), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
     }
 
     [Fact]
@@ -575,11 +523,8 @@ public sealed class PeerV2SecurityRegressionTests
         secondaryHolder.Machine.ShouldBe(_laptop);
         secondaryHolder.SessionFamily.ShouldBe(SessionFamilyId.Parse("s-2").Value);
 
-        CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName),
-            Token);
-        laptopLive.ShouldNotBeNull();
-        laptopLive.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
 
         Result<RemoteSwitchOutcome, SwitchRefusal> switchedBack = await switcher.SwitchToAsync(
             new TargetId(_laptop, RemoteLocalSide),
@@ -587,11 +532,8 @@ public sealed class PeerV2SecurityRegressionTests
             Token);
         switchedBack.IsSuccess.ShouldBeTrue(switchedBack.IsFailure ? switchedBack.Error.ToString() : null);
 
-        CredentialPair? parkedBack = await StagedImportCredentialPairStore.ReadFreshAsync(
-            Path.Combine(secondarySlot, FileSystemCredentialPairStore.FileName),
-            Token);
-        parkedBack.ShouldNotBeNull();
-        parkedBack.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
+        (await FollowerRoots.FingerprintOfAsync(Path.Combine(secondarySlot, FileSystemCredentialPairStore.FileName), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-secondary").Fingerprint);
         (await HolderRecordFile.ReadAsync(secondarySlot, Token)).ShouldBeNull();
     }
 
