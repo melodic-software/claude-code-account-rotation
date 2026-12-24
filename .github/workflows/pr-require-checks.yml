@@ -105,6 +105,7 @@ jobs:
           automation.json
         repo-checks:
           eng/**
+          hooks/**
           src/ClaudeCodeAccountRotation.App/wwwroot/**
           tests/js/**
           CHANGELOG.md
