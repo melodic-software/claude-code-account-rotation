@@ -7,14 +7,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Persisted state for unattended CI Console API key rotation: which
-/// organizations had metered API keys disabled (<c>METERED_API_KEYS_ENABLED=false</c>)
-/// by auto-rotation (so manual operator disables are never overridden), which
-/// records can't be used any more, which organizations were already notified of an
-/// unexpected switch value, in how many passes in a row a disable failed, plus the
-/// last check timestamp, summary, and error.
-/// </summary>
 internal sealed record ApiKeyAutoRotationSnapshot(
     ImmutableHashSet<string> DisabledOrganizations,
     DateTimeOffset? LastCheckedAt,
@@ -67,10 +59,6 @@ internal sealed record ApiKeyAutoRotationSnapshot(
     }
 }
 
-/// <summary>
-/// <c>state/api-key-auto-rotation.json</c> under app data. Tolerant of absent
-/// or corrupted files on startup and written atomically.
-/// </summary>
 internal sealed class ApiKeyAutoRotationStateFile : IDisposable
 {
     public const string FileName = "api-key-auto-rotation.json";

@@ -12,7 +12,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>Outcome of a completed remote peer switch.</summary>
 internal sealed record RemoteSwitchOutcome(
     TargetId Target,
     AccountEmail Now,
@@ -20,7 +19,6 @@ internal sealed record RemoteSwitchOutcome(
     DateTimeOffset At,
     string? VersionDrift = null);
 
-/// <summary>Result of reading a remote machine's peer-v2 dashboard.</summary>
 internal sealed record RemoteMachineStatus(
     MachineId Machine,
     bool Compatible,
@@ -28,10 +26,8 @@ internal sealed record RemoteMachineStatus(
     IReadOnlyList<PeerV2Protocol.PeerV2SideView> Sides,
     string Detail);
 
-/// <summary>Result of reconciling an open remote hand-off journal.</summary>
 internal sealed record RemoteSwitchReconciliation(string Outcome, bool Resolved);
 
-/// <summary>Storage dependencies for <see cref="RemotePeerSwitch"/>.</summary>
 internal sealed record RemotePeerSwitchStorage(
     FileSystemCredentialPairStore Pairs,
     ProfileFolderStore Profiles,
@@ -46,13 +42,6 @@ internal sealed record RemotePeerSwitchStorage(
     public required QuotaState Quota { get; init; }
 }
 
-/// <summary>
-/// Leader coordinator for two-phase network switches (N1–N4) over
-/// <see cref="IPeerTransport"/> and <see cref="IPeerCrypto"/>.
-/// Claims pairs into <c>.transit/&lt;machine&gt;/&lt;side&gt;/</c>, seals
-/// payloads end-to-end, verifies decrypted exports on disk via fresh read-back
-/// before committing, and never blind-cancels on disconnect or timeout.
-/// </summary>
 internal sealed partial class RemotePeerSwitch : IDisposable
 {
     private const int MinimumRemoteProtocolVersion = 2;

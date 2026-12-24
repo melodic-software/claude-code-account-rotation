@@ -9,14 +9,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// Line 2 of the follower's <c>instance.url</c>, read as the follower user.
-/// The user is the launch record when the page starts the follower, and the
-/// peer entry's own distribution and user when the operator started it.
-/// The path is an argument, never a shell string, and a Linux path stays
-/// slash-separated. <see cref="Path.Combine(string, string)"/> is the wrong
-/// tool for that path: on Windows it would insert backslashes.
-/// </summary>
 internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : IFollowerInstanceTokenReader
 {
     internal const string UnavailableReason = "the follower instance token is unavailable";
@@ -52,10 +44,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
             : Result<string, string>.Success(token);
     }
 
-    /// <summary>
-    /// The wsl.exe argument list that cats one Linux path: distribution, user,
-    /// the exec flag, cat, the end-of-options marker, then the path.
-    /// </summary>
     internal static IReadOnlyList<string> CatArguments(string distribution, string user, string linuxPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
@@ -70,7 +58,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         ];
     }
 
-    /// <summary>The wsl.exe argument list that prints one environment variable.</summary>
     internal static IReadOnlyList<string> PrintEnvArguments(string distribution, string user, string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(distribution);
@@ -85,29 +72,18 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         ];
     }
 
-    /// <summary>The instance file under a Linux app-data directory.</summary>
     internal static string InstanceUrlPath(string appDataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         return TrimTrailingSlash(appDataDirectory) + "/" + InstanceLock.UrlFileName;
     }
 
-    /// <summary>
-    /// <c>config.json</c> inside a Linux app-data directory. The follower loads
-    /// this file when no configuration path was named, and the file may point
-    /// <c>appDataDirectory</c> somewhere else.
-    /// </summary>
     internal static string DefaultConfigPath(string appDataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         return TrimTrailingSlash(appDataDirectory) + "/config.json";
     }
 
-    /// <summary>
-    /// The directory the follower uses when its configuration does not name one:
-    /// <c>XDG_DATA_HOME</c> when that value is absolute, otherwise the home
-    /// directory's local share. Same rule as the follower's own default.
-    /// </summary>
     internal static string DefaultAppDataDirectory(string? xdgDataHome, string home)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(home);
@@ -119,15 +95,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         return TrimTrailingSlash(home) + "/.local/share/" + ConfigurationDefaults.ProductToken;
     }
 
-    /// <summary>
-    /// The directory the follower's <c>instance.url</c> lives in. An explicit
-    /// configuration path is read as named: its <c>appDataDirectory</c> wins,
-    /// and a file that names none falls back to the default directory. With
-    /// no path, that default directory is resolved first and its
-    /// <c>config.json</c> is read, because the file may name a different
-    /// directory. A missing, unreadable, or non-overriding default file keeps
-    /// the default directory.
-    /// </summary>
     private static async Task<Result<string, string>> AppDataDirectoryAsync(PeerFollowerIdentity identity, CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(identity.ConfigPath))
@@ -155,11 +122,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
             : fallback;
     }
 
-    /// <summary>
-    /// The root <c>appDataDirectory</c> named in one configuration file.
-    /// Success with an empty string means the file parsed and did not name
-    /// one. Failure means the file could not be read or would not parse.
-    /// </summary>
     private static async Task<Result<string, string>> ReadNamedDirectoryAsync(PeerFollowerIdentity identity, string configPath, CancellationToken cancellationToken)
     {
         Result<CommandOutput, string> config = await RunAsync(
@@ -214,11 +176,6 @@ internal sealed class WslFollowerInstanceTokenSource(PeerConfiguration peer) : I
         return Result<string, string>.Success(value);
     }
 
-    /// <summary>
-    /// The root <c>appDataDirectory</c> string, or null when the key is absent,
-    /// null, or blank and the follower would keep its default. False when the
-    /// document will not parse; the text is not part of any failure.
-    /// </summary>
     internal static bool TryReadAppDataDirectory(string json, out string? directory)
     {
         ArgumentNullException.ThrowIfNull(json);

@@ -3,38 +3,14 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Resolves junctions and symbolic links before a containment or volume
-/// comparison. <see cref="Path.GetFullPath"/> only normalizes spelling, so a
-/// profiles root that is a junction would otherwise match every string check
-/// and a rename would land outside the root, or be copied across volumes.
-/// </summary>
-/// <remarks>
-/// The walk uses <see cref="FileSystemInfo.ResolveLinkTarget(bool)"/> with
-/// <c>returnFinalTarget: true</c>. On Windows a junction is a reparse point,
-/// and that call follows it; a reparse point the runtime cannot read is
-/// refused. A link whose final target does not exist is a failure, not a
-/// reason to keep the unresolved path. A directory that has not been created
-/// yet, and is not itself a link, is returned as spelled: first-run
-/// configuration names folders that are not on disk yet.
-/// </remarks>
 internal static class DirectoryLinks
 {
     // Linux stops at 40 links (Windows at 63), so 40 bounds every platform:
     // https://man7.org/linux/man-pages/man7/path_resolution.7.html
     private const int MaxHops = 40;
 
-    /// <summary>A path with every junction and symbolic link along it followed.</summary>
-    /// <param name="Path">The normalized final spelling, whether or not that directory exists yet.</param>
-    /// <param name="TargetMissing">True when a link was followed and its target is not on disk.</param>
     internal readonly record struct CanonicalPath(string Path, bool TargetMissing);
 
-    /// <summary>
-    /// Whether <paramref name="path"/>'s own final component is a junction,
-    /// symbolic link, or other reparse point. An ancestor that is a link does
-    /// not count: the directory itself is what a later rename would trust.
-    /// A path that is not on disk is not a link.
-    /// </summary>
     public static bool ItselfALink(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -48,12 +24,6 @@ internal static class DirectoryLinks
         }
     }
 
-    /// <summary>
-    /// Follows every junction and symbolic link in <paramref name="path"/>.
-    /// The failure text names no path. <see cref="CanonicalPath.TargetMissing"/>
-    /// is set when the spelling was produced by a link whose target is absent,
-    /// so the caller can refuse it instead of trusting the link path.
-    /// </summary>
     public static Result<CanonicalPath, string> Canonicalize(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -143,15 +113,6 @@ internal static class DirectoryLinks
         return Result<CanonicalPath, string>.Failure("has too many junctions or symbolic links");
     }
 
-    /// <summary>
-    /// The folder directly under <paramref name="profilesRoot"/>, after junctions
-    /// and symbolic links on both paths are followed. A root or folder that is
-    /// itself a link is refused even when its target sits on the same volume
-    /// and is not a sync folder. The returned path keeps the caller's spelling
-    /// when the check passes, so a discovered-folder set stays stable; the
-    /// move's volume check resolves that spelling again.
-    /// The failure text names no path.
-    /// </summary>
     public static Result<string, string> DirectChild(string profilesRoot, string folderPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
@@ -174,12 +135,6 @@ internal static class DirectoryLinks
         return Result<string, string>.Success(Path.GetFullPath(folderPath));
     }
 
-    /// <summary>
-    /// Validates that <paramref name="slotPath"/> is either a direct profile
-    /// folder under <paramref name="profilesRoot"/> or a valid secondary session
-    /// family slot at <c>&lt;profile&gt;/sessions/&lt;familyId&gt;</c>, with no
-    /// junction or symbolic link at any segment.
-    /// </summary>
     public static Result<string, string> ProfileOrSessionSlot(string profilesRoot, string slotPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
@@ -239,11 +194,6 @@ internal static class DirectoryLinks
         return Result<string, string>.Success(fullSlot);
     }
 
-    /// <summary>
-    /// The path from the canonical <paramref name="profilesRoot"/> to the canonical
-    /// <paramref name="folderPath"/>, once neither is itself a link and every link
-    /// above them resolves. The caller judges the shape of that path.
-    /// </summary>
     private static Result<string, string> RelativeToRoot(string profilesRoot, string folderPath)
     {
         if (ItselfALink(profilesRoot))
@@ -281,7 +231,6 @@ internal static class DirectoryLinks
         return Result<string, string>.Success(Path.GetRelativePath(root.Value.Path, folder.Value.Path));
     }
 
-    /// <summary>Whether any component of <paramref name="path"/> is itself a link. A missing component ends the scan.</summary>
     private static bool ContainsLink(string path)
     {
         string? root = Path.GetPathRoot(path);
@@ -311,12 +260,6 @@ internal static class DirectoryLinks
         return false;
     }
 
-    /// <summary>
-    /// The final target of the link at <paramref name="linkPath"/>, normalized.
-    /// Null from <see cref="FileSystemInfo.ResolveLinkTarget(bool)"/> means a
-    /// reparse point this runtime will not follow; that is a refusal, because
-    /// the directory's real location is then unknown.
-    /// </summary>
     private static Result<string, string> ReadFinalTarget(string linkPath)
     {
         try

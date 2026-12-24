@@ -332,9 +332,6 @@ public sealed class AccountAvailabilityTests
             Read("e@example.com", Session(4, At(13, 5, 20)), Weekly(31, At(18, 8, 0))),
             Read("f@example.com", Session(3, At(13, 5, 20)), Weekly(58, At(16, 7, 0))),
             Read("g@example.com", Session(0), Weekly(0, At(18, 23, 0))),
-            // The one scoped window in the fixture, at a hundred per cent: h frees
-            // up next on its weekly window but is out of Fable quota, so it is
-            // listed after every account with Fable headroom.
             Read("h@example.com", Session(0, At(13, 5, 30)), Weekly(93, At(13, 16, 0)), Scoped("Fable", 100, At(13, 16, 0))),
             Read("i@example.com", Session(0), Weekly(30, At(16, 10, 0))),
             Read("j@example.com", Session(0), Weekly(38, At(17, 23, 59))),

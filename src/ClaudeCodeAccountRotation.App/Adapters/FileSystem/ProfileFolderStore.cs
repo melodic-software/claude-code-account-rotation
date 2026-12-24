@@ -6,15 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// The profile folders under the profiles root. Identity comes from
-/// <c>profile.json</c> (written at park time) or, for a fresh login's residue,
-/// the <c>oauthAccount</c> block of the folder's own <c>.claude.json</c>; the
-/// folder name is a label and is never trusted. Deletion is allowed only for a
-/// folder this store discovered itself, never for a path built from a request.
-/// A deletion is logged with the account and the outcome. The line carries no
-/// credential material, and a failure's exception text stays out of it.
-/// </summary>
 internal sealed partial class ProfileFolderStore
 {
     public const string ProfileFileName = "profile.json";
@@ -78,10 +69,8 @@ internal sealed partial class ProfileFolderStore
         return profiles;
     }
 
-    /// <summary>The full path to the profiles root directory.</summary>
     public string ProfilesRoot => _profilesRoot;
 
-    /// <summary>Where an account's folder sits, whether or not it exists yet.</summary>
     public string FolderPathFor(AccountEmail email) => Path.Combine(_profilesRoot, ProfileFolderName.FromEmail(email));
 
     public async Task<ParkedProfile> EnsureFolderAsync(AccountEmail email, CancellationToken cancellationToken)
@@ -123,11 +112,6 @@ internal sealed partial class ProfileFolderStore
         LogCredentialFolderDeleted(account);
     }
 
-    /// <summary>
-    /// Removes everything a login under <c>CLAUDE_CONFIG_DIR</c> left behind
-    /// except the pair and the profile, writing the profile first from the
-    /// residue's state file when it does not exist yet.
-    /// </summary>
     public async Task PruneLoginResidueAsync(string folderPath, CancellationToken cancellationToken)
     {
         string folder = UnderRoot(folderPath);
@@ -144,19 +128,9 @@ internal sealed partial class ProfileFolderStore
         DeleteLoginResidue(folder, cancellationToken);
     }
 
-    /// <summary>
-    /// Removes what a refused login left beside a pair that was put back. No
-    /// profile is written first: the state file here names the account that was
-    /// refused, and the folder keeps whatever identity it had before.
-    /// </summary>
     public void DiscardLoginResidue(string folderPath) =>
         DeleteLoginResidue(UnderRoot(folderPath), CancellationToken.None);
 
-    /// <summary>
-    /// Discards a rejected primary-slot login without deleting secondary
-    /// session families under <c>sessions/</c>. Removes the whole folder only
-    /// when no secondary families exist.
-    /// </summary>
     public async Task DiscardPrimaryLoginAsync(string folderPath, CancellationToken cancellationToken)
     {
         string folder = UnderRoot(folderPath);
@@ -201,23 +175,9 @@ internal sealed partial class ProfileFolderStore
         }
     }
 
-    /// <summary>The identity recorded in a folder, from its profile or a fresh login's state file.</summary>
     public Task<OAuthAccountBlock?> ReadAccountAsync(string folderPath, CancellationToken cancellationToken) =>
         ReadAccountInFolderAsync(UnderRoot(folderPath), cancellationToken);
 
-    /// <summary>
-    /// Takes a completed login's word for who a folder holds: rewrites
-    /// <c>profile.json</c> from the state file the login just wrote, and only
-    /// then prunes the residue. The order is the point. A folder logged in a
-    /// second time as another account still carries the first login's
-    /// <c>profile.json</c>, and pruning first would delete the only fresh copy
-    /// of the identity and leave the stale one standing.
-    /// </summary>
-    /// <returns>
-    /// False when the state file names no account, in which case nothing is
-    /// written and nothing is pruned: a folder whose only identity is the one
-    /// already on disk is left exactly as the login left it.
-    /// </returns>
     public async Task<bool> AdoptFreshLoginAsync(string folderPath, CancellationToken cancellationToken)
     {
         string folder = UnderRoot(folderPath);
@@ -246,7 +206,6 @@ internal sealed partial class ProfileFolderStore
         return await ReadStateFileAccountAsync(folder, cancellationToken);
     }
 
-    /// <summary>The <c>oauthAccount</c> block of the folder's own state file, ignoring any profile beside it.</summary>
     private static async Task<OAuthAccountBlock?> ReadStateFileAccountAsync(string folder, CancellationToken cancellationToken)
     {
         string statePath = Path.Combine(folder, StateFileName);
@@ -273,12 +232,6 @@ internal sealed partial class ProfileFolderStore
         }
     }
 
-    /// <summary>
-    /// The address an audit line may name for <paramref name="folder"/>. The
-    /// profile wins. A folder that has never been logged in has no profile, and
-    /// its directory name is the address the roster asked for, when that name
-    /// parses as one.
-    /// </summary>
     private static async Task<string> AccountForAuditAsync(string folder, CancellationToken cancellationToken)
     {
         try

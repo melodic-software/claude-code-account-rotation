@@ -9,15 +9,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Judges a completed secondary session-family login staged in an isolated
-/// directory: verifies tier admission, confirms the signed-in email matches the
-/// target account, proves the new <see cref="RefreshTokenFingerprint"/> is
-/// distinct from every existing session family (live, parked, held, and
-/// superseded), atomically promotes <c>.credentials.json</c> into
-/// <c>sessions/&lt;familyId&gt;/.credentials.json</c> by same-volume rename, and
-/// cleans up the staging directory.
-/// </summary>
 internal sealed class SessionFamilyLoginAdmission(
     ProfileFolderStore profiles,
     SessionFamilyStore sessionFamilies,

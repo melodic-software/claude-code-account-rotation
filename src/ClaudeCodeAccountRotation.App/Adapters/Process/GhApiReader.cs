@@ -7,41 +7,24 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Why a <c>gh api</c> call gave no answer. A rate limit ends whatever asked;
-/// nothing retries it. <paramref name="Status"/> is the HTTP status GitHub
-/// answered with, or null when none was seen.
-/// </summary>
 internal sealed record GhApiFailure(string Message, bool RateLimited, int? Status = null);
 
-/// <summary>Reads the GitHub REST API through <c>gh api</c>, one GET per call, so the request carries gh's own User-Agent and sign-in.</summary>
 internal interface IGhApiReader
 {
-    /// <param name="path">A REST path with its query, such as <c>orgs/octo/actions/secrets?per_page=100</c>.</param>
     Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken);
 }
 
-/// <summary>The reader when no <c>gh</c> could be found: every read fails with the reason.</summary>
 internal sealed class UnavailableGhApiReader(string reason) : IGhApiReader
 {
     public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken) =>
         Task.FromResult(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(reason, RateLimited: false)));
 }
 
-/// <summary>
-/// <c>gh api --include --method GET &lt;path&gt;</c>. The status line and headers
-/// tell a rate limit from any other refusal; the body is returned only on
-/// success. Nothing gh prints on its error stream is relayed.
-/// </summary>
 internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiReader
 {
     public const string RateLimitMessage =
         "GitHub's API rate limit was reached, so the check stopped there and nothing retried it. Wait for the limit to reset, then check again.";
 
-    /// <summary>
-    /// <c>--method GET</c> is explicit, and no field is ever passed: gh turns a
-    /// request with fields into a POST.
-    /// </summary>
     public static IReadOnlyList<string> Arguments(string path) => ["api", "--include", "--method", "GET", path];
 
     public async Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
@@ -52,13 +35,6 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
             : Read(path, run.Value);
     }
 
-    /// <summary>
-    /// The answer in <c>--include</c> output: a status line, headers, a blank
-    /// line, and the body. GitHub answers an exceeded limit with 403 or 429: a
-    /// primary limit with <c>x-ratelimit-remaining: 0</c>, a secondary one
-    /// with <c>retry-after</c> or a message naming a secondary rate limit.
-    /// Basis: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api.
-    /// </summary>
     public static Result<JsonNode, GhApiFailure> Read(string path, GhExit exit)
     {
         ArgumentNullException.ThrowIfNull(exit);
@@ -90,10 +66,6 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
         }
     }
 
-    /// <summary>
-    /// The status (0 when no status line was seen), the status line and
-    /// headers, and the body of <c>--include</c> output.
-    /// </summary>
     internal static (int Status, string[] Head, string Body) Split(string output)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -109,9 +81,10 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
         return (status, head, body);
     }
 
-    /// <summary>Whether a 403 or 429 answer is a rate limit, by its headers (the status line first) and its body's message.</summary>
     internal static bool RateLimited(int status, string[] head, string body)
     {
+        // GitHub answers a rate limit with 403 or 429 and names a secondary one only in a header or the message:
+        // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
         if (status == 429 || Header(head, "x-ratelimit-remaining") == "0" || Header(head, "retry-after") is not null)
         {
             return true;
@@ -145,22 +118,14 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
     }
 }
 
-/// <summary>The reads the role check makes through <see cref="IGhApiReader"/>.</summary>
 internal static class GhApiReads
 {
-    /// <summary>The most a page of the listing holds. Basis: https://docs.github.com/en/rest/actions/secrets#list-organization-secrets.</summary>
+    // The most GitHub returns per page:
+    // https://docs.github.com/en/rest/actions/secrets#list-organization-secrets
     public const int PageSize = 100;
 
-    /// <summary>The most pages one listing reads: 5,000 secrets. Basis: judgment, far above what an organization holds.</summary>
     public const int MaxPages = 50;
 
-    /// <summary>
-    /// The lane catalog at <paramref name="source"/>, through the contents API:
-    /// one call, the file's base64 content decoded and parsed. The source must
-    /// already be held to the configuration validator's rules: its parts are
-    /// the path. A failure, a rate limit included, is returned as read.
-    /// Basis: https://docs.github.com/en/rest/repos/contents#get-repository-content.
-    /// </summary>
     public static async Task<Result<LaneCatalog, GhApiFailure>> ReadLaneCatalogAsync(
         this IGhApiReader reader,
         LaneCatalogSource source,
@@ -206,26 +171,12 @@ internal static class GhApiReads
             Result<LaneCatalog, GhApiFailure>.Failure(new GhApiFailure(message, RateLimited: false));
     }
 
-    /// <summary>
-    /// Every Actions secret of <paramref name="organization"/>, a page per call
-    /// until a page comes back short of <see cref="PageSize"/>. That, not
-    /// <c>total_count</c>, ends the listing, so a count that is too low cannot
-    /// cut it off. The first failure ends it, and so does reaching
-    /// <see cref="MaxPages"/>, as a failure: a cut-off listing would make a
-    /// secret past the cut read as missing. The organization must already be
-    /// held to GitHub's login rules: it is part of the path. A secret whose
-    /// <c>updated_at</c> cannot be read is kept with no time.
-    /// </summary>
     public static Task<Result<OrganizationSecrets, GhApiFailure>> ListOrganizationSecretsAsync(
         this IGhApiReader reader,
         string organization,
         CancellationToken cancellationToken) =>
         reader.ListSecretsAsync(GitHubScopeTarget.Organization(organization), cancellationToken);
 
-    /// <summary>
-    /// Every Actions secret of <paramref name="target"/>, a page per call until a
-    /// page comes back short of <see cref="PageSize"/>.
-    /// </summary>
     public static async Task<Result<OrganizationSecrets, GhApiFailure>> ListSecretsAsync(
         this IGhApiReader reader,
         GitHubScopeTarget target,
@@ -279,18 +230,6 @@ internal static class GhApiReads
             RateLimited: false));
     }
 
-    /// <summary>
-    /// Who may read <paramref name="secret"/> now, so that setting it again
-    /// passes that back: <c>gh secret set</c> makes an organization secret
-    /// private when told nothing. A repository secret has no visibility. A
-    /// secret GitHub answers 404 for does not exist yet and is created as
-    /// <paramref name="whenNew"/> says: visible to all repositories, as the
-    /// organization's role secrets are, unless the caller says otherwise. Any other
-    /// failure is returned, never guessed past, and so is a selected secret
-    /// with no repositories, which no <c>--repos</c> list can express.
-    /// Basis: https://docs.github.com/en/rest/actions/secrets#get-an-organization-secret and
-    /// https://docs.github.com/en/rest/actions/secrets#list-selected-repositories-for-an-organization-secret.
-    /// </summary>
     public static async Task<Result<SecretTarget, GhApiFailure>> ReadAccessAsync(
         this IGhApiReader reader,
         CiTokenSecret secret,
@@ -369,14 +308,6 @@ internal static class GhApiReads
             RateLimited: false));
     }
 
-    /// <summary>
-    /// The value of one Actions variable at <paramref name="path"/>
-    /// (<c>orgs/{org}/actions/variables/{name}</c> or
-    /// <c>repos/{owner}/{repo}/actions/variables/{name}</c>), or null when
-    /// GitHub answers 404: the variable does not exist. Every name in the path
-    /// must already be held to GitHub's rules.
-    /// Basis: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable.
-    /// </summary>
     public static async Task<Result<string?, GhApiFailure>> GetVariableAsync(
         this IGhApiReader reader,
         string path,
@@ -396,11 +327,6 @@ internal static class GhApiReads
             : Result<string?, GhApiFailure>.Failure(new GhApiFailure("GitHub's answer for " + path + " was not in the shape its documentation gives", RateLimited: false));
     }
 
-    /// <summary>
-    /// The value of one Actions variable at <paramref name="target"/>, or null
-    /// when GitHub answers 404. Enterprise targets fail closed without issuing
-    /// an API call.
-    /// </summary>
     public static Task<Result<string?, GhApiFailure>> GetVariableAsync(
         this IGhApiReader reader,
         GitHubScopeTarget target,
@@ -419,14 +345,6 @@ internal static class GhApiReads
         return reader.GetVariableAsync(ActionsScopePath.Variable(target, name), cancellationToken);
     }
 
-    /// <summary>
-    /// The current visibility of an organization variable: <c>all</c>,
-    /// <c>private</c>, or <c>selected</c> with every selected repository's id,
-    /// a page per call until a page comes back short. Any failure, a 404
-    /// included, is returned as it came, so the caller writes nothing.
-    /// Basis: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable and
-    /// https://docs.github.com/en/rest/actions/variables#list-selected-repositories-for-an-organization-variable.
-    /// </summary>
     public static Task<Result<VariableVisibility, GhApiFailure>> GetOrganizationVariableVisibilityAsync(
         this IGhApiReader reader,
         string organization,
@@ -434,10 +352,6 @@ internal static class GhApiReads
         CancellationToken cancellationToken) =>
         reader.GetVariableVisibilityAsync(GitHubScopeTarget.Organization(organization), name, cancellationToken);
 
-    /// <summary>
-    /// The current visibility of a scoped Actions variable at <paramref name="target"/>.
-    /// Repository variables do not carry visibility and fail without issuing an API call.
-    /// </summary>
     public static async Task<Result<VariableVisibility, GhApiFailure>> GetVariableVisibilityAsync(
         this IGhApiReader reader,
         GitHubScopeTarget target,
@@ -514,12 +428,6 @@ internal static class GhApiReads
             RateLimited: false));
     }
 
-    /// <summary>
-    /// Lists non-expired, non-fork <c>key-credit-stop-&lt;secretName&gt;</c> artifacts
-    /// in <paramref name="repository"/>, matching <c>ci-workflows</c>'s <c>check-key-credit</c>
-    /// contract. Sorted oldest first.
-    /// Basis: https://docs.github.com/en/rest/actions/artifacts#list-artifacts-for-a-repository.
-    /// </summary>
     public static async Task<Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>> ListRepositoryCreditStopArtifactsAsync(
         this IGhApiReader reader,
         string repository,
@@ -581,5 +489,4 @@ internal static class GhApiReads
     }
 }
 
-/// <summary>One non-fork <c>key-credit-stop-*</c> artifact observed in a lane repository.</summary>
 internal sealed record CreditStopArtifact(DateTimeOffset CreatedAt, long RunId, string Repository);

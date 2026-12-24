@@ -7,12 +7,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// One running instance per app-data directory: an exclusively opened lock
-/// file, plus a sibling file whose first line is the listen URL and whose
-/// second line is this process's loopback token. A second launch refuses and
-/// prints the URL only.
-/// </summary>
 internal sealed class InstanceLock : IDisposable
 {
     public const string FileName = "instance.lock";
@@ -36,7 +30,6 @@ internal sealed class InstanceLock : IDisposable
 
     public string UrlFilePath { get; }
 
-    /// <summary>The token on line 2 of <see cref="UrlFileName"/>, Base64url without padding.</summary>
     public string Token { get; }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership of the lock transfers to the caller through the result; disposing it releases the file.")]
@@ -88,22 +81,12 @@ internal sealed class InstanceLock : IDisposable
         }
     }
 
-    /// <summary>
-    /// Rewrites the URL a second launch is told about. Port 0 is only a real
-    /// port after the socket binds, so the address written at acquire time is
-    /// replaced with the one the server actually took. The token stays.
-    /// </summary>
     public void PublishListenUrl(string listenUrl)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(listenUrl);
         WriteInstanceFile(_urlFilePath, listenUrl, Token);
     }
 
-    /// <summary>
-    /// Whether <paramref name="presented"/> decodes to this instance's raw token.
-    /// A value that is not 32 bytes of Base64url still takes the same comparison,
-    /// against 32 zero bytes, so a bad decode is not a different code path.
-    /// </summary>
     public bool MatchesPresented(string presented)
     {
         ArgumentNullException.ThrowIfNull(presented);
@@ -138,7 +121,6 @@ internal sealed class InstanceLock : IDisposable
         return status == OperationStatus.Done && bytesWritten == destination.Length && charsConsumed == presented.Length;
     }
 
-    /// <summary>The running instance's URL and token from its instance file, or null when either is missing.</summary>
     public static (string Url, string Token)? ReadRunning(string appDataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);

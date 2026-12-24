@@ -9,11 +9,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// One change of which account backs one half of a CI role. <see cref="Account"/>
-/// is null when the half now has no account, <see cref="Previous"/> when it had
-/// none. Names and dates only: no secret value reaches this type.
-/// </summary>
 internal sealed record LaneHistoryEntry(
     DateTimeOffset At,
     CiRole Role,
@@ -26,10 +21,6 @@ internal sealed record LaneHistoryEntry(
 
     public const string KeyHalf = "key";
 
-    /// <summary>
-    /// Deterministic deduplication key derived solely from the entry's immutable
-    /// event fields so peer sync can merge without altering the JSONL wire schema.
-    /// </summary>
     public string DeduplicationKey() => string.Create(
         CultureInfo.InvariantCulture,
         $"{At.UtcDateTime:O}|{Role.Scope}|{Role.Owner.ToUpperInvariant()}|{Role.Prefix.ToUpperInvariant()}|{(Role.TokenSecretOverride ?? string.Empty).ToUpperInvariant()}|{Half.ToLowerInvariant()}|{(Account ?? string.Empty).ToLowerInvariant()}|{(Previous ?? string.Empty).ToLowerInvariant()}|{Via.ToLowerInvariant()}");
@@ -45,28 +36,21 @@ internal sealed record LaneHistoryEntry(
     };
 }
 
-/// <summary>The routes a role half can change by; a line naming any other is skipped on read.</summary>
 internal static class LaneVia
 {
-    /// <summary>Generate CI token or Assign to role recorded a token or key half.</summary>
     public const string Assign = "assign";
 
-    /// <summary>Push API key recorded a key half.</summary>
     public const string Push = "push";
 
-    /// <summary>An edit of the roster entry.</summary>
     public const string Edit = "edit";
 
-    /// <summary>The account left the roster.</summary>
     public const string Delete = "delete";
 
-    /// <summary>Unattended API key auto-rotation moved a key half.</summary>
     public const string AutoRotate = "auto-rotate";
 
     public static bool IsKnown(string? via) => via is Assign or Push or Edit or Delete or AutoRotate;
 }
 
-/// <summary>One bounded batch returned by <see cref="LaneHistoryFile.ReadSinceAsync"/>.</summary>
 internal sealed record LaneHistoryBatch(
     IReadOnlyList<LaneHistoryEntry> Entries,
     DateTimeOffset? NextCursor,
@@ -74,24 +58,12 @@ internal sealed record LaneHistoryBatch(
     int EstimatedBytes,
     string? NextAfterKey = null);
 
-/// <summary>
-/// <c>lane-history.jsonl</c> under app data: an append-only record of which
-/// account backed which half of which role, and when. One JSON object per line.
-/// A missing file reads as empty and a line that does not parse is skipped, so
-/// a write cut short costs that line and no other.
-/// <para>
-/// Bounded at two files: an append that finds the file at <see cref="MaxBytes"/>
-/// or more first renames it to <see cref="PreviousFileName"/>, replacing the one
-/// before, and reads cover both, oldest first.
-/// </para>
-/// </summary>
 internal sealed partial class LaneHistoryFile : IDisposable
 {
     public const string FileName = "lane-history.jsonl";
 
     public const string PreviousFileName = FileName + ".1";
 
-    /// <summary>The same 1 MiB the follower-log wrapper caps <c>follower.log</c> generations at.</summary>
     public const long MaxBytes = 1_048_576;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -108,11 +80,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
         _logger = logger ?? NullLogger.Instance;
     }
 
-    /// <summary>
-    /// One entry per role half whose account differs between the two rosters.
-    /// The account of a half is the entry that has it set; a role the new
-    /// roster lacks has none.
-    /// </summary>
     public static IReadOnlyList<LaneHistoryEntry> Diff(Roster before, Roster after, DateTimeOffset at, string via)
     {
         ArgumentNullException.ThrowIfNull(before);
@@ -160,7 +127,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
         }
     }
 
-    /// <summary>The entries at or after <paramref name="since"/> (all when null), oldest first.</summary>
     public async Task<IReadOnlyList<LaneHistoryEntry>> ReadAsync(DateTimeOffset? since, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -174,21 +140,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
         }
     }
 
-    /// <summary>
-    /// Reads an incremental cursor batch of deduplicated entries at or after
-    /// <paramref name="since"/> strictly bounded to <paramref name="maxBytes"/>
-    /// serialized UTF-8 bytes so peer sync stays safely under the 256 KiB body cap.
-    /// Pass <see cref="LaneHistoryBatch.NextAfterKey"/> alongside
-    /// <see cref="LaneHistoryBatch.NextCursor"/> to guarantee forward progress
-    /// even when a single timestamp burst or an oversized entry exceeds
-    /// <paramref name="maxBytes"/>.
-    /// <para>
-    /// Event-timestamp cursor pagination assumes pairwise full-mesh peer sync
-    /// where each peer tracks an independent cursor per remote peer; entries
-    /// merged out of timestamp order from a third peer older than an already
-    /// advanced cursor are delivered directly by that originating peer.
-    /// </para>
-    /// </summary>
     public async Task<LaneHistoryBatch> ReadSinceAsync(
         DateTimeOffset? since,
         int maxBytes,
@@ -295,17 +246,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
         }
     }
 
-    /// <summary>
-    /// Merges remote <paramref name="incoming"/> lane-history entries into this
-    /// file, skipping any entry already present (by <see cref="LaneHistoryEntry.DeduplicationKey"/>)
-    /// and any entry with an invalid half or route. Returns the number of newly appended entries.
-    /// <para>
-    /// Because <see cref="ReadSinceAsync"/> paginates by event timestamp
-    /// (<see cref="LaneHistoryEntry.At"/>), incremental sync assumes pairwise
-    /// full-mesh peer sync rather than relying on transitive relay of older
-    /// timestamps behind another peer's already-advanced cursor.
-    /// </para>
-    /// </summary>
     public async Task<int> MergeEntriesAsync(
         IReadOnlyList<LaneHistoryEntry> incoming,
         CancellationToken cancellationToken)
@@ -436,10 +376,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
         return entries;
     }
 
-    /// <summary>
-    /// A rename that fails leaves the file where it is, so the entries still land
-    /// and the next append tries again: history outranks the size bound.
-    /// </summary>
     private void RotateIfFull()
     {
         FileInfo current = new(_path);

@@ -6,13 +6,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// Selects a free parked session family slot for an incoming switch target,
-/// preferring <see cref="SessionFamilyId.Default"/> when parked and usable, then
-/// the lowest-ordered usable secondary family, and falling back to the first
-/// parked family so the caller surfaces the exact refusal (expired, recovery,
-/// login in progress) rather than hiding it.
-/// </summary>
 internal static class SessionFamilySelector
 {
     internal sealed record SelectionContext(

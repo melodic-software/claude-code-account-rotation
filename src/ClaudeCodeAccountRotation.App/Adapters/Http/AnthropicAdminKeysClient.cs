@@ -7,22 +7,12 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Http;
 
-/// <summary>
-/// Lists the organization's API keys through the Admin API, page by page, with
-/// the Admin key in <c>x-api-key</c> and the tool's own User-Agent. Key
-/// metadata only, read on a click: nothing here touches the model API.
-/// Basis: https://platform.claude.com/docs/en/api/admin-api/apikeys/list-api-keys.
-/// </summary>
 internal sealed class AnthropicAdminKeysClient : IAdminApiKeysClient
 {
-    /// <summary>The page size the endpoint allows at most, so a big organization takes few requests.</summary>
+    // The most the endpoint returns per page:
+    // https://platform.claude.com/docs/en/api/admin-api/apikeys/list-api-keys
     private const int PageSize = 1000;
 
-    /// <summary>
-    /// The most pages one check reads. Basis: judgment: 50,000 keys is past any
-    /// organization this tool serves, and a listing that never ends must not
-    /// keep the check reading.
-    /// </summary>
     private const int MaximumPages = 50;
 
     private readonly HttpClient _http;
@@ -124,7 +114,6 @@ internal sealed class AnthropicAdminKeysClient : IAdminApiKeysClient
         }
     }
 
-    /// <summary>One page, or null when it is not the documented shape.</summary>
     private static Page? Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object

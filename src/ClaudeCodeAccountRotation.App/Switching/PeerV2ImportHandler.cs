@@ -16,7 +16,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>Dependencies for <see cref="PeerV2ImportHandler"/>.</summary>
 internal sealed record PeerV2ImportStorage(
     SwitchOptions Options,
     ClaudeStateFile StateFile,
@@ -30,11 +29,6 @@ internal sealed record PeerV2ImportStorage(
     public ILogger? Logger { get; init; }
 }
 
-/// <summary>
-/// Server-side handler for <c>/api/peer/v2/*</c> dashboard and two-phase sealed
-/// credential hand-offs, supporting both this machine's local live side and
-/// hierarchical relay to a configured local child side (such as WSL).
-/// </summary>
 internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 {
     internal const string RelayFilePrefix = "peer-v2-relay-";

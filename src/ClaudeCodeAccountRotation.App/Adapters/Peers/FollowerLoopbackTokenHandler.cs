@@ -7,12 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
 
-/// <summary>
-/// Reads the follower's loopback token and sends it as a bearer on every peer
-/// call. The value is cached. One HTTP 401 reads it again and retries the call
-/// once. The token, the file it came from, and the read that produced it are
-/// not logged.
-/// </summary>
 internal sealed partial class FollowerLoopbackTokenHandler : DelegatingHandler
 {
     private readonly IFollowerInstanceTokenReader _reader;
@@ -160,10 +154,6 @@ internal sealed partial class FollowerLoopbackTokenHandler : DelegatingHandler
     private partial void LogUnavailable();
 }
 
-/// <summary>
-/// The follower's current loopback token. A failure is a fixed reason and
-/// carries nothing that was read from disk.
-/// </summary>
 internal interface IFollowerInstanceTokenReader
 {
     Task<Result<string, string>> ReadAsync(CancellationToken cancellationToken);

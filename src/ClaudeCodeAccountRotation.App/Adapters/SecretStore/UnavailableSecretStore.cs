@@ -4,10 +4,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 
-/// <summary>
-/// The store on a platform with none this tool supports: every call is
-/// refused with the reason, a delete included, since it cannot show a key is gone.
-/// </summary>
 internal sealed class UnavailableSecretStore(string reason) : ISecretStore
 {
     public string DisplayName => "no usable OS store";
