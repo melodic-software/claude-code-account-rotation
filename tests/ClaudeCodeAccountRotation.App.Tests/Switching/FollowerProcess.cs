@@ -42,8 +42,9 @@ internal sealed class FollowerProcess : IAsyncDisposable
         }
     }
 
-    public static async Task<FollowerProcess> StartAsync(string configPath, int port, string? failAfterStep, CancellationToken cancellationToken)
+    public static async Task<FollowerProcess> StartAsync(string configPath, string? failAfterStep, CancellationToken cancellationToken)
     {
+        int port = FreePort();
         ProcessStartInfo start = new(ExecutablePath)
         {
             RedirectStandardOutput = true,
@@ -70,7 +71,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
 
     public static async Task<bool> RunUntilTheCrashAsync(string configPath, string injection, JsonObject request, CancellationToken cancellationToken)
     {
-        await using FollowerProcess follower = await StartAsync(configPath, FreePort(), injection, cancellationToken);
+        await using FollowerProcess follower = await StartAsync(configPath, injection, cancellationToken);
         using HttpClient client = follower.Client();
         using HttpResponseMessage? prepared = await PostOrDieAsync(client, "/api/import", request, cancellationToken);
         if (!follower.HasExited && prepared is not null)
@@ -84,7 +85,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), cancellationToken) && follower.ExitCode != 0;
     }
 
-    public static int FreePort()
+    private static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();

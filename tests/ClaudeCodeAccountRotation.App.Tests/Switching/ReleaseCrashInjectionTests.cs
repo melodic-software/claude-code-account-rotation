@@ -37,7 +37,7 @@ public sealed class ReleaseCrashInjectionTests
         bool killed = await FollowerProcess.RunUntilTheCrashAsync(configPath, injection, request, Token);
         killed.ShouldBeTrue("the injected step never killed the process");
 
-        await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
+        await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, failAfterStep: null, Token);
         using HttpClient client = restarted.Client();
         using HttpResponseMessage status = await client.GetAsync(new Uri("/api/import-status", UriKind.Relative), Token);
         status.IsSuccessStatusCode.ShouldBeTrue();

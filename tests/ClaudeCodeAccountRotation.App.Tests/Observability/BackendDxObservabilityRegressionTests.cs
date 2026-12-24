@@ -41,6 +41,14 @@ public sealed class BackendDxObservabilityRegressionTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    private static DefaultHttpContext PostContext(string path)
+    {
+        DefaultHttpContext context = new();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = path;
+        return context;
+    }
+
     [Fact]
     public async Task SingleEnrichedServerSpanPerHttpRequestMatchesTraceIdSetsRouteAndHonorsOtelStatusSemConv()
     {
@@ -288,15 +296,8 @@ public sealed class BackendDxObservabilityRegressionTests
             actionRing,
             clock);
 
-        var syncOk = new DefaultHttpContext();
-        syncOk.Request.Method = HttpMethods.Post;
-        syncOk.Request.Path = "/api/peer/sync";
-        await okMiddleware.InvokeAsync(syncOk);
-
-        var uiOk = new DefaultHttpContext();
-        uiOk.Request.Method = HttpMethods.Post;
-        uiOk.Request.Path = "/api/telemetry/ui";
-        await okMiddleware.InvokeAsync(uiOk);
+        await okMiddleware.InvokeAsync(PostContext("/api/peer/sync"));
+        await okMiddleware.InvokeAsync(PostContext("/api/telemetry/ui"));
 
         actionRing.Snapshot().ShouldBeEmpty();
         logs.Entries.ShouldBeEmpty();
@@ -312,15 +313,8 @@ public sealed class BackendDxObservabilityRegressionTests
             actionRing,
             clock);
 
-        var syncFail = new DefaultHttpContext();
-        syncFail.Request.Method = HttpMethods.Post;
-        syncFail.Request.Path = "/api/peer/sync";
-        await failMiddleware.InvokeAsync(syncFail);
-
-        var uiFail = new DefaultHttpContext();
-        uiFail.Request.Method = HttpMethods.Post;
-        uiFail.Request.Path = "/api/telemetry/ui";
-        await failMiddleware.InvokeAsync(uiFail);
+        await failMiddleware.InvokeAsync(PostContext("/api/peer/sync"));
+        await failMiddleware.InvokeAsync(PostContext("/api/telemetry/ui"));
 
         using var abortCts = new CancellationTokenSource();
         RequestTelemetryMiddleware abortMiddleware = new(
@@ -334,9 +328,8 @@ public sealed class BackendDxObservabilityRegressionTests
             actionRing,
             clock);
 
-        var syncAbort = new DefaultHttpContext { RequestAborted = abortCts.Token };
-        syncAbort.Request.Method = HttpMethods.Post;
-        syncAbort.Request.Path = "/api/peer/sync";
+        DefaultHttpContext syncAbort = PostContext("/api/peer/sync");
+        syncAbort.RequestAborted = abortCts.Token;
         _ = await Should.ThrowAsync<OperationCanceledException>(() => abortMiddleware.InvokeAsync(syncAbort));
 
         IReadOnlyList<OperatorActionEntry> actions = actionRing.Snapshot(limit: 10);
