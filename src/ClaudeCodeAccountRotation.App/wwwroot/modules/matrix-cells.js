@@ -293,16 +293,52 @@ function resolveRemoteCell(ctx) {
   return disabledCell(laneTitle, name, target.reason || `Unavailable on ${laneTitle}`);
 }
 
+function actionKeyForCell(action, account, lane) {
+  if (action === "switch-local") {
+    return `switch:local:${account.email}`;
+  }
+  if (action === "switch-local-side") {
+    return `switch:${lane.side}:${account.email}`;
+  }
+  if (action === "release-local") {
+    return `release:${lane.side}`;
+  }
+  if (action === "add-session" || action === "inspect-or-add-session") {
+    return `session-login:${account.email}`;
+  }
+  if (action === "switch-remote") {
+    return `switch:${lane.machineId}:${lane.side}:${account.email}`;
+  }
+  if (action === "release-remote") {
+    return `release:${lane.machineId}:${lane.side}`;
+  }
+  return null;
+}
+
+function isActionBusy(api, actionKey) {
+  if (typeof api?.isActionInFlight === "function") {
+    return Boolean(actionKey && api.isActionInFlight(actionKey));
+  }
+  return Boolean(api?.isBusy?.());
+}
+
 function resolveCellWithContext(ctx) {
   const { account, lane, dashboard, name, api, inDrawer } = ctx;
-  const isBusy = Boolean(api?.isBusy?.());
+  const legacyBusy = typeof api?.isActionInFlight === "function" ? false : Boolean(api?.isBusy?.());
+  let spec;
   if (lane.isLocal && lane.isNative) {
-    return resolveLocalNativeCell(account, lane, dashboard, name, isBusy);
+    spec = resolveLocalNativeCell(account, lane, dashboard, name, legacyBusy);
+  } else if (lane.isLocal) {
+    spec = resolveLocalSecondaryCell(account, lane, dashboard, name, legacyBusy);
+  } else {
+    spec = resolveRemoteCell({ account, lane, dashboard, name, isBusy: legacyBusy, inDrawer });
   }
-  if (lane.isLocal) {
-    return resolveLocalSecondaryCell(account, lane, dashboard, name, isBusy);
+  const actionKey = actionKeyForCell(spec.action, account, lane);
+  const inFlight = isActionBusy(api, actionKey);
+  if (inFlight && actionKey) {
+    return { ...spec, actionKey, inFlight: true, disabled: true };
   }
-  return resolveRemoteCell({ account, lane, dashboard, name, isBusy, inDrawer });
+  return { ...spec, actionKey, inFlight: false };
 }
 
 export function resolveMatrixCell(account, lane, dashboard, accounts, api) {
@@ -373,7 +409,17 @@ function buildMatrixCellButton(options) {
   btn.dataset.machine = lane.machineId;
   btn.dataset.side = lane.side;
   btn.dataset.state = spec.state;
-  appendCellPrefix(btn, spec.prefix);
+  if (spec.actionKey) {
+    btn.dataset.actionKey = spec.actionKey;
+  }
+  if (spec.inFlight) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+  } else {
+    appendCellPrefix(btn, spec.prefix);
+  }
   btn.appendChild(el("span", "seg-label", lane.label));
   btn.setAttribute("aria-pressed", String(spec.state === "active"));
   btn.setAttribute("aria-label", spec.ariaLabel);
@@ -382,6 +428,9 @@ function buildMatrixCellButton(options) {
   if (spec.action) {
     btn.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (btn.disabled) {
+        return;
+      }
       runCellAction(spec, { account, lane, name, api, onInspect, onLoginSession });
     });
   }

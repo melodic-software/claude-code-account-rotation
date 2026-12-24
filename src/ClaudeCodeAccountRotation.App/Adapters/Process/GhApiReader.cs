@@ -295,7 +295,8 @@ internal static class GhApiReads
         this IGhApiReader reader,
         CiTokenSecret secret,
         CancellationToken cancellationToken,
-        OrgSecretVisibility whenNew = OrgSecretVisibility.All)
+        OrgSecretVisibility whenNew = OrgSecretVisibility.All,
+        bool allowCreateOrgSecret = true)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(secret);
@@ -308,9 +309,17 @@ internal static class GhApiReads
         Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
         if (read.IsFailure)
         {
-            return read.Error.Status == 404 && !read.Error.RateLimited
-                ? Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, whenNew, []))
-                : Result<SecretTarget, GhApiFailure>.Failure(read.Error);
+            if (read.Error.Status == 404 && !read.Error.RateLimited)
+            {
+                return allowCreateOrgSecret
+                    ? Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, whenNew, []))
+                    : Result<SecretTarget, GhApiFailure>.Failure(new GhApiFailure(
+                        secret + " does not exist in GitHub organization " + secret.Owner + "; automated rotation refuses to create a new organization secret.",
+                        RateLimited: false,
+                        Status: 404));
+            }
+
+            return Result<SecretTarget, GhApiFailure>.Failure(read.Error);
         }
 
         string? visibility = read.Value["visibility"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;

@@ -388,22 +388,29 @@ public sealed class RefreshEndpointTests
     [Fact]
     public async Task AnAlertNamesTheBestSpareFromTheRosterAsItStandsNow()
     {
+        const string spareEmail = "spare@example.com";
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: false);
+        await factory.ParkedProfileAsync(spareEmail, "refresh-spare", TestContext.Current.CancellationToken);
         RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        await RosterLiveAccountAsync(factory);
+        await rosterFile.UpdateAsync(
+            static roster => roster
+                .With(new RosterEntry(new AccountEmail(LiveEmail)))
+                .With(new RosterEntry(new AccountEmail(spareEmail))),
+            TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
+        Script(factory, Usage(weekly: 10));
         Script(factory, Usage(weekly: 75));
-        Script(factory, Usage(weekly: 75));
+        Script(factory, Usage(weekly: 40));
         using HttpClient client = factory.CreateMutatingClient();
 
         await RunPassAsync(factory, client, AllUri);
 
         JsonNode alert = (await DashboardAsync(client))["alerts"]!.AsArray().Single()!;
         alert["account"]!.GetValue<string>().ShouldBe(ParkedEmail);
-        alert["bestSpare"]!.GetValue<string>().ShouldBe(LiveEmail);
+        alert["bestSpare"]!.GetValue<string>().ShouldBe(spareEmail);
 
         await rosterFile.UpdateAsync(
-            static roster => roster.With(roster.Find(new AccountEmail(LiveEmail))! with { Paused = true }),
+            static roster => roster.With(roster.Find(new AccountEmail(spareEmail))! with { Paused = true }),
             TestContext.Current.CancellationToken);
         JsonNode paused = (await DashboardAsync(client))["alerts"]!.AsArray().Single()!;
         paused["account"]!.GetValue<string>().ShouldBe(ParkedEmail);

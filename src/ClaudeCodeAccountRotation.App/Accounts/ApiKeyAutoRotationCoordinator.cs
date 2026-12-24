@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -49,7 +50,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     IDesktopNotifier notifier,
     TimeProvider clock,
     ILogger<ApiKeyAutoRotationCoordinator> logger,
-    FleetRuntimeConfig? runtimeConfig = null) : IDisposable
+    FleetRuntimeConfig? runtimeConfig = null,
+    FleetHolderReader? holderReader = null) : IDisposable
 {
     private const int FailedStopPassesBeforeNotifying = 2;
     private const string ManualStart = " The tool will not turn API keys back on. Once credit is available, do it by hand.";
@@ -493,11 +495,18 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        IReadOnlyList<FleetHolder> activeHolders = holderReader is not null
+            ? await holderReader.ReadActiveHoldersAsync(cancellationToken)
+            : [];
+        ConflictPolicy conflictPolicy = (runtimeConfig?.CiAutomation ?? configuration.EffectiveCiAutomation).AvoidLocalLiveHolders
+            ? ConflictPolicy.AvoidLiveHolders
+            : ConflictPolicy.AllowOverlap;
+
         Dictionary<AccountEmail, string> storedKeys = [];
         foreach (RosterEntry entry in roster.Entries)
         {
             ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-            if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now).Eligible)
+            if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now, activeHolders, conflictPolicy).Eligible)
             {
                 continue;
             }
@@ -514,7 +523,9 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             email => quota.MergedFor(email)?.Merged.ExtraUsage,
             storedKeys.ContainsKey,
             isKeyed,
-            now);
+            now,
+            activeHolders,
+            conflictPolicy);
 
         if (ranked.Count == 0)
         {

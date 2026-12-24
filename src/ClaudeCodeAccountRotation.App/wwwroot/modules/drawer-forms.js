@@ -91,6 +91,35 @@ function toggleApiCreditExhausted(account, api) {
   );
 }
 
+function lockedActionButton(options) {
+  const { label, className, actionKey, api, onClick, disabled = false } = options;
+  const inFlight =
+    typeof api?.isActionInFlight === "function"
+      ? Boolean(actionKey && api.isActionInFlight(actionKey))
+      : false;
+  const btn = el("button", className);
+  btn.type = "button";
+  if (actionKey) {
+    btn.dataset.actionKey = actionKey;
+  }
+  btn.disabled = Boolean(disabled || inFlight);
+  if (inFlight) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+    btn.appendChild(el("span", null, label));
+  } else {
+    btn.textContent = label;
+  }
+  btn.addEventListener("click", (event) => {
+    if (!btn.disabled) {
+      onClick(event);
+    }
+  });
+  return btn;
+}
+
 function buildLoginQuickButton(options) {
   const { account, dashboard, at, api, onLoginSession } = options;
   const roster = account.roster;
@@ -98,14 +127,16 @@ function buildLoginQuickButton(options) {
     return null;
   }
   if (account.loggedOutOn) {
-    return actionButton(
-      `Sign in on ${sideLabel(account.loggedOutOn)}`,
-      "btn secondary sm fix",
-      () =>
+    return lockedActionButton({
+      label: `Sign in on ${sideLabel(account.loggedOutOn)}`,
+      className: "btn secondary sm fix",
+      actionKey: `release:${account.loggedOutOn}`,
+      api,
+      onClick: () =>
         api.loginFromSide(account.loggedOutOn, account.email, (session) =>
           onLoginSession(account.email, session),
         ),
-    );
+    });
   }
   if (account.isLive || account.heldAway || account.liveOn || hasRemoteHolder(account, dashboard)) {
     return null;
@@ -114,29 +145,44 @@ function buildLoginQuickButton(options) {
   if (!offered && !account.hasCredentials) {
     return null;
   }
-  return actionButton(
-    account.hasCredentials ? "Sign in again" : "Sign in",
-    `btn secondary sm${offered ? " fix" : ""}`,
-    () => api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
-  );
+  return lockedActionButton({
+    label: account.hasCredentials ? "Sign in again" : "Sign in",
+    className: `btn secondary sm${offered ? " fix" : ""}`,
+    actionKey: `login:${account.email}`,
+    api,
+    onClick: () =>
+      api.startLogin(account.email, (session) => onLoginSession(account.email, session)),
+  });
 }
 
 function appendRosterQuickButtons(quickBtns, account, api) {
   const paused = Boolean(account.roster?.paused);
   quickBtns.appendChild(
-    actionButton("Open claude.ai", "btn secondary sm", () =>
-      api.openAccountPage(account.email, "claude-ai", "claude.ai"),
-    ),
+    lockedActionButton({
+      label: "Open claude.ai",
+      className: "btn secondary sm",
+      actionKey: `console-page:${account.email}:claude-ai`,
+      api,
+      onClick: () => api.openAccountPage(account.email, "claude-ai", "claude.ai"),
+    }),
   );
   quickBtns.appendChild(
-    actionButton("Open Console", "btn secondary sm", () =>
-      api.openAccountPage(account.email, "keys", "the Console's API keys page"),
-    ),
+    lockedActionButton({
+      label: "Open Console",
+      className: "btn secondary sm",
+      actionKey: `console-page:${account.email}:keys`,
+      api,
+      onClick: () => api.openAccountPage(account.email, "keys", "the Console's API keys page"),
+    }),
   );
   quickBtns.appendChild(
-    actionButton(paused ? "Resume rotation" : "Pause rotation", "btn secondary sm", () =>
-      api.setPaused(account.email, !paused),
-    ),
+    lockedActionButton({
+      label: paused ? "Resume rotation" : "Pause rotation",
+      className: "btn secondary sm",
+      actionKey: `pause:${account.email}`,
+      api,
+      onClick: () => api.setPaused(account.email, !paused),
+    }),
   );
 }
 
@@ -150,12 +196,29 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
   quick.appendChild(el("h3", "section-label", "Quick actions"));
   const quickBtns = el("div", "action-grid");
 
+  const refreshLocked = Boolean(
+    dashboard?.refresh?.inProgress ||
+      (dashboard?.refresh?.lockedUntil && Date.parse(dashboard.refresh.lockedUntil) > at),
+  );
   quickBtns.appendChild(
-    actionButton("Refresh usage", "btn secondary sm", () => api.refreshAccount(account.email)),
+    lockedActionButton({
+      label: "Refresh usage",
+      className: "btn secondary sm",
+      actionKey: `refresh:${account.email}`,
+      api,
+      onClick: () => api.refreshAccount(account.email),
+      disabled: refreshLocked,
+    }),
   );
   if (!roster && account.isLive) {
     quickBtns.appendChild(
-      actionButton("Adopt onto roster", "btn primary sm", () => api.adopt(account.email)),
+      lockedActionButton({
+        label: "Adopt onto roster",
+        className: "btn primary sm",
+        actionKey: `adopt:${account.email}`,
+        api,
+        onClick: () => api.adopt(account.email),
+      }),
     );
   }
   const loginBtn = buildLoginQuickButton({ account, dashboard, at, api, onLoginSession });
@@ -212,7 +275,13 @@ export function buildCiSecretsSection(account, api, openSubpanel) {
     );
     if (roster.consoleApiKeySetOn) {
       ciBtns.appendChild(
-        actionButton("Check API key", "btn secondary sm", () => api.checkApiKey(account.email)),
+        lockedActionButton({
+          label: "Check API key",
+          className: "btn secondary sm",
+          actionKey: `check-api-key:${account.email}`,
+          api,
+          onClick: () => api.checkApiKey(account.email),
+        }),
       );
     }
   }
@@ -225,24 +294,48 @@ export function buildDangerZoneSection(account, api) {
   const dangerBtns = [];
   if (roster?.ciTokenStoredOn) {
     dangerBtns.push(
-      actionButton("Delete CI token", "btn danger sm", () => api.clearCiTokenValue(account.email)),
+      lockedActionButton({
+        label: "Delete CI token",
+        className: "btn danger sm",
+        actionKey: `clear-ci-token:${account.email}`,
+        api,
+        onClick: () => api.clearCiTokenValue(account.email),
+      }),
     );
   }
   if (roster?.consoleApiKeySetOn) {
     dangerBtns.push(
-      actionButton("Delete API key", "btn danger sm", () => api.clearApiKey(account.email, false)),
+      lockedActionButton({
+        label: "Delete API key",
+        className: "btn danger sm",
+        actionKey: `clear-key:${account.email}:api`,
+        api,
+        onClick: () => api.clearApiKey(account.email, false),
+      }),
     );
   }
   if (roster?.adminKeySetOn) {
     dangerBtns.push(
-      actionButton("Delete Admin key", "btn danger sm", () => api.clearApiKey(account.email, true)),
+      lockedActionButton({
+        label: "Delete Admin key",
+        className: "btn danger sm",
+        actionKey: `clear-key:${account.email}:admin`,
+        api,
+        onClick: () => api.clearApiKey(account.email, true),
+      }),
     );
   }
   if (!account.isLive) {
-    const rem = actionButton("Remove account", "btn danger sm", () =>
-      api.removeAccount(account.email),
-    );
-    rem.disabled = Boolean(account.heldAway) || api.isBusy();
+    const legacyBusy =
+      typeof api?.isActionInFlight === "function" ? false : Boolean(api?.isBusy?.());
+    const rem = lockedActionButton({
+      label: "Remove account",
+      className: "btn danger sm",
+      actionKey: `remove-account:${account.email}`,
+      api,
+      onClick: () => api.removeAccount(account.email),
+      disabled: Boolean(account.heldAway) || legacyBusy,
+    });
     if (account.heldAway) {
       rem.title = "Release this account from the other side before removing it";
     }

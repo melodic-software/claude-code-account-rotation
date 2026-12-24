@@ -36,14 +36,14 @@ Code session open on that side follows the switch on its next request. The [glos
 - The tool identifies itself honestly on every request it makes.
 - Every subscription switch is a human click. A parked login's OAuth tokens are refreshed only
   inside a usage read or switch that someone asked for, never on a timer.
-  [Usage alerts](#usage-alerts) never act: they only say that an account backing
-  a CI role is near the end of a usage window. Their Move buttons move a role only
-  when you click one. Opt-in `apiKeyAutoRotation` (`enabled: false` by default in `config.json`)
-  applies strictly to **CI Console API keys** (`*_CLAUDE_API_KEY`) and the `METERED_API_KEYS_ENABLED`
-  organization variable: on a timer it moves exhausted accounts' keyed roles to a spare verified
-  zero-billing, and turns that variable off and back on
-  ([rules](#opt-in-ci-api-key-auto-rotation)). It never switches a local CLI login or refreshes an
-  OAuth token.
+  [Usage alerts](#usage-alerts) are informational by default; their Move buttons act only on click.
+  Opt-in `apiKeyAutoRotation` (`enabled: false` by default) is scoped to **CI Console API keys**
+  (`*_CLAUDE_API_KEY`) and `METERED_API_KEYS_ENABLED` ([rules](#opt-in-ci-api-key-auto-rotation)),
+  never switching local CLI logins or refreshing OAuth tokens. Under `ciAutomation`, opt-in
+  `apiKeyAutoRotationEnabled`, `oauthCiAutoRotationEnabled`, and `allowMcpSmartRotate` default to
+  `false`, while `requeueLimitFailedRuns` defaults to `true` after any successful CI rotation
+  (manual or automatic) and `webhookUrl` / `observability.otlpEndpoint` default to `null`; opted-in
+  failover moves eligible CI roles only after a requested read, with no timer or local switch.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -186,10 +186,10 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; no timer switches local CLI accounts or OAuth tokens | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs) |
+| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; opt-in `ciAutomation.oauthCiAutoRotationEnabled` (off by default) acts only on explicit failover triggers or post-read alert events, never on a usage-polling timer, and never switches local CLI accounts | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs), [`CiFailoverCoordinator.cs`](src/ClaudeCodeAccountRotation.App/Accounts/CiFailoverCoordinator.cs) |
 | Refreshes a parked token | Only inside a read or switch that someone asked for. A read refreshes it when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read; a switch tries once more when earlier refreshes failed without a clear reason. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
 | Usage reads | Bounded: at most once a minute per account, only on request or from the optional stop hook. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
-| Usage alerts | Information only, never an action: a line on the page and a desktop notification | [Usage alerts](#usage-alerts) |
+| Usage alerts | Information only by default (a line on the page and a desktop notification); opt-in `ciAutomation` failover may move eligible CI role secrets after a requested usage read crosses the configured threshold | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
@@ -385,7 +385,8 @@ app is not running. It posts to `POST /api/hooks/rate-limit` with the headers `P
 takes. It answers 202 when a read started, or 409 with one of these `refusal` values:
 `NoLiveAccount` (no account is logged in on this side), `RateLimited` (the account was read inside
 the last minute, or the usage endpoint's lockout is still running), or `RefreshInProgress` (a
-refresh is already running).
+refresh is already running). For subagent interruption checkpointing and `--resume --allow-account-switch`
+recovery hooks, see [`hooks/claude-code/README.md`](hooks/claude-code/README.md).
 
 ## Usage alerts
 
@@ -912,6 +913,14 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   its record, it tries again on the next check. A desktop notification appears once if that check fails
   too.
 
+## Automation API, CLI, MCP and observability
+
+See [docs/automation-and-observability.md](docs/automation-and-observability.md) for the CLI
+subcommands (`status`, `refresh`, `plan`, `rotate-ci`, `diagnostics`, `mcp`), embedded MCP server,
+`/api/status` (`ETag`/`304`), `/api/recommendations`, `/api/diagnostics`, `/api/events`,
+`/api/settings/{ui,automation}`, `/api/ci/smart-rotate`, and the `observability`, `ciAutomation`,
+and `ui` blocks in `config.json`.
+
 ## Build
 
 Requires the .NET SDK pinned in `global.json`. `lefthook install` sets up the git hooks that the
@@ -1010,50 +1019,8 @@ each, and the page shows the WSL side online.
 
 ## Uninstall
 
-There is no `--uninstall` switch, no uninstall script, and no uninstall route. Remove the tool by
-hand, in this order.
-
-1. If a scheduled task starts the leader at logon, disable it.
-2. Start the leader and the follower if either is not running. Startup finishes or unwinds an
-   open switch or import journal, and it restores a recovery file. Do this even when you already
-   stopped the processes: a journal left behind is what the next start uses to finish a move, and
-   deleting it first leaves a parked pair with nothing to put it back.
-3. While they are running, the page must show no blocking banner.
-   No switch or import may be in flight.
-4. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can hold the account's
-   only working token family: the token endpoint has already invalidated the refresh token in the
-   profile folder. Restart that side, or refresh the card, so the file is restored. Do not continue
-   while such a file remains, even when no card says `credentials stranded in recovery`.
-5. Stop the leader and the follower with `POST /api/shutdown`, each with the token on the second
-   line of its own `instance.url` and the headers in the [Install](#install) example. A 409 means
-   a switch or import is still in flight, or an Assign roles job on the leader is still sending,
-   so the process was left running.
-6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from
-   `config.json`. Read the leader's file, and the follower's when `peers[].launch.configPath`
-   names one, and take each side's `appDataDirectory` from its own file.
-7. Delete each side's app data directory. Also delete `config.json` when `--config` or
-   `peers[].launch.configPath` put that file outside the app data directory.
-8. Delete the executables you installed.
-
-`config.json` and the app data directory default to the locations in [Install](#install); a file
-that moved them is the authority, not these defaults. Leave `profilesRoot` (default
-`~/.claude-profiles`), which holds the parked pairs, `holder.json`, `superseded.json`, and
-`.transit`. Leave `liveConfigDirectory` (default `~/.claude`) and `stateFilePath`, Claude Code's
-state file.
-
-What disappears with the app data directory: the roster alias, notes, pause, and browser
-mapping; the quota cache; the computed queue; and quarantined families.
-
-What survives: the live Claude Code login, and the parked pairs.
-
-Remove account, in the inspector, is the explicit per-account logout: it runs `claude auth logout`
-against that account's profile folder and deletes the folder. Whether `claude auth logout` revokes a
-claude.ai refresh token server-side is not documented, so the token may stay valid until its
-login expires. Uninstall never calls Remove, and never runs `claude auth logout` against the
-live directory.
-
-After a later install, parked folders show as not on the roster, and Adopt is offered only for
-the live account.
+There is no `--uninstall` switch, no uninstall script, and no uninstall route. See
+[docs/uninstall.md](docs/uninstall.md) for the step-by-step manual removal procedure.
 
 ## License
 

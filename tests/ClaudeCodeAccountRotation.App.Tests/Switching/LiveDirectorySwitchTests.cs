@@ -195,7 +195,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
         JsonNode patchedState = JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!;
         patchedState["trailing"]!.GetValue<string>().ShouldBe("kept");
-        patchedState["hasCompletedOnboarding"].ShouldBeNull();
+        patchedState["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
         File.Exists(JournalPath).ShouldBeFalse();
         Directory.Exists(Path.Combine(_liveDirectory, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
     }
@@ -959,7 +959,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         report.JournalOutcome.ShouldContain("completed");
         report.SwitchingBlocked.ShouldBeFalse();
         (await StateFileEmailAsync()).ShouldBe("b@example.com");
-        JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!["hasCompletedOnboarding"].ShouldBeNull();
+        JsonNode.Parse(await File.ReadAllTextAsync(_stateFilePath, Token))!["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
         (await journal.ReadOpenAsync(Token)).ShouldBeNull();
         JsonObject record = JsonNode.Parse(await File.ReadAllTextAsync(LiveOwnerPath, Token))!.AsObject();
         record["fingerprint"]!.GetValue<string>().ShouldBe(CredentialFiles.Pair("refresh-b-rotated").Fingerprint.Sha256Hex);

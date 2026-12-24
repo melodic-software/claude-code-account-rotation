@@ -1,7 +1,9 @@
 import {
   ago,
   displayName,
+  formatDiagnostic,
   isAccountWindow,
+  isRawEnumCode,
   joinNames,
   LOGIN_WARN_SECONDS,
   meterTone,
@@ -14,6 +16,7 @@ import {
   secondsUntil,
   sideLabel,
   span,
+  toSnakeCode,
   uniqueName,
   WEEK_MS,
 } from "./format.js";
@@ -31,6 +34,10 @@ const REFRESH_ERRORS = [
   "login-dead",
   "rate-limited",
 ];
+const REFRESH_ERROR_REASONS = new Set([
+  ...REFRESH_ERRORS.map((code) => code.replaceAll("-", "_")),
+  "login_presumed_dead",
+]);
 
 export function switchBlocked(account, dashboard, isBusy) {
   return !account.canSwitchHere || isBusy || Boolean(dashboard.banner);
@@ -525,14 +532,74 @@ export function extraUsageStatus(account) {
 }
 
 export function refreshState(account, dashboard) {
-  const state = account.refresh.state;
+  const state = account.refresh?.state;
+  const reason = account.refresh?.failureReason || account.refresh?.reason;
   if (dashboard.refresh.inProgress && state === "idle") {
     return "refreshing...";
   }
-  if (state === "idle" || state === "read") {
+  if ((state === "idle" || state === "read") && !reason) {
     return null;
   }
-  return account.refresh.message || state;
+  if (reason) {
+    return formatDiagnostic(reason, account.refresh?.message).label;
+  }
+  const msg = account.refresh?.message;
+  if (msg && isRawEnumCode(msg)) {
+    return formatDiagnostic(msg).label;
+  }
+  return msg || formatDiagnostic(state).label;
+}
+
+export function accountDiagnostic(account, dashboard, at) {
+  if (!account) {
+    return null;
+  }
+  const refresh = account.refresh || {};
+  const rawReason = refresh.failureReason || refresh.reason || null;
+  const timestamp = refresh.failedAt || refresh.updatedAt || account.usage?.capturedAt || null;
+  if (account.cliLoggedOut) {
+    return {
+      ...formatDiagnostic("cli_logged_out", account.cliLoggedOut),
+      timestamp,
+    };
+  }
+  if (rawReason && !isCooldownBudgetSkip(account)) {
+    return {
+      ...formatDiagnostic(rawReason, refresh.message),
+      timestamp,
+    };
+  }
+  if (isRefreshError(account)) {
+    return {
+      ...formatDiagnostic(refresh.state, refresh.message),
+      timestamp,
+    };
+  }
+  if (account.loginDead || loginExpired(account, at)) {
+    return {
+      ...formatDiagnostic("login_dead"),
+      timestamp,
+    };
+  }
+  if (account.loginPaused) {
+    return {
+      ...formatDiagnostic("login_presumed_dead"),
+      timestamp,
+    };
+  }
+  if (
+    !account.hasCredentials &&
+    !account.isLive &&
+    !account.heldAway &&
+    !account.peerPullAvailableFrom &&
+    !hasRemoteHolder(account, dashboard)
+  ) {
+    return {
+      ...formatDiagnostic("needs_login"),
+      timestamp,
+    };
+  }
+  return null;
 }
 
 export function passState(dashboard) {
@@ -767,7 +834,7 @@ export function isLiveOnLocalOrRemoteSide(email, sides, dashboard) {
   return isLiveOnAnySide(email, sides) || isLiveOnOnlineRemotePeer(email, dashboard);
 }
 
-export function isBurnNow(account, at, sides, dashboard) {
+export function isBurnNow(account, at, sides, dashboard, burnWindowHours = 36) {
   if (!usableNow(account, at, dashboard)) {
     return false;
   }
@@ -789,7 +856,8 @@ export function isBurnNow(account, at, sides, dashboard) {
   }
   const remainingHours = secondsUntil(weekly.resetsAt, at) / 3600;
   const unused = 100 - weekly.percent;
-  return (remainingHours <= 36 && unused >= 25) || elapsed - weekly.percent >= 30;
+  const hoursWindow = Number.isFinite(Number(burnWindowHours)) ? Number(burnWindowHours) : 36;
+  return (remainingHours <= hoursWindow && unused >= 25) || elapsed - weekly.percent >= 30;
 }
 
 export function paginateItems(items, page, pageSize) {
@@ -879,8 +947,13 @@ export function isCooldownBudgetSkip(account) {
 
 export function isRefreshError(account) {
   const state = account.refresh?.state;
-  if (state === "budget-refused") {
+  const reason = account.refresh?.failureReason || account.refresh?.reason;
+  const snake = reason ? toSnakeCode(reason) : "";
+  if (state === "budget-refused" || snake === "budget_refused") {
     return !isCooldownBudgetSkip(account);
+  }
+  if (snake && REFRESH_ERROR_REASONS.has(snake)) {
+    return true;
   }
   return REFRESH_ERRORS.includes(state);
 }

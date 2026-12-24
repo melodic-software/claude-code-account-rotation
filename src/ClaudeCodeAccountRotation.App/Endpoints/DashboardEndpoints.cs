@@ -16,24 +16,19 @@ internal static class DashboardEndpoints
         routes.MapGet("/api/dashboard", static async (
             [AsParameters] DashboardServices services,
             CancellationToken cancellationToken) =>
-                Results.Ok(await AssembleAsync(services.Assembler, services.Coordinator, services.State, cancellationToken)));
+                Results.Ok(await AssembleAsync(services.Assembler, services.Reconciler, cancellationToken)));
 
         routes.MapGet("/api/browser-profiles", static async (IBrowserProfileReader profiles, CancellationToken cancellationToken) =>
             Results.Ok((await profiles.ReadAsync(cancellationToken)).Select(View).ToList()));
     }
 
-    internal static async Task<DashboardView> AssembleAsync(
+    internal static Task<DashboardView> AssembleAsync(
         DashboardAssembler assembler,
-        WslSwitch coordinator,
-        DashboardState state,
+        WslReconciliationScheduler reconciler,
         CancellationToken cancellationToken)
     {
-        if (await coordinator.ReconcileAsync(cancellationToken) is { Decided: true } pass)
-        {
-            state.Publish(current => current with { HandOffBanner = pass.Banner });
-        }
-
-        return await assembler.AssembleAsync(cancellationToken);
+        reconciler.Trigger();
+        return assembler.AssembleAsync(cancellationToken);
     }
 
     private static BrowserProfileView View(BrowserProfile profile) => new(
@@ -44,6 +39,5 @@ internal static class DashboardEndpoints
 
     private sealed record DashboardServices(
         DashboardAssembler Assembler,
-        WslSwitch Coordinator,
-        DashboardState State);
+        WslReconciliationScheduler Reconciler);
 }

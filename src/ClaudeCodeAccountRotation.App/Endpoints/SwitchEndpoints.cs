@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -61,6 +64,9 @@ internal static class SwitchEndpoints
             RosterFile rosterFile,
             ParkedFamilyHandoffService handoffService,
             PeerSyncTrigger syncTrigger,
+            AppTelemetry telemetry,
+            DiagnosticsRingBuffer diagnostics,
+            AppEventBus eventBus,
             CancellationToken cancellationToken) =>
         {
             Result<AccountEmail, string> target = AccountEmail.Parse(email);
@@ -69,16 +75,21 @@ internal static class SwitchEndpoints
                 return Results.BadRequest(new { error = target.Error });
             }
 
+            using Activity? activity = telemetry.StartActivity("switch.local");
+            long started = Stopwatch.GetTimestamp();
+
             await worker.YieldAsync(cancellationToken);
 
             Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
             if (retried.IsFailure)
             {
+                RecordSwitchRefusal(telemetry, diagnostics, retried.Error, started);
                 return Refused(retried.Error);
             }
 
             if (!restartLock.TryEnter())
             {
+                RecordSwitchRefusal(telemetry, diagnostics, SwitchRefusal.MutationInProgress, started);
                 return Refused(SwitchRefusal.MutationInProgress);
             }
 
@@ -93,6 +104,10 @@ internal static class SwitchEndpoints
                     rosterFile,
                     handoffService,
                     syncTrigger,
+                    telemetry,
+                    diagnostics,
+                    eventBus,
+                    started,
                     () => SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
                         target.Value, profiles, stateFile, pairs, slots, liveOwner, cancellationToken),
                     cancellationToken);
@@ -104,6 +119,14 @@ internal static class SwitchEndpoints
         });
     }
 
+    private static void RecordSwitchRefusal(AppTelemetry telemetry, DiagnosticsRingBuffer diagnostics, SwitchRefusal refusal, long startedTimestamp)
+    {
+        double elapsedMs = Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds;
+        telemetry.RecordSwitch("local", succeeded: false, elapsedMs, refusal.ToString());
+        var view = SwitchRefusalView.Of(refusal);
+        diagnostics.RecordRefusal(nameof(SwitchEndpoints), view.Refusal, view.Message);
+    }
+
     private static async Task<IResult> SwitchAndRestartAsync(
         AccountEmail target,
         LiveDirectorySwitch executor,
@@ -113,6 +136,10 @@ internal static class SwitchEndpoints
         RosterFile rosterFile,
         ParkedFamilyHandoffService handoffService,
         PeerSyncTrigger syncTrigger,
+        AppTelemetry telemetry,
+        DiagnosticsRingBuffer diagnostics,
+        AppEventBus eventBus,
+        long startedTimestamp,
         Func<Task<IReadOnlyList<string>>> readActiveHolders,
         CancellationToken cancellationToken)
     {
@@ -143,13 +170,23 @@ internal static class SwitchEndpoints
 
         if (outcome.IsFailure)
         {
+            RecordSwitchRefusal(telemetry, diagnostics, outcome.Error, startedTimestamp);
             IReadOnlyList<string>? holders = outcome.Error == SwitchRefusal.NoFreeSessionFamily
                 ? await readActiveHolders()
                 : null;
             return Refused(outcome.Error, holders);
         }
 
+        telemetry.RecordSwitch("local", succeeded: true, Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds);
+
         SwitchOutcome done = outcome.Value;
+        _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+        {
+            ["scope"] = "local",
+            ["side"] = PeerV2ImportHandler.LocalSideName.Value,
+            ["account"] = done.Now.Value,
+            ["previousAccount"] = done.ParkedAs?.Value,
+        });
         (bool restarted, string? warning) = remoteControlWasRunning
             ? await RestartRemoteControlAsync(remoteControl, done, startIfStopped: remoteControlState.IsSuccess)
             : (false, null);
@@ -189,7 +226,7 @@ internal static class SwitchEndpoints
     /// request's token is not consulted, for the switch's own reason: an aborted
     /// request must not leave the task ended and not started again.
     /// </summary>
-    private static async Task<(bool Restarted, string? Warning)> RestartRemoteControlAsync(IRemoteControlTask remoteControl, SwitchOutcome done, bool startIfStopped)
+    internal static async Task<(bool Restarted, string? Warning)> RestartRemoteControlAsync(IRemoteControlTask remoteControl, SwitchOutcome done, bool startIfStopped)
     {
         string manual = "; restart it by hand: Stop-ScheduledTask " + remoteControl.Name
             + ", end the claude.exe running remote-control that it leaves behind, then Start-ScheduledTask " + remoteControl.Name;

@@ -167,6 +167,12 @@ internal sealed partial class RosterFile : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not append to {File}: {ExceptionType}")]
     private partial void LogHistoryAppendFailed(string file, string exceptionType);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Roster file {File} could not be parsed ({ExceptionType}): {Detail}")]
+    private partial void LogRosterParseFailed(string file, string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Roster file {File} had an invalid structure and was treated as empty")]
+    private partial void LogRosterStructureInvalid(string file);
+
     /// <summary>
     /// Serializes only fleet-shared roster fields plus per-field LWW metadata and
     /// deletion tombstones for peer sync. Machine-local fields (browser paths and
@@ -619,11 +625,18 @@ internal sealed partial class RosterFile : IDisposable
         {
             parsed = JsonNode.Parse(await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken));
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            LogRosterParseFailed(FileName, exception.GetType().Name, exception.Message);
             return RosterSnapshot.Empty;
         }
 
-        return DeserializeFleetSnapshot(parsed) ?? RosterSnapshot.Empty;
+        if (DeserializeFleetSnapshot(parsed) is RosterSnapshot snapshot)
+        {
+            return snapshot;
+        }
+
+        LogRosterStructureInvalid(FileName);
+        return RosterSnapshot.Empty;
     }
 }

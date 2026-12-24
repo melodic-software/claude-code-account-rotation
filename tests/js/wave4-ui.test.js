@@ -63,6 +63,12 @@ test("ccar.view.v2 validates all fields, rejects unknown values, and drops forei
     {
       shell: "topbar",
       theme: "dark",
+      preset: "anthropic",
+      accentHue: 38,
+      density: "comfortable",
+      typography: "serif",
+      radiusLg: 12,
+      selectedMachine: "local",
       page: 3,
       pageSize: 15,
       sort: "left",

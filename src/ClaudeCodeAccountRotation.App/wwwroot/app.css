@@ -28,7 +28,8 @@
   html,
   body {
     margin: 0;
-    min-block-size: 100%;
+    min-block-size: 100dvh;
+    background: var(--bg);
   }
   html {
     scrollbar-gutter: stable;
@@ -60,38 +61,39 @@
 @layer tokens {
   :root {
     color-scheme: light dark;
+    --hue: 38;
     --bg: light-dark(oklch(0.982 0.006 90), oklch(0.185 0.005 80));
     --surface: light-dark(oklch(1 0 0), oklch(0.228 0.006 80));
     --surface-2: light-dark(oklch(0.958 0.008 90), oklch(0.268 0.007 80));
     --surface-overlay: light-dark(oklch(1 0 0), oklch(0.255 0.007 80));
     --surface-active: light-dark(oklch(1 0 0), oklch(0.345 0.009 80));
-    --line: light-dark(oklch(0.916 0.012 90), oklch(0.315 0.008 80));
-    --line-strong: light-dark(oklch(0.62 0.014 88), oklch(0.545 0.012 80));
+    --line: light-dark(oklch(0.89 0.012 90), oklch(0.32 0.008 80));
+    --line-strong: light-dark(oklch(0.62 0.014 88), oklch(0.51 0.012 80));
     --text: light-dark(oklch(0.195 0.006 80), oklch(0.97 0.006 90));
-    --muted: light-dark(oklch(0.46 0.01 85), oklch(0.735 0.012 85));
-    --faint: light-dark(oklch(0.6 0.01 85), oklch(0.55 0.01 82));
-    --accent: oklch(0.665 0.142 38);
-    --accent-hover: oklch(0.715 0.132 38);
-    --accent-press: oklch(0.625 0.145 38);
+    --muted: light-dark(oklch(0.45 0.01 85), oklch(0.755 0.012 85));
+    --faint: light-dark(oklch(0.49 0.01 85), oklch(0.67 0.01 82));
+    --accent: oklch(0.665 0.142 var(--hue));
+    --accent-hover: oklch(0.715 0.132 var(--hue));
+    --accent-press: oklch(0.625 0.145 var(--hue));
     --accent-fg: oklch(0.18 0.005 80);
-    --accent-ink: light-dark(oklch(0.51 0.142 38), oklch(0.77 0.125 38));
+    --accent-ink: light-dark(oklch(0.48 0.142 var(--hue)), oklch(0.78 0.125 var(--hue)));
     --btn-primary-disabled-bg: light-dark(oklch(0.88 0.02 60), oklch(0.32 0.015 60));
     --btn-primary-disabled-fg: light-dark(oklch(0.42 0.01 80), oklch(0.72 0.01 85));
     --sticky-nav-h: 0px;
-    --ok: light-dark(oklch(0.47 0.095 135), oklch(0.77 0.09 130));
-    --ok-fill: light-dark(oklch(0.58 0.1 135), oklch(0.69 0.085 130));
-    --info: light-dark(oklch(0.48 0.105 245), oklch(0.76 0.09 245));
-    --high: light-dark(oklch(0.49 0.14 45), oklch(0.76 0.125 46));
-    --high-fill: light-dark(oklch(0.64 0.155 46), oklch(0.7 0.13 46));
-    --warn: light-dark(oklch(0.48 0.11 78), oklch(0.8 0.11 82));
-    --warn-fill: light-dark(oklch(0.7 0.125 82), oklch(0.74 0.115 82));
+    --ok: light-dark(oklch(0.45 0.095 135), oklch(0.78 0.09 130));
+    --ok-fill: light-dark(oklch(0.56 0.1 135), oklch(0.69 0.085 130));
+    --info: light-dark(oklch(0.46 0.105 245), oklch(0.77 0.09 245));
+    --high: light-dark(oklch(0.47 0.14 45), oklch(0.77 0.125 46));
+    --high-fill: light-dark(oklch(0.62 0.155 46), oklch(0.7 0.13 46));
+    --warn: light-dark(oklch(0.46 0.11 78), oklch(0.81 0.11 82));
+    --warn-fill: light-dark(oklch(0.68 0.125 82), oklch(0.74 0.115 82));
     --on-warn: light-dark(oklch(1 0 0), oklch(0.185 0.005 80));
-    --crit: light-dark(oklch(0.48 0.15 26), oklch(0.73 0.14 25));
-    --crit-fill: light-dark(oklch(0.57 0.16 26), oklch(0.65 0.15 25));
+    --crit: light-dark(oklch(0.47 0.15 26), oklch(0.74 0.14 25));
+    --crit-fill: light-dark(oklch(0.56 0.16 26), oklch(0.65 0.15 25));
     --on-crit: light-dark(oklch(1 0 0), oklch(0.185 0.005 80));
-    --track: light-dark(oklch(0.925 0.01 90), oklch(0.305 0.008 80));
+    --track: light-dark(oklch(0.91 0.01 90), oklch(0.305 0.008 80));
     --hover: light-dark(oklch(0.946 0.01 90), oklch(0.285 0.008 80));
-    --focus: light-dark(oklch(0.48 0.105 245), oklch(0.75 0.1 245));
+    --focus: light-dark(oklch(0.48 0.11 245), oklch(0.77 0.11 245));
     --inset-highlight: light-dark(0 0 0 0 transparent, inset 0 1px 0 oklch(1 0 0 / 0.06));
     --shadow-sm: light-dark(0 1px 2px oklch(0.2 0.006 80 / 0.05), 0 1px 2px oklch(0 0 0 / 0.4));
     --shadow-overlay:
@@ -125,6 +127,53 @@
 
   :root[data-theme="light"] {
     color-scheme: light;
+  }
+
+  :root[data-preset="obsidian"] {
+    --bg: light-dark(oklch(0.975 0.008 255), oklch(0.155 0.012 255));
+    --surface: light-dark(oklch(1 0 0), oklch(0.198 0.014 255));
+    --surface-2: light-dark(oklch(0.948 0.01 255), oklch(0.242 0.016 255));
+    --surface-overlay: light-dark(oklch(1 0 0), oklch(0.228 0.015 255));
+    --surface-active: light-dark(oklch(1 0 0), oklch(0.31 0.02 255));
+    --line: light-dark(oklch(0.88 0.014 255), oklch(0.29 0.015 255));
+    --line-strong: light-dark(oklch(0.6 0.018 255), oklch(0.48 0.02 255));
+    --track: light-dark(oklch(0.9 0.012 255), oklch(0.27 0.015 255));
+    --hover: light-dark(oklch(0.935 0.012 255), oklch(0.255 0.016 255));
+  }
+
+  :root[data-preset="forest"] {
+    --bg: light-dark(oklch(0.976 0.008 160), oklch(0.165 0.012 160));
+    --surface: light-dark(oklch(1 0 0), oklch(0.208 0.013 160));
+    --surface-2: light-dark(oklch(0.948 0.01 160), oklch(0.25 0.015 160));
+    --surface-overlay: light-dark(oklch(1 0 0), oklch(0.236 0.014 160));
+    --surface-active: light-dark(oklch(1 0 0), oklch(0.32 0.018 160));
+    --line: light-dark(oklch(0.88 0.014 160), oklch(0.3 0.014 160));
+    --line-strong: light-dark(oklch(0.6 0.016 160), oklch(0.48 0.018 160));
+    --track: light-dark(oklch(0.9 0.012 160), oklch(0.28 0.014 160));
+    --hover: light-dark(oklch(0.938 0.012 160), oklch(0.265 0.015 160));
+  }
+
+  :root[data-preset="high-contrast"] {
+    --bg: light-dark(oklch(0.99 0 0), oklch(0.12 0 0));
+    --surface: light-dark(oklch(1 0 0), oklch(0.17 0 0));
+    --surface-2: light-dark(oklch(0.94 0 0), oklch(0.22 0 0));
+    --surface-overlay: light-dark(oklch(1 0 0), oklch(0.2 0 0));
+    --surface-active: light-dark(oklch(1 0 0), oklch(0.3 0 0));
+    --line: light-dark(oklch(0.75 0 0), oklch(0.36 0 0));
+    --line-strong: light-dark(oklch(0.42 0 0), oklch(0.62 0 0));
+    --text: light-dark(oklch(0.12 0 0), oklch(0.99 0 0));
+    --muted: light-dark(oklch(0.34 0 0), oklch(0.82 0 0));
+    --faint: light-dark(oklch(0.4 0 0), oklch(0.72 0 0));
+    --track: light-dark(oklch(0.86 0 0), oklch(0.28 0 0));
+    --hover: light-dark(oklch(0.91 0 0), oklch(0.25 0 0));
+  }
+
+  :root[data-typography="sans"] .view-title,
+  :root[data-typography="sans"] .drawer-title,
+  :root[data-typography="sans"] .confirm-dialog-title {
+    font-family: var(--sans);
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
 }
 
@@ -170,6 +219,7 @@
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+    border-radius: 4px;
   }
   .icon {
     flex: none;
@@ -306,6 +356,16 @@
   .btn[aria-busy="true"] .icon {
     animation: spin-busy 0.9s linear infinite;
   }
+  .spinner {
+    inline-size: 12px;
+    block-size: 12px;
+    border-radius: var(--radius-full);
+    border: 2px solid currentColor;
+    border-block-start-color: transparent;
+    animation: spin-busy 0.75s linear infinite;
+    display: inline-block;
+    flex: none;
+  }
   @keyframes spin-busy {
     to {
       transform: rotate(360deg);
@@ -372,9 +432,15 @@
   .badge.login-expired,
   .badge.logged-out,
   .badge.error,
+  .badge.diag-crit,
   .badge.ci.crit {
     background: color-mix(in oklch, var(--crit-fill) 16%, var(--surface-2));
     color: var(--crit);
+  }
+  .badge.stale-badge,
+  .badge.diag-warn {
+    background: color-mix(in oklch, var(--warn-fill) 18%, var(--surface-2));
+    color: var(--warn);
   }
 
   .bar {

@@ -34,6 +34,7 @@ class FakeNode {
     };
     this.disabled = false;
     this.hidden = false;
+    this.inert = false;
     this.focused = false;
     this.title = "";
     this.value = "";
@@ -47,12 +48,29 @@ class FakeNode {
     this.scrolledBy = [];
     this.listeners = new Map();
   }
+  get firstChild() {
+    return this.children[0] || null;
+  }
   appendChild(child) {
     if (child && typeof child === "object") {
       child.parentNode = this;
       this.children.push(child);
     }
     return child;
+  }
+  insertBefore(child, ref) {
+    if (child && typeof child === "object") {
+      child.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      this.children.splice(Math.max(0, idx), 0, child);
+    }
+    return child;
+  }
+  remove() {
+    if (this.parentNode) {
+      this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+      this.parentNode = null;
+    }
   }
   replaceChildren(...nodes) {
     this.children = [];
@@ -139,6 +157,7 @@ class FakeNode {
 
 export async function withFakeDom(fn) {
   const prevDoc = globalThis.document;
+  const listeners = new Map();
   const doc = {
     activeElement: null,
     head: new FakeNode("head"),
@@ -147,7 +166,14 @@ export async function withFakeDom(fn) {
     createElement: (tag) => new FakeNode(tag),
     createElementNS: (_ns, tag) => new FakeNode(tag),
     createTextNode: (text) => new FakeNode("#text", text),
-    addEventListener: () => {},
+    addEventListener(name, fn) {
+      listeners.set(name, [...(listeners.get(name) || []), fn]);
+    },
+    dispatch(name, event = {}) {
+      for (const fn of listeners.get(name) || []) {
+        fn({ preventDefault() {}, stopPropagation() {}, ...event });
+      }
+    },
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementById(id) {

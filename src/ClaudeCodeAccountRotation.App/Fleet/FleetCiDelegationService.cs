@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -14,6 +15,8 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
@@ -25,14 +28,16 @@ namespace ClaudeCodeAccountRotation.App.Fleet;
 /// Always falls back to local execution when local secrets are present or peers
 /// are offline — never returning HTTP 503.
 /// </summary>
-internal sealed class FleetCiDelegationService(
+internal sealed partial class FleetCiDelegationService(
     IPeerTransport transport,
     RemotePeerRegistry peers,
     FleetRuntimeConfig runtimeConfig,
     PeerTelemetryCache telemetryCache,
     PeerSyncService syncService,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<FleetCiDelegationService>? logger = null)
 {
+    private readonly ILogger<FleetCiDelegationService> _logger = logger ?? NullLogger<FleetCiDelegationService>.Instance;
     private readonly ConcurrentDictionary<string, (MachineId Peer, DateTimeOffset CreatedAt)> _delegatedJobs = new(StringComparer.Ordinal);
 
     public async Task<IResult?> TryDelegateSingleAssignAsync(
@@ -63,8 +68,39 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
+        bool isDryRun = IsDryRunBody(body);
+        List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> withSecrets = FindOnlinePeersWithSecrets(rows);
+        if (isDryRun)
+        {
+            List<RemotePeerConfiguration> dryRunPeers =
+            [
+                .. withSecrets
+                    .Where(static online => SupportsDryRun(online.Snapshot.AppVersion))
+                    .Select(static online => online.Peer),
+            ];
+            if (withSecrets.Count > 0 && dryRunPeers.Count == 0)
+            {
+                return Results.Json(
+                    new
+                    {
+                        refusal = "DryRunUnsupportedByPeer",
+                        message = "Online peer(s) holding these secrets do not report a version supporting dry-run previews.",
+                    },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            string dryOp = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
+            return await ForwardToFirstAsync(dryRunPeers, dryOp, body, trackAssignJob: false, expectDryRun: true, cancellationToken);
+        }
+
         string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
-        return await ForwardToFirstAsync(FindOnlinePeersWithSecrets(rows), operation, body, trackAssignJob: false, cancellationToken);
+        return await ForwardToFirstAsync(
+            withSecrets.Select(static online => online.Peer),
+            operation,
+            body,
+            trackAssignJob: false,
+            expectDryRun: false,
+            cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateBatchAssignAsync(
@@ -93,7 +129,37 @@ internal sealed class FleetCiDelegationService(
             return null;
         }
 
-        return await ForwardToFirstAsync(FindOnlinePeersWithSecrets(rows), "POST /api/peer/v2/assign", body, trackAssignJob: true, cancellationToken);
+        bool isDryRun = IsDryRunBody(body);
+        List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> withSecrets = FindOnlinePeersWithSecrets(rows);
+        if (isDryRun)
+        {
+            List<RemotePeerConfiguration> dryRunPeers =
+            [
+                .. withSecrets
+                    .Where(static online => SupportsDryRun(online.Snapshot.AppVersion))
+                    .Select(static online => online.Peer),
+            ];
+            if (withSecrets.Count > 0 && dryRunPeers.Count == 0)
+            {
+                return Results.Json(
+                    new
+                    {
+                        refusal = "DryRunUnsupportedByPeer",
+                        message = "Online peer(s) holding these secrets do not report a version supporting dry-run previews.",
+                    },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            return await ForwardToFirstAsync(dryRunPeers, "POST /api/peer/v2/assign", body, trackAssignJob: false, expectDryRun: true, cancellationToken);
+        }
+
+        return await ForwardToFirstAsync(
+            withSecrets.Select(static online => online.Peer),
+            "POST /api/peer/v2/assign",
+            body,
+            trackAssignJob: true,
+            expectDryRun: false,
+            cancellationToken);
     }
 
     public async Task<IResult?> TryGetDelegatedAssignJobAsync(string jobId, CancellationToken cancellationToken)
@@ -142,7 +208,7 @@ internal sealed class FleetCiDelegationService(
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
@@ -158,7 +224,7 @@ internal sealed class FleetCiDelegationService(
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
     }
 
     /// <summary>The first target's answer, trying the next when one gives none; null when none answers.</summary>
@@ -167,11 +233,12 @@ internal sealed class FleetCiDelegationService(
         string operation,
         JsonObject body,
         bool trackAssignJob,
+        bool expectDryRun,
         CancellationToken cancellationToken)
     {
         foreach (RemotePeerConfiguration target in targets)
         {
-            if (await ForwardAndSyncAsync(target.Machine, operation, body, trackAssignJob, cancellationToken) is IResult forwarded)
+            if (await ForwardAndSyncAsync(target.Machine, operation, body, trackAssignJob, expectDryRun, cancellationToken) is IResult forwarded)
             {
                 return forwarded;
             }
@@ -185,6 +252,7 @@ internal sealed class FleetCiDelegationService(
         string operation,
         JsonObject body,
         bool trackAssignJob,
+        bool expectDryRun,
         CancellationToken cancellationToken)
     {
         byte[] payload = Encoding.UTF8.GetBytes(body.ToJsonString());
@@ -193,12 +261,14 @@ internal sealed class FleetCiDelegationService(
             cancellationToken);
         if (response.IsFailure)
         {
+            LogDelegatedTransportFailed(peerMachine.Value, operation, response.Error);
             return null;
         }
 
         int statusCode = response.Value.StatusCode;
         if (statusCode is not ((>= 200 and < 300) or 400 or 409 or 422))
         {
+            LogDelegatedUnexpectedStatus(peerMachine.Value, operation, statusCode);
             return null;
         }
 
@@ -207,6 +277,7 @@ internal sealed class FleetCiDelegationService(
         {
             if (!TryParseJson(response.Value.Payload.Span, out parsed))
             {
+                LogDelegatedMalformedJson(peerMachine.Value, operation);
                 return null;
             }
 
@@ -214,6 +285,20 @@ internal sealed class FleetCiDelegationService(
             {
                 return Results.Json(
                     new { error = "delegated peer response failed sanitization check" },
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+        }
+
+        if (expectDryRun && statusCode is >= 200 and < 300)
+        {
+            bool confirmedDryRun = parsed is JsonObject dryObj
+                && dryObj["dryRun"] is JsonValue dryVal
+                && dryVal.TryGetValue(out bool isDry)
+                && isDry;
+            if (!confirmedDryRun)
+            {
+                return Results.Json(
+                    new { error = "delegated peer did not confirm dryRun: true" },
                     statusCode: StatusCodes.Status502BadGateway);
             }
         }
@@ -237,14 +322,47 @@ internal sealed class FleetCiDelegationService(
             : Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
     }
 
-    private List<RemotePeerConfiguration> FindOnlinePeersWithSecrets(
+    private List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> FindOnlinePeersWithSecrets(
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows) =>
         [.. OnlineFullOperatorPeers()
             .Where(online => online.Snapshot.StoredSecretAccounts is { Count: > 0 } stored
                 && rows.All(row => stored.FirstOrDefault(item => string.Equals(item.Email, row.Account.Value, StringComparison.OrdinalIgnoreCase)) is { } held
                     && (!row.WantToken || held.HasCiToken)
-                    && (!row.WantKey || held.HasConsoleApiKey)))
-            .Select(static online => online.Peer)];
+                    && (!row.WantKey || held.HasConsoleApiKey)))];
+
+    internal static bool SupportsDryRun(string? peerVersion)
+    {
+        if (string.IsNullOrWhiteSpace(peerVersion)
+            || string.Equals(peerVersion, "unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(peerVersion, AppComposition.Version, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return TryParseNumericVersion(peerVersion, out Version? peerParsed)
+            && TryParseNumericVersion(AppComposition.Version, out Version? localParsed)
+            && peerParsed > localParsed;
+    }
+
+    private static bool TryParseNumericVersion(string? raw, out Version? version)
+    {
+        version = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        int suffix = raw.IndexOfAny(['+', '-']);
+        string core = suffix >= 0 ? raw[..suffix] : raw;
+        return Version.TryParse(core, out version);
+    }
+
+    private static bool IsDryRunBody(JsonObject body) =>
+        body["dryRun"] is JsonValue val && val.TryGetValue(out bool flag) && flag;
 
     private List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> OnlineFullOperatorPeers()
     {
@@ -287,7 +405,7 @@ internal sealed class FleetCiDelegationService(
         return stored.IsSuccess && !string.IsNullOrEmpty(stored.Value);
     }
 
-    private static bool TryParseJson(ReadOnlySpan<byte> payload, out JsonNode? parsed)
+    private bool TryParseJson(ReadOnlySpan<byte> payload, out JsonNode? parsed)
     {
         parsed = null;
         try
@@ -295,11 +413,24 @@ internal sealed class FleetCiDelegationService(
             parsed = JsonNode.Parse(payload);
             return parsed is not null;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            LogJsonParseError(exception.Message);
             return false;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Delegated CI call {Operation} to peer {Machine} failed: {Error}")]
+    private partial void LogDelegatedTransportFailed(string machine, string operation, string error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Delegated CI call {Operation} to peer {Machine} returned unexpected HTTP {StatusCode}")]
+    private partial void LogDelegatedUnexpectedStatus(string machine, string operation, int statusCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Delegated CI call {Operation} to peer {Machine} returned unparsable JSON")]
+    private partial void LogDelegatedMalformedJson(string machine, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to parse JSON payload from delegated peer response: {Detail}")]
+    private partial void LogJsonParseError(string detail);
 
     private static IResult BuildForwardedResult(int statusCode, JsonNode? body) =>
         body is null
