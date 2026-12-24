@@ -187,6 +187,9 @@ public sealed class FleetConfigurationTests : IDisposable
     [InlineData("https://laptop-01.tail.ts.net:48211/api", "valid", "laptop-01", "windows")]
     [InlineData("https://laptop-01.tail.ts.net:48211/?token=abc", "valid", "laptop-01", "windows")]
     [InlineData("https://laptop-01.tail.ts.net:48211/#frag", "valid", "laptop-01", "windows")]
+    [InlineData("https://marker@laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "windows")]
+    [InlineData("https://user:marker@laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "windows")]
+    [InlineData("http://user:marker@laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "windows")]
     [InlineData("https://laptop-01.tail.ts.net:48211/", "not-a-valid-key", "laptop-01", "windows")]
     [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "desktop-01", "windows")]
     [InlineData("https://laptop-01.tail.ts.net:48211/", "valid", "laptop-01", "../wsl")]
@@ -204,6 +207,7 @@ public sealed class FleetConfigurationTests : IDisposable
         Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsFailure.ShouldBeTrue();
+        validated.Error.ShouldNotContain("marker");
     }
 
     [Theory]
@@ -258,6 +262,9 @@ public sealed class FleetConfigurationTests : IDisposable
     [Theory]
     [InlineData("0.0.0.0:48211")]
     [InlineData("[::]:48211")]
+    [InlineData("[::%1]:48211")]
+    [InlineData("[::ffff:0.0.0.0]:48211")]
+    [InlineData("[::ffff:0:0]:48211")]
     [InlineData("*:48211")]
     [InlineData("not-a-port")]
     [InlineData("100.64.0.10:0")]
@@ -276,6 +283,7 @@ public sealed class FleetConfigurationTests : IDisposable
     [Theory]
     [InlineData("100.64.0.10:48212")]
     [InlineData("[fd7a:115c:a1e0::1]:48212")]
+    [InlineData("[::ffff:100.64.0.10]:48212")]
     [InlineData("desktop-01.tail.ts.net:48212")]
     public async Task ValidMeshListenAddressShapesValidateCleanly(string meshListenAddress)
     {

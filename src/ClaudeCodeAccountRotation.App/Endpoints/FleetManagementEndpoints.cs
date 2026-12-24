@@ -531,7 +531,7 @@ internal static class FleetManagementEndpoints
             return Result<Uri, string>.Failure("baseUrl must use https");
         }
 
-        if (!IsRootOriginUri(baseUri))
+        if (!FleetConfigurationParser.IsRootOriginUri(baseUri))
         {
             return Result<Uri, string>.Failure("baseUrl must not include a path prefix, query, or fragment");
         }
@@ -703,12 +703,6 @@ internal static class FleetManagementEndpoints
 
         return false;
     }
-
-    private static bool IsRootOriginUri(Uri uri) =>
-        string.IsNullOrEmpty(uri.UserInfo)
-        && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
-        && string.IsNullOrEmpty(uri.Query)
-        && string.IsNullOrEmpty(uri.Fragment);
 
     private static void ApplyTopLevelOverrides(JsonObject requestBody, JsonObject parsedBundle)
     {

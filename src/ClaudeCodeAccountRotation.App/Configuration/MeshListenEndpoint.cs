@@ -103,7 +103,7 @@ internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int P
                     "machine.meshListenAddress brackets are valid only for IPv6 addresses");
             }
 
-            if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+            if (IsWildcard(ip))
             {
                 return Result<MeshListenEndpoint, string>.Failure(
                     "machine.meshListenAddress must not bind a wildcard address");
@@ -213,13 +213,16 @@ internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int P
         }
 
         IPAddress[] resolved = [.. (resolveHost ?? Dns.GetHostAddresses)(meshEndpoint.Host)
-            .Where(static address => !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any))
+            .Where(static address => !IsWildcard(address))
             .Distinct()];
         return resolved.Length > 0
             ? resolved
             : throw new InvalidOperationException(
                 "machine.meshListenAddress '" + meshEndpoint.Host + "' did not resolve to any bindable non-wildcard IP address");
     }
+
+    private static bool IsWildcard(IPAddress address) =>
+        !(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).GetAddressBytes().AsSpan().ContainsAnyExcept((byte)0);
 
     private static string UnwrapBrackets(string host) =>
         host.Length >= 2 && host[0] == '[' && host[^1] == ']' ? host[1..^1] : host;

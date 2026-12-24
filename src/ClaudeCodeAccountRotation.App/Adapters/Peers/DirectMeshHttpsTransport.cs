@@ -178,7 +178,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
 
         if (!FleetConfigurationParser.IsRootOriginUri(peer.Endpoint.BaseUri))
         {
-            return Result<PeerTransportResponse, string>.Failure("peer baseUrl must not include a path prefix, query, or fragment");
+            return Result<PeerTransportResponse, string>.Failure("peer baseUrl must not include credentials, a path prefix, query, or fragment");
         }
 
         Uri requestUri = new(peer.Endpoint.BaseUri, pathAndQuery);

@@ -45,7 +45,7 @@ public sealed class MeshListenHostTests
         IReadOnlyList<IPEndPoint> dnsEndpoints = MeshListenEndpoint.ResolveBindEndpoints(
             48211,
             dns,
-            static _ => [IPAddress.Any, IPAddress.Parse("100.64.0.10")]);
+            static _ => [IPAddress.Any, IPAddress.Parse("::ffff:0.0.0.0"), IPAddress.Parse("100.64.0.10")]);
         dnsEndpoints.ShouldBe([new IPEndPoint(IPAddress.Parse("100.64.0.10"), 48212)]);
 
         using var serverKeys = PeerKeyMaterial.Generate();

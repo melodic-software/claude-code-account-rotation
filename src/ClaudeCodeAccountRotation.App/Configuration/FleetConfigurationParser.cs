@@ -193,14 +193,14 @@ internal static class FleetConfigurationParser
             return Result<Unit, string>.Failure("remotePeers label must not be blank for " + peer.Machine.Value);
         }
 
+        if (!IsRootOriginUri(peer.Endpoint.BaseUri))
+        {
+            return Result<Unit, string>.Failure("remotePeers baseUrl must not include credentials, a path prefix, query, or fragment for " + peer.Machine.Value);
+        }
+
         if (!IsAllowedRemoteUri(peer.Endpoint.BaseUri))
         {
             return Result<Unit, string>.Failure("remotePeers baseUrl must use https (or http on loopback for SSH tunnel): " + peer.Endpoint.BaseUri);
-        }
-
-        if (!IsRootOriginUri(peer.Endpoint.BaseUri))
-        {
-            return Result<Unit, string>.Failure("remotePeers baseUrl must not include a path prefix, query, or fragment: " + peer.Endpoint.BaseUri);
         }
 
         Result<PeerPublicKeyBundle, string> key = PeerPublicKeyBundle.ParsePinned(peer.Endpoint.PinnedPublicKey);
@@ -440,6 +440,7 @@ internal static class FleetConfigurationParser
 
     internal static bool IsRootOriginUri(Uri uri) =>
         uri.IsAbsoluteUri
+        && string.IsNullOrEmpty(uri.UserInfo)
         && (string.IsNullOrEmpty(uri.AbsolutePath) || string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
         && string.IsNullOrEmpty(uri.Query)
         && string.IsNullOrEmpty(uri.Fragment);

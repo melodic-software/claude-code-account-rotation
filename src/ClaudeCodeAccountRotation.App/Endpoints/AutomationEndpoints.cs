@@ -560,13 +560,16 @@ internal static partial class AutomationEndpoints
 
         if (!TryValidatePeerJson(text, out _))
         {
-            return (null, Results.Json(
-                new { error = "peer payload failed sanitization check" },
-                statusCode: StatusCodes.Status502BadGateway));
+            return (null, PeerPayloadRejected());
         }
 
         return (text, null);
     }
+
+    private static IResult PeerPayloadRejected() =>
+        Results.Json(
+            new { error = "peer payload failed sanitization check" },
+            statusCode: StatusCodes.Status502BadGateway);
 
     private static IResult BuildSanitizedPeerErrorResult(int statusCode, string rawBody)
     {
