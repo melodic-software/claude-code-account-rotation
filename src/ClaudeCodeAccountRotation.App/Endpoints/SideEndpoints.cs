@@ -40,6 +40,7 @@ internal static class SideEndpoints
             WslSwitch coordinator,
             DashboardState state,
             PeerSyncTrigger syncTrigger,
+            AppEventBus eventBus,
             CancellationToken cancellationToken) =>
         {
             SideName named = new(side);
@@ -49,6 +50,12 @@ internal static class SideEndpoints
             {
                 state.Publish(current => current with { HandOffBanner = null });
                 syncTrigger.NotifyLocalMutation();
+                _ = eventBus.Publish(AppEventTypes.SideChanged, new JsonObject
+                {
+                    ["side"] = named.Value,
+                    ["action"] = "release",
+                    ["previousAccount"] = outcome.Value.ParkedAs?.Value,
+                });
             }
             else if (await coordinator.HandOffInFlightAsync(cancellationToken))
             {
@@ -67,9 +74,23 @@ internal static class SideEndpoints
                 static reason => Refused("CancelUnavailable", reason));
         });
 
-        mutations.MapPost("/sides/{side}/start", static async (string side, SideSupervisor supervisor, CancellationToken cancellationToken) =>
+        mutations.MapPost("/sides/{side}/start", static async (
+            string side,
+            SideSupervisor supervisor,
+            AppEventBus eventBus,
+            CancellationToken cancellationToken) =>
         {
-            Result<string, string> started = await supervisor.BringUpAsync(new SideName(side), cancellationToken);
+            SideName named = new(side);
+            Result<string, string> started = await supervisor.BringUpAsync(named, cancellationToken);
+            if (started.IsSuccess)
+            {
+                _ = eventBus.Publish(AppEventTypes.SideChanged, new JsonObject
+                {
+                    ["side"] = named.Value,
+                    ["action"] = "start",
+                });
+            }
+
             return started.Match(
                 static detail => Results.Ok(new { started = true, detail }),
                 ErrorConflict);
@@ -162,6 +183,13 @@ internal static class SideEndpoints
             {
                 ["scope"] = "side",
                 ["side"] = named.Value,
+                ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
+                ["previousAccount"] = outcome.Value.ParkedAs?.Value,
+            });
+            _ = services.EventBus.Publish(AppEventTypes.SideChanged, new JsonObject
+            {
+                ["side"] = named.Value,
+                ["action"] = "switch",
                 ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
                 ["previousAccount"] = outcome.Value.ParkedAs?.Value,
             });

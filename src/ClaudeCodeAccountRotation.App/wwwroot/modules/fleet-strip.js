@@ -32,12 +32,13 @@ import { icon } from "./icons.js";
 import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
 import { meterTicks } from "./roles.js";
 
-function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
+function bestLocalCandidate(options) {
+  const { sideName, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
   const nonLive = (accounts || []).filter(
     (account) => !account.roster?.paused && !isActiveOnAnyLane(account, dashboard, sides),
   );
   const takes = sideName ? takesOn(sideName) : takesHere;
-  return recommended(nonLive, takes, at);
+  return recommended(nonLive, takes, at, staleThresholdMinutes);
 }
 
 function resolveLaneBeaconClass(lane, account, say, hasPrompt) {
@@ -117,35 +118,66 @@ function isLaneActionBusy(api, actionKey) {
   return Boolean(api?.isBusy?.());
 }
 
-function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
+function sideKeyOf(lane) {
+  return `${lane.machineId}:${lane.side}`;
+}
+
+function laneSwitchActionKey(lane, email) {
+  if (lane.isLocal && lane.isNative) {
+    return `switch:local:${email}`;
+  }
+  if (lane.isLocal) {
+    return `switch:${lane.side}:${email}`;
+  }
+  return `switch:${lane.machineId}:${lane.side}:${email}`;
+}
+
+function isBetterBurnCandidate(candidate, currentAccount, accounts) {
+  if (!candidate || !currentAccount || sameEmail(candidate.email, currentAccount.email)) {
+    return false;
+  }
+  const candIdx = (accounts || []).findIndex((item) => sameEmail(item.email, candidate.email));
+  const curIdx = (accounts || []).findIndex((item) => sameEmail(item.email, currentAccount.email));
+  return candIdx >= 0 && curIdx >= 0 && candIdx < curIdx;
+}
+
+function buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant }) {
+  const isRotate = variant === "rotate";
   const targetName = uniqueName(candidate, accounts);
   const laneTitle = laneTitleOf(lane);
-  const actionKey =
-    lane.isLocal && lane.isNative
-      ? `switch:local:${candidate.email}`
-      : lane.isLocal
-        ? `switch:${lane.side}:${candidate.email}`
-        : `switch:${lane.machineId}:${lane.side}:${candidate.email}`;
+  const label = isRotate ? "Rotate" : `Switch to ${targetName}`;
+  const cls = isRotate
+    ? "btn quiet sm lane-action-btn side-rotate-btn"
+    : "btn secondary lane-action-btn";
+  const actionKey = laneSwitchActionKey(lane, candidate.email);
   const inFlight = isLaneActionBusy(api, actionKey);
-  const btn = el("button", "btn secondary lane-action-btn");
+  const btn = el("button", cls);
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
+  btn.dataset.sideKey = sideKeyOf(lane);
   if (inFlight) {
     btn.setAttribute("aria-busy", "true");
     const spin = el("span", "spinner");
     spin.setAttribute("aria-hidden", "true");
     btn.appendChild(spin);
-    btn.appendChild(el("span", null, `Switch to ${targetName}`));
+    btn.appendChild(el("span", null, label));
   } else {
-    btn.textContent = `Switch to ${targetName}`;
+    btn.textContent = label;
   }
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (event) => {
+    if (isRotate) {
+      event.stopPropagation();
+    }
     if (btn.disabled) {
       return;
     }
     switchLane(api, lane, candidate.email, targetName);
   });
-  btn.title = `Switch ${laneTitle} to ${targetName}`;
+  const tip = `${isRotate ? "Rotate" : "Switch"} ${laneTitle} to ${targetName}`;
+  btn.title = tip;
+  if (isRotate) {
+    btn.setAttribute("aria-label", tip);
+  }
   btn.disabled =
     lane.isLocal && lane.isNative
       ? switchBlocked(candidate, dashboard, inFlight)
@@ -162,6 +194,7 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
   const btn = el("button", "btn quiet lane-release-btn");
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
+  btn.dataset.sideKey = sideKeyOf(lane);
   btn.setAttribute("aria-label", `Release ${laneTitle}`);
   btn.title = `Release ${accountName} from ${laneTitle}`;
   btn.disabled = Boolean(dashboard?.banner) || inFlight;
@@ -183,9 +216,17 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
   return btn;
 }
 
-function candidateForLane(lane, accounts, dashboard, sides, at) {
+function candidateForLane(options) {
+  const { lane, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
   if (lane.isLocal) {
-    return bestLocalCandidate(lane.isNative ? null : lane.side, accounts, dashboard, sides, at);
+    return bestLocalCandidate({
+      sideName: lane.isNative ? null : lane.side,
+      accounts,
+      dashboard,
+      sides,
+      at,
+      staleThresholdMinutes,
+    });
   }
   return bestRemoteCandidate({
     peer: lane.peer,
@@ -194,11 +235,23 @@ function candidateForLane(lane, accounts, dashboard, sides, at) {
     dashboard,
     sides,
     at,
+    staleThresholdMinutes,
   });
 }
 
 function buildActiveChipMain(main, options) {
-  const { lane, account, accounts, dashboard, sides, at, api, onInspect, needsSwitch } = options;
+  const {
+    lane,
+    account,
+    accounts,
+    dashboard,
+    sides,
+    at,
+    staleThresholdMinutes,
+    api,
+    onInspect,
+    needsSwitch,
+  } = options;
   const label = uniqueName(account, accounts);
   const openBtn = el("button", "lane-account-btn");
   openBtn.type = "button";
@@ -219,10 +272,23 @@ function buildActiveChipMain(main, options) {
   }
 
   const actions = el("div", "lane-chip-actions");
-  if (needsSwitch && lane.canSwitch) {
-    const candidate = candidateForLane(lane, accounts, dashboard, sides, at);
-    if (candidate) {
-      actions.appendChild(buildQuickSwitchButton(lane, candidate, accounts, dashboard, api));
+  if (lane.canSwitch && lane.online) {
+    const candidate = candidateForLane({
+      lane,
+      accounts,
+      dashboard,
+      sides,
+      at,
+      staleThresholdMinutes,
+    });
+    if (needsSwitch && candidate) {
+      actions.appendChild(
+        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "switch" }),
+      );
+    } else if (candidate && isBetterBurnCandidate(candidate, account, accounts)) {
+      actions.appendChild(
+        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "rotate" }),
+      );
     }
   }
   if (lane.canRelease) {
@@ -234,7 +300,7 @@ function buildActiveChipMain(main, options) {
 }
 
 function buildIdleChipMain(main, options) {
-  const { lane, accounts, dashboard, sides, at, api } = options;
+  const { lane, accounts, dashboard, sides, at, staleThresholdMinutes, api } = options;
   if (lane.liveAccount) {
     main.appendChild(el("span", "lane-account-empty", lane.liveAccount));
     if (lane.canRelease) {
@@ -251,9 +317,18 @@ function buildIdleChipMain(main, options) {
     return;
   }
   if (lane.online && lane.canSwitch) {
-    const candidate = candidateForLane(lane, accounts, dashboard, sides, at);
+    const candidate = candidateForLane({
+      lane,
+      accounts,
+      dashboard,
+      sides,
+      at,
+      staleThresholdMinutes,
+    });
     if (candidate) {
-      main.appendChild(buildQuickSwitchButton(lane, candidate, accounts, dashboard, api));
+      main.appendChild(
+        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "switch" }),
+      );
       return;
     }
   }
@@ -321,11 +396,21 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
 }
 
 function buildLaneChip(lane, ctx) {
-  const { accounts, dashboard, sides, prompts, at, api, onInspect, showPaceTick } = ctx;
+  const {
+    accounts,
+    dashboard,
+    sides,
+    prompts,
+    at,
+    staleThresholdMinutes,
+    api,
+    onInspect,
+    showPaceTick,
+  } = ctx;
   const account = lane.liveAccount
     ? accounts.find((candidate) => sameEmail(candidate.email, lane.liveAccount)) || null
     : null;
-  const say = account ? sentence(account, at, dashboard) : null;
+  const say = account ? sentence(account, at, dashboard, staleThresholdMinutes) : null;
   const promptKey = lane.isLocal ? (lane.isNative ? null : lane.side) : undefined;
   const hasPrompt =
     promptKey !== undefined && prompts.some((candidate) => candidate.side === promptKey);
@@ -343,10 +428,22 @@ function buildLaneChip(lane, ctx) {
   const chip = el("article", cls);
   chip.dataset.machine = lane.machineId;
   chip.dataset.side = lane.side;
+  chip.dataset.sideKey = sideKeyOf(lane);
   chip.setAttribute("aria-label", laneTitleOf(lane));
   chip.appendChild(buildChipHead(lane, account, say, hasPrompt));
   chip.appendChild(
-    buildChipMain({ lane, account, accounts, dashboard, sides, at, api, onInspect, needsSwitch }),
+    buildChipMain({
+      lane,
+      account,
+      accounts,
+      dashboard,
+      sides,
+      at,
+      staleThresholdMinutes,
+      api,
+      onInspect,
+      needsSwitch,
+    }),
   );
   chip.appendChild(buildChipFoot(lane, account, dashboard, at, showPaceTick));
   return chip;
@@ -432,7 +529,7 @@ function appendGroupChips(container, group, chipCtx) {
 }
 
 export function renderFleetStrip(options) {
-  const { dashboard, sides, state, api, onInspect } = options;
+  const { dashboard, sides, state, policy, api, onInspect } = options;
   const host = el("section", "fleet-strip");
   host.id = "now";
   host.setAttribute("aria-label", "Active fleet sides");
@@ -442,7 +539,8 @@ export function renderFleetStrip(options) {
   const accounts = dashboard.accounts || [];
   const sideList = sides || [];
   const at = new Date(dashboard.capturedAt).getTime();
-  const prompts = switchPrompts(accounts, sideList, at);
+  const staleThresholdMinutes = policy?.staleThresholdMinutes;
+  const prompts = switchPrompts(accounts, sideList, at, staleThresholdMinutes);
   const showRemote = state?.showRemotePeersInRail ?? true;
   const allGroups = buildFleetMachineGroups(dashboard, sideList);
   const visibleGroups = showRemote ? allGroups : allGroups.filter((group) => group.isLocal);
@@ -471,6 +569,7 @@ export function renderFleetStrip(options) {
     sides: sideList,
     prompts,
     at,
+    staleThresholdMinutes,
     api,
     onInspect,
     showPaceTick: Boolean(state?.showPaceTick),

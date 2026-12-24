@@ -354,6 +354,8 @@ public sealed class SideEndpointTests
         JsonArray sides = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
         JsonArray none = (await aloneClient.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), Token);
+        string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), Token);
+        string combined = script + "\n" + eventStream;
 
         JsonObject wsl = sides.ShouldHaveSingleItem()!.AsObject();
         wsl["side"]!.GetValue<string>().ShouldBe("wsl");
@@ -361,9 +363,9 @@ public sealed class SideEndpointTests
         wsl["liveAccount"]!.GetValue<string>().ShouldBe(Outgoing);
         wsl["canStart"]!.GetValue<bool>().ShouldBeFalse();
         none.ShouldBeEmpty();
-        script.ShouldContain("/api/sides");
-        script.ShouldContain("/switch");
-        script.ShouldContain("/start");
+        combined.ShouldContain("/api/sides");
+        combined.ShouldContain("/switch");
+        combined.ShouldContain("/start");
     }
 
     [Fact]

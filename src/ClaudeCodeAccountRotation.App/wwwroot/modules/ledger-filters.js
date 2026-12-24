@@ -196,13 +196,14 @@ export function buildFiltersFlyout(options) {
   return flyout;
 }
 
-export function buildArrangedItems(accounts, state, at, dashboard) {
+export function buildArrangedItems(accounts, state, at, dashboard, policy) {
   const effectiveMachine = resolveEffectiveMachineFilter(state.machineFilter, dashboard);
   const arranged = arrange(
     accounts,
     { order: state.sort, group: state.group, show: state.statusFilter },
     at,
     dashboard,
+    policy,
   );
   const items = [];
   let currentGroup = null;

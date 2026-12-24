@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -80,6 +81,7 @@ internal static class FleetManagementEndpoints
         JsonObject? body,
         FleetRuntimeConfig runtimeConfig,
         PeerSyncTrigger syncTrigger,
+        AppEventBus eventBus,
         CancellationToken cancellationToken)
     {
         if (body is null)
@@ -138,6 +140,8 @@ internal static class FleetManagementEndpoints
         {
             syncTrigger.NotifyLocalMutation();
         }
+
+        _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "machine" });
 
         MachineConfiguration machine = runtimeConfig.Machine;
         return Results.Ok(new FleetMachineView(

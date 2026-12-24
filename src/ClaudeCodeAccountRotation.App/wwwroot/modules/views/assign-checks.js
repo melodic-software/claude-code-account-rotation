@@ -135,6 +135,7 @@ export function buildKillSwitchesCard(options) {
   const readOnly = rows.filter((row) => !row.writable);
   if (writable.length) {
     const list = el("ul", "ks-list");
+    list.dataset.scrollKey = "assign-ks-list";
     for (const ks of writable) {
       list.appendChild(buildKillSwitchItem(ks, api, onRerender));
     }
@@ -145,6 +146,7 @@ export function buildKillSwitchesCard(options) {
     details.dataset.disclosureKey = "ks-readonly";
     details.appendChild(el("summary", null, `Read-only repository overrides (${readOnly.length})`));
     const roList = el("ul", "ks-list");
+    roList.dataset.scrollKey = "assign-ks-readonly-list";
     for (const ks of readOnly) {
       roList.appendChild(buildKillSwitchItem(ks, api, onRerender));
     }
@@ -214,6 +216,7 @@ export function buildRoleCheckCard(options) {
   card.appendChild(status);
 
   const resultsList = el("ul", "check-results");
+  resultsList.dataset.scrollKey = "assign-check-results";
   const last = api.getLastRoleCheck();
   if (last) {
     for (const line of roleCheckLines(last)) {

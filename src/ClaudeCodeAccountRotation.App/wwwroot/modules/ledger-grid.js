@@ -23,10 +23,11 @@ import {
   resetTitle,
   resetWindowOf,
   rowStatus,
-  STALE_SECONDS,
   secondsUntil,
   sentence,
   spent,
+  staleThresholdSeconds,
+  staleTier,
   stateChip,
   unbroken,
   uniqueName,
@@ -47,6 +48,8 @@ import { icon } from "./icons.js";
 import { buildMatrixHeaderGroups, buildMatrixRowGroups } from "./matrix-cells.js";
 import { ciRoleBadges, ciSummary, meterTicks, rowNotices } from "./roles.js";
 import { FILTER_RESET, VIEW_PAGE_SIZES } from "./store.js";
+import { buildMatrixLegendExplainer, buildThresholdsExplainer } from "./ui/explainer.js";
+import { buildSmartRotatePayload } from "./ui/usage-alerts.js";
 
 function statusGlyph(tone, burnNow, isPaused) {
   if (tone === "crit") {
@@ -171,13 +174,14 @@ function appendCrossMachineBadges(badgeRow, allHolders, dashboard, state) {
 }
 
 function appendStaleAndDiagBadges(badgeRow, account, at, dashboard, policy) {
-  const staleLimit = policy?.staleThresholdMinutes
-    ? Number(policy.staleThresholdMinutes) * 60
-    : STALE_SECONDS;
+  const staleLimit = staleThresholdSeconds(policy?.staleThresholdMinutes);
   const age = usageAge(account, at);
   if (age !== null && age > staleLimit) {
+    const oldestCapturedAt = new Date(at - age * MS_PER_SECOND).toISOString();
     const stalePill = badgeRow.appendChild(el("span", "badge stale-badge", formatStaleAge(age)));
-    stalePill.title = `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * MS_PER_SECOND).toISOString(), at)}`;
+    stalePill.dataset.liveAgo = oldestCapturedAt;
+    stalePill.dataset.liveAgoMode = "stale";
+    stalePill.title = `Last usage read ${ago(oldestCapturedAt, at)}`;
   }
   const diag = accountDiagnostic(account, dashboard, at);
   if (diag && diag.code !== "needs_login" && diag.code !== "paused") {
@@ -456,12 +460,7 @@ function buildDiagActions({ account, dashboard, at, api, onInspect }) {
         busy: Boolean(api.isActionInFlight?.(rotateKey)),
         locked: false,
         label: "Rotate CI roles",
-        onClick: () =>
-          void api.smartRotateCi({
-            sourceAccount: account.email,
-            roles,
-            expectedCurrentAccount: account.email,
-          }),
+        onClick: () => void api.smartRotateCi(buildSmartRotatePayload(account.email, roles)),
       }),
     );
   }
@@ -488,11 +487,21 @@ function buildDiagnosticPane(options) {
   const statusCol = el("div");
   statusCol.appendChild(el("div", "diag-label", "Diagnostic status"));
   statusCol.appendChild(el("div", "diag-title", diag ? diag.label : "Healthy, usage up to date"));
-  const healthyDetail =
+  const capturedAt =
     age === null
+      ? null
+      : account.usage?.capturedAt || new Date(at - age * MS_PER_SECOND).toISOString();
+  const healthyDetail =
+    capturedAt === null
       ? "No usage snapshot captured yet."
-      : `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * MS_PER_SECOND).toISOString(), at)}.`;
-  statusCol.appendChild(el("div", "diag-hint", diag ? diag.hint : healthyDetail));
+      : `Last usage read ${ago(capturedAt, at)}.`;
+  const diagHintEl = el("div", "diag-hint", diag ? diag.hint : healthyDetail);
+  if (!diag && capturedAt) {
+    diagHintEl.dataset.liveAgo = capturedAt;
+    diagHintEl.dataset.liveAgoPrefix = "Last usage read ";
+    diagHintEl.dataset.liveAgoSuffix = ".";
+  }
+  statusCol.appendChild(diagHintEl);
   grid.appendChild(statusCol);
 
   const techCol = el("div");
@@ -531,6 +540,16 @@ function buildRowClassName(opts) {
     .join(" ");
 }
 
+function resolveSublineTitle(account, subline, notices) {
+  if (notices.length) {
+    return notices.join(" \u00b7 ");
+  }
+  if (account.browserProfileWarning) {
+    return account.browserProfileWarning;
+  }
+  return subline.text || account.email;
+}
+
 function buildAccountRow(ctx) {
   const {
     item,
@@ -549,13 +568,14 @@ function buildAccountRow(ctx) {
   } = ctx;
   const account = item.account;
   const paused = Boolean(account.roster?.paused);
-  const say = sentence(account, at, dashboard);
-  const brief = rowStatus(account, at, dashboard);
+  const staleMinutes = policy?.staleThresholdMinutes;
+  const say = sentence(account, at, dashboard, staleMinutes);
+  const brief = rowStatus(account, at, dashboard, staleMinutes);
   const burnNow = isBurnNow(account, at, sides, dashboard, policy?.burnNowWindowHours);
   const isNext = account.email === nextEmail;
   const isExpanded = state.expandedEmail === account.email;
   const diagId = `diag-row-${rowIndex}`;
-  const notices = rowNotices(account, dashboard, at, accounts).filter(
+  const notices = rowNotices(account, dashboard, at, accounts, policy).filter(
     (text) => text !== brief.text && text !== say.text,
   );
   const alerted = (dashboard.alerts || []).find((alert) => alert.account === account.email);
@@ -581,6 +601,8 @@ function buildAccountRow(ctx) {
   );
   rowEl.setAttribute("role", "row");
   rowEl.dataset.email = account.email;
+  rowEl.dataset.accountKey = account.email;
+  rowEl.dataset.staleTier = staleTier(usageAge(account, at), staleMinutes);
 
   const slotCell = buildCell("cell cell-slot");
   slotCell.appendChild(statusGlyph(tone, burnNow, paused));
@@ -627,7 +649,7 @@ function buildAccountRow(ctx) {
   const subline = resolveRowSubline({ account, label, brief, notices, alerted, at });
   if (subline) {
     const sub = idCell.appendChild(el("p", `account-sub ${subline.kind}`, unbroken(subline.text)));
-    sub.title = notices.length ? notices.join(" \u00b7 ") : account.email;
+    sub.title = resolveSublineTitle(account, subline, notices);
   }
   rowEl.appendChild(idCell);
 
@@ -737,7 +759,7 @@ function buildLedgerHeader(show5h, sort, groups) {
     `Switch targets: ${groups.map((group) => group.machineLabel).join(", ")}`,
   );
   actCol.appendChild(buildMatrixHeaderGroups(groups));
-  actCol.appendChild(el("span", "matrix-head-spacer"));
+  actCol.appendChild(buildMatrixLegendExplainer());
   header.appendChild(actCol);
   return header;
 }
@@ -806,6 +828,7 @@ function buildLedgerBody(ctx) {
     accounts,
     (candidate) => candidate.canSwitchHere || (candidate.offeredTo || []).length > 0,
     at,
+    ctx.policy?.staleThresholdMinutes,
   );
   const nextEmail = next ? next.email : null;
   let lastGroup = null;
@@ -840,14 +863,11 @@ function buildLedgerBody(ctx) {
   return body;
 }
 
-function buildPaceLegend(state, dashboard, accounts) {
+function buildPaceLegend(state, dashboard, accounts, policy) {
   const hasPace = Boolean(state.showPaceTick);
   const hasAlertTicks =
     (dashboard.alertThresholds || []).length > 0 &&
     accounts.some((account) => Boolean(account.roster?.backsCiRole));
-  if (!hasPace && !hasAlertTicks) {
-    return null;
-  }
   const legend = el("div", "pace-legend");
   if (hasPace) {
     const item = el("span", "legend-item");
@@ -867,6 +887,10 @@ function buildPaceLegend(state, dashboard, accounts) {
     );
     legend.appendChild(item);
   }
+  const explainerItem = el("span", "legend-item legend-explainer");
+  explainerItem.appendChild(el("span", null, "How thresholds work"));
+  explainerItem.appendChild(buildThresholdsExplainer(policy));
+  legend.appendChild(explainerItem);
   return legend;
 }
 
@@ -927,7 +951,7 @@ export function renderLedgerGrid(options) {
   const scrollWrap = el("div", "ledger-scroll-wrap");
   scrollWrap.appendChild(table);
   wrapper.appendChild(scrollWrap);
-  const legend = buildPaceLegend(state, dashboard, accounts);
+  const legend = buildPaceLegend(state, dashboard, accounts, policy);
   if (legend) {
     wrapper.appendChild(legend);
   }

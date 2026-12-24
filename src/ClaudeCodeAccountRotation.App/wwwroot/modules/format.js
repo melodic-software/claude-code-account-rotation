@@ -7,6 +7,8 @@ export const PERCENT_MAX = 100;
 export const BYTES_PER_KB = 1024;
 
 const STALE_MINUTES = 30;
+const STALE_AGING_RATIO = 0.5;
+const STALE_CRITICAL_MULTIPLIER = 2;
 const TWO_DAYS_HOURS = 48;
 const SHORT_SIDE_UPPER_MAX = 3;
 const STEM_PREVIEW_END = 3;
@@ -18,7 +20,7 @@ const TIER_WARN_PERCENT = 50;
 const ISO_MINUTE_PREFIX_LEN = 16;
 const WEEK_ELAPSED_MAX = 98;
 
-export const STALE_SECONDS = STALE_MINUTES * SECONDS_PER_MINUTE;
+const STALE_SECONDS = STALE_MINUTES * SECONDS_PER_MINUTE;
 export const LOGIN_WARN_SECONDS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR;
 const WEEK_MS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR * MS_PER_SECOND;
 const HERE = "This machine";
@@ -268,11 +270,40 @@ export function ago(instant, from) {
   return `${span(Math.max(0, Math.round((from - new Date(instant).getTime()) / MS_PER_SECOND)))} ago`;
 }
 
-export function stale(capturedAt, from) {
-  return (from - new Date(capturedAt).getTime()) / MS_PER_SECOND > STALE_SECONDS;
+export function staleThresholdSeconds(staleThresholdMinutes) {
+  const mins = Number(staleThresholdMinutes);
+  if (Number.isFinite(mins) && mins > 0) {
+    return Math.round(mins * SECONDS_PER_MINUTE);
+  }
+  return STALE_SECONDS;
 }
 
-export function asOf(capturedAt, source, from) {
+export function staleTier(ageSeconds, staleThresholdMinutes) {
+  if (ageSeconds === null || ageSeconds === undefined) {
+    return "fresh";
+  }
+  const age = Math.max(0, Number(ageSeconds) || 0);
+  const limit = staleThresholdSeconds(staleThresholdMinutes);
+  if (age > limit * STALE_CRITICAL_MULTIPLIER) {
+    return "critical";
+  }
+  if (age > limit) {
+    return "stale";
+  }
+  if (age > limit * STALE_AGING_RATIO) {
+    return "aging";
+  }
+  return "fresh";
+}
+
+export function stale(capturedAt, from, staleThresholdMinutes) {
+  return (
+    (from - new Date(capturedAt).getTime()) / MS_PER_SECOND >
+    staleThresholdSeconds(staleThresholdMinutes)
+  );
+}
+
+export function asOfParts(capturedAt, source, from, staleThresholdMinutes) {
   const taken = new Date(capturedAt);
   const sameDay = taken.toDateString() === new Date(from).toDateString();
   /** @type {Intl.DateTimeFormatOptions} */
@@ -280,8 +311,35 @@ export function asOf(capturedAt, source, from) {
   const stamp = sameDay
     ? taken.toLocaleTimeString([], time)
     : taken.toLocaleString([], { month: "short", day: "numeric", ...time });
-  const staleSuffix = stale(capturedAt, from) ? "; may be out of date" : "";
-  return `as of ${stamp}, ${ago(capturedAt, from)} via ${source}${staleSuffix}`;
+  const staleSuffix = stale(capturedAt, from, staleThresholdMinutes) ? "; may be out of date" : "";
+  return {
+    prefix: `as of ${stamp}, `,
+    ageText: ago(capturedAt, from),
+    suffix: ` via ${source}${staleSuffix}`,
+  };
+}
+
+export function asOf(capturedAt, source, from, staleThresholdMinutes) {
+  const parts = asOfParts(capturedAt, source, from, staleThresholdMinutes);
+  return `${parts.prefix}${parts.ageText}${parts.suffix}`;
+}
+
+export function compactResetSpan(seconds) {
+  const safe = Math.max(0, Math.round(Number(seconds) || 0));
+  const minutes = Math.round(safe / SECONDS_PER_MINUTE);
+  if (minutes < SECONDS_PER_MINUTE) {
+    return `${Math.max(1, minutes)}m`;
+  }
+  const hours = Math.floor(minutes / SECONDS_PER_MINUTE);
+  if (hours < TWO_DAYS_HOURS) {
+    return `${hours}h`;
+  }
+  const days = Math.floor(hours / HOURS_PER_DAY);
+  const remHours = hours % HOURS_PER_DAY;
+  if (days >= DAYS_PER_WEEK || remHours === 0) {
+    return `${days}d`;
+  }
+  return `${days}d ${remHours}h`;
 }
 
 export function roleWhere(role) {
@@ -563,4 +621,45 @@ export function formatStaleAge(ageSeconds) {
     return `${hours}h stale`;
   }
   return `${Math.round(hours / HOURS_PER_DAY)}d stale`;
+}
+
+export function peerMachineId(peer) {
+  return String(peer?.machineId || peer?.machine || "").trim();
+}
+
+export function sameEmail(left, right) {
+  if (!left || !right) {
+    return false;
+  }
+  return normalizeKey(left) === normalizeKey(right);
+}
+
+export function paginateItems(items, page, pageSize) {
+  const list = items || [];
+  const totalItems = list.length;
+  if (pageSize === "all" || !Number.isFinite(Number(pageSize))) {
+    return {
+      page: 1,
+      totalPages: 1,
+      pageSize: "all",
+      totalItems,
+      start: totalItems ? 1 : 0,
+      end: totalItems,
+      slice: list.slice(),
+    };
+  }
+  const size = Math.max(1, Number(pageSize));
+  const totalPages = Math.max(1, Math.ceil(totalItems / size));
+  const safePage = Math.max(1, Math.min(totalPages, Number(page) || 1));
+  const offset = (safePage - 1) * size;
+  const slice = list.slice(offset, offset + size);
+  return {
+    page: safePage,
+    totalPages,
+    pageSize: size,
+    totalItems,
+    start: slice.length ? offset + 1 : 0,
+    end: offset + slice.length,
+    slice,
+  };
 }

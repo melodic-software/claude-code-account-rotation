@@ -3205,8 +3205,8 @@ test("needs attention is any warning or error on the row, never a spent window a
     assert.strictEqual(needsAttention(account, NOW, [account]), true, account.email);
   });
   assert.strictEqual(needsAttention(later, NOW, [later]), false);
-  assert.strictEqual(shows(failed, "attention", NOW, [failed]), true);
-  assert.strictEqual(shows(fine, "attention", NOW, [fine]), false);
+  assert.strictEqual(shows(failed, "attention", { at: NOW, accounts: [failed] }), true);
+  assert.strictEqual(shows(fine, "attention", { at: NOW, accounts: [fine] }), false);
 });
 
 test("each filter keeps its own rows, and the counts say how many each would show", () => {
@@ -3233,7 +3233,7 @@ test("each filter keeps its own rows, and the counts say how many each would sho
   ];
   const kept = (show) =>
     accounts
-      .filter((account) => shows(account, show, NOW, accounts))
+      .filter((account) => shows(account, show, { at: NOW, accounts }))
       .map((account) => account.email);
   assert.deepStrictEqual(kept("all"), ["u@x", "l@x", "m@x", "p@x", "e@x"]);
   assert.deepStrictEqual(kept("usable"), ["u@x"]);

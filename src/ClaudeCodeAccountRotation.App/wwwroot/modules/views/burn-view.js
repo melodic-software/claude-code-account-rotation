@@ -17,7 +17,6 @@ import {
   resolveSelectedMachine,
 } from "../fleet-domain.js";
 import { renderFleetStrip } from "../fleet-strip.js";
-import { icon } from "../icons.js";
 import {
   buildActiveFilterPills,
   buildArrangedItems,
@@ -26,7 +25,8 @@ import {
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { renderActionableNotices } from "../notices.js";
-import { alertLines, alertRole, bestSpareActions, filterCounts, roleTitle } from "../roles.js";
+import { filterCounts } from "../roles.js";
+import { buildUsageAlertsSection } from "../ui/usage-alerts.js";
 
 const expandedNoticeIds = new Set();
 
@@ -90,11 +90,10 @@ function buildFleetSummaryBar(dashboard) {
       hour: "numeric",
       minute: "2-digit",
     });
-    const asOfLine = el(
-      "span",
-      "figures-asof",
-      unbroken(`Figures as of ${stamp} \u00b7 ${ago(taken, at)}`),
-    );
+    const prefix = `Figures as of ${stamp} \u00b7 `;
+    const asOfLine = el("span", "figures-asof", unbroken(`${prefix}${ago(taken, at)}`));
+    asOfLine.dataset.liveAgo = taken;
+    asOfLine.dataset.liveAgoPrefix = prefix;
     asOfLine.title = `Most rows were read at ${new Date(taken).toLocaleTimeString()}`;
     strip.appendChild(asOfLine);
   }
@@ -152,146 +151,10 @@ function buildMachineCockpitSwitcher(dashboard, state, onStateChange) {
   return seg;
 }
 
-function buildRibbon(ariaLabel, iconName, title, items) {
-  const box = el("section", "alerts-ribbon");
-  box.setAttribute("aria-label", ariaLabel);
-  const head = el("div", "ribbon-head");
-  head.appendChild(icon(iconName, { size: 15, className: "glyph warn" }));
-  head.appendChild(el("span", "ribbon-title", title));
-  box.appendChild(head);
-  const list = el("ul", "ribbon-list");
-  for (const item of items) {
-    list.appendChild(item);
-  }
-  box.appendChild(list);
-  return box;
-}
-
-function buildBusyAlertButton(cls, actionKey, label, api, onClick) {
-  const busy = Boolean(api?.isActionInFlight?.(actionKey));
-  const btn = el("button", cls);
-  btn.type = "button";
-  btn.dataset.actionKey = actionKey;
-  btn.disabled = busy;
-  if (busy) {
-    btn.setAttribute("aria-busy", "true");
-    const spin = el("span", "spinner");
-    spin.setAttribute("aria-hidden", "true");
-    btn.appendChild(spin);
-  }
-  btn.appendChild(document.createTextNode(label));
-  btn.addEventListener("click", () => {
-    if (!btn.disabled) {
-      onClick();
-    }
-  });
-  return btn;
-}
-
-function buildAlertSmartRotateButton(alert, dashboard, api) {
-  if (typeof api?.smartRotateCi !== "function") {
-    return null;
-  }
-  const alertEmail = alert.account || dashboard.alerts?.[alert.first]?.account || null;
-  const alertAccount = alertEmail
-    ? (dashboard.accounts || []).find((candidate) => candidate.email === alertEmail)
-    : null;
-  const alertRoles = (alertAccount?.roster?.ciRoles || [])
-    .map((role) => role.prefix || role.name || role.tokenSecret)
-    .filter(Boolean);
-  const smartKey = alertEmail ? `ci:smart-rotate:${alertEmail}` : "ci:smart-rotate";
-  const payload = alertEmail
-    ? {
-        sourceAccount: alertEmail,
-        roles: alertRoles,
-        expectedCurrentAccount: alertEmail,
-        force: true,
-      }
-    : { force: true };
-  return buildBusyAlertButton("btn primary sm", smartKey, "Smart rotate CI", api, () => {
-    void api.smartRotateCi(payload);
-  });
-}
-
-const MAX_INLINE_ALERT_ROLES = 2;
-
-function buildAlertRowItem(alert, spareActions, dashboard, api) {
-  const item = el("li", `alert-item ${alert.kind}`);
-  const main = el("div", "alert-item-main");
-  const text = el("p", "alert-text", alert.text.replace(/(\d)-(day|hour)/g, "$1\u2011$2"));
-  text.title = `${alert.title}\n${alert.text}`;
-  main.appendChild(text);
-
-  const actions = spareActions[alert.first] || [];
-  const primaryActions = el("div", "alert-roles");
-  const smartBtn = buildAlertSmartRotateButton(alert, dashboard, api);
-  if (smartBtn) {
-    primaryActions.appendChild(smartBtn);
-  }
-  if (actions.length <= MAX_INLINE_ALERT_ROLES) {
-    for (const action of actions) {
-      const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
-      const btn = buildBusyAlertButton(
-        "btn secondary sm",
-        actionKey,
-        `Move ${roleTitle(alertRole(action.label))}`,
-        api,
-        () => api.assignToBestSpare(action),
-      );
-      btn.title = action.label;
-      btn.setAttribute("aria-label", action.label);
-      primaryActions.appendChild(btn);
-    }
-  }
-  if (primaryActions.children.length) {
-    main.appendChild(primaryActions);
-  }
-  item.appendChild(main);
-
-  if (actions.length > MAX_INLINE_ALERT_ROLES) {
-    const details = el("details", "alert-individual-roles");
-    const alertEmail = alert.account || dashboard.alerts?.[alert.first]?.account || alert.first;
-    details.dataset.disclosureKey = `alert-roles:${alertEmail}:${alert.kind}`;
-    details.appendChild(el("summary", null, `Move individual roles (${actions.length})`));
-    const roleBtns = el("div", "alert-roles");
-    for (const action of actions) {
-      const actionKey = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
-      const btn = buildBusyAlertButton(
-        "btn secondary sm",
-        actionKey,
-        `Move ${roleTitle(alertRole(action.label))}`,
-        api,
-        () => api.assignToBestSpare(action),
-      );
-      btn.title = action.label;
-      btn.setAttribute("aria-label", action.label);
-      roleBtns.appendChild(btn);
-    }
-    details.appendChild(roleBtns);
-    item.appendChild(details);
-  }
-  return item;
-}
-
-function buildAlertsRibbon(dashboard, api) {
-  const alerts = alertLines(dashboard.alerts, dashboard.accounts);
-  if (!alerts.length) {
-    return null;
-  }
-  const spareActions = bestSpareActions(dashboard.alerts, dashboard.accounts);
-  const items = alerts.map((alert) => buildAlertRowItem(alert, spareActions, dashboard, api));
-  return buildRibbon(
-    "Usage alerts",
-    "alertTriangle",
-    `Usage alerts \u00b7 ${alerts.length}`,
-    items,
-  );
-}
-
-function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
+function buildToolbar(dashboard, state, policy, onStateChange, filterFlyoutOpen) {
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
-  const counts = filterCounts(accounts, at, dashboard);
+  const counts = filterCounts(accounts, at, dashboard, policy);
 
   const bar = el("div", "view-toolbar");
   bar.appendChild(
@@ -376,9 +239,9 @@ export function renderBurnView(ctx) {
     root.appendChild(setupBar);
   }
 
-  root.appendChild(renderFleetStrip({ dashboard, sides, state, api, onInspect }));
+  root.appendChild(renderFleetStrip({ dashboard, sides, state, policy, api, onInspect }));
 
-  const alertsRibbon = buildAlertsRibbon(dashboard, api);
+  const alertsRibbon = buildUsageAlertsSection({ variant: "ribbon", dashboard, api, policy });
   if (alertsRibbon) {
     root.appendChild(alertsRibbon);
   }
@@ -407,7 +270,7 @@ export function renderBurnView(ctx) {
     root.appendChild(noticesSection);
   }
 
-  root.appendChild(buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen));
+  root.appendChild(buildToolbar(dashboard, state, policy, onStateChange, filterFlyoutOpen));
   const activePills = buildActiveFilterPills(state, onStateChange, dashboard);
   if (activePills) {
     root.appendChild(activePills);
@@ -415,7 +278,7 @@ export function renderBurnView(ctx) {
 
   const accounts = dashboard.accounts || [];
   const at = new Date(dashboard.capturedAt).getTime();
-  const items = buildArrangedItems(accounts, state, at, dashboard);
+  const items = buildArrangedItems(accounts, state, at, dashboard, policy);
 
   root.appendChild(
     renderLedgerGrid({

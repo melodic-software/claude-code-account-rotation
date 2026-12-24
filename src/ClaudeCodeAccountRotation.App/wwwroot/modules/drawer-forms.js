@@ -1,5 +1,13 @@
-import { accountFields, actionButton, appendFact, el, labeled } from "./dom.js";
-import { hasRemoteHolder, loginOffered, sideLabel } from "./domain.js";
+import { actionButton, appendFact, el, labeled } from "./dom.js";
+import {
+  capitalizeBrowser,
+  hasRemoteHolder,
+  loginOffered,
+  normalizeKey,
+  sameEmail,
+  sideLabel,
+  uniqueName,
+} from "./domain.js";
 import {
   accountHolders,
   formatHolderLabel,
@@ -10,7 +18,221 @@ import {
 import { buildDrawerFleetLanes } from "./matrix-cells.js";
 import { refused, toastResult } from "./roles.js";
 
-export function buildAddAccountBody(api, onClose, onDirty) {
+const BROWSER_CHOICES = ["", "chrome", "edge", "brave"];
+const OTHER_PROFILE = "other";
+
+function profileUsageKey(browser, directory) {
+  return `${normalizeKey(browser)}|${normalizeKey(directory)}`;
+}
+
+function buildProfileUsageMap(accounts, currentEmail) {
+  const map = new Map();
+  for (const other of accounts || []) {
+    if (currentEmail && sameEmail(other.email, currentEmail)) {
+      continue;
+    }
+    const browser = other.roster?.browser;
+    const directory = other.roster?.browserProfileDirectory;
+    if (!browser || !directory) {
+      continue;
+    }
+    const key = profileUsageKey(browser, directory);
+    const label = uniqueName(other, accounts || [other]);
+    const list = map.get(key) || [];
+    if (!list.includes(label)) {
+      list.push(label);
+    }
+    map.set(key, list);
+  }
+  return map;
+}
+
+function indexOfCatalogProfile(catalog, browser, directory) {
+  return catalog.findIndex(
+    (found) =>
+      normalizeKey(found.browser) === normalizeKey(browser) &&
+      normalizeKey(found.directory) === normalizeKey(directory),
+  );
+}
+
+function populateProfileSelect(select, catalog, usageMap) {
+  select.replaceChildren();
+  const none = el("option", null, "No browser profile mapped");
+  none.value = "";
+  select.appendChild(none);
+  const groups = {};
+  catalog.forEach((found, index) => {
+    if (!groups[found.browser]) {
+      groups[found.browser] = el("optgroup");
+      groups[found.browser].label = capitalizeBrowser(found.browser);
+      select.appendChild(groups[found.browser]);
+    }
+    const usedBy = usageMap.get(profileUsageKey(found.browser, found.directory)) || [];
+    const usedSuffix = usedBy.length ? ` (used by ${usedBy.join(", ")})` : "";
+    const emailPart = found.email ? ` <${found.email}>` : "";
+    const label = `${found.name}${emailPart} (${found.directory})${usedSuffix}`;
+    const option = el("option", null, label);
+    option.value = String(index);
+    groups[found.browser].appendChild(option);
+  });
+  const other = el("option", null, "Another profile (type the directory)");
+  other.value = OTHER_PROFILE;
+  select.appendChild(other);
+}
+
+async function fetchUpdatedProfiles(api) {
+  if (typeof api?.refreshBrowserProfiles === "function") {
+    const refreshed = await api.refreshBrowserProfiles();
+    if (Array.isArray(refreshed)) {
+      return refreshed;
+    }
+    const fromGetter = api.getProfiles?.();
+    return Array.isArray(fromGetter) ? fromGetter : null;
+  }
+  if (typeof api?.send === "function") {
+    const res = await api.send("/api/browser-profiles", "GET", null);
+    if (res?.ok && Array.isArray(res.body)) {
+      return res.body;
+    }
+  }
+  return null;
+}
+
+export function buildAccountRosterFields(options) {
+  const { container, entry, currentEmail, accounts, api } = options || {};
+  const values = entry || {};
+  let catalog = Array.isArray(api?.getProfiles?.()) ? api.getProfiles().slice() : [];
+  const usageMap = buildProfileUsageMap(accounts, currentEmail);
+
+  const alias = el("input");
+  alias.type = "text";
+  alias.className = "alias";
+  alias.placeholder = "Short display name, e.g. weekly";
+  alias.value = values.alias || "";
+  labeled(container, "Display name", alias);
+
+  const browser = el("select");
+  for (const name of BROWSER_CHOICES) {
+    const option = el("option", null, name === "" ? "No browser mapped" : capitalizeBrowser(name));
+    option.value = name;
+    browser.appendChild(option);
+  }
+  browser.value = values.browser || "";
+  labeled(container, "Browser", browser);
+
+  const profile = el("select");
+  populateProfileSelect(profile, catalog, usageMap);
+  const profilePicker = el("div", "profile-picker-row");
+  profilePicker.appendChild(profile);
+  const reloadBtn = el("button", "btn quiet sm", "Reload profiles");
+  reloadBtn.type = "button";
+  reloadBtn.dataset.actionKey = "refresh-browser-profiles";
+  profilePicker.appendChild(reloadBtn);
+  labeled(container, "Browser profile", profilePicker);
+
+  const typed = el("input");
+  typed.type = "text";
+  typed.placeholder = "e.g. Profile 3";
+  const typedRow = labeled(container, "Profile directory", typed);
+
+  const ackBox = el("input");
+  ackBox.type = "checkbox";
+  ackBox.checked = Boolean(values.acknowledgeSharedBrowserProfile);
+  ackBox.dataset.testid = "ack-shared-profile";
+  labeled(container, "Acknowledge shared browser profile", ackBox);
+
+  function applyProfileSelection(targetBrowser, targetDir) {
+    const mapped = targetDir ? indexOfCatalogProfile(catalog, targetBrowser || "", targetDir) : -1;
+    if (mapped >= 0) {
+      profile.value = String(mapped);
+    } else if (targetDir) {
+      profile.value = OTHER_PROFILE;
+      typed.value = targetDir;
+    } else {
+      profile.value = "";
+    }
+    typedRow.hidden = profile.value !== OTHER_PROFILE;
+  }
+
+  applyProfileSelection(values.browser, values.browserProfileDirectory);
+
+  let handPicked = false;
+  const selectedProfile = () =>
+    profile.value !== "" && profile.value !== OTHER_PROFILE
+      ? catalog[Number(profile.value)] || null
+      : null;
+
+  function sync() {
+    typedRow.hidden = profile.value !== OTHER_PROFILE;
+  }
+
+  profile.addEventListener("change", () => {
+    handPicked = true;
+    const found = selectedProfile();
+    if (found) {
+      browser.value = found.browser;
+    }
+    sync();
+  });
+
+  reloadBtn.addEventListener("click", () => {
+    const current = selectedProfile();
+    const currentDir = current
+      ? current.directory
+      : profile.value === OTHER_PROFILE
+        ? typed.value.trim()
+        : "";
+    const currentBrowser = current ? current.browser : browser.value;
+    reloadBtn.disabled = true;
+    reloadBtn.setAttribute("aria-busy", "true");
+    void fetchUpdatedProfiles(api)
+      .then((nextCatalog) => {
+        if (nextCatalog) {
+          catalog = nextCatalog.slice();
+          populateProfileSelect(profile, catalog, usageMap);
+          applyProfileSelection(currentBrowser, currentDir);
+        }
+      })
+      .finally(() => {
+        reloadBtn.disabled = false;
+        reloadBtn.removeAttribute("aria-busy");
+      });
+  });
+
+  return {
+    read() {
+      const found = selectedProfile();
+      return {
+        alias: alias.value.trim() || null,
+        browser: browser.value || null,
+        browserProfileDirectory: found
+          ? found.directory
+          : profile.value === OTHER_PROFILE
+            ? typed.value.trim() || null
+            : null,
+        acknowledgeSharedBrowserProfile: Boolean(ackBox.checked),
+      };
+    },
+    autoMatch(address) {
+      if (handPicked) {
+        return;
+      }
+      const wanted = normalizeKey(address);
+      const index = wanted ? catalog.findIndex((item) => normalizeKey(item.email) === wanted) : -1;
+      profile.value = index < 0 ? "" : String(index);
+      if (index >= 0) {
+        browser.value = catalog[index].browser;
+      }
+      sync();
+    },
+    reset() {
+      handPicked = false;
+      sync();
+    },
+  };
+}
+
+export function buildAddAccountBody(api, onClose, onDirty, dashboard) {
   const wrap = el("div", "drawer-body");
   const form = el("form", "roster-form");
   const markDirty = () => onDirty?.(true);
@@ -32,7 +254,13 @@ export function buildAddAccountBody(api, onClose, onDirty) {
   form.appendChild(emailError);
 
   const fieldsBox = el("div", "fields");
-  const fields = accountFields(fieldsBox, null, api.getProfiles());
+  const fields = buildAccountRosterFields({
+    container: fieldsBox,
+    entry: null,
+    currentEmail: null,
+    accounts: dashboard?.accounts || [],
+    api,
+  });
   form.appendChild(fieldsBox);
   email.addEventListener("input", () => {
     emailError.hidden = true;

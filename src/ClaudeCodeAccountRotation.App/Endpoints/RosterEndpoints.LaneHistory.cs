@@ -17,6 +17,7 @@ internal static partial class RosterEndpoints
         DateTimeOffset? since,
         int? limit,
         string? cursor,
+        string? order,
         RosterFile rosterFile,
         CancellationToken cancellationToken)
     {
@@ -25,32 +26,32 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = "limit must be between 1 and 200" });
         }
 
+        if (!TryParseLaneHistoryOrder(order, out bool descending))
+        {
+            return Results.BadRequest(new { error = "order must be 'asc' or 'desc'" });
+        }
+
         int pageLimit = limit ?? DefaultLaneHistoryPageLimit;
-        DateTimeOffset? effectiveSince = since;
-        string? effectiveAfterKey = null;
+        DateTimeOffset? cursorAt = null;
+        string? cursorAfterKey = null;
 
         if (!string.IsNullOrWhiteSpace(cursor))
         {
-            if (!TryDecodeLaneHistoryCursor(cursor, out DateTimeOffset cursorAt, out string? cursorAfterKey))
+            if (!TryDecodeLaneHistoryCursor(cursor, out DateTimeOffset decodedAt, out string? decodedAfterKey))
             {
                 return Results.BadRequest(new { error = "cursor is invalid" });
             }
 
-            if (effectiveSince is null || cursorAt >= effectiveSince.Value)
-            {
-                effectiveSince = cursorAt;
-                effectiveAfterKey = cursorAfterKey;
-            }
+            cursorAt = decodedAt;
+            cursorAfterKey = decodedAfterKey;
         }
 
-        LaneHistoryBatch batch = await rosterFile.History.ReadSinceAsync(
-            effectiveSince,
-            maxBytes: int.MaxValue / 2,
-            cancellationToken,
-            afterKey: effectiveAfterKey);
+        IReadOnlyList<LaneHistoryEntry> raw = await rosterFile.History.ReadAsync(since, cancellationToken);
+        List<(LaneHistoryEntry Entry, string Key)> ordered = DeduplicateAndOrderLaneHistory(raw, descending);
+        List<LaneHistoryEntry> filtered = FilterLaneHistoryAfterCursor(ordered, cursorAt, cursorAfterKey, descending);
 
-        bool hasMore = batch.HasMore || batch.Entries.Count > pageLimit;
-        List<LaneHistoryEntry> page = [.. batch.Entries.Take(pageLimit)];
+        bool hasMore = filtered.Count > pageLimit;
+        List<LaneHistoryEntry> page = [.. filtered.Take(pageLimit)];
         string? nextCursor = null;
         if (hasMore && page.Count > 0)
         {
@@ -65,6 +66,96 @@ internal static partial class RosterEndpoints
             ["nextCursor"] = nextCursor,
             ["hasMore"] = hasMore,
         });
+    }
+
+    private static bool TryParseLaneHistoryOrder(string? order, out bool descending)
+    {
+        if (string.IsNullOrWhiteSpace(order) || string.Equals(order.Trim(), "asc", StringComparison.OrdinalIgnoreCase))
+        {
+            descending = false;
+            return true;
+        }
+
+        if (string.Equals(order.Trim(), "desc", StringComparison.OrdinalIgnoreCase))
+        {
+            descending = true;
+            return true;
+        }
+
+        descending = false;
+        return false;
+    }
+
+    private static List<(LaneHistoryEntry Entry, string Key)> DeduplicateAndOrderLaneHistory(
+        IReadOnlyList<LaneHistoryEntry> entries,
+        bool descending)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        List<(LaneHistoryEntry Entry, string Key)> ordered = [];
+        foreach (LaneHistoryEntry entry in entries)
+        {
+            string key = entry.DeduplicationKey();
+            if (seen.Add(key))
+            {
+                ordered.Add((entry, key));
+            }
+        }
+
+        ordered.Sort((left, right) =>
+        {
+            int atCompare = descending
+                ? right.Entry.At.CompareTo(left.Entry.At)
+                : left.Entry.At.CompareTo(right.Entry.At);
+            if (atCompare != 0)
+            {
+                return atCompare;
+            }
+
+            return descending
+                ? string.CompareOrdinal(right.Key, left.Key)
+                : string.CompareOrdinal(left.Key, right.Key);
+        });
+        return ordered;
+    }
+
+    private static List<LaneHistoryEntry> FilterLaneHistoryAfterCursor(
+        List<(LaneHistoryEntry Entry, string Key)> ordered,
+        DateTimeOffset? cursorAt,
+        string? cursorAfterKey,
+        bool descending)
+    {
+        if (cursorAt is not DateTimeOffset bound)
+        {
+            return [.. ordered.Select(static item => item.Entry)];
+        }
+
+        List<LaneHistoryEntry> result = [];
+        foreach ((LaneHistoryEntry entry, string key) in ordered)
+        {
+            if (IsAfterCursor(entry.At, key, bound, cursorAfterKey, descending))
+            {
+                result.Add(entry);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsAfterCursor(
+        DateTimeOffset entryAt,
+        string entryKey,
+        DateTimeOffset cursorAt,
+        string? cursorAfterKey,
+        bool descending)
+    {
+        if (descending)
+        {
+            return entryAt < cursorAt
+                || (entryAt == cursorAt && (cursorAfterKey is null || string.CompareOrdinal(entryKey, cursorAfterKey) < 0));
+        }
+
+        return entryAt > cursorAt
+            || (entryAt == cursorAt && (cursorAfterKey is null || string.CompareOrdinal(entryKey, cursorAfterKey) > 0));
     }
 
     private static string? EncodeLaneHistoryCursor(LaneHistoryBatch batch)

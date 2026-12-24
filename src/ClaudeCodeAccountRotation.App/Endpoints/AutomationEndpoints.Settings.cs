@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Builder;
@@ -18,6 +19,7 @@ internal static partial class AutomationEndpoints
         mutations.MapPut("/settings/ui", static async (
             JsonObject body,
             FleetRuntimeConfig runtimeConfig,
+            AppEventBus eventBus,
             CancellationToken cancellationToken) =>
         {
             Result<UiPreferencesOptions, string> parsed = ParseUiPatch(runtimeConfig.Ui, body);
@@ -27,9 +29,13 @@ internal static partial class AutomationEndpoints
             }
 
             Result<UiPreferencesOptions, string> saved = await runtimeConfig.UpdateUiAsync(parsed.Value, cancellationToken);
-            return saved.IsFailure
-                ? Results.Json(new { error = saved.Error }, statusCode: StatusCodes.Status500InternalServerError)
-                : Results.Ok(UiView(saved.Value, configured: true));
+            if (saved.IsFailure)
+            {
+                return Results.Json(new { error = saved.Error }, statusCode: StatusCodes.Status500InternalServerError);
+            }
+
+            _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "ui" });
+            return Results.Ok(UiView(saved.Value, configured: true));
         });
 
         routes.MapGet("/api/settings/automation", static (FleetRuntimeConfig runtimeConfig) =>
@@ -38,6 +44,7 @@ internal static partial class AutomationEndpoints
         mutations.MapPut("/settings/automation", static async (
             JsonObject body,
             FleetRuntimeConfig runtimeConfig,
+            AppEventBus eventBus,
             CancellationToken cancellationToken) =>
         {
             Result<CiAutomationOptions, string> parsed = ParseAutomationPatch(runtimeConfig.CiAutomation, body);
@@ -51,9 +58,13 @@ internal static partial class AutomationEndpoints
                 parsed.Value,
                 cancellationToken,
                 updateLegacyApiKeyAutoRotation: updateLegacyApiKey);
-            return saved.IsFailure
-                ? Results.Json(new { error = saved.Error }, statusCode: StatusCodes.Status500InternalServerError)
-                : Results.Ok(AutomationView(saved.Value));
+            if (saved.IsFailure)
+            {
+                return Results.Json(new { error = saved.Error }, statusCode: StatusCodes.Status500InternalServerError);
+            }
+
+            _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "automation" });
+            return Results.Ok(AutomationView(saved.Value));
         });
     }
 

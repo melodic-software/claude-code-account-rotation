@@ -1,18 +1,19 @@
 import {
+  ago,
   barWidth,
-  capitalizeBrowser,
   elapsedWeekPercent,
   extraUsageStatus,
+  formatStaleAge,
+  MS_PER_SECOND,
   meterTone,
   percentText,
   reading,
   resetLine,
+  unbroken,
 } from "./domain.js";
 import { icon } from "./icons.js";
 import { limitStopGate } from "./roles.js";
 
-const BROWSERS = ["", "chrome", "edge", "brave"];
-const OTHER = "other";
 const TOAST_LONG_MS = 8000;
 const TOAST_DEFAULT_MS = 6000;
 
@@ -355,114 +356,6 @@ export function profileCardLabel(profileCatalog, browser, directory) {
   return index >= 0 ? `${profileCatalog[index].name} (${directory})` : directory;
 }
 
-function profileSelect(profileCatalog) {
-  const select = el("select");
-  const none = el("option", null, "No browser profile mapped");
-  none.value = "";
-  select.appendChild(none);
-  const groups = {};
-  profileCatalog.forEach((found, index) => {
-    if (!groups[found.browser]) {
-      groups[found.browser] = el("optgroup");
-      groups[found.browser].label = capitalizeBrowser(found.browser);
-      select.appendChild(groups[found.browser]);
-    }
-    const label = `${found.name}${found.email ? ` <${found.email}>` : ""} (${found.directory})`;
-    const option = el("option", null, label);
-    option.value = String(index);
-    groups[found.browser].appendChild(option);
-  });
-  const other = el("option", null, "Another profile (type the directory)");
-  other.value = OTHER;
-  select.appendChild(other);
-  return select;
-}
-
-export function accountFields(container, entry, profileCatalog) {
-  const values = entry || {};
-  const catalog = profileCatalog || [];
-  const alias = el("input");
-  alias.type = "text";
-  alias.className = "alias";
-  alias.placeholder = "Short display name, e.g. weekly";
-  alias.value = values.alias || "";
-  labeled(container, "Display name", alias);
-
-  const browser = el("select");
-  for (const name of BROWSERS) {
-    const option = el("option", null, name === "" ? "No browser mapped" : capitalizeBrowser(name));
-    option.value = name;
-    browser.appendChild(option);
-  }
-  browser.value = values.browser || "";
-  labeled(container, "Browser", browser);
-
-  const profile = profileSelect(catalog);
-  labeled(container, "Browser profile", profile);
-
-  const typed = el("input");
-  typed.type = "text";
-  typed.placeholder = "e.g. Profile 3";
-  const typedRow = labeled(container, "Profile directory", typed);
-
-  const mapped = values.browserProfileDirectory
-    ? indexOfProfile(catalog, values.browser || "", values.browserProfileDirectory)
-    : -1;
-  if (mapped >= 0) {
-    profile.value = String(mapped);
-  } else if (values.browserProfileDirectory) {
-    profile.value = OTHER;
-    typed.value = values.browserProfileDirectory;
-  }
-
-  let handPicked = false;
-  const selectedProfile = () =>
-    profile.value !== "" && profile.value !== OTHER ? catalog[Number(profile.value)] : null;
-  function sync() {
-    typedRow.hidden = profile.value !== OTHER;
-  }
-  profile.addEventListener("change", () => {
-    handPicked = true;
-    const found = selectedProfile();
-    if (found) {
-      browser.value = found.browser;
-    }
-    sync();
-  });
-  sync();
-
-  return {
-    read() {
-      const found = selectedProfile();
-      return {
-        alias: alias.value.trim() || null,
-        browser: browser.value || null,
-        browserProfileDirectory: found
-          ? found.directory
-          : profile.value === OTHER
-            ? typed.value.trim() || null
-            : null,
-      };
-    },
-    autoMatch(address) {
-      if (handPicked) {
-        return;
-      }
-      const wanted = (address || "").trim().toLowerCase();
-      const index = wanted ? catalog.findIndex((item) => item.email === wanted) : -1;
-      profile.value = index < 0 ? "" : String(index);
-      if (index >= 0) {
-        browser.value = catalog[index].browser;
-      }
-      sync();
-    },
-    reset() {
-      handPicked = false;
-      sync();
-    },
-  };
-}
-
 export function costQuestions(form, account) {
   const box = el("div", "cost-gate");
   box.appendChild(el("span", "cost-gate-title", "Billing safety check (API key)"));
@@ -535,16 +428,265 @@ export function checkLimitStops(options) {
   });
 }
 
+const PRESERVED_SCROLL_SELECTORS = [
+  ".ledger-scroll-wrap",
+  ".fleet-strip-track",
+  ".assign-table-wrap",
+];
+const SCROLL_HINT_TOLERANCE_PX = 2;
+
+function readScrollKey(node) {
+  return node?.dataset?.scrollKey || node?.getAttribute?.("data-scroll-key") || "";
+}
+
+function recordScrollPosition(saved, seen, node, keyObj) {
+  if (!node || seen.has(node)) {
+    return;
+  }
+  seen.add(node);
+  const left = Number(node.scrollLeft || 0);
+  const top = Number(node.scrollTop || 0);
+  if (left > 0 || top > 0) {
+    saved.push({ ...keyObj, left, top });
+  }
+}
+
+export function captureScrollState(container) {
+  if (!container || typeof container.querySelector !== "function") {
+    return null;
+  }
+  const saved = [];
+  const seen = new Set();
+  for (const node of container.querySelectorAll?.("[data-scroll-key]") || []) {
+    const scrollKey = readScrollKey(node);
+    if (scrollKey) {
+      recordScrollPosition(saved, seen, node, { scrollKey });
+    }
+  }
+  for (const selector of PRESERVED_SCROLL_SELECTORS) {
+    recordScrollPosition(saved, seen, container.querySelector(selector), { selector });
+  }
+  return saved.length ? saved : null;
+}
+
+export function restoreScrollState(container, saved) {
+  if (!saved || !container || typeof container.querySelector !== "function") {
+    return;
+  }
+  const keyedNodes = Array.from(container.querySelectorAll?.("[data-scroll-key]") || []);
+  for (const entry of saved) {
+    const node = entry.scrollKey
+      ? keyedNodes.find((item) => readScrollKey(item) === entry.scrollKey)
+      : container.querySelector(entry.selector);
+    if (!node) {
+      continue;
+    }
+    if (entry.left > 0) {
+      node.scrollLeft = entry.left;
+    }
+    if (entry.top > 0) {
+      node.scrollTop = entry.top;
+    }
+  }
+}
+
+export function syncMatrixScrollHints(container) {
+  if (!container || typeof container.querySelector !== "function") {
+    return;
+  }
+  const hint = container.querySelector(".ledger-scroll-hint");
+  const wrap = container.querySelector(".ledger-scroll-wrap");
+  if (!hint || !wrap) {
+    return;
+  }
+  const clientWidth = Number(wrap.clientWidth || 0);
+  const scrollWidth = Number(wrap.scrollWidth || 0);
+  if (clientWidth > 0) {
+    hint.hidden = scrollWidth <= clientWidth + SCROLL_HINT_TOLERANCE_PX;
+  }
+}
+
+export function captureFocusState(container) {
+  const activeEl = document.activeElement;
+  if (!activeEl || !container?.contains?.(activeEl)) {
+    return null;
+  }
+  const focusKey = activeEl.getAttribute?.("data-focus-key");
+  if (!focusKey) {
+    return null;
+  }
+  return {
+    focusKey,
+    selectionStart: "selectionStart" in activeEl ? activeEl.selectionStart : null,
+    selectionEnd: "selectionEnd" in activeEl ? activeEl.selectionEnd : null,
+    selectionDirection: ("selectionDirection" in activeEl && activeEl.selectionDirection) || "none",
+  };
+}
+
+export function restoreFocusState(container, saved) {
+  if (!saved || !container || typeof container.querySelector !== "function") {
+    return;
+  }
+  const target = container.querySelector(`[data-focus-key="${saved.focusKey}"]`);
+  if (!target) {
+    return;
+  }
+  target.focus({ preventScroll: true });
+  if (
+    typeof target.setSelectionRange === "function" &&
+    saved.selectionStart !== null &&
+    saved.selectionEnd !== null
+  ) {
+    try {
+      target.setSelectionRange(saved.selectionStart, saved.selectionEnd, saved.selectionDirection);
+    } catch {
+      return;
+    }
+  }
+}
+
+function readDisclosureKey(node) {
+  return node?.dataset?.disclosureKey || node?.getAttribute?.("data-disclosure-key") || "";
+}
+
+export function safeStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readTabFromHash(tabIds) {
+  const hash = String(window.location?.hash || "").replace(/^#/, "");
+  if (!hash || hash.startsWith("t=")) {
+    return null;
+  }
+  return tabIds.includes(hash) ? hash : null;
+}
+
+export function syncTabHash(tab) {
+  if (!window.location || typeof window.history?.replaceState !== "function") {
+    return;
+  }
+  const current = String(window.location.hash || "");
+  if (current.startsWith("#t=")) {
+    return;
+  }
+  const target = `#${tab}`;
+  if (current !== target) {
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${window.location.search}${target}`,
+    );
+  }
+}
+
+export function isEditableControl(element) {
+  if (!element) {
+    return false;
+  }
+  return (
+    element.tagName === "INPUT" ||
+    element.tagName === "TEXTAREA" ||
+    element.tagName === "SELECT" ||
+    Boolean(element.isContentEditable)
+  );
+}
+
+function readLiveAgoAttr(node, dataKey, attrName) {
+  if (node?.dataset && Object.hasOwn(node.dataset, dataKey)) {
+    return String(node.dataset[dataKey] ?? "");
+  }
+  return String(node?.getAttribute?.(attrName) ?? "");
+}
+
+export function refreshLiveAgoNodes(root = document, now = Date.now()) {
+  if (!root || typeof root.querySelectorAll !== "function") {
+    return 0;
+  }
+  let updated = 0;
+  /** @type {NodeListOf<HTMLElement>} */
+  const nodes = root.querySelectorAll("[data-live-ago]");
+  for (const node of nodes) {
+    const iso = readLiveAgoAttr(node, "liveAgo", "data-live-ago");
+    const parsed = Date.parse(iso);
+    if (!iso || Number.isNaN(parsed)) {
+      continue;
+    }
+    const mode = readLiveAgoAttr(node, "liveAgoMode", "data-live-ago-mode");
+    const prefix = readLiveAgoAttr(node, "liveAgoPrefix", "data-live-ago-prefix");
+    const suffix = readLiveAgoAttr(node, "liveAgoSuffix", "data-live-ago-suffix");
+    const ageText =
+      mode === "stale"
+        ? formatStaleAge(Math.max(0, Math.round((now - parsed) / MS_PER_SECOND)))
+        : ago(iso, now);
+    node.textContent = unbroken(`${prefix}${ageText}${suffix}`);
+    if (mode === "stale") {
+      node.title = `Last usage read ${ago(iso, now)}`;
+    }
+    updated += 1;
+  }
+  return updated;
+}
+
+const VERTICAL_SIDEBAR_MIN_HEIGHT = 180;
+
+export function observeStickyNavHeight(navHost) {
+  const sync = () => {
+    if (!navHost || !document.documentElement?.style?.setProperty) {
+      return;
+    }
+    const shell = navHost.closest?.("#app-shell") || document.getElementById?.("app-shell");
+    const rect = navHost.getBoundingClientRect?.();
+    const height = Math.round(rect?.height || navHost.offsetHeight || 0);
+    const width = Math.round(rect?.width || navHost.offsetWidth || 0);
+    const isVerticalSidebar =
+      shell?.dataset?.shell === "sidebar" &&
+      (height > VERTICAL_SIDEBAR_MIN_HEIGHT || (width > 0 && height > width));
+    if (isVerticalSidebar) {
+      document.documentElement.style.setProperty("--sticky-nav-h", "0px");
+      return;
+    }
+    if (height > 0) {
+      document.documentElement.style.setProperty("--sticky-nav-h", `${height}px`);
+    }
+  };
+  let resizeObserver = null;
+  let shellObserver = null;
+  const shell = navHost?.closest?.("#app-shell") || document.getElementById?.("app-shell");
+  if (typeof globalThis.ResizeObserver === "function" && navHost) {
+    resizeObserver = new globalThis.ResizeObserver(sync);
+    resizeObserver.observe(navHost);
+  }
+  if (typeof globalThis.MutationObserver === "function" && shell) {
+    shellObserver = new globalThis.MutationObserver(sync);
+    shellObserver.observe(shell, { attributes: true, attributeFilter: ["data-shell"] });
+  }
+  sync();
+  return {
+    sync,
+    disconnect: () => {
+      resizeObserver?.disconnect?.();
+      shellObserver?.disconnect?.();
+    },
+  };
+}
+
 export function keepOpenDisclosures(container) {
+  if (!container) {
+    return () => {};
+  }
   const keyed = () => [...(container.querySelectorAll?.("details[data-disclosure-key]") || [])];
   const open = new Set(
     keyed()
       .filter((node) => node.open)
-      .map((node) => node.dataset.disclosureKey),
+      .map(readDisclosureKey),
   );
   return () => {
     for (const node of keyed()) {
-      if (open.has(node.dataset.disclosureKey)) {
+      if (open.has(readDisclosureKey(node))) {
         node.open = true;
       }
     }

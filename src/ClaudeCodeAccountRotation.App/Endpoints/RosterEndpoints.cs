@@ -34,6 +34,7 @@ internal static partial class RosterEndpoints
             string? since,
             int? limit,
             string? cursor,
+            string? order,
             RosterFile rosterFile,
             CancellationToken cancellationToken) =>
         {
@@ -48,13 +49,13 @@ internal static partial class RosterEndpoints
                 from = parsedSince;
             }
 
-            if (limit is null && cursor is null)
+            if (limit is null && cursor is null && string.IsNullOrWhiteSpace(order))
             {
                 IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
                 return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
             }
 
-            return await ReadPagedLaneHistoryAsync(from, limit, cursor, rosterFile, cancellationToken);
+            return await ReadPagedLaneHistoryAsync(from, limit, cursor, order, rosterFile, cancellationToken);
         });
 
         mutations.MapPatch("/accounts/{email}", static (

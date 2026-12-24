@@ -131,9 +131,11 @@
       background-color var(--dur-short) ease,
       color var(--dur-short) ease;
   }
-  .nav-item:hover {
-    background: var(--surface-2);
-    color: var(--text);
+  @media (hover: hover) and (pointer: fine) {
+    .nav-item:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
   }
   .nav-item.active {
     background: color-mix(in oklch, var(--accent) 15%, var(--surface-2));
@@ -234,6 +236,43 @@
     display: grid;
     gap: var(--space-2);
   }
+  .ribbon-list,
+  .notice-list {
+    max-block-size: min(32dvh, 260px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .check-results {
+    max-block-size: min(45dvh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .cleanup-list {
+    max-block-size: min(42dvh, 360px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding-inline-end: 4px;
+  }
+  .cleanup-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--line);
+  }
+  .history-list {
+    max-block-size: min(46dvh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding-inline-end: 4px;
+  }
   .alert-roles,
   .chip-group,
   .action-grid,
@@ -260,8 +299,10 @@
     font: var(--text-xs);
     cursor: pointer;
   }
-  .active-filter-pill:hover {
-    background: var(--hover);
+  @media (hover: hover) and (pointer: fine) {
+    .active-filter-pill:hover {
+      background: var(--hover);
+    }
   }
 
   .summary-strip {
@@ -516,8 +557,10 @@
       var(--surface) 45%
     );
   }
-  .ledger-row:hover {
-    background: var(--hover);
+  @media (hover: hover) and (pointer: fine) {
+    .ledger-row:hover {
+      background: var(--hover);
+    }
   }
   .ledger-row.is-selected {
     background: color-mix(in oklch, var(--accent) 10%, var(--surface));
@@ -564,8 +607,10 @@
     display: block;
     max-inline-size: 100%;
   }
-  .account-open-btn:hover {
-    text-decoration: underline;
+  @media (hover: hover) and (pointer: fine) {
+    .account-open-btn:hover {
+      text-decoration: underline;
+    }
   }
   .account-badges {
     display: inline-flex;
@@ -680,8 +725,10 @@
   .ledger-shell[data-matrix-scroll="true"] .ledger-row.is-selected :is(.cell-slot, .cell-account) {
     background: color-mix(in oklch, var(--accent) 10%, var(--surface));
   }
-  .ledger-shell[data-matrix-scroll="true"] .ledger-row:hover :is(.cell-slot, .cell-account) {
-    background: var(--hover);
+  @media (hover: hover) and (pointer: fine) {
+    .ledger-shell[data-matrix-scroll="true"] .ledger-row:hover :is(.cell-slot, .cell-account) {
+      background: var(--hover);
+    }
   }
   .ledger-shell[data-matrix-scroll="true"] .ledger-group > div {
     position: sticky;
@@ -759,6 +806,7 @@
   .housekeeping-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    align-items: start;
     gap: var(--space-4);
   }
   .fleet-health-grid > .surface-card,
