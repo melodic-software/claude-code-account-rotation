@@ -9,7 +9,6 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
-using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -266,8 +265,7 @@ internal sealed partial class QuotaRefresh
         if (_notifier is not null)
         {
             IReadOnlyList<FleetHolder> activeHolders = await _holderReader.ReadActiveHoldersAsync(stopping);
-            var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
-            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, spareRules);
+            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, SpareRules);
         }
     }
 
