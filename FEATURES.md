@@ -37,19 +37,19 @@ Mapped in [AppComposition.cs](src/ClaudeCodeAccountRotation.App/Hosting/AppCompo
 | `GET` / `PUT /api/settings/ui`, `GET` / `PUT /api/settings/automation` | Leader | Bearer or cookie (+ Same-Origin on `PUT`) | Reads or persists `ui` and `ciAutomation` sections in `config.json` |
 | `POST /api/refresh[?wait=true]`, `POST /api/accounts/{email}/refresh[?wait=true]`, `POST /api/machines/{machine}/refresh` | Leader | Bearer or cookie + Same-Origin | Starts an on-demand refresh pass locally or via paired-peer proxy; optional bounded `?wait=true` |
 | `POST /api/ci/smart-rotate` | Leader | Bearer or cookie + Same-Origin | Previews (`dryRun`) or executes burn-order CI role failover while avoiding active local holders |
-| `POST /api/peer/v2/refresh` | Leader | Signed request from a paired machine | Remote mesh refresh proxy for accounts held on a paired peer |
+| `POST /api/peer/refresh` | Leader | Signed request + `X-Ccar-Protocol-Version: 2` | Remote mesh refresh proxy for accounts held on a paired peer |
 | `GET /api/sides`, `/api/sides/{side}` | Leader | Bearer or cookie | State of each other side of this machine |
 | `GET /api/lane-catalog`, `/api/lane-history` | Leader | Bearer or cookie | Configured CI role catalog and lane assignment history |
 | `GET /api/browser-profiles`, `/api/remote-control` | Leader | Bearer or cookie | Local browser profiles and Remote Control task status |
 | `GET /api/dashboard` | Follower | Bearer or cookie | `FollowerDashboardView` JSON (`role: "follower"`, `side`, `liveAccount`, `liveLoginDead`) |
 | `GET /api/import-status` | Follower | Bearer or cookie | `ImportStatusView` JSON (`imported`, `journalStep`, `detail`) |
-| `POST`/`PUT`/`PATCH`/`DELETE /api/*` (not `/api/peer/v2/*`) | Mode-specific | Bearer or cookie + Same-Origin | Mutations guarded by `SameOriginMutationFilter` |
-| `/api/peer/v2/*` | Leader | Signed request from a paired machine | Fleet sync, hand-offs and control between paired machines, limited by each peer's scope |
+| `POST`/`PUT`/`PATCH`/`DELETE /api/*` (not `/api/peer/*`) | Mode-specific | Bearer or cookie + Same-Origin | Mutations guarded by `SameOriginMutationFilter` |
+| `/api/peer/*` | Leader | Signed request + `X-Ccar-Protocol-Version: 2` | Fleet sync, hand-offs and control between paired machines, limited by each peer's scope |
 
 ## Security and Runtime Invariants
 
-1. **Loopback Host Guard** ([LoopbackHostMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackHostMiddleware.cs) & `HostFilteringOptions`): Only `localhost`, `127.0.0.1`, `[::1]`, and `::1` `Host` headers are permitted; any other `Host` fails closed with `400`, except on `/api/peer/v2/*`, which also accepts the configured `machine.meshListenAddress` host.
-2. **Loopback Token Auth** ([LoopbackTokenMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackTokenMiddleware.cs)): Unauthenticated requests to `/api/*` (and `/` in follower mode) fail closed with `401` `{"error":"unauthorized"}`. `/api/peer/v2/*` takes a signed request from a paired machine instead of the token.
+1. **Loopback Host Guard** ([LoopbackHostMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackHostMiddleware.cs) & `HostFilteringOptions`): Only `localhost`, `127.0.0.1`, `[::1]`, and `::1` `Host` headers are permitted; any other `Host` fails closed with `400`, except on `/api/peer/*`, which also accepts the configured `machine.meshListenAddress` host.
+2. **Loopback Token Auth** ([LoopbackTokenMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/LoopbackTokenMiddleware.cs)): Unauthenticated requests to `/api/*` (and `/` in follower mode) fail closed with `401` `{"error":"unauthorized"}`. `/api/peer/*` takes a signed request from a paired machine with `X-Ccar-Protocol-Version: 2` instead of the token.
 3. **Security Headers** ([SecurityHeadersMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/SecurityHeadersMiddleware.cs)): Responses include `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'`.
 4. **No Token Exposure on Dashboard Views** ([DashboardViews.cs](src/ClaudeCodeAccountRotation.App/Dashboard/DashboardViews.cs)): Dashboard payloads carry account metadata and refresh telemetry without raw secret tokens.
 5. **Bounded Loopback Latency**: Loopback `/healthz` and read API probes complete within `--max-latency-ms` (default `2000` ms).

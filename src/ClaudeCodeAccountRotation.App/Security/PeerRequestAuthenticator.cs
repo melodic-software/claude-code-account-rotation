@@ -8,7 +8,6 @@ using Microsoft.Extensions.Primitives;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>HTTP header names used by signed peer-v2 requests.</summary>
 internal static class PeerAuthHeaders
 {
     public const string PeerKey = "X-Ccar-Peer-Key";
@@ -16,6 +15,7 @@ internal static class PeerAuthHeaders
     public const string Nonce = "X-Ccar-Nonce";
     public const string Target = "X-Ccar-Peer-Target";
     public const string Signature = "X-Ccar-Signature";
+    public const string ProtocolVersionHeader = "X-Ccar-Protocol-Version";
 }
 
 /// <summary>Capability checked against <see cref="PeerScopePolicy"/> on a peer-v2 route.</summary>
@@ -167,11 +167,6 @@ internal sealed class RemotePeerRegistry
     }
 }
 
-/// <summary>
-/// Authenticates incoming <c>/api/peer/v2/*</c> requests using P-256 signatures,
-/// canonical request bytes, clock-skew bounds, and replay-nonce rejection, then
-/// enforces <see cref="PeerScopePolicy"/> fail-closed.
-/// </summary>
 internal sealed class PeerRequestAuthenticator
 {
     public const int MaxBodyBytes = 256 * 1024;
@@ -222,6 +217,11 @@ internal sealed class PeerRequestAuthenticator
         if (peer is null)
         {
             return Fail(StatusCodes.Status401Unauthorized, "unknown peer key");
+        }
+
+        if (ValidateProtocolVersion(httpContext.Request) is (int statusCode, string error))
+        {
+            return Fail(statusCode, error);
         }
 
         DateTimeOffset now = _clock.GetUtcNow();
@@ -313,6 +313,42 @@ internal sealed class PeerRequestAuthenticator
         PeerCapability.CiSecrets => PeerScopePolicy.CanAccessCiSecrets(scope),
         _ => false,
     };
+
+    private static (int StatusCode, string Error)? ValidateProtocolVersion(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue(PeerAuthHeaders.ProtocolVersionHeader, out StringValues rawValues)
+            || rawValues.Count == 0)
+        {
+            return (
+                StatusCodes.Status426UpgradeRequired,
+                "missing " + PeerAuthHeaders.ProtocolVersionHeader + " header; expected " + ProtocolVersion.Current);
+        }
+
+        if (!TrySingleHeader(request, PeerAuthHeaders.ProtocolVersionHeader, out string versionText))
+        {
+            return (StatusCodes.Status400BadRequest, "malformed " + PeerAuthHeaders.ProtocolVersionHeader + " header");
+        }
+
+        if (!int.TryParse(versionText, NumberStyles.None, CultureInfo.InvariantCulture, out int rawVersion))
+        {
+            return (StatusCodes.Status400BadRequest, "invalid " + PeerAuthHeaders.ProtocolVersionHeader + " header");
+        }
+
+        Result<ProtocolVersion, string> parsed = ProtocolVersion.Parse(rawVersion);
+        if (parsed.IsFailure)
+        {
+            return (StatusCodes.Status400BadRequest, parsed.Error);
+        }
+
+        if (!ProtocolVersion.Current.IsCompatibleWith(parsed.Value))
+        {
+            return (
+                StatusCodes.Status426UpgradeRequired,
+                "unsupported peer protocol version " + parsed.Value + "; expected " + ProtocolVersion.Current);
+        }
+
+        return null;
+    }
 
     private static bool TryReadHeaders(HttpRequest request, out RequestSignatureHeaders parsed)
     {

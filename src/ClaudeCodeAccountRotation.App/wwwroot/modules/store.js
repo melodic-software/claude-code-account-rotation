@@ -9,8 +9,26 @@ const VIEW_SHELLS = ["sidebar", "topbar"];
 const UI_PRESETS = ["anthropic", "obsidian", "forest", "high-contrast"];
 const UI_DENSITIES = ["comfortable", "compact"];
 const UI_TYPOGRAPHIES = ["serif", "sans"];
-export const VIEW_PAGE_SIZES = ["all", 8, 15, 25];
-const RETIRED_PAGE_SIZES = { 5: 8, 13: "all" };
+const PAGE_SIZE_SMALL = 8;
+const PAGE_SIZE_MEDIUM = 15;
+const PAGE_SIZE_LARGE = 25;
+export const VIEW_PAGE_SIZES = ["all", PAGE_SIZE_SMALL, PAGE_SIZE_MEDIUM, PAGE_SIZE_LARGE];
+const RETIRED_PAGE_SIZES = { 5: PAGE_SIZE_SMALL, 13: "all" };
+const ROTATE_THRESHOLD_MIN = 70;
+const ROTATE_THRESHOLD_MAX = 100;
+const ROTATE_THRESHOLD_DEFAULT = 95;
+const STALE_MINUTES_MIN = 5;
+const STALE_MINUTES_MAX = 1440;
+const STALE_MINUTES_DEFAULT = 30;
+const BURN_WINDOW_HOURS_MIN = 1;
+const BURN_WINDOW_HOURS_MAX = 168;
+const BURN_WINDOW_HOURS_DEFAULT = 36;
+const ACCENT_HUE_MIN = 0;
+const ACCENT_HUE_MAX = 360;
+export const DEFAULT_ACCENT_HUE = 38;
+const RADIUS_LG_MIN = 4;
+const RADIUS_LG_MAX = 16;
+export const DEFAULT_RADIUS_LG = 12;
 const VIEW_LOCATIONS = ["all", "live", "parked", "ci"];
 const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
 export const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
@@ -82,10 +100,25 @@ export function parseAutomationPolicy(raw) {
     avoidLocalLiveHolders: onByDefault(obj.avoidLocalLiveHolders),
     apiKeyAutoRotationEnabled: offByDefault(obj.apiKeyAutoRotationEnabled),
     oauthCiAutoRotationEnabled: offByDefault(obj.oauthCiAutoRotationEnabled),
-    rotateThresholdPercent: clampInt(obj.rotateThresholdPercent, 70, 100, 95),
+    rotateThresholdPercent: clampInt(
+      obj.rotateThresholdPercent,
+      ROTATE_THRESHOLD_MIN,
+      ROTATE_THRESHOLD_MAX,
+      ROTATE_THRESHOLD_DEFAULT,
+    ),
     requeueLimitFailedRuns: onByDefault(obj.requeueLimitFailedRuns),
-    staleThresholdMinutes: clampInt(obj.staleThresholdMinutes, 5, 1440, 30),
-    burnNowWindowHours: clampInt(obj.burnNowWindowHours, 1, 168, 36),
+    staleThresholdMinutes: clampInt(
+      obj.staleThresholdMinutes,
+      STALE_MINUTES_MIN,
+      STALE_MINUTES_MAX,
+      STALE_MINUTES_DEFAULT,
+    ),
+    burnNowWindowHours: clampInt(
+      obj.burnNowWindowHours,
+      BURN_WINDOW_HOURS_MIN,
+      BURN_WINDOW_HOURS_MAX,
+      BURN_WINDOW_HOURS_DEFAULT,
+    ),
     webhookUrl: rawWebhook || null,
   };
 }
@@ -187,10 +220,10 @@ export function parseViewV2(raw) {
     shell: pick(VIEW_SHELLS, stored.shell),
     theme: pick(VIEW_THEMES, rawTheme),
     preset: pick(UI_PRESETS, stored.preset),
-    accentHue: clampInt(stored.accentHue, 0, 360, 38),
+    accentHue: clampInt(stored.accentHue, ACCENT_HUE_MIN, ACCENT_HUE_MAX, DEFAULT_ACCENT_HUE),
     density: pick(UI_DENSITIES, stored.density),
     typography: pick(UI_TYPOGRAPHIES, stored.typography),
-    radiusLg: clampInt(stored.radiusLg, 4, 16, 12),
+    radiusLg: clampInt(stored.radiusLg, RADIUS_LG_MIN, RADIUS_LG_MAX, DEFAULT_RADIUS_LG),
     selectedMachine: parseSelectedMachine(stored.selectedMachine),
     page: parsePage(stored.page),
     pageSize: parsePageSize(stored.pageSize),
@@ -213,11 +246,11 @@ export function uiPreferencesFromState(state) {
   return {
     preset: pick(UI_PRESETS, state?.preset),
     mode: pick(VIEW_THEMES, state?.theme ?? state?.mode),
-    accentHue: clampInt(state?.accentHue, 0, 360, 38),
+    accentHue: clampInt(state?.accentHue, ACCENT_HUE_MIN, ACCENT_HUE_MAX, DEFAULT_ACCENT_HUE),
     shell: pick(VIEW_SHELLS, state?.shell),
     density: pick(UI_DENSITIES, state?.density),
     typography: pick(UI_TYPOGRAPHIES, state?.typography),
-    radiusLg: clampInt(state?.radiusLg, 4, 16, 12),
+    radiusLg: clampInt(state?.radiusLg, RADIUS_LG_MIN, RADIUS_LG_MAX, DEFAULT_RADIUS_LG),
   };
 }
 
@@ -247,10 +280,10 @@ export function statePatchFromUiPreferences(prefs) {
     patch.theme = modeVal;
   }
   if (prefs.accentHue !== undefined && prefs.accentHue !== null && prefs.accentHue !== "") {
-    patch.accentHue = clampInt(prefs.accentHue, 0, 360, 38);
+    patch.accentHue = clampInt(prefs.accentHue, ACCENT_HUE_MIN, ACCENT_HUE_MAX, DEFAULT_ACCENT_HUE);
   }
   if (prefs.radiusLg !== undefined && prefs.radiusLg !== null && prefs.radiusLg !== "") {
-    patch.radiusLg = clampInt(prefs.radiusLg, 4, 16, 12);
+    patch.radiusLg = clampInt(prefs.radiusLg, RADIUS_LG_MIN, RADIUS_LG_MAX, DEFAULT_RADIUS_LG);
   }
   return Object.keys(patch).length ? patch : null;
 }
@@ -276,7 +309,7 @@ export function migrateV1ToV2(v1Raw) {
       sort: v1.order,
       statusFilter: v1.show,
       group: v1.group,
-      pageSize: detailed ? 8 : DEFAULT_VIEW_V2.pageSize,
+      pageSize: detailed ? PAGE_SIZE_SMALL : DEFAULT_VIEW_V2.pageSize,
     }),
   );
 }

@@ -1,5 +1,7 @@
 import { MACHINE_ID_PATTERN } from "./store.js";
 
+const MIN_PINNED_PUBLIC_KEY_LENGTH = 16;
+
 const FORBIDDEN_SECRET_KEYS = new Set([
   "signingpkcs8",
   "encryptionpkcs8",
@@ -94,7 +96,7 @@ export function parsePairingBundleText(input) {
     return { ok: false, error: urlError };
   }
   const pinnedPublicKey = typeof obj.pinnedPublicKey === "string" ? obj.pinnedPublicKey.trim() : "";
-  if (!pinnedPublicKey.startsWith("v1:") || pinnedPublicKey.length < 16) {
+  if (!pinnedPublicKey.startsWith("v1:") || pinnedPublicKey.length < MIN_PINNED_PUBLIC_KEY_LENGTH) {
     return {
       ok: false,
       error: "Pairing bundle is missing a valid v1: pinnedPublicKey.",

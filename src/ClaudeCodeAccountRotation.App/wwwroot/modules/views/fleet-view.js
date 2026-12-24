@@ -1,5 +1,5 @@
 import { actionButton, el } from "../dom.js";
-import { passState, sideLabel } from "../domain.js";
+import { BYTES_PER_KB, passState, sideLabel } from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
 import { shortVersion } from "../fleet-domain.js";
 import { icon } from "../icons.js";
@@ -164,25 +164,34 @@ function buildFleetAlertsCard(dashboard, api) {
   return alertCard;
 }
 
+const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
+const DEFAULT_LOG_CAP_MB = 35;
+const DEFAULT_LOG_CAP_BYTES = DEFAULT_LOG_CAP_MB * BYTES_PER_MB;
+const ISO_TIME_START = 11;
+const ISO_TIME_END = 19;
+const DIAG_RING_MAX_ENTRIES = 40;
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_NOT_FOUND = 404;
+
 function formatBytes(bytes) {
   const n = Number(bytes);
   if (!Number.isFinite(n) || n < 0) {
     return "0 B";
   }
-  if (n < 1024) {
+  if (n < BYTES_PER_KB) {
     return `${n} B`;
   }
-  if (n < 1024 * 1024) {
-    return `${(n / 1024).toFixed(1)} KB`;
+  if (n < BYTES_PER_MB) {
+    return `${(n / BYTES_PER_KB).toFixed(1)} KB`;
   }
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / BYTES_PER_MB).toFixed(1)} MB`;
 }
 
 function buildRetentionSummary(retention, data) {
   const kv = el("dl", "kv-list");
   kv.appendChild(el("dt", null, "Rolling JSONL logs"));
   const used = formatBytes(retention.totalBytes ?? retention.bytes ?? 0);
-  const cap = formatBytes(retention.maxTotalBytes ?? retention.capBytes ?? 35 * 1024 * 1024);
+  const cap = formatBytes(retention.maxTotalBytes ?? retention.capBytes ?? DEFAULT_LOG_CAP_BYTES);
   kv.appendChild(el("dd", "mono", `${used} / ${cap}`));
   if (retention.otlpEndpoint !== undefined) {
     kv.appendChild(el("dt", null, "OTLP export"));
@@ -222,7 +231,9 @@ function buildDiagRingEntry(entry) {
   const cat = entry.category || entry.span || entry.source || "app";
   const msg = entry.message || entry.detail || JSON.stringify(entry);
   if (ts) {
-    li.appendChild(el("span", "muted", String(ts).slice(11, 19) || String(ts)));
+    li.appendChild(
+      el("span", "muted", String(ts).slice(ISO_TIME_START, ISO_TIME_END) || String(ts)),
+    );
   }
   li.appendChild(el("span", `say ${diagToneForLevel(lvl)}`, lvl));
   li.appendChild(el("span", "badge", cat));
@@ -245,7 +256,7 @@ function appendDiagnosticsBody(card, data) {
     return;
   }
   const list = el("ul", "diag-ring-list");
-  for (const entry of entries.slice(0, 40)) {
+  for (const entry of entries.slice(0, DIAG_RING_MAX_ENTRIES)) {
     list.appendChild(buildDiagRingEntry(entry));
   }
   card.appendChild(list);
@@ -397,7 +408,7 @@ export function createFleetView() {
         if (res?.ok && res.body) {
           config = res.body;
           configError = "";
-        } else if (res && !res.ok && res.status !== 401) {
+        } else if (res && !res.ok && res.status !== HTTP_UNAUTHORIZED) {
           configError = res.body?.message || res.body?.error || `HTTP ${res.status || "error"}`;
         }
       })
@@ -429,7 +440,7 @@ export function createFleetView() {
         if (res?.ok) {
           diagData = res.data;
           diagError = "";
-        } else if (res?.status === 404) {
+        } else if (res?.status === HTTP_NOT_FOUND) {
           diagError = "Diagnostics endpoint is not enabled on this server version yet.";
         } else {
           diagError = `Could not load diagnostics (HTTP ${res?.status || "error"}).`;
@@ -454,7 +465,7 @@ export function createFleetView() {
       .then((res) => {
         if (res?.ok) {
           statusData = res.data;
-        } else if (res?.status === 404) {
+        } else if (res?.status === HTTP_NOT_FOUND) {
           statusError = "Compact /api/status endpoint is not enabled on this server version yet.";
         } else {
           statusError = `Could not load /api/status (HTTP ${res?.status || "error"}).`;

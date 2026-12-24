@@ -1,5 +1,9 @@
 import { apiKeyCheckToast, keptKeyToast, refused } from "./roles.js";
 
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_NOT_FOUND = 404;
+const MS_PER_DAY = 86400000;
+const LANE_HISTORY_DAYS = 30;
 const accountPath = (email, suffix = "") => `/api/accounts/${encodeURIComponent(email)}${suffix}`;
 
 function toastResult(api, res, okText, okKind = "ok") {
@@ -74,7 +78,7 @@ function smartRotateToastKind(s) {
 }
 
 function handleSmartRotateResult(api, res) {
-  if (res.status === 404) {
+  if (res.status === HTTP_NOT_FOUND) {
     api.showToast?.("Smart rotate CI endpoint is not enabled on this server version yet.", "warn");
     return;
   }
@@ -265,12 +269,16 @@ function buildQueryMethods(api) {
   return {
     fetchOldCredentials: async () => {
       const res = await safeGet(api, "/api/old-credentials");
-      return res.status === 401 ? null : res.ok ? res.data : { failed: res.status || true };
+      return res.status === HTTP_UNAUTHORIZED
+        ? null
+        : res.ok
+          ? res.data
+          : { failed: res.status || true };
     },
     fetchLaneHistory: async () => {
-      const since = new Date(Date.now() - 30 * 86400000).toISOString();
+      const since = new Date(Date.now() - LANE_HISTORY_DAYS * MS_PER_DAY).toISOString();
       const res = await safeGet(api, `/api/lane-history?since=${encodeURIComponent(since)}`);
-      return res.status === 401
+      return res.status === HTTP_UNAUTHORIZED
         ? { ok: false }
         : res.ok
           ? { ok: true, entries: res.data }
@@ -324,7 +332,7 @@ function reportSettingsSaveOutcome(api, calls) {
     api.showToast?.(`Saved ${savedWhat} settings to config.json.`, "ok");
     return true;
   }
-  if (failedCalls.every((item) => item.res?.status === 404)) {
+  if (failedCalls.every((item) => item.res?.status === HTTP_NOT_FOUND)) {
     api.showToast?.("Saved locally (server settings endpoint not enabled yet).", "ok");
     return true;
   }

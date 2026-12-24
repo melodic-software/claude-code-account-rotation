@@ -13,6 +13,8 @@ import { limitStopGate } from "./roles.js";
 
 const BROWSERS = ["", "chrome", "edge", "brave"];
 const OTHER = "other";
+const TOAST_LONG_MS = 8000;
+const TOAST_DEFAULT_MS = 6000;
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -213,7 +215,8 @@ export function pushToast(host, text, kind, options) {
   item.appendChild(el("span", "toast-text", text));
 
   const actions = el("div", "toast-actions");
-  const duration = options?.duration || (kind === "error" || options?.onAction ? 8000 : 6000);
+  const duration =
+    options?.duration || (kind === "error" || options?.onAction ? TOAST_LONG_MS : TOAST_DEFAULT_MS);
   let timer = null;
   let dismissed = false;
 

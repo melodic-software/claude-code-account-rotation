@@ -80,7 +80,7 @@ public sealed class RemotePeerSwitchTests
 
         using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, intercept: response =>
         {
-            if (response.Operation == "POST /api/peer/v2/import")
+            if (response.Operation == "POST /api/peer/import")
             {
                 PeerV2Protocol.PeerV2ImportAnswerView view = JsonSerializer.Deserialize<PeerV2Protocol.PeerV2ImportAnswerView>(
                     response.Response.Payload.Span, PeerV2Protocol.JsonOptions)!;
@@ -117,7 +117,7 @@ public sealed class RemotePeerSwitchTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/v2/import/commit"));
+        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import/commit"));
         await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
         TargetId target = new(_laptopMachine, RemoteLocalSide);
@@ -148,7 +148,7 @@ public sealed class RemotePeerSwitchTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/v2/import"));
+        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import"));
         await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
         TargetId target = new(_laptopMachine, RemoteLocalSide);
@@ -179,7 +179,7 @@ public sealed class RemotePeerSwitchTests
         string overrideAppVersion = "0.0.0-drifted";
         using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, intercept: item =>
         {
-            if (item.Operation == "GET /api/peer/v2/dashboard")
+            if (item.Operation == "GET /api/peer/dashboard")
             {
                 PeerV2Protocol.PeerV2DashboardView view = JsonSerializer.Deserialize<PeerV2Protocol.PeerV2DashboardView>(
                     item.Response.Payload.Span, PeerV2Protocol.JsonOptions)!;
@@ -701,7 +701,7 @@ public sealed class RemotePeerSwitchTests
         await CredentialFiles.WriteAsync(laptop.LiveDirectory, "refresh-a", Token);
         await laptop.WriteStateFileAsync(Outgoing, Token);
 
-        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/v2/import"));
+        using LeaderHarness desktop = new(desktopKeys, laptopKeys, laptop, dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import"));
         await desktop.SeedParkedAsync(Incoming, "refresh-b", Token);
 
         TargetId target = new(_laptopMachine, RemoteLocalSide);

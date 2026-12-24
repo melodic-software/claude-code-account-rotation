@@ -65,7 +65,7 @@ public sealed class RemoteSideReleaseTests
         Result<PeerTransportResponse, string> response = await desktopTransport.SendAsync(
             new PeerTransportRequest(
                 new TargetId(InProcessPeerMesh.LaptopId, SideName.Wsl),
-                "POST /api/peer/v2/remote-release",
+                "POST /api/peer/remote-release",
                 payload,
                 mesh.Desktop.Clock.GetUtcNow()),
             Token);
@@ -93,14 +93,14 @@ public sealed class RemoteSideReleaseTests
 
         byte[] missingSidePayload = Encoding.UTF8.GetBytes("{}");
         Result<PeerTransportResponse, string> missingSideResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", missingSidePayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", missingSidePayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         missingSideResponse.IsSuccess.ShouldBeTrue();
         missingSideResponse.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
 
         byte[] nativePayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = PeerV2ImportHandler.LocalSideName.Value }.ToJsonString());
         Result<PeerTransportResponse, string> nativeResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", nativePayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", nativePayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         nativeResponse.IsSuccess.ShouldBeTrue();
         nativeResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -109,14 +109,14 @@ public sealed class RemoteSideReleaseTests
 
         byte[] unauthorizedPayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = "ubuntu" }.ToJsonString());
         Result<PeerTransportResponse, string> unauthorizedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", unauthorizedPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unauthorizedPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         unauthorizedResponse.IsSuccess.ShouldBeTrue();
         unauthorizedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
 
         byte[] unknownChildPayload = Encoding.UTF8.GetBytes(new JsonObject { ["side"] = SideName.Wsl.Value }.ToJsonString());
         Result<PeerTransportResponse, string> unknownChildResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         unknownChildResponse.IsSuccess.ShouldBeTrue();
         unknownChildResponse.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
@@ -126,7 +126,7 @@ public sealed class RemoteSideReleaseTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         Result<PeerTransportResponse, string> pausedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         pausedResponse.IsSuccess.ShouldBeTrue();
         pausedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -137,7 +137,7 @@ public sealed class RemoteSideReleaseTests
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         Result<PeerTransportResponse, string> peerPausedResponse = await desktopTransport.SendAsync(
-            new PeerTransportRequest(laptopTarget, "POST /api/peer/v2/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
+            new PeerTransportRequest(laptopTarget, "POST /api/peer/remote-release", unknownChildPayload, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         peerPausedResponse.IsSuccess.ShouldBeTrue();
         peerPausedResponse.Value.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -183,8 +183,8 @@ public sealed class RemoteSideReleaseTests
         okBody["machine"]!.GetValue<string>().ShouldBe("laptop-01");
         okBody["side"]!.GetValue<string>().ShouldBe("wsl");
         okBody["parkedAs"]!.GetValue<string>().ShouldBe(HeldEmail);
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
-        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/v2/sync");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/remote-release");
+        mesh.SentRequests.ShouldContain(static req => req.Operation == "POST /api/peer/sync");
 
         PeerTelemetrySnapshot? synced = mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>()
             .TryGet(InProcessPeerMesh.LaptopId);
@@ -203,7 +203,7 @@ public sealed class RemoteSideReleaseTests
             Token);
         unconfiguredSide.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-release"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-release"
             ? new PeerTransportResponse(StatusCodes.Status404NotFound, """{"error":"not found"}"""u8.ToArray())
             : null;
         using HttpResponseMessage legacyPeer = await desktopClient.PostAsync(
@@ -215,7 +215,7 @@ public sealed class RemoteSideReleaseTests
         legacyBody["refusal"]!.GetValue<string>().ShouldBe("ReleaseUnsupported");
         legacyBody["message"]!.GetValue<string>().ShouldBe("Update the remote peer to release sides remotely.");
 
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-release"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-release"
             ? new PeerTransportResponse(StatusCodes.Status500InternalServerError, """{"error":"internal error"}"""u8.ToArray())
             : null;
         using HttpResponseMessage upstream500 = await desktopClient.PostAsync(
@@ -252,7 +252,7 @@ public sealed class RemoteSideReleaseTests
         refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         body["refusal"]!.GetValue<string>().ShouldBe("ReleaseUnsupported");
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/remote-release");
     }
 
     [Fact]
@@ -272,7 +272,7 @@ public sealed class RemoteSideReleaseTests
         machinePaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject machinePausedBody = (await machinePaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         machinePausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/remote-release");
 
         (await desktopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = false }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -287,7 +287,7 @@ public sealed class RemoteSideReleaseTests
         peerPaused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonObject peerPausedBody = (await peerPaused.Content.ReadFromJsonAsync<JsonObject>(Token))!;
         peerPausedBody["refusal"]!.GetValue<string>().ShouldBe("SyncPaused");
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/remote-release");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/remote-release");
     }
 
     [Fact]

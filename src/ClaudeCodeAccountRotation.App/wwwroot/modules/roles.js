@@ -71,14 +71,21 @@ export function ciTag(roster) {
   return roster && (roster.ciTokenGeneratedOn || (roster.ciRoles || []).length) ? "CI" : null;
 }
 
+const MS_PER_DAY = 86400000;
+const TOKEN_EXPIRY_DAYS = 365;
+const TOKEN_WARN_DAYS = 30;
+const MAX_RESET_DAY_OF_MONTH = 31;
+const ASSIGN_ALERT_PREFIX = "Assign ";
+const HIGH_LIMIT_PERCENT = 90;
+
 function tokenLife(setOn, at) {
   const made = Date.parse(`${setOn}T00:00:00Z`);
   if (Number.isNaN(made)) {
     return null;
   }
-  const expires = new Date(made + 365 * 86400000);
-  const days = Math.floor((expires.getTime() - at) / 86400000);
-  const tone = days < 0 ? "crit" : days <= 30 ? "warn" : null;
+  const expires = new Date(made + TOKEN_EXPIRY_DAYS * MS_PER_DAY);
+  const days = Math.floor((expires.getTime() - at) / MS_PER_DAY);
+  const tone = days < 0 ? "crit" : days <= TOKEN_WARN_DAYS ? "warn" : null;
   return { expires, days, tone };
 }
 
@@ -256,7 +263,7 @@ export function changedApiCreditResetDay(roster, raw) {
     return current === null ? { changed: false } : { changed: true, value: null };
   }
   const parsed = Number(trimmed);
-  if (!/^\d+$/.test(trimmed) || parsed < 1 || parsed > 31) {
+  if (!/^\d+$/.test(trimmed) || parsed < 1 || parsed > MAX_RESET_DAY_OF_MONTH) {
     return { error: "API credit reset day must be a whole number between 1 and 31." };
   }
   return parsed === current ? { changed: false } : { changed: true, value: parsed };
@@ -489,7 +496,9 @@ export function alertLines(alerts, accounts) {
 
 export function alertRole(label) {
   const end = label.lastIndexOf(" to best spare ");
-  return label.indexOf("Assign ") === 0 && end > 7 ? label.slice(7, end) : label;
+  return label.indexOf(ASSIGN_ALERT_PREFIX) === 0 && end > ASSIGN_ALERT_PREFIX.length
+    ? label.slice(ASSIGN_ALERT_PREFIX.length, end)
+    : label;
 }
 
 export function bestSpareActions(alerts, accounts) {
@@ -595,7 +604,7 @@ function accountLimitStopLines(from, account) {
   }
   const lines = [];
   for (const limit of known) {
-    if (limit.windowReset || limit.percent < 90) {
+    if (limit.windowReset || limit.percent < HIGH_LIMIT_PERCENT) {
       continue;
     }
     const reset = limit.resetsAt ? `, resets ${new Date(limit.resetsAt).toLocaleString()}` : "";

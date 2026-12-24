@@ -7,6 +7,10 @@ import { pathToFileURL } from "node:url";
 const DEFAULT_URL = "http://127.0.0.1:48299";
 const DEFAULT_MAX_LATENCY_MS = 2000;
 const DEFAULT_TIMEOUT_MS = 10000;
+const DEFAULT_HTTP_PORT = 80;
+const HTTP_OK = 200;
+const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
 const VALID_ROLES = new Set(["auto", "leader", "follower"]);
 
 export const USAGE = [
@@ -70,15 +74,21 @@ export function parseInstanceFile(contents) {
 
 const VALUE_FLAG_HANDLERS = {
   "--url": (value) => {
-    if (!value) throw new Error("--url requires a value");
+    if (!value) {
+      throw new Error("--url requires a value");
+    }
     return ["explicitUrl", normalizeBaseUrl(value)];
   },
   "--instance-file": (value) => {
-    if (!value) throw new Error("--instance-file requires a path");
+    if (!value) {
+      throw new Error("--instance-file requires a path");
+    }
     return ["instanceFile", value];
   },
   "--token-env": (value) => {
-    if (!value) throw new Error("--token-env requires a variable name");
+    if (!value) {
+      throw new Error("--token-env requires a variable name");
+    }
     return ["tokenEnv", value];
   },
   "--role": (value) => {
@@ -88,11 +98,15 @@ const VALUE_FLAG_HANDLERS = {
     return ["role", value];
   },
   "--max-latency-ms": (value) => {
-    if (value === undefined) throw new Error("--max-latency-ms requires a number");
+    if (value === undefined) {
+      throw new Error("--max-latency-ms requires a number");
+    }
     return ["maxLatencyMs", parsePositiveNumber(value, "--max-latency-ms")];
   },
   "--timeout-ms": (value) => {
-    if (value === undefined) throw new Error("--timeout-ms requires a number");
+    if (value === undefined) {
+      throw new Error("--timeout-ms requires a number");
+    }
     return ["timeoutMs", parsePositiveNumber(value, "--timeout-ms")];
   },
 };
@@ -110,7 +124,9 @@ function collectVerifyFlags(args) {
       continue;
     }
     const handler = Object.hasOwn(VALUE_FLAG_HANDLERS, token) ? VALUE_FLAG_HANDLERS[token] : null;
-    if (!handler) throw new Error(`Unknown option: ${token}`);
+    if (!handler) {
+      throw new Error(`Unknown option: ${token}`);
+    }
     i += 1;
     const [key, val] = handler(args[i]);
     given.set(key, val);
@@ -183,7 +199,7 @@ export function validateSecurityHeaders(headers) {
 }
 
 export function validateHealthPayload({ status, headers, text, latencyMs, maxLatencyMs }) {
-  if (status !== 200) {
+  if (status !== HTTP_OK) {
     return `Expected /healthz status 200, got ${status}`;
   }
   const headerErr = validateSecurityHeaders(headers);
@@ -204,7 +220,7 @@ export function validateHealthPayload({ status, headers, text, latencyMs, maxLat
 }
 
 export function validateDashboardShell({ status, headers, html, requireEmptyToken = true }) {
-  if (status !== 200) {
+  if (status !== HTTP_OK) {
     return `Expected / status 200, got ${status}`;
   }
   const headerErr = validateSecurityHeaders(headers);
@@ -230,7 +246,7 @@ export function validateDashboardShell({ status, headers, html, requireEmptyToke
 }
 
 export function validateStaticAsset({ status, headers, body, expectedMimeSubstring, label }) {
-  if (status !== 200) {
+  if (status !== HTTP_OK) {
     return `Expected ${label} status 200, got ${status}`;
   }
   const headerErr = validateSecurityHeaders(headers);
@@ -248,7 +264,7 @@ export function validateStaticAsset({ status, headers, body, expectedMimeSubstri
 }
 
 export function validateUnauthRejection({ status, json }) {
-  if (status !== 401) {
+  if (status !== HTTP_UNAUTHORIZED) {
     return `Expected unauthenticated /api/dashboard status 401, got ${status}`;
   }
   if (json?.error !== "unauthorized") {
@@ -258,7 +274,7 @@ export function validateUnauthRejection({ status, json }) {
 }
 
 export function validateHostGuard({ status, json }) {
-  if (status !== 400) {
+  if (status !== HTTP_BAD_REQUEST) {
     return `Expected non-loopback Host guard status 400, got ${status}`;
   }
   if (json !== null && (typeof json?.error !== "string" || json.error.length === 0)) {
@@ -387,7 +403,7 @@ export function buildInvalidHostRequestOptions(baseUrl, timeoutMs = DEFAULT_TIME
     rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
   return {
     hostname,
-    port: Number(parsed.port || 80),
+    port: Number(parsed.port || DEFAULT_HTTP_PORT),
     path: "/healthz",
     method: "GET",
     timeout: timeoutMs,
@@ -504,7 +520,7 @@ function runAuthenticatedJsonCheck(connection, name, route, validator) {
     route,
     options: { headers: authHeaders },
     validate: ({ status, latencyMs, text }) => {
-      if (status !== 200) {
+      if (status !== HTTP_OK) {
         return `Expected ${route} status 200, got ${status}`;
       }
       if (latencyMs > maxLatencyMs) {
@@ -605,9 +621,9 @@ export async function verifyLiveInstance({
       ["static-app-js", "/app.js", "javascript"],
       ["static-app-css", "/app.css", "css"],
     ];
-    for (const [name, route, expectedMimeSubstring] of staticAssets) {
-      checks.push(
-        await runFetchCheck(connection, {
+    const staticAssetChecks = await Promise.all(
+      staticAssets.map(([name, route, expectedMimeSubstring]) =>
+        runFetchCheck(connection, {
           name,
           route,
           validate: ({ status, headers, text }) =>
@@ -619,8 +635,9 @@ export async function verifyLiveInstance({
               label: route,
             }),
         }),
-      );
-    }
+      ),
+    );
+    checks.push(...staticAssetChecks);
 
     const leaderChecks = [
       ["api-sides", "/api/sides", validateSidesPayload],
@@ -628,9 +645,12 @@ export async function verifyLiveInstance({
       ["api-browser-profiles", "/api/browser-profiles", validateBrowserProfilesPayload],
       ["api-remote-control", "/api/remote-control", validateRemoteControlPayload],
     ];
-    for (const [name, route, validator] of leaderChecks) {
-      checks.push(await runAuthenticatedJsonCheck(connection, name, route, validator));
-    }
+    const leaderCheckResults = await Promise.all(
+      leaderChecks.map(([name, route, validator]) =>
+        runAuthenticatedJsonCheck(connection, name, route, validator),
+      ),
+    );
+    checks.push(...leaderCheckResults);
   } else if (detectedRole === "follower") {
     checks.push(await runUnauthRejectionCheck(connection, "unauth-root-rejected", "/"));
 

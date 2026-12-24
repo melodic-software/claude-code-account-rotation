@@ -3,13 +3,6 @@ using System.Text.Json;
 
 namespace ClaudeCodeAccountRotation.Core.Quota;
 
-/// <summary>
-/// Reads the usage response's <c>limits[]</c> array and <c>extra_usage</c>
-/// block, and nothing else. The response also carries codenamed top-level
-/// buckets that are undocumented, mostly null, and free to change; naming one
-/// here would make the dashboard break the week Anthropic renames it, so every
-/// bucket the cards render comes from the generic array.
-/// </summary>
 public static class UsageResponseParser
 {
     public static Result<IReadOnlyList<UsageLimit>, string> ParseLimits(JsonElement body)
@@ -81,7 +74,6 @@ public static class UsageResponseParser
         _ => LimitKind.Unknown,
     };
 
-    /// <summary>The scoped bucket's label, from <c>scope.model.display_name</c>.</summary>
     private static string? ScopeDisplayName(JsonElement entry) =>
         entry.TryGetProperty("scope", out JsonElement scope) && scope.ValueKind == JsonValueKind.Object
         && scope.TryGetProperty("model", out JsonElement model) && model.ValueKind == JsonValueKind.Object

@@ -2,10 +2,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>
-/// Which listed key a stored key is: <see cref="Key"/> when found, else null
-/// with the <see cref="Reason"/> it cannot be told.
-/// </summary>
 public sealed record KeyHintMatch
 {
     private KeyHintMatch(ListedApiKey? key, string? reason)
@@ -23,15 +19,9 @@ public sealed record KeyHintMatch
     public static KeyHintMatch CannotTell(string reason) => new(null, reason);
 }
 
-/// <summary>
-/// Finds a stored key in the Admin API's listing by its <c>partial_key_hint</c>,
-/// shown as a prefix, <c>...</c>, and a suffix (the documented example ends <c>R2D...igAA</c>).
-/// No spec or collision rule for the hint is published, so this fails closed:
-/// a key is found only when exactly one hint fits it and every listed hint
-/// could be read, since an unreadable one might be the same key.
-/// </summary>
 public static class PartialKeyHint
 {
+    // partial_key_hint example: https://platform.claude.com/docs/en/api/beta/organization/api_keys/list
     private const string Elision = "...";
 
     public static KeyHintMatch Match(string key, IEnumerable<ListedApiKey> listed)
@@ -62,7 +52,6 @@ public static class PartialKeyHint
         };
     }
 
-    /// <summary>Whether the hint fits the key, or null when the hint is missing or not prefix, <c>...</c>, suffix.</summary>
     private static bool? Fits(string? hint, string key)
     {
         if (hint is null)

@@ -3,15 +3,6 @@ using System.Text.Json;
 
 namespace ClaudeCodeAccountRotation.Core.Quota;
 
-/// <summary>
-/// Reads an instant out of JSON written by something else. Both the usage
-/// endpoint and the statusline tee write one as either epoch seconds or an
-/// ISO-8601 string, and both are values this tool does not control:
-/// <see cref="DateTimeOffset.FromUnixTimeSeconds"/> throws outside its own
-/// range, so a number far enough from now would otherwise turn one line of a
-/// file another process wrote into a failed page. Anything unreadable, absent,
-/// or out of range is an absent instant.
-/// </summary>
 public static class JsonInstant
 {
     private static readonly long _earliest = DateTimeOffset.MinValue.ToUnixTimeSeconds();

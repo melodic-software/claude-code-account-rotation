@@ -354,7 +354,7 @@ internal sealed partial class QuotaRefresh
         Result<PeerTransportResponse, string> response = await _peerTransport!.SendAsync(
             new PeerTransportRequest(
                 new TargetId(peer.Machine, SideName.Windows),
-                "POST /api/peer/v2/refresh",
+                "POST /api/peer/refresh",
                 payload,
                 _timeProvider.GetUtcNow()),
             stopping);

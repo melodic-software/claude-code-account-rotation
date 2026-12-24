@@ -4,7 +4,6 @@ using System.Text;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>Components bound into a signed peer-v2 request's canonical bytes.</summary>
 public sealed record CanonicalRequestInput
 {
     public required string Method { get; init; }
@@ -20,10 +19,6 @@ public sealed record CanonicalRequestInput
     public required string TargetMachine { get; init; }
 }
 
-/// <summary>
-/// Deterministic canonical request byte builder and clock-skew guard for
-/// authenticated peer-to-peer HTTP requests.
-/// </summary>
 public static class SignedRequestCanonicalizer
 {
     private const int Sha256HexLength = 64;

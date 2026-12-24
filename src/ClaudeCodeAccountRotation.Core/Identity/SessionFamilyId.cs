@@ -2,20 +2,12 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
-/// <summary>
-/// A validated identifier for one independent OAuth session family of an account
-/// (for example <c>default</c>, <c>s2</c>, <c>s3</c>). Restricted to lowercase
-/// ASCII letters, digits, and hyphens starting with a letter or digit so it is
-/// safe as both a path segment and a wire identifier across platforms.
-/// </summary>
 public readonly record struct SessionFamilyId(string Value)
 {
     public const int MaximumLength = 32;
 
-    /// <summary>The primary session family stored directly in an account's root folder.</summary>
     public static SessionFamilyId Default { get; } = new("default");
 
-    /// <summary>Whether this identifier names the primary (<c>default</c>) session family.</summary>
     public bool IsDefault => string.Equals(Value, Default.Value, StringComparison.Ordinal);
 
     public static Result<SessionFamilyId, string> Parse(string value)

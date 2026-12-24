@@ -160,9 +160,10 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
   return {
     state,
     async ready() {
-      for (let i = 0; i < 10; i += 1) {
-        await new Promise((r) => setImmediate(r));
-      }
+      await Array.from({ length: 10 }).reduce(
+        (chain) => chain.then(() => new Promise((r) => setImmediate(r))),
+        Promise.resolve(),
+      );
       booted = true;
       state.toasts.length = 0;
       state.confirms.length = 0;

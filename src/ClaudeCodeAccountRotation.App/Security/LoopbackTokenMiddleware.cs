@@ -37,7 +37,7 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        if (context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal))
+        if (context.Request.Path.StartsWithSegments("/api/peer", StringComparison.Ordinal))
         {
             if (await AuthenticatePeerAsync(context))
             {

@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.14.0] - 2026-12-23
+
+### Changed
+
+- **Unversioned `/api/peer/*` mesh routes with `X-Ccar-Protocol-Version: 2` header negotiation:**
+  - Moved all peer-to-peer mesh HTTP routes from `/api/peer/v2/*` to `/api/peer/*` across server
+    routing (`PeerV2Endpoints`), loopback/mesh middlewares (`LoopbackHostMiddleware`,
+    `LoopbackTokenMiddleware`), `DirectMeshHttpsTransport`, `RemotePeerDrainClient`, and all
+    outbound fleet callers.
+  - Added the `X-Ccar-Protocol-Version: 2` header (`PeerAuthHeaders.ProtocolVersionHeader`) to
+    every outbound peer HTTP request and enforced it in `PeerRequestAuthenticator`, rejecting
+    missing or incompatible protocol versions with `426 Upgrade Required` and malformed values with
+    `400 Bad Request`.
+  - Hardened parked-family pull ack recovery (`ParkedFamilyHandoffService`) to discard a staged
+    credential pair only on explicit hand-off refusals (`handoffRefusal: true`, `reclaimed: true`,
+    or `retired: true`), preserving quarantined logins across mixed-version upgrade windows if a
+    peer returns a host/routing `400`, `404`, or `426` during replay.
+  - Preserved all existing cryptographic domain separators (`ccar-peer-v2:*`, `peer-v2-import:*`,
+    `peer-v2-export:*`, `peer-v2-family-pull:*`) and local state filenames
+    (`state/peer-v2-pending-patch.json`, `state/peer-v2-import-receipts.json`) unchanged so existing
+    Desktop ↔ Laptop paired keys and on-disk state remain valid across upgrade.
+  - **Upgrade note:** Because `/api/peer/v2/*` routes are removed cleanly in this release, allow any
+    in-flight parked-family hand-offs to finish and upgrade paired machines (such as Desktop and
+    Laptop) together to `v3.14.0`.
+
 ## [3.13.0] - 2026-12-23
 
 ### Added

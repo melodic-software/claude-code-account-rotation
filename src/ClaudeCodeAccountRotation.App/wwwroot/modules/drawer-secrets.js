@@ -30,6 +30,7 @@ import {
 } from "./roles.js";
 
 const CONSOLE_KEY_NAME = "github-actions";
+const CI_SESSION_POLL_MS = 2000;
 
 function keyKind(admin) {
   if (admin) {
@@ -358,7 +359,7 @@ export function buildGenerateCiTokenPanel(ctx) {
   async function settleCiToken(id, session) {
     if (session.state === "Pending") {
       status.textContent = "Still working: waiting on claude setup-token and gh...";
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, CI_SESSION_POLL_MS));
       const next = await api.send(`/api/ci-token-sessions/${encodeURIComponent(id)}`, "GET");
       if (!next.ok) {
         status.textContent = refused(next.body);

@@ -29,6 +29,15 @@ function buttonNamed(dom, name) {
   return dom.findAll((node) => node.tagName === "BUTTON" && node.collectText().trim() === name)[0];
 }
 
+async function clickButtonsSequentially(container, names, index = 0) {
+  if (index >= names.length) {
+    return;
+  }
+  buttonNamed(container, names[index]).dispatch("click");
+  await settle();
+  await clickButtonsSequentially(container, names, index + 1);
+}
+
 async function firePeerActions(ok) {
   const { buildPairedMachinesCard, buildThisMachineCard } = await loadMod("views/fleet-peers.js");
   const peer = {
@@ -72,10 +81,7 @@ async function firePeerActions(ok) {
   const paired = buildPairedMachinesCard(options);
   const [scope, target] = paired.findAll((node) => node.tagName === "SELECT");
   scope.dispatch("change");
-  for (const name of ["Pause", "Remove", "Switch", "Release"]) {
-    buttonNamed(paired, name).dispatch("click");
-    await settle();
-  }
+  await clickButtonsSequentially(paired, ["Pause", "Remove", "Switch", "Release"]);
   return {
     toasts: api.toasts,
     reloads,

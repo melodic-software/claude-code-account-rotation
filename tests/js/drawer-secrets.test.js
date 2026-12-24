@@ -26,10 +26,11 @@ async function withPanels(run) {
   }
 }
 
-async function settle() {
-  for (let i = 0; i < 6; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+function settle() {
+  return Array.from({ length: 6 }).reduce(
+    (chain) => chain.then(() => new Promise((resolve) => setImmediate(resolve))),
+    Promise.resolve(),
+  );
 }
 
 function byTag(node, tagName) {
