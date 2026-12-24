@@ -13,7 +13,6 @@ using ClaudeCodeAccountRotation.App.Mcp;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core;
@@ -385,9 +384,7 @@ public sealed class Pr770Round2RegressionTests
         quota.RecordSnapshot(WeeklySnapshot(hot, now, 99.0, now.AddDays(2)));
         quota.RecordSnapshot(WeeklySnapshot(spare, now, 5.0, now.AddDays(2)));
 
-        string baseUrl = client.BaseAddress!.ToString().TrimEnd('/');
-        string loopbackToken = factory.Services.GetRequiredService<InstanceLock>().Token;
-        var mcp = new McpStdioServer(client, () => (baseUrl, loopbackToken));
+        McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
 
         JsonObject? listResp = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", Token);
         JsonObject smartRotateDef = listResp!["result"]!["tools"]!.AsArray()
@@ -398,8 +395,7 @@ public sealed class Pr770Round2RegressionTests
         JsonObject? defaultCall = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"smart_rotate_ci","arguments":{"targetAccount":"sneaky@example.com","allowLiveOverlap":true,"sourceAccount":"hot@example.com"}}}""",
             Token);
-        defaultCall!["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode defaultBody = JsonNode.Parse(defaultCall["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode defaultBody = McpToolCalls.ToolBody(defaultCall);
         defaultBody["dryRun"]!.GetValue<bool>().ShouldBeTrue();
         defaultBody["targetAccount"]!.GetValue<string>().ShouldNotBe("sneaky@example.com");
         factory.Secrets.Sets.ShouldBeEmpty();
@@ -407,8 +403,7 @@ public sealed class Pr770Round2RegressionTests
         JsonObject? blockedWrite = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"smart_rotate_ci","arguments":{"dryRun":false,"requeueFailedRuns":false}}}""",
             Token);
-        blockedWrite!["result"]!["isError"]!.GetValue<bool>().ShouldBeTrue();
-        JsonNode blockedBody = JsonNode.Parse(blockedWrite["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode blockedBody = McpToolCalls.ToolBody(blockedWrite, isError: true);
         blockedBody["refusal"]!.GetValue<string>().ShouldBe("McpSmartRotateDisabled");
         factory.Secrets.Sets.ShouldBeEmpty();
 

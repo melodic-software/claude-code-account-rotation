@@ -25,10 +25,7 @@ public sealed class PeerAutomationMcpParityTests
     {
         await using var factory = new AppFactory();
         using HttpClient client = factory.CreateClient();
-        string token = factory.Services.GetRequiredService<InstanceLock>().Token;
-        string baseUrl = client.BaseAddress!.ToString().TrimEnd('/');
-
-        var mcp = new McpStdioServer(client, () => (baseUrl, token));
+        McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
         JsonObject? response = await mcp.HandleLineAsync(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
             Token);
@@ -65,14 +62,12 @@ public sealed class PeerAutomationMcpParityTests
         string desktopToken = mesh.Desktop.Services.GetRequiredService<InstanceLock>().Token;
         string desktopUrl = desktopClient.BaseAddress!.ToString().TrimEnd('/');
 
-        var mcp = new McpStdioServer(desktopClient, () => (desktopUrl, desktopToken));
+        McpStdioServer mcp = McpToolCalls.ServerFor(mesh.Desktop, desktopClient);
 
         JsonObject? statusResp = await mcp.HandleLineAsync(
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{\"machine\":\"laptop-01\"}}}",
             Token);
-        statusResp.ShouldNotBeNull();
-        statusResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode statusJson = JsonNode.Parse(statusResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode statusJson = McpToolCalls.ToolBody(statusResp);
         statusJson["machineId"]!.GetValue<string>().ShouldBe("laptop-01");
         statusJson["activeSides"]!.AsArray()
             .Any(static s => s is JsonObject o && o["account"]?.GetValue<string>() == "laptop-live@example.com")
@@ -106,17 +101,13 @@ public sealed class PeerAutomationMcpParityTests
                 },
             }.ToJsonString(),
             Token);
-        cachedResp.ShouldNotBeNull();
-        cachedResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode cachedJson = JsonNode.Parse(cachedResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode cachedJson = McpToolCalls.ToolBody(cachedResp);
         cachedJson["notModified"]!.GetValue<bool>().ShouldBeTrue();
 
         JsonObject? diagResp = await mcp.HandleLineAsync(
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_diagnostics\",\"arguments\":{\"machine\":\"laptop-01\",\"limit\":5}}}",
             Token);
-        diagResp.ShouldNotBeNull();
-        diagResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode diagJson = JsonNode.Parse(diagResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode diagJson = McpToolCalls.ToolBody(diagResp);
         diagJson["machineId"]!.GetValue<string>().ShouldBe("laptop-01");
         diagJson["health"]!["status"]!.GetValue<string>().ShouldBe("Healthy");
         diagJson["entries"]!.AsArray()

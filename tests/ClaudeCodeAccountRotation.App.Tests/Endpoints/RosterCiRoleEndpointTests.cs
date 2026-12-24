@@ -12,6 +12,8 @@ public sealed class RosterCiRoleEndpointTests
     private const string LiveEmail = "live@example.com";
     private const string NewEmail = "new@example.com";
 
+    private static readonly AccountEmail _newAccount = AccountEmail.Parse(NewEmail).Value;
+    private static readonly AccountEmail _otherAccount = AccountEmail.Parse("other@example.com").Value;
     private static readonly Uri _accounts = new("/api/accounts", UriKind.Relative);
     private static readonly CiRole _automations = new("AUTOMATIONS", CiSecretScope.Organization, "octo");
     private static readonly CiRole _reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
@@ -31,7 +33,7 @@ public sealed class RosterCiRoleEndpointTests
     private static async Task<RosterEntry> StoredAsync(AppFactory factory, CancellationToken cancellationToken)
     {
         using RosterFile file = new(factory.AppData);
-        return (await file.ReadAsync(cancellationToken)).Find(AccountEmail.Parse(NewEmail).Value)!;
+        return (await file.ReadAsync(cancellationToken)).Find(_newAccount)!;
     }
 
     private static async Task<HttpResponseMessage> PatchAsync(HttpClient client, string json)
@@ -46,7 +48,7 @@ public sealed class RosterCiRoleEndpointTests
     private static async Task AddThenClaimAsync(AppFactory factory, HttpClient client, Func<RosterEntry, RosterEntry> claim, string via = LaneVia.Edit)
     {
         await client.PostAsJsonAsync(_accounts, new { email = NewEmail }, TestContext.Current.CancellationToken);
-        await SeedAsync(factory, roster => roster.With(claim(roster.Find(AccountEmail.Parse(NewEmail).Value)!)), via);
+        await SeedAsync(factory, roster => roster.With(claim(roster.Find(_newAccount)!)), via);
     }
 
     private static Task<Roster> RosterAsync(AppFactory factory) =>
@@ -106,11 +108,9 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         DateTimeOffset assignedAt = new(2026, 10, 6, 9, 0, 0, TimeSpan.Zero);
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)));
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt)), LaneVia.Assign);
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_otherAccount).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt)), LaneVia.Assign);
 
         using HttpResponseMessage response = await PatchAsync(
             client,
@@ -119,10 +119,10 @@ public sealed class RosterCiRoleEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("TokenHalfHeldElsewhere");
         Roster roster = await RosterAsync(factory);
-        roster.Find(a)!.CiRoles.ShouldBeEmpty();
-        roster.Find(b)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
+        roster.Find(_newAccount)!.CiRoles.ShouldBeEmpty();
+        roster.Find(_otherAccount)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
         List<(string?, string?)> moves = await MovesAsync(client);
-        moves.ShouldNotContain((b.Value, a.Value));
+        moves.ShouldNotContain((_otherAccount.Value, _newAccount.Value));
     }
 
     [Fact]
@@ -130,18 +130,16 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         DateTimeOffset assignedAt = new(2026, 1, 15, 9, 0, 0, TimeSpan.Zero);
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)));
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 1, 15), assignedAt)), LaneVia.Assign);
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_otherAccount).ClaimingToken(_automations, new DateOnly(2026, 1, 15), assignedAt)), LaneVia.Assign);
 
         using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         Roster roster = await RosterAsync(factory);
-        roster.Find(a)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
-        roster.Find(b)!.CiRoles.ShouldBeEmpty();
+        roster.Find(_newAccount)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
+        roster.Find(_otherAccount)!.CiRoles.ShouldBeEmpty();
     }
 
     [Fact]
@@ -149,15 +147,13 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         DateTimeOffset assignedAt = new(2026, 10, 6, 9, 0, 0, TimeSpan.Zero);
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)).With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)).With(new RosterEntry(_otherAccount).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt)));
 
         using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await RosterAsync(factory)).Find(b)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
+        (await RosterAsync(factory)).Find(_otherAccount)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6), assignedAt)]);
     }
 
     [Fact]
@@ -165,16 +161,14 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)).With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 1, 15), null)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)).With(new RosterEntry(_otherAccount).ClaimingToken(_automations, new DateOnly(2026, 1, 15), null)));
 
         using HttpResponseMessage response = await PatchAsync(client, RepairAutomations);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         Roster roster = await RosterAsync(factory);
-        roster.Find(a)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
-        roster.Find(b)!.CiRoles.ShouldBeEmpty();
+        roster.Find(_newAccount)!.CiRoles.ShouldBe([new CiRoleAssignment(_automations, new DateOnly(2026, 10, 6))]);
+        roster.Find(_otherAccount)!.CiRoles.ShouldBeEmpty();
     }
 
     [Fact]
@@ -182,8 +176,7 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)));
 
         using HttpResponseMessage response = await PatchAsync(
             client,
@@ -201,10 +194,8 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         DateTimeOffset assignedAt = new(2026, 10, 6, 9, 0, 0, TimeSpan.Zero);
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)).With(new RosterEntry(b).ClaimingToken(_reviews, new DateOnly(2026, 10, 6), assignedAt)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)).With(new RosterEntry(_otherAccount).ClaimingToken(_reviews, new DateOnly(2026, 10, 6), assignedAt)));
         string rosterPath = Path.Combine(factory.AppData, RosterFile.FileName);
         string before = await File.ReadAllTextAsync(rosterPath, TestContext.Current.CancellationToken);
         string historyPath = Path.Combine(factory.AppData, LaneHistoryFile.FileName);
@@ -228,7 +219,7 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(AccountEmail.Parse(NewEmail).Value)));
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)));
 
         using HttpResponseMessage response = await PatchAsync(client, json);
 
@@ -241,16 +232,14 @@ public sealed class RosterCiRoleEndpointTests
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
-        AccountEmail a = AccountEmail.Parse(NewEmail).Value;
-        AccountEmail b = AccountEmail.Parse("other@example.com").Value;
         DateOnly january = new(2026, 1, 15);
-        await SeedAsync(factory, roster => roster.With(new RosterEntry(a)
+        await SeedAsync(factory, roster => roster.With(new RosterEntry(_newAccount)
             .ClaimingToken(_automations, january, null).ClaimingKey(_automations, january, null)
             .ClaimingToken(_reviews, january, null).ClaimingKey(_reviews, january, null)));
         DateTimeOffset assignedAt = new(2026, 10, 6, 9, 0, 0, TimeSpan.Zero);
         await SeedAsync(
             factory,
-            roster => roster.With(new RosterEntry(b).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt).ClaimingKey(_automations, new DateOnly(2026, 10, 6), assignedAt)),
+            roster => roster.With(new RosterEntry(_otherAccount).ClaimingToken(_automations, new DateOnly(2026, 10, 6), assignedAt).ClaimingKey(_automations, new DateOnly(2026, 10, 6), assignedAt)),
             LaneVia.Assign);
 
         using HttpResponseMessage stale = await PatchAsync(
@@ -263,14 +252,14 @@ public sealed class RosterCiRoleEndpointTests
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         removed.StatusCode.ShouldBe(HttpStatusCode.OK);
         Roster roster = await RosterAsync(factory);
-        roster.Find(a)!.CiRoles.ShouldBeEmpty();
-        CiRoleAssignment kept = roster.Find(b)!.CiRoles.Single();
+        roster.Find(_newAccount)!.CiRoles.ShouldBeEmpty();
+        CiRoleAssignment kept = roster.Find(_otherAccount)!.CiRoles.Single();
         kept.Role.ShouldBe(_automations);
         kept.TokenSetAt.ShouldBe(assignedAt);
         kept.KeySetAt.ShouldBe(assignedAt);
         List<(string?, string?)> moves = await MovesAsync(client);
-        moves.ShouldContain((a.Value, b.Value));
-        moves.ShouldNotContain((b.Value, a.Value));
+        moves.ShouldContain((_newAccount.Value, _otherAccount.Value));
+        moves.ShouldNotContain((_otherAccount.Value, _newAccount.Value));
     }
 
     [Theory]

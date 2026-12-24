@@ -9,6 +9,7 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -53,9 +54,15 @@ public sealed class SwitchEndpointTests
             NullLogger<ScheduledTaskRemoteControl>.Instance,
             ScheduledTaskRemoteControlTests.Expand)));
 
+    private static Task<HttpResponseMessage> SwitchToBAsync(HttpClient client) =>
+        client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+
+    private static async Task ShouldBeLiveOnAsync(AppFactory factory, string refreshToken) =>
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair(refreshToken).Fingerprint);
+
     private static async Task<JsonObject> SwitchedBodyAsync(HttpClient client)
     {
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
@@ -87,7 +94,7 @@ public sealed class SwitchEndpointTests
         body["now"]!.GetValue<string>().ShouldBe("b@example.com");
         body["parkedAs"]!.GetValue<string>().ShouldBe("a@example.com");
         body["identityMismatchWarning"]!.GetValue<bool>().ShouldBeFalse();
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b");
     }
 
     [Fact]
@@ -148,7 +155,7 @@ public sealed class SwitchEndpointTests
 
             second.StatusCode.ShouldBe(HttpStatusCode.Conflict);
             (await second.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("MutationInProgress");
-            (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+            await ShouldBeLiveOnAsync(factory, "refresh-b");
         }
         finally
         {
@@ -167,7 +174,7 @@ public sealed class SwitchEndpointTests
         factory.RemoteControl.RunningError = "schtasks.exe did not finish within 20 s";
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.RemoteControl.Restarts.ShouldBe(1);
@@ -249,7 +256,7 @@ public sealed class SwitchEndpointTests
         warning.ShouldContain("Access is denied");
         warning.ShouldContain("Stop-ScheduledTask claude-remote-control");
         warning.ShouldContain("Start-ScheduledTask claude-remote-control");
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b");
     }
 
     [Fact]
@@ -412,10 +419,10 @@ public sealed class SwitchEndpointTests
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-a");
     }
 
     [Fact]
@@ -425,7 +432,7 @@ public sealed class SwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Add("Origin", "https://evil.example");
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
@@ -438,7 +445,7 @@ public sealed class SwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Add("Origin", "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
@@ -451,7 +458,7 @@ public sealed class SwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Add("Origin", "http://localhost:" + (port + 1).ToString(CultureInfo.InvariantCulture));
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
@@ -463,7 +470,7 @@ public sealed class SwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Host = "rotation.evil.example";
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
@@ -475,7 +482,7 @@ public sealed class SwitchEndpointTests
         Directory.CreateDirectory(Path.Combine(factory.LiveDirectory, OAuthRefreshLock.DirectoryName));
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("RefreshLockPresent");
@@ -494,12 +501,11 @@ public sealed class SwitchEndpointTests
         RefreshTokenFingerprint marked = CredentialFiles.Pair("refresh-b").Fingerprint;
         quota.RecordLoginDead(paused, marked, factory.Clock.GetUtcNow().AddHours(6));
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         tokens.RefreshTokens.ShouldBe(["refresh-b"]);
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken))
-            .ShouldBe(CredentialFiles.Pair("refresh-b2").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b2");
         quota.IsLoginDead(paused, marked, factory.Clock.GetUtcNow()).ShouldBeFalse();
     }
 
@@ -514,7 +520,7 @@ public sealed class SwitchEndpointTests
             AccountEmail.Parse("b@example.com").Value,
             CredentialFiles.Pair("refresh-b").Fingerprint);
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("TargetLoginExpired");
@@ -530,7 +536,7 @@ public sealed class SwitchEndpointTests
         await factory.ParkedProfileAsync("b@example.com", "refresh-b", TestContext.Current.CancellationToken, loginExpiresAt: factory.Clock.GetUtcNow().AddDays(-1));
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("TargetLoginExpired");
@@ -543,10 +549,10 @@ public sealed class SwitchEndpointTests
         await ExpireParkedAccessTokenAsync(factory);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b");
         factory.Outbound.Requests.ShouldBeEmpty();
     }
 
@@ -564,11 +570,11 @@ public sealed class SwitchEndpointTests
             TestContext.Current.CancellationToken)).ShouldBeTrue();
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("TargetStrandedInRecovery");
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-a");
     }
 
     [Fact]
@@ -580,11 +586,11 @@ public sealed class SwitchEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
         await StartRefreshAndWaitForRequestAsync(factory, client);
 
-        using HttpResponseMessage response = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SwitchToBAsync(client);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.Services.GetRequiredService<QuotaState>().InProgress.ShouldBeFalse();
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b");
     }
 
     [Fact]
@@ -609,7 +615,7 @@ public sealed class SwitchEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         factory.Outbound.Requests.Count.ShouldBe(1);
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-rotated").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-rotated");
     }
 
     [Fact]
@@ -622,17 +628,17 @@ public sealed class SwitchEndpointTests
             .GetRequiredService<CredentialMutationGate>()
             .AcquireAsync(TimeSpan.Zero, TestContext.Current.CancellationToken))
         {
-            using HttpResponseMessage refused = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+            using HttpResponseMessage refused = await SwitchToBAsync(client);
 
             refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
             (await refused.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("MutationInProgress");
-            (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            await ShouldBeLiveOnAsync(factory, "refresh-a");
         }
 
-        using HttpResponseMessage allowed = await client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage allowed = await SwitchToBAsync(client);
 
         allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, TestContext.Current.CancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+        await ShouldBeLiveOnAsync(factory, "refresh-b");
     }
 
     [Fact]
@@ -655,14 +661,14 @@ public sealed class SwitchEndpointTests
 
             arrived.ShouldBeSameAs(holding.Task, "the first switch must reach the park while it still holds the gate");
 
-            using HttpResponseMessage refused = await client.PostAsync(SwitchUri("b@example.com"), content: null, cancellationToken);
+            using HttpResponseMessage refused = await SwitchToBAsync(client);
             refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
             (await refused.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("MutationInProgress");
 
             release.TrySetResult(true);
             using HttpResponseMessage succeeded = await first;
             succeeded.StatusCode.ShouldBe(HttpStatusCode.OK);
-            (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, cancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+            await ShouldBeLiveOnAsync(factory, "refresh-b");
         }
         finally
         {
@@ -701,7 +707,7 @@ public sealed class SwitchEndpointTests
             release.TrySetResult(true);
             using HttpResponseMessage switched = await switching;
             switched.StatusCode.ShouldBe(HttpStatusCode.OK);
-            (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, cancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
+            await ShouldBeLiveOnAsync(factory, "refresh-b");
             (await CredentialFiles.FingerprintAsync(Path.Combine(factory.ProfilesRoot, "a@example.com"), cancellationToken)).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
             (await CredentialFiles.FingerprintAsync(Path.Combine(factory.ProfilesRoot, "b@example.com"), cancellationToken)).ShouldBeNull();
             File.Exists(journal).ShouldBeFalse();
@@ -743,7 +749,7 @@ public sealed class SwitchEndpointTests
     private static void HoldTheGateAfterPark(AppFactory factory, TaskCompletionSource<bool> holding, TaskCompletionSource<bool> release)
     {
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ICredentialPairStore>(provider =>
-            new ParkingGate(provider.GetRequiredService<FileSystemCredentialPairStore>())
+            new DelegatingPairStore(provider.GetRequiredService<FileSystemCredentialPairStore>())
             {
                 AfterParkAsync = async () =>
                 {
@@ -751,33 +757,5 @@ public sealed class SwitchEndpointTests
                     await release.Task;
                 },
             }));
-    }
-
-    private sealed class ParkingGate(ICredentialPairStore inner) : ICredentialPairStore
-    {
-        public Func<Task>? AfterParkAsync { get; init; }
-
-        public Task<CredentialPair?> ReadLiveAsync(CancellationToken cancellationToken) => inner.ReadLiveAsync(cancellationToken);
-
-        public Task<CredentialPair?> ReadParkedAsync(string folderPath, CancellationToken cancellationToken) => inner.ReadParkedAsync(folderPath, cancellationToken);
-
-        public async Task MoveLiveToParkedAsync(string folderPath, CancellationToken cancellationToken)
-        {
-            await inner.MoveLiveToParkedAsync(folderPath, cancellationToken);
-            if (AfterParkAsync is not null)
-            {
-                await AfterParkAsync();
-            }
-        }
-
-        public Task MoveParkedToLiveAsync(string folderPath, CancellationToken cancellationToken) => inner.MoveParkedToLiveAsync(folderPath, cancellationToken);
-
-        public Task MoveParkedToQuarantineAsync(string folderPath, string destinationDirectory, CancellationToken cancellationToken) => inner.MoveParkedToQuarantineAsync(folderPath, destinationDirectory, cancellationToken);
-
-        public Task<Result<Unit, string>> WriteParkedAsync(string folderPath, CredentialPair pair, RefreshTokenFingerprint expected, CancellationToken cancellationToken) => inner.WriteParkedAsync(folderPath, pair, expected, cancellationToken);
-
-        public Task<Result<IAsyncDisposable, string>> AcquireRefreshLockAsync(TimeSpan waitBound, CancellationToken cancellationToken) => inner.AcquireRefreshLockAsync(waitBound, cancellationToken);
-
-        public string? FreshLockFileName(TimeSpan maxAge) => inner.FreshLockFileName(maxAge);
     }
 }

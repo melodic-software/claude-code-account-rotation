@@ -3,8 +3,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core;
-using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -23,10 +23,10 @@ public sealed class ApiKeyEndpointTests
 
     private static Uri Account(string email) => new("/api/accounts/" + Uri.EscapeDataString(email), UriKind.Relative);
 
-    private static async Task<(AppFactory Factory, FakeSecretStore Store)> RosteredAsync(CancellationToken cancellationToken, params string[] emails)
+    private static async Task<(AppFactory Factory, InMemorySecretStore Store)> RosteredAsync(CancellationToken cancellationToken, params string[] emails)
     {
         AppFactory factory = new();
-        FakeSecretStore store = new();
+        InMemorySecretStore store = new();
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
         await AddAsync(factory, cancellationToken, emails.Length == 0 ? [Parked] : emails);
         return (factory, store);
@@ -65,7 +65,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task PuttingAKeyStoresItAndRecordsTheDayWithoutReturningIt()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -82,7 +82,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task DeletingTheKeyRemovesItFromTheStoreAndClearsTheDay()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -97,7 +97,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task AStoreThatCannotKeepAKeyIsA409WithItsCauseAndWritesNothing()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         store.ProbeError = "no Secret Service provider (stand-in)";
         using HttpClient client = factory.CreateMutatingClient();
@@ -141,7 +141,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task ABlankMissingOrNonTextKeyIsA400AndAKeyInTheUrlIsNeverRead()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         object[] bodies = [new { key = "" }, new { key = " \t\n " }, new { }, new { key = 42 }, new { key = (string?)null }];
@@ -165,7 +165,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task AnAccountOffTheRosterIsNotFound()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -180,7 +180,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task ACrossOriginPutIsRefused()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateClient();
 
@@ -193,7 +193,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task NoResponseLogLineOrFileHoldsAPlantedKey()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         List<string> seen = [];
@@ -243,7 +243,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task RemovingAnAccountDeletesBothOfItsStoredKeysAndNoOtherAccounts()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken, Parked, Other);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken, Parked, Other);
         await using AppFactory owned = factory;
         store.Items[(SecretKind.ConsoleApiKey, Parked)] = "console";
         store.Items[(SecretKind.AdminKey, Parked)] = "admin";
@@ -259,7 +259,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task ARefusedRemovalLeavesTheStoredKeys()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         await factory.WriteStateFileAsync(Parked, TestContext.Current.CancellationToken);
         store.Items[(SecretKind.ConsoleApiKey, Parked)] = "console";
@@ -281,7 +281,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task ARecordedKeyTheStoreCannotDeleteKeepsTheAccountAndItsRecordUntilARetrySucceeds()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -306,7 +306,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task KeepStoredKeyRemovesTheAccountAndNamesTheKeyLeftAndHowToRemoveIt()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -326,7 +326,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task WithNoKeyRecordedAStoreThatCannotBeReachedDoesNotHoldUpARemoval()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         store.DeleteError = "no Secret Service provider (stand-in)";
         using HttpClient client = factory.CreateMutatingClient();
@@ -341,7 +341,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task DeletingARecordedKeyTheStoreCannotDeleteIsA409ThatKeepsTheRecord()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -358,7 +358,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task DeletingARecordedKeyWithKeepStoredKeyClearsTheRecordAndNamesTheKeyLeft()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -379,7 +379,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task DeletingWhenNoKeyIsRecordedProceedsEvenIfTheStoreCannotBeReached()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         store.DeleteError = "no Secret Service provider (stand-in)";
         using HttpClient client = factory.CreateMutatingClient();
@@ -395,7 +395,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task AKeyInTheQueryStringNeverReachesALogLine()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
 
@@ -440,7 +440,7 @@ public sealed class ApiKeyEndpointTests
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Ensure tasks using 'IDisposable' instances complete before the instances are disposed", Justification = "The put is awaited before the client is disposed; only the hold wait or the delete throwing, which already fails the test, exits earlier.")]
     public async Task ARemovalWhileAPutHoldsTheGateIsRefusedAndTheKeyIsRecorded()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         Hold hold = new();
         store.DuringWrite = hold.RunAsync;
@@ -462,7 +462,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task APutWhileARemovalHoldsTheGateIsRefusedAndNoKeyIsLeft()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         Hold hold = new();
         store.DuringDelete = hold.RunAsync;
@@ -484,7 +484,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task AStoredKeyTheRosterCannotRecordIsDeletedAgainAndThePutAnswers500()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         store.DuringWrite = () =>
         {
@@ -505,7 +505,7 @@ public sealed class ApiKeyEndpointTests
     [Fact]
     public async Task ADeletedKeyTheRosterCannotRecordAnswers500AndLogsTheStaleBadge()
     {
-        (AppFactory factory, FakeSecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, InMemorySecretStore store) = await RosteredAsync(TestContext.Current.CancellationToken);
         await using AppFactory owned = factory;
         using HttpClient client = factory.CreateMutatingClient();
         await StoreKeyAsync(client);
@@ -533,54 +533,5 @@ public sealed class ApiKeyEndpointTests
 
         put.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         delete.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-    }
-
-    private sealed class FakeSecretStore : ISecretStore
-    {
-        public Dictionary<(SecretKind Kind, string Email), string> Items { get; } = [];
-
-        public string? ProbeError { get; set; }
-
-        public string? DeleteError { get; set; }
-
-        public int Writes { get; private set; }
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(ProbeError is string error ? Result<Unit, string>.Failure(error) : Result<Unit, string>.Success(Unit.Value));
-
-        public Func<Task>? DuringWrite { get; set; }
-
-        public Func<Task>? DuringDelete { get; set; }
-
-        public async Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            Writes++;
-            Items[(kind, email.Value)] = value;
-            if (DuringWrite is not null)
-            {
-                await DuringWrite();
-            }
-
-            return Result<Unit, string>.Success(Unit.Value);
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(Items.GetValueOrDefault((kind, email.Value))));
-
-        public async Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            if (DeleteError is string error)
-            {
-                return Result<Unit, string>.Failure(error);
-            }
-
-            Items.Remove((kind, email.Value));
-            if (DuringDelete is not null)
-            {
-                await DuringDelete();
-            }
-
-            return Result<Unit, string>.Success(Unit.Value);
-        }
     }
 }

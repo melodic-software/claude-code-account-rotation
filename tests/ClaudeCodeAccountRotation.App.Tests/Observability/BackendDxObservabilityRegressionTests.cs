@@ -464,8 +464,6 @@ public sealed class BackendDxObservabilityRegressionTests
         factory.EditConfiguration(static cfg => cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
 
         using HttpClient client = factory.CreateMutatingClient();
-        string token = factory.Services.GetRequiredService<InstanceLock>().Token;
-        string baseUrl = client.BaseAddress!.ToString().TrimEnd('/');
 
         RollingJsonLogProvider logProvider = factory.Services.GetRequiredService<RollingJsonLogProvider>();
         ILogger logger = logProvider.CreateLogger("MinLevelFilterTest");
@@ -521,7 +519,7 @@ public sealed class BackendDxObservabilityRegressionTests
         catalogFailBody["message"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
         catalogFailBody["error"].ShouldBeNull();
 
-        var mcp = new McpStdioServer(client, () => (baseUrl, token));
+        McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
         JsonObject? listResp = await mcp.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Token);
         JsonArray tools = listResp!["result"]!["tools"]!.AsArray();
         foreach (string readOnlyTool in new[] { "get_status", "get_diagnostics", "get_burn_plan" })
@@ -537,8 +535,7 @@ public sealed class BackendDxObservabilityRegressionTests
         JsonObject? logsCall = await mcp.HandleLineAsync(
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_logs\",\"arguments\":{\"minLevel\":\"Warning\",\"category\":\"MinLevelFilterTest\",\"limit\":10}}}",
             Token);
-        logsCall!["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode mcpLogs = JsonNode.Parse(logsCall["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        JsonNode mcpLogs = McpToolCalls.ToolBody(logsCall);
         mcpLogs["entries"]!.AsArray().Select(static e => e!["level"]!.GetValue<string>()).ShouldBe(["critical", "error", "warning"]);
     }
 

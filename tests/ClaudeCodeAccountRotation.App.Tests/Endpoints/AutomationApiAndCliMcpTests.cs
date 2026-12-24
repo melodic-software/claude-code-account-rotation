@@ -197,7 +197,7 @@ public sealed class AutomationApiAndCliMcpTests
             TestContext.Current.CancellationToken);
         rotateExitCode.ShouldBe(0, stderr.ToString());
 
-        var mcp = new McpStdioServer(client, () => (baseUrl, token));
+        McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
         string inputScript = string.Join(
             '\n',
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}",
@@ -234,9 +234,7 @@ public sealed class AutomationApiAndCliMcpTests
             toolDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeFalse();
         }
 
-        JsonNode statusResp = JsonNode.Parse(responses[2])!;
-        statusResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(statusResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["activeSides"].ShouldNotBeNull();
+        McpToolCalls.ToolBody(JsonNode.Parse(responses[2]))["activeSides"].ShouldNotBeNull();
 
         JsonNode planResp = JsonNode.Parse(responses[3])!;
         planResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
@@ -247,29 +245,19 @@ public sealed class AutomationApiAndCliMcpTests
         JsonNode rotateResp = JsonNode.Parse(responses[5])!;
         rotateResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
 
-        JsonNode actionsResp = JsonNode.Parse(responses[6])!;
-        actionsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonArray actionEntries = JsonNode.Parse(actionsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"]!.AsArray();
+        JsonArray actionEntries = McpToolCalls.ToolBody(JsonNode.Parse(responses[6]))["entries"]!.AsArray();
         actionEntries.OfType<JsonObject>().ShouldContain(static e =>
             e["path"]!.GetValue<string>() == "/api/ci/smart-rotate" && e["actor"]!.GetValue<string>() == "mcp");
         actionEntries.OfType<JsonObject>().ShouldContain(static e =>
             e["path"]!.GetValue<string>() == "/api/ci/smart-rotate" && e["actor"]!.GetValue<string>() == "cli");
 
-        JsonNode tracesResp = JsonNode.Parse(responses[7])!;
-        tracesResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(tracesResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["spans"].ShouldNotBeNull();
+        McpToolCalls.ToolBody(JsonNode.Parse(responses[7]))["spans"].ShouldNotBeNull();
 
-        JsonNode logsResp = JsonNode.Parse(responses[8])!;
-        logsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(logsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"].ShouldNotBeNull();
+        McpToolCalls.ToolBody(JsonNode.Parse(responses[8]))["entries"].ShouldNotBeNull();
 
-        JsonNode eventsResp = JsonNode.Parse(responses[9])!;
-        eventsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(eventsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["events"].ShouldNotBeNull();
+        McpToolCalls.ToolBody(JsonNode.Parse(responses[9]))["events"].ShouldNotBeNull();
 
-        JsonNode uiResp = JsonNode.Parse(responses[10])!;
-        uiResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
-        JsonNode.Parse(uiResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!.AsObject().ShouldNotBeNull();
+        McpToolCalls.ToolBody(JsonNode.Parse(responses[10])).AsObject().ShouldNotBeNull();
 
         JsonNode unknownResp = JsonNode.Parse(responses[11])!;
         unknownResp["error"]!["code"]!.GetValue<int>().ShouldBe(-32601);

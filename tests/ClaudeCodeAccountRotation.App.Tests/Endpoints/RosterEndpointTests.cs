@@ -38,6 +38,9 @@ public sealed class RosterEndpointTests
         return await file.ReadAsync(cancellationToken);
     }
 
+    private static async Task<RosterEntry?> StoredAsync(AppFactory factory, string email) =>
+        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(email));
+
     private static async Task StrandAsync(
         AppFactory factory,
         string folder,
@@ -70,7 +73,7 @@ public sealed class RosterEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         Directory.Exists(FolderOf(factory, NewEmail)).ShouldBeTrue();
-        RosterEntry? stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail));
+        RosterEntry? stored = await StoredAsync(factory, NewEmail);
         stored.ShouldNotBeNull();
         stored.Alias.ShouldBe("weekly");
         stored.Browser.ShouldBe(BrowserFamily.Brave);
@@ -142,7 +145,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PostAsJsonAsync(_accounts, new { email = ParkedEmail }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+        (await StoredAsync(factory, ParkedEmail)).ShouldNotBeNull();
     }
 
     [Fact]
@@ -157,7 +160,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PostAsJsonAsync(_accounts, new { email = ParkedEmail }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+        (await StoredAsync(factory, ParkedEmail)).ShouldNotBeNull();
     }
 
     [Fact]
@@ -171,7 +174,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(ParkedEmail), new { paused = true }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail))!.Paused.ShouldBeTrue();
+        (await StoredAsync(factory, ParkedEmail))!.Paused.ShouldBeTrue();
         JsonObject card = (await CardAsync(client, ParkedEmail, TestContext.Current.CancellationToken))!;
         card["roster"]!["paused"]!.GetValue<bool>().ShouldBeTrue();
     }
@@ -218,7 +221,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(NewEmail), new { browserProfileDirectory = "..\\Profile 4" }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        RosterEntry stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!;
+        RosterEntry stored = (await StoredAsync(factory, NewEmail))!;
         stored.BrowserProfileDirectory.ShouldBe("Profile 3");
     }
 
@@ -232,7 +235,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(NewEmail), new { browser = 123 }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.Browser.ShouldBe(BrowserFamily.Edge);
+        (await StoredAsync(factory, NewEmail))!.Browser.ShouldBe(BrowserFamily.Edge);
     }
 
     [Fact]
@@ -245,7 +248,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(NewEmail), new { browserProfileDirectory = 123 }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.BrowserProfileDirectory.ShouldBe("Profile 3");
+        (await StoredAsync(factory, NewEmail))!.BrowserProfileDirectory.ShouldBe("Profile 3");
     }
 
     [Fact]
@@ -257,7 +260,7 @@ public sealed class RosterEndpointTests
 
         await client.PatchAsJsonAsync(Account(NewEmail), new { paused = true }, TestContext.Current.CancellationToken);
 
-        RosterEntry stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!;
+        RosterEntry stored = (await StoredAsync(factory, NewEmail))!;
         stored.Alias.ShouldBe("weekly");
         stored.Browser.ShouldBe(BrowserFamily.Chrome);
     }
@@ -278,7 +281,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         renamed.StatusCode.ShouldBe(HttpStatusCode.OK);
-        RosterEntry stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!;
+        RosterEntry stored = (await StoredAsync(factory, NewEmail))!;
         stored.Alias.ShouldBe("weekly seat");
         stored.Notes.ShouldBe("not the other seat");
         JsonObject card = (await CardAsync(client, NewEmail, TestContext.Current.CancellationToken))!;
@@ -290,7 +293,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         cleared.StatusCode.ShouldBe(HttpStatusCode.OK);
-        stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!;
+        stored = (await StoredAsync(factory, NewEmail))!;
         stored.Alias.ShouldBeNull();
         stored.Notes.ShouldBe("not the other seat");
 
@@ -300,7 +303,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         clearedNotes.StatusCode.ShouldBe(HttpStatusCode.OK);
-        stored = (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!;
+        stored = (await StoredAsync(factory, NewEmail))!;
         stored.Notes.ShouldBeNull();
         stored.Alias.ShouldBeNull();
     }
@@ -340,7 +343,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
+        (await StoredAsync(factory, NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
     }
 
     [Fact]
@@ -357,7 +360,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenGeneratedOn.ShouldBe(new DateOnly(2026, 1, 15));
+        (await StoredAsync(factory, NewEmail))!.CiTokenGeneratedOn.ShouldBe(new DateOnly(2026, 1, 15));
     }
 
     [Fact]
@@ -374,7 +377,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
+        (await StoredAsync(factory, NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
     }
 
     [Fact]
@@ -412,7 +415,7 @@ public sealed class RosterEndpointTests
             TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenSecret.ShouldBeNull();
+        (await StoredAsync(factory, NewEmail))!.CiTokenSecret.ShouldBeNull();
     }
 
     [Theory]
@@ -429,7 +432,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsync(Account(NewEmail), content, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
+        (await StoredAsync(factory, NewEmail))!.CiTokenGeneratedOn.ShouldBeNull();
     }
 
     [Fact]
@@ -446,7 +449,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(NewEmail), new { ciTokenGeneratedOn = (string?)null }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(NewEmail))!.CiTokenSecret.ShouldBeNull();
+        (await StoredAsync(factory, NewEmail))!.CiTokenSecret.ShouldBeNull();
     }
 
     [Fact]
@@ -472,7 +475,7 @@ public sealed class RosterEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         Directory.Exists(folder).ShouldBeFalse();
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldBeNull();
+        (await StoredAsync(factory, ParkedEmail)).ShouldBeNull();
         factory.Cli.LogoutCalls.ShouldBe([folder]);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["loggedOut"]!.GetValue<bool>().ShouldBeTrue();
     }
@@ -599,7 +602,7 @@ public sealed class RosterEndpointTests
             .GetValue<string>().ShouldBe("MutationInProgress");
         Directory.Exists(folder).ShouldBeTrue();
         factory.Cli.LogoutCalls.ShouldBeEmpty();
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+        (await StoredAsync(factory, ParkedEmail)).ShouldNotBeNull();
     }
 
     [Fact]
@@ -619,7 +622,7 @@ public sealed class RosterEndpointTests
             .GetValue<string>().ShouldBe("LoginInProgress");
         Directory.Exists(folder).ShouldBeTrue();
         factory.Cli.LogoutCalls.ShouldBeEmpty();
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(ParkedEmail)).ShouldNotBeNull();
+        (await StoredAsync(factory, ParkedEmail)).ShouldNotBeNull();
     }
 
     [Fact]
@@ -631,7 +634,7 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PostAsync(Account(LiveEmail, "/adopt-live"), content: null, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await StoredRosterAsync(factory, TestContext.Current.CancellationToken)).Find(Email(LiveEmail)).ShouldNotBeNull();
+        (await StoredAsync(factory, LiveEmail)).ShouldNotBeNull();
         JsonObject card = (await CardAsync(client, LiveEmail, TestContext.Current.CancellationToken))!;
         card["isLive"]!.GetValue<bool>().ShouldBeTrue();
         card["roster"]!["email"]!.GetValue<string>().ShouldBe(LiveEmail);
