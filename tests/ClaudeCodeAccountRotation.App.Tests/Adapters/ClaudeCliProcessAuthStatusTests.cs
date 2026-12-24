@@ -14,7 +14,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
 
     public ClaudeCliProcessAuthStatusTests() => Directory.CreateDirectory(_root);
 
-    /// <summary>The CLI's default layout, under which the child gets no <c>CLAUDE_CONFIG_DIR</c>.</summary>
     private static readonly Result<string?, string> _defaultLayout = Result<string?, string>.Success(null);
 
     public static bool OnWindows => OperatingSystem.IsWindows();
@@ -28,11 +27,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         return new ClaudeExecutable(Path.Combine(Environment.SystemDirectory, "cmd.exe"), [], Shim: path);
     }
 
-    /// <summary>
-    /// A stand-in CLI started the way production starts one. Windows goes through
-    /// the batch shim; Unix runs a shebang script as the executable. Same
-    /// <see cref="ClaudeExecutable"/> path either way, not a separate runner.
-    /// </summary>
     private ClaudeExecutable ShellCli(string unixBody, string windowsBody)
     {
         if (OperatingSystem.IsWindows())
@@ -216,7 +210,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         await Should.ThrowAsync<OperationCanceledException>(() => reader.ReadAsync(null, linked.Token));
     }
 
-    /// <summary>A stand-in CLI that prints <paramref name="json"/> and exits with <paramref name="exitCode"/>.</summary>
     private ClaudeExecutable PrintingCli(string json, int exitCode) => ShellCli(
         "printf '%s\\n' '" + json + "'\nexit " + exitCode,
         "echo " + json + "\r\nexit /b " + exitCode);
@@ -225,7 +218,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\" > '" + seenPath + "'\nprintf '%s\\n' '{\"loggedIn\":true}'",
         "(if defined CLAUDE_CONFIG_DIR (echo %CLAUDE_CONFIG_DIR%) else (echo unset))> \"" + seenPath + "\"\r\necho {\"loggedIn\":true}");
 
-    /// <summary>The documented exit code for a folder with no login is 1: https://code.claude.com/docs/en/cli-reference</summary>
     [Theory]
     [InlineData(1)]
     [InlineData(0)]
@@ -277,7 +269,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         string.Join('\n', logger.Lines).ShouldContain(printed);
     }
 
-    /// <summary>Without a folder the status is the live one, wherever the configuration puts it and whatever the tool itself inherited.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -303,7 +294,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
         seen.Trim().ShouldBe(stateFileInsideLiveFolder ? liveDirectory : "unset");
     }
 
-    /// <summary>The composed reader, from the test host and with a stand-in for the CLI, runs under the folder the configuration names.</summary>
     [Fact]
     public async Task TheCompositionGivesTheStatusReaderTheConfiguredLiveFolder()
     {
@@ -394,7 +384,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
             .ShouldNotContainKey(variable);
     }
 
-    /// <summary>The operator's own traffic setting picks no login, so only the usage read, which it would make stale, drops it.</summary>
     [Fact]
     public void ACommandOtherThanTheUsageReadKeepsTheOperatorsTrafficSetting()
     {
@@ -405,7 +394,6 @@ public sealed class ClaudeCliProcessAuthStatusTests : IDisposable
             .ShouldBe("1");
     }
 
-    /// <summary>The terminal-backed child is started through another process, so its environment is checked from inside the child.</summary>
     [Fact]
     public async Task AChildOnAPseudoTerminalStartsWithoutTheToolsOwnCredentialVariables()
     {

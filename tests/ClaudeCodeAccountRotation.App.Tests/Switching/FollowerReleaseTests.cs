@@ -8,11 +8,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The follower's half of the park-back: the same two calls, the same export
-/// gate, the same commit budget, with the incoming half of the request empty.
-/// Every assertion is against what is on disk, by fingerprint.
-/// </summary>
 public sealed class FollowerReleaseTests : IDisposable
 {
     private const string HeldEmail = "a@example.com";
@@ -61,11 +56,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
     }
 
-    /// <summary>
-    /// A state file still naming the account whose pair has left would have the
-    /// leader's next L1 read an account beside no fingerprint and refuse every
-    /// switch to that side with <c>LiveIdentityUnverified</c>.
-    /// </summary>
     [Fact]
     public async Task AReleaseClearsTheStateFileSoThisSideReportsHoldingNothing()
     {
@@ -242,13 +232,6 @@ public sealed class FollowerReleaseTests : IDisposable
         answer.Error.ShouldContain("nothing to hand back");
     }
 
-    /// <summary>
-    /// The aliasing the record's direction exists to stop. A release of A and a
-    /// later switch of A back to this side name the same account; answering the
-    /// switch from the release's own row would hand the leader an outgoing
-    /// account its journal never planned to park, which its own gate then
-    /// refuses with the claim left in the mailbox and the journal open.
-    /// </summary>
     [Fact]
     public async Task AReleaseThenASwitchBackToTheSameAccountIsNotAnsweredAlreadyImported()
     {
@@ -298,11 +281,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
     }
 
-    /// <summary>
-    /// The release's own torn F5: the live pair is gone and the journal still
-    /// reads <c>Exported</c>. An unwind there would delete the export of a
-    /// lineage that is live nowhere, so the reconciler finishes forward.
-    /// </summary>
     [Fact]
     public async Task ATornRemovalIsFinishedRatherThanUnwound()
     {
@@ -322,10 +300,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
     }
 
-    /// <summary>
-    /// The other half of that rule: a release stopped before F5 is unwound, and
-    /// its export — the redundant copy — goes while the live pair stays.
-    /// </summary>
     [Fact]
     public async Task AReleaseStoppedBeforeTheRemovalIsUnwoundWithTheLivePairKept()
     {
@@ -344,15 +318,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
     }
 
-    /// <summary>
-    /// From the review. A follower that dies at <c>Exported</c> stops
-    /// re-stamping the refresh lock, and past the 60 s stale threshold a
-    /// session in the distro can take that lock and rotate the pair that is
-    /// still sitting there. Reading a rotation as a removal would finish the
-    /// release over a live credential and have the leader park the
-    /// pre-rotation export beside it: two families of one account, which is the
-    /// one thing this design exists to prevent.
-    /// </summary>
     [Fact]
     public async Task ALivePairRotatedWhileAReleaseWasStoppedIsNotMistakenForOneThatWasHandedBack()
     {
@@ -374,13 +339,6 @@ public sealed class FollowerReleaseTests : IDisposable
         (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(HeldEmail);
     }
 
-    /// <summary>
-    /// From the review. A completed release of X leaves a record keyed on X. A
-    /// switch of X back that is unwound before its commit must not let that
-    /// record answer the leader's commit "already imported": the leader would
-    /// clear its journal over a claim still in the mailbox, and X would be in
-    /// transit for good with no pass able to resolve it.
-    /// </summary>
     [Fact]
     public async Task ACommitIsNeverAnsweredFromTheRecordOfAnEarlierTransactionForTheSameAccount()
     {

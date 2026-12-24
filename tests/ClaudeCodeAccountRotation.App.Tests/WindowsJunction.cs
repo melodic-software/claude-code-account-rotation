@@ -7,13 +7,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>
-/// Creates a directory junction, which is a mount-point reparse point.
-/// <see cref="Directory.CreateSymbolicLink(string, string)"/> creates a symbolic
-/// link, and the Windows test has to plant the reparse point the containment
-/// check exists to refuse. Returns false when the operating system refuses,
-/// so the test can skip.
-/// </summary>
 internal static class WindowsJunction
 {
     private const uint GenericWrite = 0x40000000;
@@ -42,14 +35,6 @@ internal static class WindowsJunction
         }
     }
 
-    /// <summary>
-    /// Deletes <paramref name="path"/> and everything under it. A junction or
-    /// symbolic link is removed as the reparse point itself.
-    /// <see cref="Directory.Delete(string, bool)"/> with recursion walks a
-    /// Windows junction and then fails with "the parameter is incorrect",
-    /// which is Win32 <c>ERROR_INVALID_PARAMETER</c> from the recursive
-    /// remove. The non-recursive remove deletes only the mount point.
-    /// </summary>
     public static void DeleteTree(string path)
     {
         if (IsReparsePoint(path))
@@ -140,7 +125,6 @@ internal static class WindowsJunction
         }
     }
 
-    /// <summary>The NT object prefix a mount-point substitute name requires, built without a drive root in source.</summary>
     private static string NtPrefix() => new(['\\', '?', '?', '\\']);
 
 #pragma warning disable SYSLIB1054 // LibraryImport wants unsafe code this test project does not enable.

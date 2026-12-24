@@ -6,10 +6,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The CI token runner against a scripted <c>setup-token</c>: where the token
-/// goes, where it never goes, and every way a session fails closed.
-/// </summary>
 public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
 {
     private const string Account = "ci@example.com";
@@ -445,7 +441,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     }
 }
 
-/// <summary>The system clock, except that a timer made once <see cref="ExpireNewTimers"/> is set fires at once.</summary>
 internal sealed class ExpiringClock : TimeProvider
 {
     public volatile bool ExpireNewTimers;

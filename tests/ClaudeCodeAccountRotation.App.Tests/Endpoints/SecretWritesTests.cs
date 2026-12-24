@@ -5,12 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// Sequential secret writes shared by Push API key and Assign to role / Assign
-/// roles: non-rate-limit failures let later writes run, a rate limit stops
-/// every later write without calling the writer again, and <see cref="SecretWrites.Describe{TItem}"/>
-/// formats the combined outcome.
-/// </summary>
 public sealed class SecretWritesTests
 {
     private static readonly AccountEmail _account = AccountEmail.Parse("ci@example.com").Value;

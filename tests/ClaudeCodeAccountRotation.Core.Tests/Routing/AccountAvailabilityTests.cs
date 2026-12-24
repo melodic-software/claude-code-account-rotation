@@ -4,14 +4,6 @@ using ClaudeCodeAccountRotation.Core.Routing;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Routing;
 
-/// <summary>
-/// Pins the order accounts are listed in: the ones usable now first, by the
-/// window closest to turning over, so the subscription nearest its boundary is
-/// spent before it resets unused. The rules below are each one assertion, and
-/// the last fact is the judgment the rules cannot make for themselves — a real
-/// roster shape whose sequence an operator approved, which a rule change can
-/// break while every per-rule fact stays green.
-/// </summary>
 public sealed class AccountAvailabilityTests
 {
     private static readonly DateTimeOffset _now = new(2026, 9, 13, 0, 30, 0, TimeSpan.Zero);
@@ -69,12 +61,6 @@ public sealed class AccountAvailabilityTests
             .ShouldBe(["b@example.com", "a@example.com"]);
     }
 
-    /// <summary>
-    /// The account someone just switched to, here or on another side, has no
-    /// figures only because nothing has reported on it yet. It is listed right
-    /// after the usable accounts instead of below every limited and exhausted
-    /// one (#184), and it is still not offered as usable.
-    /// </summary>
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -351,14 +337,14 @@ public sealed class AccountAvailabilityTests
             "e@example.com",
             "g@example.com",
             "h@example.com",
-        ]);
+        ],
+        customMessage: "the operator approved this order; correct the rule that changed it, not this list");
 
         ArrangedAccount live = arranged.Single(account => account.Standing.IsLive);
         live.Key.Email.Value.ShouldBe("c@example.com");
         arranged[0].Standing.IsLive.ShouldBeFalse();
     }
 
-    /// <summary>A reset instant in the fixture's own week, read as day, hour, minute.</summary>
     private static DateTimeOffset At(int day, int hour, int minute) =>
         new(2026, 9, day, hour, minute, 0, TimeSpan.Zero);
 }

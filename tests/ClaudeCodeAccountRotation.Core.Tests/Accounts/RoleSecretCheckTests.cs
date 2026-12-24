@@ -3,11 +3,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
-/// <summary>
-/// The out-of-band change check, held to the plan's rules: more than two
-/// minutes after the tool's write is someone else's change, a half with no
-/// instant is judged by date, and a gone secret is missing.
-/// </summary>
 public sealed class RoleSecretCheckTests
 {
     private static readonly DateTimeOffset _setAt = new(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
@@ -20,7 +15,6 @@ public sealed class RoleSecretCheckTests
     private static Roster Holding(CiRoleAssignment assignment) =>
         new([new RosterEntry(Email("a@example.com")).WithCiRoles([assignment])]);
 
-    /// <summary>A fixed zone seven hours west of UTC, as the Pacific coast in summer, with no daylight rules.</summary>
     private static readonly TimeZoneInfo _west = TimeZoneInfo.CreateCustomTimeZone("west", TimeSpan.FromHours(-7), "west", "west");
 
     private static RoleCatalog Listing(params (string Name, DateTimeOffset? UpdatedAt)[] secrets) =>

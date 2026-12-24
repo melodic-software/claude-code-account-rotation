@@ -8,14 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// The HTTP factory's logging handler names every header at Trace and redacts
-/// every value unless the registration names headers to keep, so a bearer token
-/// cannot reach a log file. This pins that: an access token in a log outlives
-/// the token itself. The User-Agent assertion is the load-bearing one, because
-/// it is the assertion that fails the moment someone "adds redaction" by naming
-/// headers, which narrows the default rather than widening it.
-/// </summary>
 public sealed class OutboundClientLoggingTests
 {
     private const string AccessToken = "an-access-token-that-must-never-be-logged";
@@ -42,7 +34,9 @@ public sealed class OutboundClientLoggingTests
 
         logs.Lines.ShouldContain(line => line.Contains("Authorization", StringComparison.Ordinal));
         logs.Lines.ShouldAllBe(line => !line.Contains(AccessToken, StringComparison.Ordinal));
-        logs.Lines.ShouldAllBe(line => !line.Contains(UserAgent, StringComparison.Ordinal));
+        logs.Lines.ShouldAllBe(
+            line => !line.Contains(UserAgent, StringComparison.Ordinal),
+            "naming headers in RedactLoggedHeaders shows every header it does not name; leave the default, which redacts them all");
     }
 
     [Fact]

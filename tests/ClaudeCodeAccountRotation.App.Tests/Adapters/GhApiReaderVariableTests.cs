@@ -4,19 +4,10 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// A variable GitHub answers 404 for reads as absent, so the kill-switch
-/// table decides its state, rather than as a read that failed.
-/// </summary>
 public sealed class GhApiReaderVariableTests
 {
     private const string Path404 = "orgs/zz-no-such-org/actions/variables/AUTOMATION_LANES_ENABLED";
 
-    /// <summary>
-    /// The <c>gh api -i --method GET</c> answer for this path, recorded against
-    /// an organization that does not exist (gh 2.x, 2026-10-21), headers
-    /// trimmed: printed on standard output, exit 1.
-    /// </summary>
     private const string Recorded404 =
         "HTTP/2.0 404 Not Found\r\n"
         + "Content-Type: application/json; charset=utf-8\r\n"

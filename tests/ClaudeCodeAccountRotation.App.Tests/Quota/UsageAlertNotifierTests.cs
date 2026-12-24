@@ -6,12 +6,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The owner's rule for a desktop notification: it names the role, the account
-/// and the best spare account, and each threshold fires once per window reset.
-/// A desktop notification changes state outside this process, so the calls the
-/// fake records are the behavior under test.
-/// </summary>
 public sealed class UsageAlertNotifierTests : IDisposable
 {
     private static readonly AccountEmail _ci = new("ci@example.com");

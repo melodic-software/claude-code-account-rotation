@@ -5,11 +5,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// <c>POST /api/accounts/{email}/console-page</c>: which fixed page the
-/// mapped browser profile is started on, and every way it refuses before or
-/// instead of starting one.
-/// </summary>
 public sealed class ConsolePageEndpointTests
 {
     private const string Mapped = "mapped@example.com";
@@ -18,7 +13,6 @@ public sealed class ConsolePageEndpointTests
     private static Uri ConsolePage(string email) =>
         new("/api/accounts/" + Uri.EscapeDataString(email) + "/console-page", UriKind.Relative);
 
-    /// <summary>One account mapped to a Brave profile and one with no browser.</summary>
     private static async Task<AppFactory> RosteredAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();

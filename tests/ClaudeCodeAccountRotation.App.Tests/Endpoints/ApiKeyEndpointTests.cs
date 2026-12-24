@@ -12,11 +12,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// <c>PUT</c> and <c>DELETE /api/accounts/{email}/api-key</c>, and the account
-/// removal that takes both stored keys with it. The store is doubled except in
-/// the one test that runs the real composition on a Linux host.
-/// </summary>
 public sealed class ApiKeyEndpointTests
 {
     private const string Parked = "parked@example.com";
@@ -29,7 +24,6 @@ public sealed class ApiKeyEndpointTests
 
     private static Uri Account(string email) => new("/api/accounts/" + Uri.EscapeDataString(email), UriKind.Relative);
 
-    /// <summary>A factory with the store doubled and <paramref name="emails"/> on the roster.</summary>
     private static async Task<(AppFactory Factory, FakeSecretStore Store)> RosteredAsync(CancellationToken cancellationToken, params string[] emails)
     {
         AppFactory factory = new();
@@ -415,7 +409,6 @@ public sealed class ApiKeyEndpointTests
         factory.Logs.Lines.ShouldNotContain(line => line.Contains(PlantedKey, StringComparison.Ordinal));
     }
 
-    /// <summary>Blocks the first call it runs in until released, and says when that call has entered.</summary>
     private sealed class Hold
     {
         private int _used;
@@ -543,7 +536,6 @@ public sealed class ApiKeyEndpointTests
         delete.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    /// <summary>The OS store as a dictionary, with a cause a test can make it refuse with.</summary>
     private sealed class FakeSecretStore : ISecretStore
     {
         public Dictionary<(SecretKind Kind, string Email), string> Items { get; } = [];
@@ -557,10 +549,8 @@ public sealed class ApiKeyEndpointTests
         public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
             Task.FromResult(ProbeError is string error ? Result<Unit, string>.Failure(error) : Result<Unit, string>.Success(Unit.Value));
 
-        /// <summary>Runs inside each write, after the item is stored and before it answers.</summary>
         public Func<Task>? DuringWrite { get; set; }
 
-        /// <summary>Runs inside each delete, after the item is removed and before it answers.</summary>
         public Func<Task>? DuringDelete { get; set; }
 
         public async Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)

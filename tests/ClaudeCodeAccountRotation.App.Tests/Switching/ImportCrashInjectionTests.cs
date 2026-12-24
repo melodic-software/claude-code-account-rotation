@@ -7,22 +7,12 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// Crash injection at every <see cref="ImportStep"/>, twice: once after the
-/// journal write and once between the disk mutation and the journal write. The
-/// process is killed for real; a second follower over the same roots
-/// reconciles, and the outcome is asserted on disk.
-/// </summary>
 [Collection(OutOfProcessFollowers.Name)]
 public sealed class ImportCrashInjectionTests
 {
     private const string OutgoingEmail = "a@example.com";
     private const string IncomingEmail = "b@example.com";
 
-    /// <summary>
-    /// One case per <see cref="ImportStep"/> per timing. The count is asserted
-    /// against the enum below, so a seventh step cannot be added without a case.
-    /// </summary>
     public static IEnumerable<object[]> Cases =>
         Enum.GetValues<ImportStep>()
             .SelectMany(step => new[] { step.ToString(), step + ":before-journal" })
@@ -78,12 +68,6 @@ public sealed class ImportCrashInjectionTests
         (await roots.NonStagingFilesHoldingAsync(fb, Token)).Count.ShouldBe(1, injection);
     }
 
-    /// <summary>
-    /// Which injections leave the swap already done. The torn case is
-    /// <c>Swapped:before-journal</c>: the live file holds the incoming pair while
-    /// the journal still reads <c>Exported</c>, and reconciliation must continue
-    /// F6 to F8 rather than unwind a swap that already happened.
-    /// </summary>
     internal static bool SwapHadLanded(string injection) => injection switch
     {
         "Planned" or "Planned:before-journal" => false,

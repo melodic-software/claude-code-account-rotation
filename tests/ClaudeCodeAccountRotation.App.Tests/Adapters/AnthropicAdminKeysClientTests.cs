@@ -5,10 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The Admin API key listing. Response bodies follow the documented List API
-/// Keys example (platform.claude.com, admin-api/apikeys/list-api-keys).
-/// </summary>
 public sealed class AnthropicAdminKeysClientTests
 {
     private const string UserAgent = "claude-code-account-rotation/1.2.3 (+https://github.com/melodic-software/claude-code-account-rotation)";

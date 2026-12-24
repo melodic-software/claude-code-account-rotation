@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// An alias is operator text and reaches the toast XML and the script; neither
-/// may be broken or steered by it. The toast's shape is the generic template's
-/// two text lines from the toast schema.
-/// </summary>
 public sealed class WindowsToastNotifierTests
 {
     private const string Hostile = "a<b>&'\"; Remove-Item x $(whoami)";

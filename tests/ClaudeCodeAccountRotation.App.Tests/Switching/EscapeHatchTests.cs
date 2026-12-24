@@ -7,22 +7,10 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The three ways out of a state the ordinary hand-off cannot finish: the
-/// second token family the escape hatch is allowed to make and the quarantine
-/// that ends it, the banner a hand-off nobody could finish carries, and the
-/// operator's <c>Cancel</c>.
-/// <para>
-/// Every fact runs over temp roots with fake pairs. Nothing here logs in,
-/// reads a real credential file, or points a coordinator at the operator's
-/// store.
-/// </para>
-/// </summary>
 public sealed class EscapeHatchTests
 {
     private const string Incoming = "b@example.com";
 
-    /// <summary>The account the other side is live on, and the one the escape hatch supersedes.</summary>
     private const string Outgoing = "a@example.com";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -30,12 +18,6 @@ public sealed class EscapeHatchTests
     private static Task<RefreshTokenFingerprint?> FingerprintAtAsync(string path) =>
         CredentialFiles.ReadFingerprintAsync(path, Token);
 
-    /// <summary>
-    /// The board the escape hatch leaves behind: the other side still live on
-    /// <see cref="Outgoing"/> with the family it always had, and that account's
-    /// slot holding a <b>fresh</b> family from a login made here while that
-    /// side was unreachable, with the record that says so.
-    /// </summary>
     private static async Task<RefreshTokenFingerprint> SupersededAsync(WslSwitchHarness harness)
     {
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
@@ -367,7 +349,6 @@ public sealed class EscapeHatchTests
         cancelled.Error.ShouldContain("nothing to cancel");
     }
 
-    /// <summary>A claim in the mailbox with the journal open at it: the state every Cancel fact starts from.</summary>
     private static async Task<RefreshTokenFingerprint> StalledClaimAsync(WslSwitchHarness harness)
     {
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);

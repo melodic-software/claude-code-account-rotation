@@ -407,13 +407,6 @@ public sealed partial class PostureContractTests
         return [.. violations.Order(StringComparer.Ordinal)];
     }
 
-    /// <summary>
-    /// Walks constructor parameters breadth first from <paramref name="root"/>, expanding an
-    /// interface or abstract type to every concrete implementation in <paramref name="assemblies"/>
-    /// and a generic wrapper such as <see cref="Lazy{T}"/> to its type arguments. Delegates and
-    /// factory registrations are not followed. Every edge into a forbidden service is reported
-    /// unless <paramref name="allowedEdges"/> names that exact edge.
-    /// </summary>
     private static string[] FindReachableServices(
         Type root,
         Type[] forbidden,

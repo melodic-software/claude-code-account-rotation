@@ -6,20 +6,8 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// <c>--read-ci-usage</c> against the instance file's URL and token. The
-/// request it must send is the one the rate-limit stop hook sends
-/// (<c>hooks/rate-limit-stop.sh</c>): a bearer token and the mutation header,
-/// here with <c>?wait=true</c> so the answer is the finished table.
-/// </summary>
 public sealed class CiUsageTriggerTests
 {
-    /// <summary>
-    /// A finished answer in the route's wire shape: camel-cased the way the host
-    /// writes every record, one account backing two roles, read this pass, with
-    /// a known 5-hour row, a 7-day row whose window has reset, and an unknown
-    /// scoped row.
-    /// </summary>
     private const string Finished = """
         {
           "finished": true,

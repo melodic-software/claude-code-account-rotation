@@ -15,12 +15,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// Generate CI token by role, over the real runner and a scripted
-/// <c>setup-token</c>: one token and the stored Console key written to each
-/// role's two secrets, with who may read each secret passed back, and Push API
-/// key re-sending the key alone.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     private const string Email = "lane@example.com";
@@ -42,7 +36,6 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private static AccountEmail Parse(string email) => AccountEmail.Parse(email).Value;
 
-    /// <summary>A rostered account with a mapped browser and, when asked, its Console key stored.</summary>
     private static async Task<(AppFactory Factory, PathReader Reader)> StartAsync(bool withKey, CancellationToken cancellationToken, bool withCatalog = false, IGhVariableWriter? variables = null)
     {
         AppFactory factory = new();
@@ -80,10 +73,8 @@ public sealed partial class CiTokenRoleEndpointTests
         return (factory, reader);
     }
 
-    /// <summary>The owner's answer that both cost settings are off, as the page sends it.</summary>
     private static JsonObject BothOff() => new() { ["autoReload"] = "off", ["extraUsage"] = "off" };
 
-    /// <summary><paramref name="body"/> with the owner's both-off answer added, unless it carries its own.</summary>
     private static JsonObject Confirmed(object? body)
     {
         JsonObject node = body is null ? [] : System.Text.Json.JsonSerializer.SerializeToNode(body)!.AsObject();
@@ -95,11 +86,9 @@ public sealed partial class CiTokenRoleEndpointTests
         return node;
     }
 
-    /// <summary>Push API key with the owner's both-off answer, and the roles when given.</summary>
     private static Task<HttpResponseMessage> PushAsync(HttpClient client, object? body = null) =>
         client.PostAsJsonAsync(Account(Email, "/api-key/push"), Confirmed(body), TestContext.Current.CancellationToken);
 
-    /// <summary>Starts the session, pastes the code, and returns every body the page got back, the last one the session's end.</summary>
     private static async Task<List<string>> AssignAsync(HttpClient client, object body, CancellationToken cancellationToken)
     {
         using HttpResponseMessage started = await client.PostAsJsonAsync(Account(Email, "/ci-token"), Confirmed(body), cancellationToken);
@@ -130,7 +119,6 @@ public sealed partial class CiTokenRoleEndpointTests
             "keyed": false, "category": "maintenance", "lanes": [ { "id": "judge", "workflow": "j.yml", "launcher": "claude-code-action", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] } ] } ] }
         """;
 
-    /// <summary>The catalog as "Get repository content" answers for a file: https://docs.github.com/en/rest/repos/contents#get-repository-content.</summary>
     private static void AnswerCatalog(PathReader reader, string json = CatalogJson) =>
         reader.Answers[CatalogPath] = SpyReader.RepositoryFile(json);
 
@@ -466,7 +454,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    /// <summary>Roles whose lanes run on claude-code-action read a token only, so no Console key is asked for, read, or written.</summary>
     [Theory]
     [InlineData("REVIEWS", false)]
     [InlineData("REVIEWS_SECURITY", false)]
@@ -741,7 +728,6 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
-    /// <summary>A key goes live only once the owner has said both auto-reload and extra usage are off; no answer, or half of one, is unknown.</summary>
     [Theory]
     [InlineData(null)]
     [InlineData("""{}""")]
@@ -931,7 +917,6 @@ public sealed partial class CiTokenRoleEndpointTests
         started.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
-    /// <summary>A file's text, read beside the host, which may still hold it open.</summary>
     private static string ReadShared(string path)
     {
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -939,19 +924,13 @@ public sealed partial class CiTokenRoleEndpointTests
         return reader.ReadToEnd();
     }
 
-    /// <summary>
-    /// Answers each path from a table and records every path asked for; a path
-    /// with no answer fails the read. The bodies follow GitHub's documented
-    /// shapes for "Get an organization secret" and "List selected repositories
-    /// for an organization secret":
-    /// https://docs.github.com/en/rest/actions/secrets#get-an-organization-secret.
-    /// </summary>
     private sealed class PathReader : IGhApiReader
     {
         public Dictionary<string, Result<JsonNode, GhApiFailure>> Answers { get; } = new(StringComparer.Ordinal);
 
         public List<string> Paths { get; } = [];
 
+        // Response body: https://docs.github.com/en/rest/actions/secrets#get-an-organization-secret
         public static Result<JsonNode, GhApiFailure> Secret(string name, string visibility) => Result<JsonNode, GhApiFailure>.Success(new JsonObject
         {
             ["name"] = name,
@@ -979,7 +958,6 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
-    /// <summary>The OS store as a dictionary that always answers.</summary>
     private sealed class KeyStore : ISecretStore
     {
         private readonly Dictionary<(SecretKind, string), string> _items = [];

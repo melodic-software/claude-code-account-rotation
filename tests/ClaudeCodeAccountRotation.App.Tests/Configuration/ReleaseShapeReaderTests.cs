@@ -16,12 +16,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
-/// <summary>
-/// A v1.0.0 file, loaded by the readers a later release ships. The upgrade
-/// procedure promises that load does not rewrite <c>config.json</c> and that
-/// an owner record and an import journal written before
-/// <c>RequestedFingerprint</c> existed still answer.
-/// </summary>
 public sealed class ReleaseShapeReaderTests : IDisposable
 {
     private const string LiveEmail = "a@example.com";

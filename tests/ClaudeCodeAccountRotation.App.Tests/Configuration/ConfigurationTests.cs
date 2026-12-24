@@ -23,7 +23,6 @@ public sealed class ConfigurationTests : IDisposable
 
     public static bool OnWindows => OperatingSystem.IsWindows();
 
-    /// <summary>Two mounts the real volume resolver can tell apart, so a link onto the second is not a same-volume path.</summary>
     public static bool HasTwoVolumes =>
         !OperatingSystem.IsWindows()
         && Directory.Exists("/dev/shm")
@@ -181,13 +180,6 @@ public sealed class ConfigurationTests : IDisposable
         Defaults().SharedStore.ShouldBeFalse();
     }
 
-    /// <summary>
-    /// A side names a directory under the store's <c>.transit/</c> and one in
-    /// the peer's own namespace, so a hand-edited value that is not a single
-    /// path segment would reach <c>Path.Combine</c>, where a traversal escapes
-    /// the store entirely. Dropped at the parser, which is the one place every
-    /// consumer of a side goes through.
-    /// </summary>
     [Theory]
     [InlineData("../evil")]
     [InlineData("a/b")]
@@ -555,10 +547,6 @@ public sealed class ConfigurationTests : IDisposable
         verdict.Error.ShouldContain("OneDrive");
     }
 
-    /// <summary>
-    /// The target is on the same volume and is not a sync folder. The refusal
-    /// is that the profiles root is itself a link, and the reason names no path.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
     public void ASymlinkedProfilesRootIsRefusedWithoutNamingThePath()
     {
@@ -647,7 +635,6 @@ public sealed class ConfigurationTests : IDisposable
         verdict.Error.ShouldNotContain(real);
     }
 
-    /// <summary>The profiles directory is not itself a link; an ancestor is, and the target is a sync folder.</summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
     public void AProfilesRootReachedThroughALinkIntoASyncFolderIsRefused()
     {
@@ -959,11 +946,6 @@ public sealed class ConfigurationTests : IDisposable
         return dashboard.Task.IsCompleted ? await dashboard.Task : null;
     }
 
-    /// <summary>
-    /// Cleanup must unlink a directory symlink and leave the target.
-    /// The same non-recursive remove is what drops a Windows junction;
-    /// a recursive delete walks the junction and fails.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this cleanup")]
     public void DeleteTreeUnlinksADirectorySymlinkWithoutDeletingItsTarget()
     {

@@ -8,11 +8,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// A follower stops for a build installed over it only when that build is the
-/// leader's version and nothing is in flight. Anything else keeps it running,
-/// because a follower that matches the running leader is the one that works.
-/// </summary>
 public sealed class FollowerUpgradeWatcherTests : IDisposable
 {
     private const string Own = "2.0.9+old";
@@ -198,7 +193,6 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
         TimeSpan.FromHours(1),
         new RecordingLogger<FollowerUpgradeWatcher>());
 
-    /// <summary>A replace the way an installer makes one: a new file renamed over the old.</summary>
     private void Replace(string content)
     {
         string staged = _binary + ".new";

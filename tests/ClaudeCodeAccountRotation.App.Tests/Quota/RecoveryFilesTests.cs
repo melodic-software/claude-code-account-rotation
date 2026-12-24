@@ -4,13 +4,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The recovery directory on its own, without an engine driving it. Every file
-/// here holds the only living copy of a credential lineage: the token endpoint
-/// killed the old refresh token the moment it answered, so a sweep that gives
-/// up early, applies a file to the wrong folder, or overwrites an orphan ends an
-/// account's login for good.
-/// </summary>
 public sealed class RecoveryFilesTests
 {
     private const string FileSuffix = ".credentials.json";
@@ -101,7 +94,6 @@ public sealed class RecoveryFilesTests
     private static string StaleDirectory(RefreshHarness harness) =>
         Path.Combine(harness.AppData, RecoveryFiles.DirectoryName, RecoveryFiles.StaleDirectoryName);
 
-    /// <summary>Parks an account and strands a rotated pair for it, the state a failed write-back leaves behind.</summary>
     private static async Task<string> StrandAsync(
         RefreshHarness harness,
         string email,
@@ -117,11 +109,6 @@ public sealed class RecoveryFilesTests
         return folder;
     }
 
-    /// <summary>
-    /// Writes a recovery envelope by hand, so a test can file one under a name
-    /// its own <c>folder</c> field disagrees with, or park an orphan whose
-    /// compare-and-swap can never apply.
-    /// </summary>
     private static async Task WriteEnvelopeAsync(
         RefreshHarness harness,
         string filedUnder,

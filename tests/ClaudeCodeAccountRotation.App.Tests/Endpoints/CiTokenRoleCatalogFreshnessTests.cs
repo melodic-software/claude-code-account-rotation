@@ -7,11 +7,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// A held lane catalog re-read once it is older than ten minutes, and a re-read
-/// that fails leaving the last good catalog in charge of token-only writes
-/// while every write that sends an API key half still refuses.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     private static readonly object _reviews = new { prefix = "REVIEWS", organization = "octo" };
@@ -45,7 +40,6 @@ public sealed partial class CiTokenRoleEndpointTests
         return (factory, reader, client);
     }
 
-    /// <summary>An account with a stored Console key and a pasted CI token, the catalog read once, then eleven minutes later the catalog unreadable.</summary>
     private static async Task<(AppFactory Factory, PathReader Reader, HttpClient Client)> StaleAndUnreadableAsync()
     {
         (AppFactory factory, PathReader reader, HttpClient client) = await StartWithCatalogReadAsync(

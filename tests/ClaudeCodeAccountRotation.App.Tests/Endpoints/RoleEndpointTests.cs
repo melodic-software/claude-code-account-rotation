@@ -12,10 +12,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// Check roles: GitHub is read on that click only, never with no organization
-/// to read, and not past the first rate-limit answer.
-/// </summary>
 public sealed class RoleEndpointTests
 {
     private const string LiveEmail = "live@example.com";
@@ -277,7 +273,6 @@ public sealed class RoleEndpointTests
             ]);
     }
 
-    /// <summary>A full page of 100 secrets named with <paramref name="stem"/>, under a stated total.</summary>
     private static JsonObject FullPage(int total, string stem) =>
         SpyReader.SecretsPage(total, [.. Enumerable.Range(0, 100).Select(index => (stem + index + "_CLAUDE_CODE_OAUTH_TOKEN", "2026-10-01T00:00:00Z"))]);
 

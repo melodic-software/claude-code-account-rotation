@@ -5,37 +5,24 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>
-/// Stands in for a running <c>claude auth login</c>. The greeting reproduces
-/// what the spike recorded on this machine: the authorize URL wrapped in OSC 8
-/// hyperlink escapes, then the code prompt with no line ending. What a
-/// submitted code does is the test's to choose.
-/// </summary>
 internal sealed class LoginChildScript
 {
     public const string AuthorizeBase = "https://claude.com/cai/oauth/authorize";
 
-    /// <summary>Every child started, in order, with the arguments and folder it was given.</summary>
     public List<ScriptedLoginChild> Children { get; } = [];
 
     public ScriptedLoginChild Last => Children[^1];
 
     public string? StartError { get; set; }
 
-    /// <summary>Whether the greeting carries a URL at all; a login that prints none must fail cleanly.</summary>
     public bool PrintsUrl { get; set; } = true;
 
-    /// <summary>
-    /// The default answer to a code: rejected, with the code echoed back in the
-    /// worst way a CLI could. Nothing the tool returns or logs may carry it.
-    /// </summary>
     public Func<ScriptedLoginChild, string, Task> OnCode { get; set; } = (child, code) =>
     {
         child.Emit("Invalid code (" + code + "). Please make sure the full code was copied.\r\n");
         return Task.CompletedTask;
     };
 
-    /// <summary>A code that works: the folder gains the pair and the state file, and the CLI exits.</summary>
     public static async Task CompleteLoginAsync(ScriptedLoginChild child, string code)
     {
         ArgumentNullException.ThrowIfNull(child);
@@ -60,10 +47,8 @@ internal sealed class LoginChildScript
     }
 }
 
-/// <summary>One scripted child: a channel of output, a list of codes it was given, and whether it was killed.</summary>
 internal sealed class ScriptedLoginChild : ILoginChild
 {
-    /// <summary>The two bytes an OSC 8 hyperlink is framed with, by code point so this file holds no raw control character.</summary>
     private const char Escape = (char)0x1b;
     private const char Bell = (char)0x07;
 
@@ -106,7 +91,6 @@ internal sealed class ScriptedLoginChild : ILoginChild
 
     public void Emit(string chunk) => _chunks.Writer.TryWrite(chunk);
 
-    /// <summary>The CLI ending on its own, the way a completed login does.</summary>
     public void Exit() => _chunks.Writer.TryComplete();
 
     public async Task<string?> ReadAsync(CancellationToken cancellationToken)

@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
-/// <summary>
-/// <c>extraTokenSecrets</c>: absent in every file an earlier release wrote,
-/// which keeps the two defaults; a list replaces them; a wrong shape or a name
-/// GitHub would refuse stops the load.
-/// </summary>
 public sealed class ExtraTokenSecretsConfigurationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));

@@ -6,11 +6,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
-/// <summary>
-/// The follower's own configuration keys and the validator branch they select.
-/// The leader's rules are unchanged, which the last fact here asserts rather
-/// than assumes.
-/// </summary>
 public sealed class FollowerConfigurationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
@@ -71,11 +66,6 @@ public sealed class FollowerConfigurationTests : IDisposable
         verdict.Error.ShouldContain("live config directory");
     }
 
-    /// <summary>
-    /// Spelled so the raw prefix check misses it and normalization lands it on
-    /// the mount. Unix only: on Windows the same spelling normalizes to a
-    /// drive-rooted path, which is not a WSL view of anything.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Resolving .. onto /mnt/ is a Unix path behavior")]
     public void AFollowerLiveDirectoryThatOnlyNormalizesOntoTheWindowsMountIsRefused()
     {
@@ -85,10 +75,6 @@ public sealed class FollowerConfigurationTests : IDisposable
         verdict.Error.ShouldContain("/mnt/");
     }
 
-    /// <summary>
-    /// Spelled under the temp root, so both the raw and the normalized checks
-    /// miss it, while a link along the way puts the live pair on the mount.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links onto /mnt/ are a WSL layout")]
     public void AFollowerLiveDirectoryReachedThroughALinkOntoTheWindowsMountIsRefused()
     {
@@ -101,7 +87,6 @@ public sealed class FollowerConfigurationTests : IDisposable
         verdict.Error.ShouldContain("/mnt/");
     }
 
-    /// <summary>The outer link's target is itself reached through a link onto the mount.</summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links onto /mnt/ are a WSL layout")]
     public void AFollowerLiveDirectoryReachedThroughALinkInsideALinkTargetIsRefused()
     {
@@ -135,19 +120,6 @@ public sealed class FollowerConfigurationTests : IDisposable
         verdict.Error.ShouldContain("mailbox");
     }
 
-    /// <summary>
-    /// Two mount points every Linux has and no Windows machine does. Phase 3
-    /// left this rule untested for want of a portable second volume; there is
-    /// one on the operating system the follower actually runs on, because
-    /// <c>/dev/shm</c> and <c>/tmp</c> are separate tmpfs mounts and
-    /// <see cref="ConfigurationValidator.VolumeOf"/> resolves a Unix path to
-    /// the longest mount point that owns it.
-    /// </summary>
-    /// <remarks>
-    /// Gated on the product's own resolver rather than on the two directories
-    /// existing: a leg where it cannot tell the two mounts apart would fail
-    /// this fact for a reason that is not the rule under test.
-    /// </remarks>
     public static bool HasTwoVolumes =>
         !OperatingSystem.IsWindows()
         && Directory.Exists("/dev/shm")

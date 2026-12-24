@@ -4,15 +4,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
-/// <summary>
-/// The three windows (5-hour, 7-day, each model's weekly) come from the owner's
-/// decision on the usage alerts. The 7-day and each model's weekly window warn
-/// at 70% and go critical at 90% (the plan's acceptance criteria, #255); the
-/// 5-hour window warns at 50% and goes critical at 75% (lane-funding 24 h usage
-/// analysis, 2026-10-26). Every expected value below is one of those literals,
-/// a figure on either side of them, or a window label the usage endpoint's own
-/// <c>kind</c> or display name stands for.
-/// </summary>
 public sealed class UsageAlertsTests
 {
     private static readonly AccountEmail _ci = new("ci@example.com");

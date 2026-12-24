@@ -9,7 +9,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>The exact status and wording the shared refusal and field-parsing helpers answer with.</summary>
 public sealed class RefusalAnswerContractTests
 {
     private const string Account = "someone@example.com";

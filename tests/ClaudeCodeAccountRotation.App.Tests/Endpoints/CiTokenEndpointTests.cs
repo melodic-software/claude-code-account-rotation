@@ -9,11 +9,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// "Generate CI token" end to end over the real runner and a scripted
-/// <c>setup-token</c>: the browser it opens, the secret it sets, the roster
-/// marker it leaves, and the token it never hands back.
-/// </summary>
 public sealed class CiTokenEndpointTests
 {
     private const string Email = "lane@example.com";

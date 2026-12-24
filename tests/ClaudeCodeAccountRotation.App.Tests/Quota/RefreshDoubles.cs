@@ -6,35 +6,16 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The usage endpoint as a script. Each answer is queued or produced by call
-/// number, and every access token it was handed is kept, which is how a test
-/// says "the retry went out with the rotated token, not the dead one".
-/// <para>
-/// Hand-written rather than a mocking library's: the one pinned centrally is
-/// referenced by no test project, and adding it would touch the project file
-/// and its lock file.
-/// </para>
-/// </summary>
 internal sealed class ScriptedUsage : IUsageEndpointClient
 {
     public List<string> AccessTokens { get; } = [];
 
     public Queue<Result<JsonDocument, UsageReadFailure>> Answers { get; } = new();
 
-    /// <summary>Answers by call number (one-based) once the queue is empty.</summary>
     public Func<int, Result<JsonDocument, UsageReadFailure>>? AnswerAt { get; set; }
 
-    /// <summary>Runs inside the read, before it answers: the seam a test uses to change the world mid-pass.</summary>
     public Action? BeforeAnswer { get; set; }
 
-    /// <summary>
-    /// Set when a call arrived that the test never scripted. Recorded rather
-    /// than thrown, because the engine's per-account catch turns any exception
-    /// from here into a read failure: a test with a gap in its script would
-    /// otherwise pass while proving nothing about the engine. The harness
-    /// asserts this on dispose, so the gap fails the test that has it.
-    /// </summary>
     public bool Unscripted { get; private set; }
 
     public int Calls => AccessTokens.Count;
@@ -65,18 +46,12 @@ internal sealed class ScriptedUsage : IUsageEndpointClient
     }
 }
 
-/// <summary>
-/// The CLI's live usage read as a script. With nothing queued it answers as a
-/// machine with no CLI does, so every live read falls back to the endpoint
-/// double exactly as it did before the CLI read existed.
-/// </summary>
 internal sealed class ScriptedLiveUsage : ILiveUsageReader
 {
     public const string NoCli = "no CLI in this test";
 
     public Queue<Result<LiveUsageAnswer, string>> Answers { get; } = new();
 
-    /// <summary>Runs inside the read, before it answers: the seam a test uses to switch the live account mid-run.</summary>
     public Func<Task>? BeforeAnswer { get; set; }
 
     public int Calls { get; private set; }
@@ -86,7 +61,6 @@ internal sealed class ScriptedLiveUsage : ILiveUsageReader
             (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse("{\"limits\":[{\"kind\":\"session\",\"percent\":" + percent.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"is_active\":true}]}")!,
             capturedAt));
 
-    /// <summary>When set, the read throws it instead of answering.</summary>
     public Exception? Throws { get; set; }
 
     public async Task<Result<LiveUsageAnswer, string>> ReadAsync(CancellationToken cancellationToken)
@@ -106,7 +80,6 @@ internal sealed class ScriptedLiveUsage : ILiveUsageReader
     }
 }
 
-/// <summary>The token endpoint as a script, keeping every refresh token it was asked to rotate.</summary>
 internal sealed class ScriptedTokens : ITokenRefreshClient
 {
     public List<string> RefreshTokens { get; } = [];
@@ -115,17 +88,10 @@ internal sealed class ScriptedTokens : ITokenRefreshClient
 
     public Func<int, Result<RefreshedTokens, UsageReadFailure>>? AnswerAt { get; set; }
 
-    /// <summary>Set when a token refresh arrived that the test never scripted; asserted by the harness on dispose.</summary>
     public bool Unscripted { get; private set; }
 
     public int Calls => RefreshTokens.Count;
 
-    /// <summary>
-    /// A rotation in the endpoint's own shape. The tokens carry the
-    /// <c>refresh-</c> and <c>access-</c> prefixes every secrets assertion in this
-    /// repository looks for, so a test that leaks one fails rather than passing
-    /// quietly.
-    /// </summary>
     public static Result<RefreshedTokens, UsageReadFailure> Rotated(
         string suffix,
         DateTimeOffset accessTokenExpiresAt,
@@ -154,13 +120,6 @@ internal sealed class ScriptedTokens : ITokenRefreshClient
     }
 }
 
-/// <summary>
-/// The login runner reduced to the one question a refresh asks it, with a hook
-/// that fires when it is asked. The hook is what lets a test move a credential
-/// file in the window between the pass's first read of a pair and the re-read
-/// the gated unit makes: the question is asked under the gate, immediately
-/// before that re-read.
-/// </summary>
 internal sealed class ScriptedLogins : ILoginSessionRunner
 {
     public HashSet<string> Busy { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -182,21 +141,12 @@ internal sealed class ScriptedLogins : ILoginSessionRunner
     }
 }
 
-/// <summary>
-/// The real credential store with a fault injected into the write-back only.
-/// A decorator rather than a read-only file, because file permissions are the
-/// one fault that behaves differently on every operating system this runs on,
-/// and the engine's retry-then-strand path must be asserted on all of them.
-/// </summary>
 internal sealed class FaultyPairStore(ICredentialPairStore inner) : ICredentialPairStore
 {
-    /// <summary>A locked credential file, the transient failure the write-back retries.</summary>
     public static IOException Locked => new("the credential file is locked by another process");
 
-    /// <summary>Every write-back throws this, or none does when it is null.</summary>
     public Exception? ThrowOnWriteWith { get; set; }
 
-    /// <summary>Every write-back returns this failure, the way a fingerprint mismatch does.</summary>
     public string? RefuseWriteWith { get; set; }
 
     public int WriteAttempts { get; private set; }
@@ -235,7 +185,6 @@ internal sealed class FaultyPairStore(ICredentialPairStore inner) : ICredentialP
     public string? FreshLockFileName(TimeSpan maxAge) => inner.FreshLockFileName(maxAge);
 }
 
-/// <summary>The CLI's identity check, which a refresh never reaches but the switch executor holds a reference to.</summary>
 internal sealed class CannedIdentity : IClaudeCliAuthStatus
 {
     public string? Email { get; set; }

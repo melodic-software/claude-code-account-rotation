@@ -7,10 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// The leader brings its side up on its own version whichever side a release
-/// was installed on first, and never stops a side that refuses to stop.
-/// </summary>
 public sealed class SideSupervisorTests
 {
     private const string Leader = "2.1.0+new";
@@ -290,10 +286,6 @@ public sealed class SideSupervisorTests
         }
     }
 
-    /// <summary>
-    /// A side and the binary installed on it. A stop the side accepts takes it
-    /// offline, and a start brings it up on whatever is installed.
-    /// </summary>
     private sealed class Side : IDisposable
     {
         private readonly PeerRegistry _registry;
@@ -364,7 +356,6 @@ public sealed class SideSupervisorTests
 
         public event EventHandler<PeerExitedEventArgs>? Exited;
 
-        /// <summary>When set, the next start's child exits with this code before the start returns.</summary>
         public int? ExitOnNextStart { get; set; }
 
         public Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken)

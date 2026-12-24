@@ -16,14 +16,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The #586 reproduction through the hosted app. The leader handed
-/// a@example.com to wsl, so a's slot holds only its holder record. Inside wsl the
-/// CLI then logged in as b@example.com, whose first family is still parked here,
-/// overwriting a's pair, and the follower released its owner record for a. The
-/// side now reports b live on a second family, and answers a read of a with the
-/// release.
-/// </summary>
 public sealed class CliLoginOnTheOtherSideTests
 {
     private const string Handed = "a@example.com";
@@ -122,10 +114,6 @@ public sealed class CliLoginOnTheOtherSideTests
         (await HolderRecordFile.ReadAsync(Path.Combine(factory.ProfilesRoot, Spare), Token))!.Side.ShouldBe(SideName.Wsl);
     }
 
-    /// <summary>
-    /// The page's sentence is the operator's only way out, so it names a step
-    /// that clears the refusal. Restarting sessions changes neither fingerprint.
-    /// </summary>
     [Fact]
     public void TheAmbiguousRefusalNamesALogoutOnThatSideAndNotARestart()
     {

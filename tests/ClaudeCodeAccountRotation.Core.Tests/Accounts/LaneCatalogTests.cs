@@ -2,11 +2,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
-/// <summary>
-/// The lane catalog, against <c>Fixtures/lane-funding.json</c>: claude-code-plugins'
-/// <c>.github/lane-funding.json</c> as its pull request #9234 wrote it at
-/// 6ace56521427502cd367752d253a7bd5e62a7830.
-/// </summary>
 public sealed class LaneCatalogTests
 {
     private static string Fixture => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "lane-funding.json"));

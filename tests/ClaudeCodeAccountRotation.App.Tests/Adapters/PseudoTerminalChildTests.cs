@@ -6,17 +6,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The pseudo-terminal host against real processes, on whichever OS runs the
-/// suite: a Node script that, like <c>claude setup-token</c>, refuses to draw
-/// anything unless its standard input is a terminal, and the real CLI itself.
-/// <para>
-/// Node and the CLI are found on PATH. Either one missing skips its tests,
-/// unless <c>CCAR_REQUIRE_REAL_CLI_TESTS=1</c> is set, as CI sets it, in which
-/// case a missing one is a failure: a check that silently stopped running is
-/// worse than one that fails.
-/// </para>
-/// </summary>
 public sealed class PseudoTerminalChildTests : IDisposable
 {
     private const string Probe = """
@@ -73,10 +62,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
         }
         """;
 
-    /// <summary>
-    /// The shape and length of a real sign-in code: 86 characters, <c>#</c>, then
-    /// the 43-character state. Made up, so it can never sign anything in.
-    /// </summary>
     private const string RealLengthCode = "ccar-not-a-real-code-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#ccar-state-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
@@ -151,10 +136,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
         answer.ShouldNotContain("code-42#state");
     }
 
-    /// <summary>
-    /// A code as long as a real one (#334): typed as one burst ending in Enter,
-    /// the CLI takes the whole burst for pasted text and never submits it.
-    /// </summary>
     [Fact]
     public async Task ACodeAsLongAsARealOneIsSubmitted()
     {
@@ -225,13 +206,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
         (await child.ReadAsync(timeout.Token)).ShouldBeNull();
     }
 
-    /// <summary>
-    /// The contract with the real CLI: under this host, <c>claude setup-token</c>
-    /// draws its screen and prints an inference-only sign-in URL. No code is
-    /// sent, so nothing here signs in or calls Anthropic's token endpoint. A
-    /// CLI release that stops drawing under a pseudo-terminal, or moves the URL,
-    /// fails here rather than on the operator's machine.
-    /// </summary>
     [Fact]
     public async Task TheRealSetupTokenDrawsItsSignInUrlUnderThisHost()
     {
@@ -253,19 +227,6 @@ public sealed class PseudoTerminalChildTests : IDisposable
         url.Query.ShouldMatch("[?&]state=[A-Za-z0-9_-]{43}$");
     }
 
-    /// <summary>
-    /// The code-entry contract with the real CLI, through the runner as the
-    /// dashboard drives it: a made-up code is typed into the real
-    /// <c>claude setup-token</c>, which sends it to Anthropic's token endpoint
-    /// and draws its own refusal (today "OAuth error: Request failed with status
-    /// code 400"). The code is as long as a real one: a shorter one passed here
-    /// while every real code was taken for pasted text and never submitted
-    /// (#334). Any refusal the CLI draws after the code proves the code
-    /// arrived and was submitted, whatever the endpoint answered (a 400, a rate
-    /// limit, a network error), so the exact status is not asserted; a code the
-    /// CLI never received ends instead in "did not answer the code", with the
-    /// screen it was left on. Nothing signs in and no token can be made.
-    /// </summary>
     [Fact]
     public async Task TheRealSetupTokenReceivesTheCodeTypedThroughThisHost()
     {

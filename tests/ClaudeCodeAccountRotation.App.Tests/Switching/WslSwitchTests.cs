@@ -7,12 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The leader's coordinator against a scripted other side: L1's refusals, the
-/// export gate of L3b, and every row of design 9.3's leader crash table. Each
-/// fact is settled by what the store holds afterwards, because the return value
-/// is only the coordinator's own account of what it did.
-/// </summary>
 public sealed class WslSwitchTests
 {
     private const string Incoming = "b@example.com";
@@ -23,11 +17,6 @@ public sealed class WslSwitchTests
     private static Task<RefreshTokenFingerprint?> FingerprintAtAsync(string path) =>
         CredentialFiles.ReadFingerprintAsync(path, Token);
 
-    /// <summary>
-    /// The board every hand-off fact starts from: this side live on its own
-    /// account, the incoming account parked in the store, and the other side
-    /// holding the outgoing one.
-    /// </summary>
     private static async Task<RefreshTokenFingerprint> SetUpAsync(WslSwitchHarness harness)
     {
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
@@ -822,14 +811,6 @@ public sealed class WslSwitchTests
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// The 2026-10-02 incident. The other side imported g, then a session that
-    /// predated the import wrote its older block back, so its state file names
-    /// h, whose own slot here still holds h's parked pair. Its live pair is the
-    /// one this store handed it for g, as g's holder record says. Trusting the
-    /// name refused every switch with LiveIdentityUnverified; the pair settles
-    /// it, and the stale block the commit hands back never lands in g's slot.
-    /// </summary>
     [Fact]
     public async Task AStaleNameOnTheOtherSideIsOverruledByTheHolderRecordItsPairMatches()
     {
@@ -854,7 +835,6 @@ public sealed class WslSwitchTests
         (await harness.ProfileEmailAsync(Held, Token)).ShouldBe(Held);
     }
 
-    /// <summary>The journal as the step named would have left it, written by hand for a restart.</summary>
     private static Task JournalAtAsync(
         WslSwitchHarness harness,
         WslSwitchStep step,

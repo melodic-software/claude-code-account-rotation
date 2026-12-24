@@ -5,20 +5,11 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The <c>gh api --include</c> reader: a rate limit told from any other refusal
-/// by the status and headers GitHub documents, and the body returned only on success.
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class GhApiReaderTests : IDisposable
 {
     private const string Path404 = "orgs/zz-no-such-org/actions/secrets?per_page=100&page=1";
 
-    /// <summary>
-    /// Recorded from <c>gh api -i --method GET</c> against an organization that
-    /// does not exist (gh 2.x, 2026-10-20), headers trimmed: gh printed this on
-    /// standard output and exited 1.
-    /// </summary>
     private const string Recorded404 =
         "HTTP/2.0 404 Not Found\r\n"
         + "Content-Type: application/json; charset=utf-8\r\n"

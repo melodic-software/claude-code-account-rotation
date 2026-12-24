@@ -5,12 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// What the CLI's <c>get_usage</c> answer is taken to mean, without a process:
-/// every refusal that sends the read to the endpoint instead, the tolerance on
-/// the server's capture time, an older answer with no <c>limits[]</c>, and the
-/// config directory the child is pointed at for each layout.
-/// </summary>
 public sealed class ClaudeCliUsageAnswerTests
 {
     private const string Id = "usage-1";
@@ -80,11 +74,6 @@ public sealed class ClaudeCliUsageAnswerTests
     public void AResponseToAnotherRequestIsNotTheAnswer() =>
         ClaudeCliUsageReader.Parse(Line(Fresh(), id: "other"), Id, _started, _started).IsFailure.ShouldBeTrue();
 
-    /// <summary>
-    /// An answer without the generic array is built from the named windows the
-    /// cards know. Codenamed and new windows are ignored, and a window with no
-    /// utilization or one outside 0 to 100 is left out rather than shown as 0.
-    /// </summary>
     [Fact]
     public void AnAnswerWithoutTheGenericArrayIsBuiltFromTheKnownWindowsOnly()
     {
@@ -108,12 +97,6 @@ public sealed class ClaudeCliUsageAnswerTests
         built[1]!["scope"]!["model"]!["display_name"]!.GetValue<string>().ShouldBe("Fable");
     }
 
-    /// <summary>
-    /// A 5-hour window the answer carries but whose figure cannot be read is a
-    /// refusal, so the endpoint is read instead. Left out of the built array,
-    /// it would read as a plan with no 5-hour window (not applicable) and let
-    /// an account with a spent window be recommended (#188).
-    /// </summary>
     [Theory]
     [InlineData("""{ "utilization": null, "resets_at": "2026-10-28T21:30:00+00:00" }""")]
     [InlineData("""{ "resets_at": "2026-10-28T21:30:00+00:00" }""")]
@@ -129,7 +112,6 @@ public sealed class ClaudeCliUsageAnswerTests
         Parse(usage).Error.ShouldContain("5-hour window");
     }
 
-    /// <summary>An answer with no 5-hour window at all, the shape an Ultra plan gives, is built without one.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -165,11 +147,6 @@ public sealed class ClaudeCliUsageAnswerTests
         Parse(usage).Error.ShouldContain("no usage window");
     }
 
-    /// <summary>
-    /// The leader waits for a read through the other side at least as long as
-    /// that side's CLI read and its endpoint fallback together can take, or a
-    /// fallback still under way is reported as an unreachable side.
-    /// </summary>
     [Fact]
     public void TheLeadersDeadlineCoversTheCliReadAndTheEndpointFallback()
     {

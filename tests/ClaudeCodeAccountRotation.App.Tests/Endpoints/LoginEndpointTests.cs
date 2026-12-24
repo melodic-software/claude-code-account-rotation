@@ -10,11 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The login flow end to end over the real runner and a scripted CLI: the URL
-/// the browser is handed, a rejected code, a retry, the ten-minute expiry, the
-/// profile rewrite, and what never leaves the process.
-/// </summary>
 public sealed class LoginEndpointTests
 {
     private const string LiveEmail = "live@example.com";
@@ -34,7 +29,6 @@ public sealed class LoginEndpointTests
     private static string FolderOf(AppFactory factory, string email) =>
         Path.Combine(factory.ProfilesRoot, ProfileFolderName.FromEmail(AccountEmail.Parse(email).Value));
 
-    /// <summary>A machine on one account, with a second account added to the roster and mapped to a browser profile.</summary>
     private static async Task<AppFactory> RosteredAsync(CancellationToken cancellationToken)
     {
         AppFactory factory = new();
@@ -189,12 +183,6 @@ public sealed class LoginEndpointTests
         Directory.Exists(Path.Combine(folder, "backups")).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// What the operator is told when the browser step signed them in as a seat
-    /// that is never rotated. It has to name the subscription the CLI reported:
-    /// one address can carry both an Enterprise seat and a personal Max account,
-    /// and the only way to know which one was picked is to be told.
-    /// </summary>
     private static string RefusedMessage(string subscriptionType) =>
         "That login was refused: that account reports a \"" + subscriptionType
         + "\" subscription; Team and Enterprise seats are never rotated."
@@ -294,11 +282,6 @@ public sealed class LoginEndpointTests
         File.Exists(Path.Combine(folder, CredentialFiles.FileName)).ShouldBeTrue();
     }
 
-    /// <summary>
-    /// The browser profile was signed in to another account, so the sign-in the
-    /// row started completed as that one: the pair, the state file, and the CLI's
-    /// own answer under the folder all name <paramref name="signedInAs"/>.
-    /// </summary>
     private static Func<ScriptedLoginChild, string, Task> SignInAs(AppFactory factory, string signedInAs)
     {
         factory.Cli.EmailByDirectory[FolderOf(factory, ParkedEmail)] = signedInAs;
@@ -423,11 +406,6 @@ public sealed class LoginEndpointTests
         File.Exists(Path.Combine(folder, CredentialFiles.FileName)).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// A recorded identity with the Max rate-limit tier, the way a folder that
-    /// once held a Max login carries one. Nothing in the folder proves which
-    /// login wrote it, so it must never vouch for the seat that just signed in.
-    /// </summary>
     private static JsonObject StaleMaxIdentity()
     {
         JsonObject identity = AppFactory.AccountJson(ParkedEmail);
@@ -815,10 +793,6 @@ public sealed class LoginEndpointTests
     public void TheAuthorizePathIsWhatIsAnchoredOnNotTheHostOrThePrompt() =>
         HyperlinkedUrlIsExtracted("https://claude.ai/oauth/authorize?code=true");
 
-    /// <summary>
-    /// The URL as the spike saw it: framed by OSC 8 escapes, with another URL on
-    /// the line before it that is not the one wanted.
-    /// </summary>
     private static void HyperlinkedUrlIsExtracted(string printed)
     {
         const char escape = (char)0x1b;

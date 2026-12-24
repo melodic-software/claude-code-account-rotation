@@ -8,17 +8,11 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// After a key push, KEY_CREDIT_RESET_AT gets the push's UTC time, so the CI
-/// key-credit gate tries the new key on the next run: one PATCH per
-/// organization of a variable that exists, with the visibility read just
-/// before, never a create, and never a change to the push's answer.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     private const string ResetPath = "orgs/octo/actions/variables/" + KeyCreditReset.Name;
 
-    /// <summary>"Get an organization variable", documented shape: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable.</summary>
+    // Response body: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable
     private static Result<JsonNode, GhApiFailure> ResetVariable(string visibility) => Result<JsonNode, GhApiFailure>.Success(new JsonObject
     {
         ["name"] = KeyCreditReset.Name,
@@ -28,7 +22,6 @@ public sealed partial class CiTokenRoleEndpointTests
         ["visibility"] = visibility,
     });
 
-    /// <summary>The account backing both roles' tokens, so Push sends its key to both key secrets.</summary>
     private static async Task<(AppFactory Factory, PathReader Reader)> BothRolesAsync()
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);

@@ -3,7 +3,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
-/// <summary>A found key's status, from the Admin API's four, and its expiry against the clock.</summary>
 public sealed class ApiKeyStandingTests
 {
     private static readonly DateTimeOffset _now = new(2026, 10, 20, 12, 0, 0, TimeSpan.Zero);

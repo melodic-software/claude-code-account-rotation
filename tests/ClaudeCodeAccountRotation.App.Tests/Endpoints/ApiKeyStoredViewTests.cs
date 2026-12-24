@@ -11,10 +11,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// What a stored key's answer tells the page: the store's own name, and the
-/// key secrets Push API key would send a Console key to.
-/// </summary>
 public sealed class ApiKeyStoredViewTests
 {
     private const string Email = "lane@example.com";
@@ -23,7 +19,6 @@ public sealed class ApiKeyStoredViewTests
 
     private static Uri Account(string email, string path) => new("/api/accounts/" + Uri.EscapeDataString(email) + path, UriKind.Relative);
 
-    /// <summary>A rostered account backing a keyed role and two token-only roles.</summary>
     private static async Task<AppFactory> StartAsync(bool withRoles, CancellationToken cancellationToken)
     {
         AppFactory factory = new()

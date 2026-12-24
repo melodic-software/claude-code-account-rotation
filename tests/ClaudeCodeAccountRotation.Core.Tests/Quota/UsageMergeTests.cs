@@ -3,14 +3,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
-/// <summary>
-/// Pins the rule that decides which figure a card shows for each window. Two
-/// sources carry overlapping but unequal sets of buckets, so a merge that picked
-/// a whole snapshot instead of merging per bucket would blank whatever the
-/// newest writer happens not to know about; and a card whose rows came from one
-/// rule while a decision about that account came from another could show the
-/// operator a number nothing acted on.
-/// </summary>
 public sealed class UsageMergeTests
 {
     private static readonly DateTimeOffset _noon = new(2026, 9, 7, 12, 0, 0, TimeSpan.Zero);

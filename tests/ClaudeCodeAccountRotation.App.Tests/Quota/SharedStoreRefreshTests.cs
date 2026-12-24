@@ -10,12 +10,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// What a refresh pass does with a slot this side does not hold: it records
-/// the outcome and sends nothing. The counters on the two scripted ports are
-/// the evidence, because a pass that reached either of them would have moved
-/// them.
-/// </summary>
 public sealed class SharedStoreRefreshTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -112,12 +106,6 @@ public sealed class SharedStoreRefreshTests
     private static Result<PeerUsageRead, string> Answer(PeerUsageOutcome outcome, string? body = null, TimeSpan? retryAfter = null) =>
         Result<PeerUsageRead, string>.Success(new PeerUsageRead(outcome, body is null ? null : JsonNode.Parse(body)!.AsObject(), retryAfter, outcome.ToString()));
 
-    /// <summary>
-    /// A Refresh reads the account the other side holds, through that side and
-    /// with its live access token (#185). The leader sends no request of its
-    /// own and no token POST, names the pair its holder record expects, and
-    /// keeps the figures as an on-demand read.
-    /// </summary>
     [Fact]
     public async Task AHeldSlotIsReadThroughTheSideThatHoldsIt()
     {
@@ -137,7 +125,6 @@ public sealed class SharedStoreRefreshTests
         harness.Tokens.Calls.ShouldBe(0);
     }
 
-    /// <summary>A side that does not answer leaves the card saying so, and spends nothing.</summary>
     [Fact]
     public async Task AHeldSlotWhoseSideDoesNotAnswerSaysWhy()
     {
@@ -153,10 +140,6 @@ public sealed class SharedStoreRefreshTests
         harness.Budget.GapRemaining(RefreshHarness.Email("a@example.com")).ShouldBeNull();
     }
 
-    /// <summary>
-    /// That side's access token is expired or rejected: the session there owns
-    /// the lineage, so nobody refreshes it for a read, and the card says why.
-    /// </summary>
     [Fact]
     public async Task AHeldSlotWhoseSessionMustRefreshSaysSoAndSendsNoTokenPost()
     {
@@ -172,11 +155,6 @@ public sealed class SharedStoreRefreshTests
         harness.Tokens.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// One usage host whichever side asks it: a 429 relayed by that side locks
-    /// out this pass exactly as one answered here would, and the parked account
-    /// after it sends nothing.
-    /// </summary>
     [Fact]
     public async Task ARateLimitRelayedByTheSideLocksOutThePass()
     {
@@ -194,7 +172,6 @@ public sealed class SharedStoreRefreshTests
         harness.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>A side that answers it does not hold the account now says so; nothing was spent.</summary>
     [Fact]
     public async Task AHeldSlotTheSideNoLongerHoldsSaysSo()
     {
@@ -209,13 +186,6 @@ public sealed class SharedStoreRefreshTests
         harness.Budget.GapRemaining(RefreshHarness.Email("a@example.com")).ShouldBeNull();
     }
 
-    /// <summary>
-    /// The #586 reproduction as the leader sees it: a@example.com was handed to
-    /// wsl, so its slot holds only the holder record; b@example.com's first
-    /// family is parked here; and wsl's CLI has since logged in as b over a, so
-    /// that side is live on a second family of b and answers the read of a with
-    /// <paramref name="detail"/>.
-    /// </summary>
     private static FakePeerRotationInstance CliLoggedInAsB(string detail, string liveEmail = "b@example.com")
     {
         FakePeerRotationInstance side = new(mailbox: Path.GetTempPath()) { OutgoingEmail = liveEmail, OutgoingRefreshToken = "refresh-b-cli" };
@@ -275,11 +245,6 @@ public sealed class SharedStoreRefreshTests
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.HeldElsewhere);
     }
 
-    /// <summary>
-    /// A parked pair the token endpoint refused is the dead login the switch
-    /// already sets aside, keeping the side's login: recording that login as a
-    /// second family would quarantine the only live one instead.
-    /// </summary>
     [Fact]
     public async Task ARejectedParkedPairIsLeftForTheSwitchToSetAsideRatherThanRecordingASecondFamily()
     {
@@ -295,7 +260,6 @@ public sealed class SharedStoreRefreshTests
         File.Exists(Path.Combine(b, SupersededFamilyFile.FileName)).ShouldBeFalse();
     }
 
-    /// <summary>A pair in transit has no holder to ask; the card says a hand-off is in flight.</summary>
     [Fact]
     public async Task AHandOffInFlightSaysSoAndAsksNoSide()
     {
