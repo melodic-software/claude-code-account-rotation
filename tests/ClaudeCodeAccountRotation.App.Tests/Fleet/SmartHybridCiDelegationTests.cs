@@ -111,7 +111,7 @@ public sealed class SmartHybridCiDelegationTests
         accepted.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         JsonObject? acceptedBody = await accepted.Content.ReadFromJsonAsync<JsonObject>(Token);
         string jobId = acceptedBody!["id"]!.GetValue<string>();
-        accepted.Headers.Location?.ToString().ShouldBe("/api/assign/" + Uri.EscapeDataString(jobId));
+        accepted.Headers.Location!.ToString().ShouldBe("/api/assign/" + Uri.EscapeDataString(jobId));
 
         JsonObject? jobStatus = null;
         for (int attempt = 0; attempt < 30; attempt++)

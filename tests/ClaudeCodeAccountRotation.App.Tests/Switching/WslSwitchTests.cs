@@ -341,14 +341,8 @@ public sealed class WslSwitchTests
         await SwitchToIncomingAsync(coordinator);
 
         WslSwitchJournalEntry? open = await harness.Journal.ReadOpenAsync(Token);
-        if (open is null)
-        {
-            (await FingerprintAtAsync(harness.PairPath(Outgoing))).ShouldBe(rotated);
-        }
-        else
-        {
-            open.OutgoingFingerprint.ShouldBe(rotated);
-        }
+        open.ShouldNotBeNull();
+        open.OutgoingFingerprint.ShouldBe(rotated);
     }
 
     [Fact]

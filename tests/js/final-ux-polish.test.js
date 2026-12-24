@@ -172,7 +172,7 @@ test("cooldown budget-refused skips do not trigger refresh errors, attention, or
   ]);
 });
 
-test("isBurnNow excludes accounts already active on every online target", () => {
+test("isBurnNow excludes an account live on any machine and accepts it once it is live nowhere", () => {
   const activeBoth = makeAccount("both@example.com", { isLive: true });
   const sides = [{ side: "wsl", online: true, liveAccount: "both@example.com" }];
   assert.equal(isBurnNow(activeBoth, NOW, sides), false);
@@ -182,6 +182,7 @@ test("isBurnNow excludes accounts already active on every online target", () => 
 
   const noSidesLive = makeAccount("solo@example.com", { isLive: true });
   assert.equal(isBurnNow(noSidesLive, NOW, []), false);
+  assert.equal(isBurnNow({ ...noSidesLive, isLive: false }, NOW, []), true);
 
   assert.equal(creditsValue({ enabled: false, disabledReason: "disabled_by_user" }), "Off");
   assert.equal(creditsValue({ enabled: true, spendLimitReached: true }), "On; spend limit reached");

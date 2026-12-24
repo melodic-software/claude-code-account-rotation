@@ -15,7 +15,7 @@ internal sealed class RefreshHarness : IDisposable
 {
     private readonly PeerRegistry? _peers;
 
-    public RefreshHarness(bool sharedStore = false, Core.Peers.IPeerRotationInstance? side = null)
+    public RefreshHarness(bool sharedStore = false, Core.Peers.IPeerRotationInstance? side = null, TimeSpan? gateWait = null)
     {
         Root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
         LiveDirectory = Path.Combine(Root, "live");
@@ -55,12 +55,10 @@ internal sealed class RefreshHarness : IDisposable
             files,
             new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage),
             new RefreshRecords(Roster, State, Cache, Budget, holders),
-            new RefreshGate(Gate, Logins, Executor, Wait: GateWait),
+            new RefreshGate(Gate, Logins, Executor, Wait: gateWait ?? TimeSpan.FromMilliseconds(50)),
             new RefreshPeers(_peers),
             RefreshLog);
     }
-
-    public static TimeSpan GateWait => TimeSpan.FromMilliseconds(50);
 
     public string Root { get; }
 

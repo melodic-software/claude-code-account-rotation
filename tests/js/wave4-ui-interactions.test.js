@@ -175,7 +175,7 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
     });
     await flushTicks(6);
     assert.equal(retryDom.shell.hidden, false);
-    assert.match(retryDom.toast.textContent, /Dashboard unavailable/);
+    assert.match(retryDom.toast.collectText(), /Dashboard unavailable/);
     assert.equal(scheduledRetries.length >= 1, true);
   });
 });

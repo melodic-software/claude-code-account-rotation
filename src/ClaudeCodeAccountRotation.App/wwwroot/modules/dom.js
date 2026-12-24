@@ -292,9 +292,6 @@ export function pushToast(host, text, kind, options) {
 
   host.appendChild(item);
   evictExcessToasts(host);
-  if (typeof Element === "undefined" || !(host instanceof Element)) {
-    host.textContent = text;
-  }
   if (kind === "error") {
     announceAssertive(text);
   }

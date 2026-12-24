@@ -747,7 +747,8 @@ public sealed class LoginEndpointTests
         Task<HttpResponseMessage> pending = client.PostAsync(Account(ParkedEmail, "/login"), content: null, TestContext.Current.CancellationToken);
         while (factory.LoginChild.Children.Count == 0)
         {
-            await Task.Yield();
+            pending.IsCompleted.ShouldBeFalse("the login answered before its child started");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
         }
 
         factory.LoginChild.Last.Exit();

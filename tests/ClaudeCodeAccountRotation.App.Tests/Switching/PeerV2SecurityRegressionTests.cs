@@ -455,7 +455,7 @@ public sealed class PeerV2SecurityRegressionTests
         dashboard.ShouldNotBeNull();
         PeerV2Protocol.PeerV2SideView localSide = dashboard.Sides.ShouldHaveSingleItem();
         localSide.LiveAccount.ShouldBe(Incoming);
-        localSide.LiveAccountBlock?["emailAddress"]?.GetValue<string>().ShouldBe(Incoming);
+        localSide.LiveAccountBlock!["emailAddress"]!.GetValue<string>().ShouldBe(Incoming);
     }
 
     [Fact]

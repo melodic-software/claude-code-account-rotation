@@ -30,7 +30,7 @@ public sealed class FollowerReleaseTests : IDisposable
 
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.ExportedFingerprint.ShouldBe(fa);
-        answer.Value.Outgoing?.Value.ShouldBe(HeldEmail);
+        answer.Value.Outgoing.ShouldBe(new AccountEmail(HeldEmail));
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(fa);
         File.Exists(_roots.StagingPath).ShouldBeFalse();
@@ -48,7 +48,7 @@ public sealed class FollowerReleaseTests : IDisposable
         Result<ImportResult, string> result = await follower.CommitAsync(new AccountEmail(HeldEmail), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error : null);
-        result.Value.Outgoing?.Value.ShouldBe(HeldEmail);
+        result.Value.Outgoing.ShouldBe(new AccountEmail(HeldEmail));
         result.Value.OutgoingFingerprint.ShouldBe(fa);
         File.Exists(_roots.LivePath).ShouldBeFalse();
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(fa);
@@ -167,7 +167,7 @@ public sealed class FollowerReleaseTests : IDisposable
 
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.ExportedFingerprint.ShouldBe(rotated);
-        answer.Value.Outgoing?.Value.ShouldBe(HeldEmail);
+        answer.Value.Outgoing.ShouldBe(new AccountEmail(HeldEmail));
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(rotated);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(rotated);
         File.Exists(_roots.StagingPath).ShouldBeFalse();

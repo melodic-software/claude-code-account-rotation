@@ -91,9 +91,11 @@ public sealed class RosterTests
         DateOnly marked = new(2026, 1, 1);
         Roster roster = Roster.Empty
             .With(new RosterEntry(Email("a@example.com"), CiTokenGeneratedOn: marked))
+            .With(new RosterEntry(Email("b@example.com"), CiTokenGeneratedOn: marked))
             .With(new RosterEntry(Email("a@example.com"), CiTokenGeneratedOn: null));
 
         roster.Find(Email("a@example.com"))!.CiTokenGeneratedOn.ShouldBeNull();
+        roster.Find(Email("b@example.com"))!.CiTokenGeneratedOn.ShouldBe(marked);
     }
 
     [Fact]

@@ -170,7 +170,6 @@
     const item = mk("div", { className: `toast-item${kind ? ` ${kind}` : ""}`, textContent: text });
     item.setAttribute("role", "status");
     toast.replaceChildren(item);
-    if (typeof Element === "undefined" || !(toast instanceof Element)) toast.textContent = text;
     toast.hidden = false;
   }
 

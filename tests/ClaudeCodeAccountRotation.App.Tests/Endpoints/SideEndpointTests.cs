@@ -423,7 +423,7 @@ public sealed class SideEndpointTests
 
         status.IsSuccess.ShouldBeTrue(status.IsFailure ? status.Error : null);
         status.Value.LiveFingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-        status.Value.LiveAccount?.Email?.Value.ShouldBe(Outgoing);
+        status.Value.LiveAccount!.Email.ShouldBe(new AccountEmail(Outgoing));
     }
 
     [Fact]
