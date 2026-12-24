@@ -18,7 +18,6 @@ internal sealed class AppTelemetry : IDisposable
     public const string SourceName = "ClaudeCodeAccountRotation";
 
     private readonly bool _hashAccountEmails;
-    private readonly LocalSpanRingBuffer _spanRingBuffer;
     private readonly ActivityListener _localActivityListener;
     private readonly Lock _gaugeLock = new();
     private bool _gaugesRegistered;
@@ -27,11 +26,10 @@ internal sealed class AppTelemetry : IDisposable
     {
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
         _hashAccountEmails = effective.HashAccountEmailsInMetrics;
-        _spanRingBuffer = spanRingBuffer ?? new LocalSpanRingBuffer();
 
         ActivitySource = new ActivitySource(SourceName, AppComposition.Version);
         Meter = new Meter(SourceName, AppComposition.Version);
-        _localActivityListener = CreateListener(_spanRingBuffer.Record);
+        _localActivityListener = CreateListener((spanRingBuffer ?? new LocalSpanRingBuffer()).Record);
         ActivitySource.AddActivityListener(_localActivityListener);
 
         SwitchDurationMs = Meter.CreateHistogram<double>(
