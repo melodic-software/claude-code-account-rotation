@@ -29,7 +29,6 @@ import {
 export * from "./format.js";
 
 export const MAX_SESSION_FAMILIES = 8;
-const KNOWN_ACCOUNTS_DIVISOR = 5;
 const BURN_WINDOW_HOURS = 36;
 const BURN_UNUSED_MIN = 25;
 const BURN_GAP_MIN = 30;
@@ -500,21 +499,13 @@ export function groupHeading(key, count, order, model) {
   return { key, label: heading[0], count, meaning: heading[1], text: parts.join(" \u00b7 ") };
 }
 
-function creditsText(credits, on, off) {
+export function creditsValue(credits) {
   const reason =
     credits.disabledReason && credits.disabledReason !== "disabled_by_user"
       ? ` (${String(credits.disabledReason).replace(/_/g, " ")})`
       : "";
-  const text = credits.enabled ? on : `${off}${reason}`;
+  const text = credits.enabled ? "On" : `Off${reason}`;
   return credits.spendLimitReached ? `${text}; spend limit reached` : text;
-}
-
-export function creditsLine(credits) {
-  return `Extra usage: ${creditsText(credits, "on", "off")}`;
-}
-
-export function creditsValue(credits) {
-  return creditsText(credits, "On", "Off");
 }
 
 export function extraUsageStatus(account) {
@@ -644,12 +635,6 @@ export function figuresAsOf(accounts) {
   }, null);
 }
 
-export function extraDetailLimits(limits) {
-  const list = limits || [];
-  const shownScoped = list.find((limit) => limit.kind === "weekly_scoped") || null;
-  return list.filter((limit) => limit.known && !isAccountWindow(limit) && limit !== shownScoped);
-}
-
 export function resetWindowOf(order, account) {
   if (order === "reset5") {
     return "5-hour";
@@ -670,32 +655,6 @@ export function fiveHourShown(accounts) {
   return accounts.some((account) =>
     account.usage.limits.some((limit) => limit.kind === "session" && !limit.notApplicable),
   );
-}
-
-export function fiveHourSparse(accounts) {
-  const known = accounts.filter((account) =>
-    account.usage.limits.some(
-      (limit) => limit.kind === "session" && limit.known && limit.percent !== null,
-    ),
-  ).length;
-  return known < accounts.length / KNOWN_ACCOUNTS_DIVISOR;
-}
-
-export function modelLabel(accounts) {
-  const labels = [];
-  for (const account of accounts) {
-    for (const limit of account.usage.limits) {
-      if (
-        limit.kind === "weekly_scoped" &&
-        limit.known &&
-        limit.label &&
-        !labels.includes(limit.label)
-      ) {
-        labels.push(limit.label);
-      }
-    }
-  }
-  return labels.length === 1 ? labels[0] : "Model weekly";
 }
 
 export function fleetSummary(accounts, at, dashboard) {
@@ -730,35 +689,6 @@ export function fleetSummary(accounts, at, dashboard) {
   };
 }
 
-export function motionKeys(items) {
-  const seen = {};
-  return items.map((item) => {
-    if (!item.group) {
-      return `r:${item.account.email}`;
-    }
-    seen[item.group.key] = (seen[item.group.key] || 0) + 1;
-    return `g:${item.group.key}:${seen[item.group.key]}`;
-  });
-}
-
-export function motionPlan(before, after) {
-  return Object.keys(after).reduce((plan, key) => {
-    if (!Object.hasOwn(before, key)) {
-      plan.push({ key, enter: true });
-    } else if (Math.abs(before[key] - after[key]) >= 1) {
-      plan.push({ key, dy: before[key] - after[key] });
-    }
-    return plan;
-  }, []);
-}
-
-export function pickControl(labels, saved) {
-  if (labels[saved.index] === saved.label) {
-    return saved.index;
-  }
-  return labels.indexOf(saved.label);
-}
-
 export function viewAnnouncement(view, shown, total) {
   const orders = {
     burn: "burn order",
@@ -788,23 +718,6 @@ export function viewAnnouncement(view, shown, total) {
     parts.push("detailed rows");
   }
   return parts.join(", ");
-}
-
-export function layoutKey(items, density) {
-  const shown = items.filter((item) => !item.hidden);
-  const key = shown.map((item) => (item.group ? `g:${item.group.key}` : item.account.email));
-  if (!shown.some((item) => item.account)) {
-    key.push("empty");
-  }
-  key.push(`d:${density}`);
-  return key;
-}
-
-export function reordered(arriving, rendered) {
-  if (arriving.length !== rendered.length) {
-    return true;
-  }
-  return arriving.some((part, index) => part !== rendered[index]);
 }
 
 export function hasActiveAccountHolder(account, dashboard) {

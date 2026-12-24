@@ -341,11 +341,6 @@ function resolveCellWithContext(ctx) {
   return { ...spec, actionKey, inFlight: false };
 }
 
-export function resolveMatrixCell(account, lane, dashboard, accounts, api) {
-  const name = uniqueName(account, accounts || [account]);
-  return resolveCellWithContext({ account, lane, dashboard, name, api, inDrawer: false });
-}
-
 function appendCellPrefix(btn, prefix) {
   if (prefix === "check") {
     btn.appendChild(icon("check", { size: 11, className: "seg-check" }));

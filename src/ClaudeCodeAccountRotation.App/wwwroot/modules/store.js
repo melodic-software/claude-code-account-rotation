@@ -163,23 +163,6 @@ export function parseView(raw) {
   };
 }
 
-export function readView(storage) {
-  try {
-    return parseView(storage ? storage.getItem(VIEW_KEY_V1) : null);
-  } catch {
-    return parseView(null);
-  }
-}
-
-export function writeView(storage, view) {
-  try {
-    storage.setItem(VIEW_KEY_V1, JSON.stringify(parseView(JSON.stringify(view))));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export const FILTER_RESET = Object.freeze({
   statusFilter: "all",
   locationFilter: "all",

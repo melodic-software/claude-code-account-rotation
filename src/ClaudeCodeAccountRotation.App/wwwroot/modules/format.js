@@ -17,7 +17,6 @@ const SHORT_LABEL_PREVIEW_END = 4;
 const TIER_CRIT_PERCENT = 90;
 const TIER_HIGH_PERCENT = 75;
 const TIER_WARN_PERCENT = 50;
-const ISO_MINUTE_PREFIX_LEN = 16;
 const WEEK_ELAPSED_MAX = 98;
 
 const STALE_SECONDS = STALE_MINUTES * SECONDS_PER_MINUTE;
@@ -66,10 +65,6 @@ export function uniqueName(account, accounts) {
       other.email !== account.email && displayName(other).toLowerCase() === name.toLowerCase(),
   );
   return shared ? account.email : name;
-}
-
-export function renameLabel(account, accounts) {
-  return `Rename ${uniqueName(account, accounts)}`;
 }
 
 export function sideLabel(name) {
@@ -382,24 +377,6 @@ export function historyEntryParts(entry, locale, zone) {
     half: entry.half || "",
     via: entry.via || "",
   };
-}
-
-export function historyLines(entries) {
-  return (entries || [])
-    .slice()
-    .reverse()
-    .map((entry) => {
-      const { secretName, where, moved } = historyNames(entry);
-      return `${String(entry.at).slice(0, ISO_MINUTE_PREFIX_LEN).replace("T", " ")} UTC \u00b7 ${secretName} in ${where} ${entry.half}: ${moved} (${entry.via})`;
-    });
-}
-
-export function historyReadLines(read) {
-  if (!read.ok) {
-    return [`Could not read the history${read.status ? ` (HTTP ${read.status})` : ""}`];
-  }
-  const lines = historyLines(read.entries);
-  return lines.length ? lines : ["No role changes in the last 30 days."];
 }
 
 function oldCredentialSize(bytes) {
