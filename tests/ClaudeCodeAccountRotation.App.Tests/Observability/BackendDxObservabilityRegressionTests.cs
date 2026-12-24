@@ -217,6 +217,12 @@ public sealed class BackendDxObservabilityRegressionTests
             badSubFlagExit.ShouldBe(2);
             badSubFlagOut.Trim().ShouldBeEmpty();
             badSubFlagErr.ShouldContain("unknown status option");
+
+            (int badMcpFlagExit, string badMcpFlagOut, string badMcpFlagErr) =
+                await RunCliProcessAsync(["mcp", "--bogus", "--config", freshConfig], Token, env);
+            badMcpFlagExit.ShouldBe(2);
+            badMcpFlagOut.Trim().ShouldBeEmpty();
+            badMcpFlagErr.ShouldContain("mcp: unknown argument");
         }
         finally
         {

@@ -478,7 +478,7 @@ export function killSwitchRows(view) {
     const readOnly = item.writable ? "" : " \u00b7 read-only";
     const statusText = killSwitchBadge(item);
     const statusDetail = killSwitchDetail(item);
-    const rawValue = item.exists ? item.value : "not set";
+    const rawValue = item.error ? "unknown" : item.exists ? item.value : "not set";
     return {
       kind: killSwitchKind(item),
       text: `${item.name}${where} \u00b7 ${statusText} (${rawValue})${readOnly}`,
@@ -491,6 +491,7 @@ export function killSwitchRows(view) {
       value: rawValue,
       statusText,
       statusDetail,
+      error: item.error || null,
       writable: Boolean(item.writable),
     };
   });

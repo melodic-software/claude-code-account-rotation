@@ -12,6 +12,7 @@ import { fetchFleetConfig } from "../fleet-api.js";
 import { sameEmail, shortVersion } from "../fleet-domain.js";
 import { formatLocalTime } from "../format.js";
 import { renderActionableNotices } from "../notices.js";
+import { alertLines } from "../roles.js";
 import { appendActionTimeline } from "../ui/client-telemetry.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
 
@@ -362,7 +363,7 @@ function buildDiagnosticsCard(diagState) {
 }
 
 function buildFleetAlertsSummary(dashboard, onStateChange) {
-  const alerts = Array.isArray(dashboard?.alerts) ? dashboard.alerts : [];
+  const alerts = alertLines(dashboard?.alerts, dashboard?.accounts);
   if (!alerts.length) {
     return null;
   }
@@ -556,7 +557,7 @@ export function createFleetView() {
       return;
     }
     loading = true;
-    if (!background) {
+    if (!background && configError) {
       notifyRerender(background);
     }
     void fetchFleetConfig(lastApi)

@@ -293,22 +293,32 @@ function buildCiAttributionCard(dashboard, roles) {
 }
 
 async function runBusyRequest(btn, api, work, actionKey) {
-  const exec = async () => {
-    btn.disabled = true;
-    btn.setAttribute("aria-busy", "true");
+  const useAction = Boolean(actionKey && typeof api.runAction === "function");
+  if (useAction && api.isActionInFlight?.(actionKey)) {
+    return;
+  }
+  const safeWork = async () => {
     try {
       await work();
     } catch {
       api.showToast(SERVICE_UNREACHABLE_MSG, "error");
-    } finally {
-      btn.disabled = false;
-      btn.removeAttribute("aria-busy");
     }
   };
-  if (actionKey && typeof api.runAction === "function") {
-    await api.runAction(actionKey, exec);
-  } else {
-    await exec();
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  let outcome;
+  try {
+    outcome = useAction ? await api.runAction(actionKey, safeWork) : await safeWork();
+  } finally {
+    if (!useAction || (!outcome?.skipped && !api.isActionInFlight?.(actionKey))) {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      for (const child of Array.from(btn.children || [])) {
+        if (String(child.className || "").includes("spinner")) {
+          child.remove?.();
+        }
+      }
+    }
   }
 }
 

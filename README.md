@@ -847,9 +847,9 @@ previous account (or null), and the route (`assign`, `push`, `edit` or `delete`)
 and dates only, never a secret value, and a line that does not parse is skipped. Once the file
 reaches 1 MiB, the next change renames it to `lane-history.jsonl.1` (replacing the one before) and
 starts a new file, so the history keeps at most two files and reads cover both.
-`GET /api/lane-history?since=<date or ISO time>` returns the entries, and the Accounts
-view's Role activity log reads the last 30 days when you press Load history, one line per entry
-naming the role and its organization or repository.
+`GET /api/lane-history?since=<date or ISO time>` returns up to the 200 newest entries (sets
+`X-Truncated: true` if truncated; use `limit`/`cursor` to page), and the Accounts view's Role
+activity log reads the last 30 days on Load history, naming each role and org or repo.
 
 ### Old credentials
 

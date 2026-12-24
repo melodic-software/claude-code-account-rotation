@@ -666,3 +666,236 @@ test("fleet-view formats local times via format.js, locks loading diagnostics bu
     );
   });
 });
+
+test("assign-view Load lane catalog leaves zero spinner and disabled=false after refused refresh with real syncActionButtons", async () => {
+  await withDom(async (doc) => {
+    const { createAssignView } = await loadMod("views/assign-view.js");
+    const { syncActionButtons } = await loadMod("studio-drawer.js");
+    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+
+    const origQsa = doc.querySelectorAll.bind(doc);
+    doc.querySelectorAll = (selector) =>
+      selector === "[data-action-key]"
+        ? doc.body.findAll((n) =>
+            Boolean(n.dataset?.actionKey || n.getAttribute?.("data-action-key")),
+          )
+        : origQsa(selector);
+
+    const inFlight = new Set();
+    const toasts = [];
+    const notifyBusy = () => syncActionButtons(inFlight);
+    const api = makeStubApi({
+      isActionInFlight: (key) => inFlight.has(key),
+      showToast: (text, kind) => toasts.push({ text, kind }),
+      send: async () => ({ ok: false, status: 500, body: { error: "GitHub unavailable" } }),
+      runAction: async (key, work) => {
+        if (inFlight.has(key)) return { skipped: true };
+        inFlight.add(key);
+        notifyBusy();
+        try {
+          return await work();
+        } finally {
+          inFlight.delete(key);
+          notifyBusy();
+        }
+      },
+    });
+
+    const dashboard = {
+      ...makeSampleDashboard([makeAccount("ci@example.com")]),
+      laneCatalog: { configured: true, roles: [], error: "network" },
+    };
+    const view = createAssignView();
+    const dom = view.render({
+      dashboard,
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      policy: {},
+      api,
+      onStateChange: () => {},
+      onRerender: () => {},
+    });
+    doc.body.replaceChildren(dom);
+
+    const loadBtn = dom.findAll((n) => n.dataset?.actionKey === "assign:load-catalog")[0];
+    assert.ok(loadBtn);
+    loadBtn.dispatch("click");
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    assert.equal(loadBtn.disabled, false);
+    assert.equal(loadBtn.getAttribute("aria-busy"), null);
+    assert.equal(
+      loadBtn.findAll((n) => String(n.className || "").includes("spinner")).length,
+      0,
+      "refused catalog refresh must not leave a stuck .spinner child",
+    );
+    assert.equal(toasts[0].kind, "error");
+  });
+});
+
+test("killSwitchRows reports rawValue=unknown on error and assign-checks renders statusDetail visibly", async () => {
+  await withDom(async () => {
+    const { killSwitchRows } = await loadMod("assign-logic.js");
+    const { buildKillSwitchesCard } = await loadMod("views/assign-checks.js");
+
+    const lastCheck = {
+      killSwitches: [
+        {
+          name: "AUTOMATION_LANES_ENABLED",
+          owner: "octo",
+          scope: "organization",
+          exists: false,
+          value: null,
+          state: null,
+          error: "GitHub answered HTTP 403",
+          writable: true,
+          toggleValue: null,
+        },
+      ],
+    };
+    const [row] = killSwitchRows(lastCheck);
+    assert.equal(row.value, "unknown");
+    assert.match(row.text, /Error \(unknown\)/);
+
+    const card = buildKillSwitchesCard({
+      lastCheck,
+      checkOrg: "octo",
+      api: makeStubApi(),
+      onRerender: () => {},
+      onClose: () => {},
+    });
+    const detail = card.findAll((n) => String(n.className || "").includes("ks-error-detail"))[0];
+    assert.ok(detail);
+    assert.equal(detail.textContent, "Could not be read: GitHub answered HTTP 403");
+  });
+});
+
+test("drawer-secrets API key panel attaches aria-invalid only for missing-key errors, not billing questions", async () => {
+  await withDom(async (doc) => {
+    const { buildApiKeyPanel } = await loadMod("drawer-secrets.js");
+    const acct = makeAccount("billing@example.com", {
+      roster: {
+        alias: "Billing",
+        ciRoles: [],
+        consoleApiKeySetOn: "2026-12-01",
+      },
+      usage: { capturedAt: new Date(NOW).toISOString(), limits: [], credits: { enabled: null } },
+    });
+    const dashboard = {
+      ...makeSampleDashboard([acct]),
+      laneCatalog: {
+        configured: true,
+        roles: [
+          {
+            prefix: "INTAKE",
+            organization: "octo",
+            tokenSecret: "INTAKE_CLAUDE_CODE_OAUTH_TOKEN",
+            keySecret: "INTAKE_CLAUDE_API_KEY",
+            keyed: true,
+          },
+        ],
+      },
+    };
+    const panel = buildApiKeyPanel({
+      account: acct,
+      admin: false,
+      dashboard,
+      api: makeStubApi(),
+      onClose: () => {},
+      onRerender: () => {},
+      onSwitchToAdmin: () => {},
+    });
+    doc.body.appendChild(panel);
+    const form = panel.findAll((n) => n.tagName === "FORM")[0];
+    const keyInput = form.findAll((n) => n.tagName === "INPUT" && n.type === "password")[0];
+    const roleBox = form.findAll((n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
+
+    form.dispatch("submit", { preventDefault: () => {} });
+    assert.equal(keyInput.getAttribute("aria-invalid"), "true");
+
+    doc.activeElement = roleBox;
+    roleBox.checked = true;
+    roleBox.dispatch("change");
+    form.dispatch("submit", { preventDefault: () => {} });
+    assert.equal(keyInput.getAttribute("aria-invalid"), null);
+    assert.notEqual(doc.activeElement, keyInput);
+  });
+});
+
+test("fleet-view groups usage alerts by account and avoids pre-fetch rerender on non-error reloadConfig", async () => {
+  await withDom(async () => {
+    const { createFleetView } = await loadMod("views/fleet-view.js");
+    const acct = makeAccount("a@example.com");
+    const dashboard = {
+      ...makeSampleDashboard([acct]),
+      alerts: [
+        { account: "a@example.com", window: "5-hour", level: "warn", percent: 60, threshold: 50 },
+        {
+          account: "a@example.com",
+          window: "7-day",
+          level: "critical",
+          percent: 95,
+          threshold: 90,
+        },
+      ],
+    };
+
+    let resolveSecond;
+    let configCalls = 0;
+    const api = makeStubApi({
+      send: (url) => {
+        if (url === "/api/fleet/config") {
+          configCalls += 1;
+          if (configCalls === 1) {
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              body: { machineId: "m1", remotePeers: [] },
+            });
+          }
+          return new Promise((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        return Promise.resolve({ ok: true, status: 200, body: {} });
+      },
+    });
+
+    const view = createFleetView();
+    let rerenders = 0;
+    const render = () =>
+      view.render({
+        dashboard,
+        sides: [],
+        remoteControl: { running: false },
+        state: {},
+        policy: {},
+        api,
+        onStateChange: () => {},
+        onInspect: () => {},
+        onRerender: () => {
+          rerenders += 1;
+        },
+        onBackgroundRerender: () => {
+          rerenders += 1;
+        },
+      });
+
+    const dom = render();
+    assert.match(dom.collectText(), /1 active usage alert\./);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    const beforeSaveReload = rerenders;
+
+    view.reloadConfig();
+    assert.equal(
+      rerenders,
+      beforeSaveReload,
+      "non-error reloadConfig must not trigger immediate pre-fetch rerender",
+    );
+    resolveSecond({ ok: true, status: 200, body: { machineId: "m1", remotePeers: [] } });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(rerenders, beforeSaveReload + 1);
+  });
+});

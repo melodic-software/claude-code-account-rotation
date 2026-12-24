@@ -682,30 +682,47 @@ export function createInspectorDrawer(host) {
       controls.appendChild(input);
 
       let settled = false;
-      function finish(save) {
-        if (settled) {
-          return;
+      const saveBtn = actionButton("Save", "btn primary sm", () => void finish(true));
+      saveBtn.addEventListener("mousedown", (event) => event.preventDefault());
+      const cancelBtn = actionButton("Cancel", "btn quiet sm", () => void finish(false));
+      cancelBtn.addEventListener("mousedown", (event) => event.preventDefault());
+
+      async function runRenameMutation(alias) {
+        let done = false;
+        try {
+          await api.mutate(
+            `/api/accounts/${encodeURIComponent(account.email)}`,
+            "PATCH",
+            { alias },
+            (res) => {
+              done = true;
+              applyRenameResult(account, alias, () => showName(true), api, res);
+            },
+          );
+        } catch {
+          return false;
         }
+        return done;
+      }
+
+      async function finish(save) {
+        if (settled) return;
         settled = true;
         const alias = input.value.trim() || null;
-        const current = account.roster?.alias || null;
-        if (!save || alias === current) {
+        if (!save || alias === (account.roster?.alias || null)) {
           showName(true);
           return;
         }
+        saveBtn.disabled = true;
+        cancelBtn.disabled = true;
         input.blur?.();
-        void api.mutate(
-          `/api/accounts/${encodeURIComponent(account.email)}`,
-          "PATCH",
-          { alias },
-          (res) => applyRenameResult(account, alias, () => showName(true), api, res),
-        );
+        if (!(await runRenameMutation(alias))) {
+          settled = false;
+          saveBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
       }
 
-      const saveBtn = actionButton("Save", "btn primary sm", () => finish(true));
-      saveBtn.addEventListener("mousedown", (event) => event.preventDefault());
-      const cancelBtn = actionButton("Cancel", "btn quiet sm", () => finish(false));
-      cancelBtn.addEventListener("mousedown", (event) => event.preventDefault());
       controls.appendChild(saveBtn);
       controls.appendChild(cancelBtn);
       nameRow.appendChild(controls);
@@ -716,10 +733,10 @@ export function createInspectorDrawer(host) {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          finish(false);
+          void finish(false);
         } else if (event.key === "Enter") {
           event.preventDefault();
-          finish(true);
+          void finish(true);
         }
       });
     }

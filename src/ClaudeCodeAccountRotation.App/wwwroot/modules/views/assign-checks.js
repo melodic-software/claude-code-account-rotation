@@ -102,6 +102,23 @@ function buildKillSwitchToggleButton(row, scopeLabel, api, onRerender) {
   return toggleBtn;
 }
 
+function buildKillSwitchMeta(row, scopeLabel) {
+  const meta = el("div", "ks-row-meta");
+  if (row.owner) {
+    meta.appendChild(el("span", "muted", scopeLabel));
+  }
+  const badgeTone = row.kind === "crit" ? "error" : row.kind === "warn" ? "overlap" : "peer-pull";
+  const statusBadge = el("span", `badge ${badgeTone}`, row.statusText || row.state || "OK");
+  if (row.statusDetail) {
+    statusBadge.title = row.statusDetail;
+  }
+  meta.appendChild(statusBadge);
+  if (!row.writable) {
+    meta.appendChild(el("span", "badge", "Read-only"));
+  }
+  return meta;
+}
+
 function buildKillSwitchItem(row, api, onRerender) {
   const item = el("li", `ks-row ${row.kind === "ok" ? "" : `ks-${row.kind}`}`.trim());
   const info = el("div", "ks-row-info");
@@ -116,21 +133,11 @@ function buildKillSwitchItem(row, api, onRerender) {
   }
   info.appendChild(titleLine);
 
-  const meta = el("div", "ks-row-meta");
   const scopeLabel = row.scope === "repository" ? row.owner : `org ${row.owner}`;
-  if (row.owner) {
-    meta.appendChild(el("span", "muted", scopeLabel));
+  info.appendChild(buildKillSwitchMeta(row, scopeLabel));
+  if ((row.error || row.kind === "crit") && row.statusDetail) {
+    info.appendChild(el("p", "say crit ks-error-detail", row.statusDetail));
   }
-  const badgeTone = row.kind === "crit" ? "error" : row.kind === "warn" ? "overlap" : "peer-pull";
-  const statusBadge = el("span", `badge ${badgeTone}`, row.statusText || row.state || "OK");
-  if (row.statusDetail) {
-    statusBadge.title = row.statusDetail;
-  }
-  meta.appendChild(statusBadge);
-  if (!row.writable) {
-    meta.appendChild(el("span", "badge", "Read-only"));
-  }
-  info.appendChild(meta);
   item.appendChild(info);
 
   if (row.toggle) {

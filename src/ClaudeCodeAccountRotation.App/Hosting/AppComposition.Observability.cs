@@ -34,6 +34,13 @@ internal static partial class AppComposition
 
         if (string.Equals(arguments.Subcommand, "mcp", StringComparison.Ordinal))
         {
+            if (arguments.SubcommandArgs is { Count: > 0 } mcpArgs)
+            {
+                await Console.Error.WriteLineAsync($"mcp: unknown argument '{mcpArgs[0]}'".AsMemory(), cancellationToken);
+                Environment.ExitCode = 2;
+                return Result<bool, string>.Success(false);
+            }
+
             using HttpClient mcpClient = new() { Timeout = CliCommands.DefaultTimeout };
             McpStdioServer server = new(mcpClient, () => InstanceLock.ReadRunning(configuration.AppDataDirectory));
             await server.RunAsync(Console.In, Console.Out, cancellationToken);

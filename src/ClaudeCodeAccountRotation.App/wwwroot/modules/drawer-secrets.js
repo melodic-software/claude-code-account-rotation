@@ -554,10 +554,13 @@ function resolveApiKeySubmission(options) {
     body.costSettings = answered.costSettings;
   }
   if (!body && !stored) {
-    return { error: "Paste the key first." };
+    return { error: "Paste the key first.", field: "key" };
   }
   if (!body && !picked.length) {
-    return { error: "Paste a new key, or pick a role to send the stored one to." };
+    return {
+      error: "Paste a new key, or pick a role to send the stored one to.",
+      field: "key",
+    };
   }
   return { picked, body, costSettings: answered?.costSettings };
 }
@@ -753,7 +756,11 @@ export function buildApiKeyPanel(ctx) {
       email: account.email,
     });
     if (resolved.error) {
-      setStatusError(status, resolved.error, field);
+      if (resolved.field !== "key") {
+        field.removeAttribute("aria-invalid");
+        field.removeAttribute("aria-describedby");
+      }
+      setStatusError(status, resolved.error, resolved.field === "key" ? field : null);
       return;
     }
     setStatusInfo(status, "", field);

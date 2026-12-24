@@ -3,66 +3,51 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { pathToFileURL } = require("node:url");
 const {
   WWWROOT,
   makeAccount,
   createFakeDom,
   makeStubApi,
+  mountShellDom,
+  mountInstanceToken,
+  runAppSource,
+  loadMod,
   makeSampleDashboard,
 } = require("./wave4-test-harness.js");
 
-function loadMod(relPath) {
-  return import(pathToFileURL(path.join(WWWROOT, "modules", relPath)).href);
-}
+const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
-function flushMicrotasks() {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
-function makeWindow() {
-  return {
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState() {} },
-    localStorage: null,
-    addEventListener() {},
-    removeEventListener() {},
-    scrollY: 0,
-    scrollTo() {},
-  };
-}
+const makeWindow = () => ({
+  location: { hash: "", pathname: "/", search: "" },
+  history: { replaceState() {} },
+  localStorage: null,
+  addEventListener() {},
+  removeEventListener() {},
+  scrollY: 0,
+  scrollTo() {},
+});
 
 function matchFocusable(node, selector) {
+  const cls = String(node.className || "").split(/\s+/);
   if (selector.includes("button:not([disabled])")) {
-    const tag = node.tagName;
-    return (
-      (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") &&
-      !node.disabled
-    );
+    return ["BUTTON", "INPUT", "SELECT", "TEXTAREA"].includes(node.tagName) && !node.disabled;
   }
-  if (selector === "[data-action-key]") {
-    return Boolean(node.dataset?.actionKey || node.getAttribute?.("data-action-key"));
+  const attrMap = {
+    "[data-action-key]": ["actionKey", "data-action-key"],
+    "[data-email]": ["email", "data-email"],
+    "[data-account-key]": ["accountKey", "data-account-key"],
+  };
+  if (attrMap[selector]) {
+    const [prop, attr] = attrMap[selector];
+    return Boolean(node.dataset?.[prop] || node.getAttribute?.(attr));
   }
-  if (selector === "[data-email]") {
-    return Boolean(node.dataset?.email || node.getAttribute?.("data-email"));
+  if (selector === ".account-open-btn" || selector === ".limit-stops") {
+    return cls.includes(selector.slice(1));
   }
-  if (selector === "[data-account-key]") {
-    return Boolean(node.dataset?.accountKey || node.getAttribute?.("data-account-key"));
-  }
-  if (selector === ".account-open-btn") {
-    return String(node.className || "")
-      .split(/\s+/)
-      .includes("account-open-btn");
-  }
-  if (selector === ".limit-stops") {
-    return String(node.className || "")
-      .split(/\s+/)
-      .includes("limit-stops");
-  }
-  if (selector === "button, a, input, select, summary") {
-    return ["BUTTON", "A", "INPUT", "SELECT", "SUMMARY"].includes(node.tagName);
-  }
-  return false;
+  return (
+    selector === "button, a, input, select, summary" &&
+    ["BUTTON", "A", "INPUT", "SELECT", "SUMMARY"].includes(node.tagName)
+  );
 }
 
 async function withFakeDom(run) {
@@ -304,7 +289,7 @@ test("dom.js keeps #toast mounted without nested role=alert, supports fallback f
   });
 });
 
-test("studio-drawer traps Tab, toggles #app-shell.inert, guards dirty policy close, and honors data-base-disabled + preview locks", async () => {
+test("studio-drawer traps Tab, toggles #app-shell.inert, guards dirty policy close, snapshots in-flight policyPatch, and honors data-base-disabled + preview locks", async () => {
   await withFakeDom(async (doc) => {
     const { createStudioDrawer, syncActionButtons } = await loadMod("studio-drawer.js");
     const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
@@ -320,16 +305,25 @@ test("studio-drawer traps Tab, toggles #app-shell.inert, guards dirty policy clo
     const host = doc.createElement("div");
     doc.body.appendChild(host);
     const confirms = [];
+    let confirmAnswer = false;
+    let resolveSave;
+    const savedPatches = [];
     const studio = createStudioDrawer(host, {
       api: {
         confirm: async (opts) => {
           confirms.push(opts);
-          return false;
+          return confirmAnswer;
         },
         showToast: () => {},
       },
       onStateChange: () => {},
       onPolicyChange: () => {},
+      onSaveServer: (_ui, policyPatch) => {
+        savedPatches.push(policyPatch);
+        return new Promise((resolve) => {
+          resolveSave = resolve;
+        });
+      },
     });
 
     studio.open({ ...DEFAULT_VIEW_V2 });
@@ -348,7 +342,20 @@ test("studio-drawer traps Tab, toggles #app-shell.inert, guards dirty policy clo
     const switches = drawerEl.findAll((n) => n.getAttribute("role") === "switch");
     assert.ok(switches.every((sw) => Boolean(sw.getAttribute("aria-describedby"))));
 
-    switches[0].dispatch("click");
+    const ciSlider = doc.getElementById("studio-ci-threshold");
+    ciSlider.value = "88";
+    ciSlider.dispatch("input");
+    assert.equal(dirtyPill.hidden, false);
+    assert.equal(saveBtn.disabled, false);
+
+    saveBtn.dispatch("click");
+    assert.deepEqual(savedPatches, [{ rotateThresholdPercent: 88 }]);
+
+    ciSlider.value = "80";
+    ciSlider.dispatch("input");
+    switches[1].dispatch("click");
+    resolveSave({ uiSaved: false, policySaved: true });
+    await flushMicrotasks();
     assert.equal(dirtyPill.hidden, false);
     assert.equal(saveBtn.disabled, false);
 
@@ -367,9 +374,12 @@ test("studio-drawer traps Tab, toggles #app-shell.inert, guards dirty policy clo
     });
     assert.equal(prevented, true);
 
-    await studio.close({ force: true });
+    confirmAnswer = true;
+    await studio.close();
     assert.equal(studio.isOpen(), false);
     assert.equal(shell.inert, false);
+    assert.equal(studio.getPolicy().rotateThresholdPercent, 88);
+    assert.equal(studio.getPolicy().apiKeyAutoRotationEnabled, false);
     studio.destroy();
 
     const lockedBtn = doc.createElement("button");
@@ -663,43 +673,23 @@ test("app.js restores shell/density/typography/radius sync before reveal and wra
 
 test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false, updates document.title, and adds Retry now on reconnect", async () => {
   await withFakeDom(async (doc) => {
-    const shell = doc.createElement("div");
-    shell.id = "app-shell";
-    const nav = doc.createElement("aside");
-    nav.id = "primary-nav";
-    const bottom = doc.createElement("nav");
-    bottom.id = "bottom-tabs";
-    const viewRoot = doc.createElement("main");
-    viewRoot.id = "view-root";
-    const banner = doc.createElement("div");
-    banner.id = "banner";
-    const status = doc.createElement("p");
-    status.id = "view-status";
-    const inspector = doc.createElement("div");
-    inspector.id = "inspector-host";
-    inspector.hidden = true;
-    const toast = doc.createElement("div");
-    toast.id = "toast";
-    toast.hidden = true;
-    for (const n of [nav, viewRoot, banner, status, bottom]) shell.appendChild(n);
-    doc.body.appendChild(shell);
-    doc.body.appendChild(inspector);
-    doc.body.appendChild(toast);
+    const { primaryNav: nav, banner, toast } = mountShellDom(doc);
 
     const { startApp } = await loadMod("boot.js");
     const account = makeAccount("alpha@example.com");
-    const dashboard = makeSampleDashboard([account]);
-    dashboard.alerts = [
-      {
-        account: "alpha@example.com",
-        window: "7-day",
-        level: "warning",
-        percent: 80,
-        threshold: 70,
-      },
-    ];
-    dashboard.warnings = [];
-
+    const dashboard = {
+      ...makeSampleDashboard([account]),
+      alerts: [
+        {
+          account: "alpha@example.com",
+          window: "7-day",
+          level: "warning",
+          percent: 80,
+          threshold: 70,
+        },
+      ],
+      warnings: [],
+    };
     let hooks = null;
     let refreshCalls = 0;
     const api = makeStubApi({
@@ -710,19 +700,12 @@ test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false
         refreshCalls += 1;
       },
     });
-    startApp({
-      api,
-      initialDashboard: dashboard,
-      initialSides: [],
-      initialRemoteControl: null,
-    });
+    startApp({ api, initialDashboard: dashboard, initialSides: [], initialRemoteControl: null });
 
     assert.equal(toast.hidden, false, "#toast unhidden at boot");
     assert.equal(doc.title, "Burn queue - Account rotation");
-
     const fleetNav = nav.findAll((n) => n.dataset?.tab === "fleet")[0];
     assert.equal(fleetNav.findAll((n) => n.className === "nav-badge").length, 0);
-
     fleetNav.dispatch("click");
     assert.equal(doc.title, "Fleet - Account rotation");
 
@@ -734,7 +717,6 @@ test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false
     assert.ok(retryBtn);
     retryBtn.dispatch("click");
     assert.equal(refreshCalls, 1);
-
     hooks.onStopCleanup();
     await flushMicrotasks();
   });
@@ -759,27 +741,7 @@ test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non
   globalThis.EventSource = FakeEventSource;
   try {
     await withFakeDom(async (doc) => {
-      const shell = doc.createElement("div");
-      shell.id = "app-shell";
-      const nav = doc.createElement("aside");
-      nav.id = "primary-nav";
-      const bottom = doc.createElement("nav");
-      bottom.id = "bottom-tabs";
-      const viewRoot = doc.createElement("main");
-      viewRoot.id = "view-root";
-      const banner = doc.createElement("div");
-      banner.id = "banner";
-      const status = doc.createElement("p");
-      status.id = "view-status";
-      const inspector = doc.createElement("div");
-      inspector.id = "inspector-host";
-      inspector.hidden = true;
-      const toast = doc.createElement("div");
-      toast.id = "toast";
-      for (const n of [nav, viewRoot, banner, status, bottom]) shell.appendChild(n);
-      doc.body.appendChild(shell);
-      doc.body.appendChild(inspector);
-      doc.body.appendChild(toast);
+      const { viewRoot } = mountShellDom(doc);
 
       const { startApp } = await loadMod("boot.js");
       const alpha = makeAccount("alpha@example.com", {
@@ -801,16 +763,10 @@ test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non
       assert.equal(createdSources.length, 1);
       hooks.onBootstrapSuccess();
       assert.equal(createdSources.length, 1, "idempotent when stream is already running");
-
       hooks.onAuthLost();
       assert.equal(createdSources[0].closed, true);
-
       hooks.onBootstrapSuccess();
-      assert.equal(
-        createdSources.length,
-        2,
-        "second bootstrap after onAuthLost must create a new EventSource",
-      );
+      assert.equal(createdSources.length, 2);
 
       const inspectBtn = viewRoot.findAll(
         (n) => n.tagName === "BUTTON" && n.className.includes("account-open-btn"),
@@ -821,11 +777,7 @@ test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non
         roster: { alias: "Alpha v2", ciRoles: [] },
       });
       hooks.onDashboard(makeSampleDashboard([alphaV2]), [], null, false);
-      assert.match(
-        viewRoot.collectText(),
-        /Alpha v2/,
-        "background render must proceed when focus is on a non-editable button",
-      );
+      assert.match(viewRoot.collectText(), /Alpha v2/);
       const rebuiltInspectBtn = viewRoot.findAll(
         (n) => n.tagName === "BUTTON" && n.className.includes("account-open-btn"),
       )[0];
@@ -838,28 +790,16 @@ test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non
         roster: { alias: "Alpha v3", ciRoles: [] },
       });
       hooks.onDashboard(makeSampleDashboard([alphaV3]), [], null, false);
-      assert.doesNotMatch(
-        viewRoot.collectText(),
-        /Alpha v3/,
-        "background render must defer while focus is in an editable control",
-      );
+      assert.doesNotMatch(viewRoot.collectText(), /Alpha v3/);
 
       doc.dispatch("focusout", { relatedTarget: rebuiltInspectBtn });
       await new Promise((r) => setTimeout(r, 10));
-      assert.doesNotMatch(
-        viewRoot.collectText(),
-        /Alpha v3/,
-        "focusout moving to another control inside viewRoot must not flush prematurely",
-      );
+      assert.doesNotMatch(viewRoot.collectText(), /Alpha v3/);
 
       searchInput.blur();
       doc.dispatch("focusout", { relatedTarget: null });
       await new Promise((r) => setTimeout(r, 10));
-      assert.match(
-        viewRoot.collectText(),
-        /Alpha v3/,
-        "deferred macrotask focusout flush must apply once focus leaves interactive hosts",
-      );
+      assert.match(viewRoot.collectText(), /Alpha v3/);
 
       hooks.onStopCleanup();
       await flushMicrotasks();
@@ -869,7 +809,7 @@ test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non
   }
 });
 
-test("inspector-drawer treats active inline rename as unsaved state until settled", async () => {
+test("inspector-drawer tracks inline rename unsaved state and recovers when mutate resolves {failed:true} without onDone", async () => {
   await withFakeDom(async (doc) => {
     const { createInspectorDrawer } = await loadMod("inspector-drawer.js");
     const host = doc.createElement("div");
@@ -877,28 +817,68 @@ test("inspector-drawer treats active inline rename as unsaved state until settle
     host.hidden = true;
     doc.body.appendChild(host);
 
-    const account = makeAccount("alpha@example.com", {
-      roster: { alias: "Alpha", ciRoles: [] },
+    let mode = "failed";
+    let calls = 0;
+    const api = makeStubApi({
+      mutate: async (_p, _m, _b, onDone) => {
+        calls += 1;
+        if (mode === "failed") return { failed: true };
+        onDone?.({ ok: true, body: {} });
+        return undefined;
+      },
     });
+    const account = makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } });
     const drawer = createInspectorDrawer(host);
     drawer.render({
       mode: "account",
       email: account.email,
       dashboard: makeSampleDashboard([account]),
       sides: [],
-      api: makeStubApi(),
+      api,
       onClose: () => drawer.render({ mode: null }),
     });
 
+    const clickRename = () =>
+      host
+        .findAll((n) => n.tagName === "BUTTON" && n.collectText().trim() === "Rename")[0]
+        .dispatch("click");
+    const renameControls = () => ({
+      input: host.findAll((n) => n.className === "rename-input")[0],
+      saveBtn: host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Save")[0],
+      cancelBtn: host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Cancel")[0],
+    });
+
     assert.equal(drawer.hasUnsavedState(), false);
-    const renameBtn = host.findAll(
-      (n) => n.tagName === "BUTTON" && n.collectText().trim() === "Rename",
-    )[0];
-    renameBtn.dispatch("click");
+    clickRename();
+    assert.equal(drawer.hasUnsavedState(), true);
+    renameControls().cancelBtn.dispatch("click");
+    assert.equal(drawer.hasUnsavedState(), false);
+
+    clickRename();
+    const first = renameControls();
+    first.input.value = "Beta Name";
+    first.saveBtn.dispatch("click");
+    await flushMicrotasks();
+    assert.equal(calls, 1);
+    assert.equal(first.saveBtn.disabled, false);
+    assert.equal(first.cancelBtn.disabled, false);
+    assert.equal(first.input.value, "Beta Name");
     assert.equal(drawer.hasUnsavedState(), true);
 
-    const cancelBtn = host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Cancel")[0];
-    cancelBtn.dispatch("click");
+    mode = "ok";
+    first.saveBtn.dispatch("click");
+    await flushMicrotasks();
+    assert.equal(calls, 2);
+    assert.equal(account.roster.alias, "Beta Name");
+    assert.equal(drawer.hasUnsavedState(), false);
+
+    clickRename();
+    const second = renameControls();
+    second.input.value = "Gamma Name";
+    mode = "failed";
+    second.saveBtn.dispatch("click");
+    await flushMicrotasks();
+    second.cancelBtn.dispatch("click");
     assert.equal(drawer.hasUnsavedState(), false);
     drawer.destroy();
   });
@@ -907,28 +887,23 @@ test("inspector-drawer treats active inline rename as unsaved state until settle
 test("restoreFocusState matches ledger row buttons by exact aria-label priority rather than first button", async () => {
   await withFakeDom(async (doc) => {
     const { captureFocusState, restoreFocusState } = await loadMod("dom.js");
-
-    function buildLedgerRow() {
+    const mkBtn = (label, cls = "") => {
+      const b = doc.createElement("button");
+      if (cls) b.className = cls;
+      b.setAttribute("aria-label", label);
+      return b;
+    };
+    const buildLedgerRow = () => {
       const container = doc.createElement("div");
       const row = doc.createElement("div");
       row.dataset.email = "alpha@example.com";
-
-      const diagBtn = doc.createElement("button");
-      diagBtn.setAttribute("aria-label", "Toggle diagnostics for Alpha");
-      row.appendChild(diagBtn);
-
-      const inspectBtn = doc.createElement("button");
-      inspectBtn.className = "account-open-btn";
-      inspectBtn.setAttribute("aria-label", "Inspect Alpha");
-      row.appendChild(inspectBtn);
-
-      const assignBtn = doc.createElement("button");
-      assignBtn.setAttribute("aria-label", "Assign Alpha");
-      row.appendChild(assignBtn);
-
+      const diagBtn = mkBtn("Toggle diagnostics for Alpha");
+      const inspectBtn = mkBtn("Inspect Alpha", "account-open-btn");
+      const assignBtn = mkBtn("Assign Alpha");
+      for (const b of [diagBtn, inspectBtn, assignBtn]) row.appendChild(b);
       container.appendChild(row);
       return { container, diagBtn, inspectBtn, assignBtn };
-    }
+    };
 
     const before = buildLedgerRow();
     doc.body.appendChild(before.container);
@@ -946,10 +921,76 @@ test("restoreFocusState matches ledger row buttons by exact aria-label priority 
     missingLabelRow.assignBtn.setAttribute("aria-label", "Different action");
     doc.body.appendChild(missingLabelRow.container);
     restoreFocusState(missingLabelRow.container, saved);
-    assert.equal(
-      doc.activeElement,
-      missingLabelRow.inspectBtn,
-      "unmatched saved ariaLabel must fall back to .account-open-btn rather than first tag match",
-    );
+    assert.equal(doc.activeElement, missingLabelRow.inspectBtn);
   });
+});
+
+test("app.js keeps bootstrap single-flight across rapid Retry now clicks and preserves mutate failure/skip outcomes", async () => {
+  const { fakeDocument } = createFakeDom();
+  mountShellDom(fakeDocument);
+  mountInstanceToken(fakeDocument, "tok-single-flight");
+
+  let dashCalls = 0;
+  let resolveSecondDash;
+  let startAppCalls = 0;
+  let capturedApi = null;
+  let failMutate = false;
+  let releasePendingMutate;
+  const sampleDash = { ...makeSampleDashboard([makeAccount("a@example.com")]), sides: [] };
+
+  runAppSource({
+    document: fakeDocument,
+    fetch: async (url) => {
+      if (url === "/api/dashboard") {
+        dashCalls += 1;
+        if (dashCalls === 1) return { ok: false, status: 503, text: async () => "{}" };
+        if (dashCalls === 2) {
+          return new Promise((resolve) => {
+            resolveSecondDash = resolve;
+          });
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(sampleDash) };
+      }
+      if (url === "/api/fail-op" && failMutate) throw new Error("network down");
+      if (url === "/api/hold-op") {
+        return new Promise((resolve) => {
+          releasePendingMutate = resolve;
+        });
+      }
+      return { ok: true, status: 200, text: async () => "[]" };
+    },
+    loadBoot: async () => ({
+      startApp: ({ api }) => {
+        startAppCalls += 1;
+        capturedApi = api;
+      },
+    }),
+  });
+
+  await flushMicrotasks();
+  await flushMicrotasks();
+  const retryBtn = fakeDocument.getElementById("bootstrap-retry-btn");
+  assert.ok(retryBtn);
+  assert.equal(retryBtn.disabled, false);
+
+  retryBtn.dispatch("click");
+  assert.equal(retryBtn.disabled, true);
+  retryBtn.dispatch("click");
+  assert.equal(dashCalls, 2);
+
+  resolveSecondDash({ ok: true, status: 200, text: async () => JSON.stringify(sampleDash) });
+  await flushMicrotasks();
+  await flushMicrotasks();
+  assert.equal(startAppCalls, 1);
+
+  failMutate = true;
+  assert.deepEqual(await capturedApi.mutate("/api/fail-op", "POST", null, () => {}, "op:fail"), {
+    failed: true,
+  });
+  const held = capturedApi.mutate("/api/hold-op", "POST", null, null, "op:hold");
+  assert.deepEqual(await capturedApi.mutate("/api/hold-op", "POST", null, null, "op:hold"), {
+    skipped: true,
+  });
+  releasePendingMutate({ ok: true, status: 200, text: async () => "{}" });
+  await held;
 });

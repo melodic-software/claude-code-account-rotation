@@ -43,6 +43,7 @@
   let refreshPending = false;
   let sseRefreshPending = false;
   let retryTimer = null;
+  let bootstrapInFlight = null;
   let booted = false;
   let lastDashboard = null;
   let lastSides = [];
@@ -126,9 +127,7 @@
     showToast(res.ok ? okText : refused(res.body), res.ok ? okKind : "error");
   const errorMessage = (error) => String(error?.message || error);
   const keptKeyToast = (done, res) => {
-    if (hooks?.keptKeyToast) {
-      return hooks.keptKeyToast(done, res);
-    }
+    if (hooks?.keptKeyToast) return hooks.keptKeyToast(done, res);
     const warn = res.body?.warning;
     return res.ok
       ? { text: warn ? `${done}. ${warn}` : done, kind: warn ? "warn" : "ok" }
@@ -137,9 +136,7 @@
   const switchedToast = (body) =>
     hooks?.switchedToast?.(body) || { text: `Switched to ${body.now}`, kind: "ok" };
   const remoteControlQuestion = (rc, name) => {
-    if (hooks?.remoteControlQuestion) {
-      return hooks.remoteControlQuestion(rc, name);
-    }
+    if (hooks?.remoteControlQuestion) return hooks.remoteControlQuestion(rc, name);
     const tail = `restarts under ${name}; live Remote Control sessions on this machine drop and reopen in ${name}'s Claude app.`;
     if (typeof rc?.running !== "boolean") {
       return `Switch to ${name}? Remote Control's state could not be read. If it is running, it ${tail}`;
@@ -179,9 +176,7 @@
 
   const mk = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   const addChildren = (parent, items) => {
-    for (const item of items) {
-      parent.appendChild(item);
-    }
+    for (const item of items) parent.appendChild(item);
   };
   const loseToken = (rejected) => {
     instanceToken = "";
@@ -443,15 +438,15 @@
   function mutate(path, method, body, onDone, actionKey) {
     return runAction(actionKey || `${method}:${path}`, (trace) =>
       send(path, method, body, { actionKey, traceparent: trace?.traceparent }).then((result) => {
-        if (onDone) {
-          return onDone(result, trace);
-        }
-        if (!result.ok) {
-          showToast(refused(result.body), "error");
-        }
+        if (onDone) return onDone(result, trace);
+        if (!result.ok) showToast(refused(result.body), "error");
         return null;
       }),
-    ).then((outcome) => (outcome?.skipped ? outcome : refresh(true)));
+    ).then((outcome) =>
+      outcome?.skipped
+        ? outcome
+        : refresh(true).then(() => (outcome?.failed ? outcome : undefined)),
+    );
   }
 
   const confirmAndMutate = async (confirmOpts, req) =>
@@ -658,20 +653,18 @@
           `${email} ${res.body.loggedOut ? "removed and logged out" : "removed"}`,
           res,
         );
-        showToast(msg.text, msg.kind);
-        return;
+        return showToast(msg.text, msg.kind);
       }
       if (!(await retryRemoveOnRefusal(email, res.body, trace?.traceparent))) {
         showToast(refused(res.body), "error");
       }
     };
-    const req = {
+    return confirmAndMutate(dangerConfirm(`Remove ${email}?`, body, "Remove account"), {
       path: accountPath(email),
       method: "DELETE",
       actionKey: `remove-account:${email}`,
       onDone,
-    };
-    return confirmAndMutate(dangerConfirm(`Remove ${email}?`, body, "Remove account"), req);
+    });
   };
 
   async function stopService() {
@@ -878,6 +871,11 @@
     );
   }
 
+  const setRetryBtnDisabled = (disabled) => {
+    const btn = byId("bootstrap-retry-btn");
+    if (btn && "disabled" in btn) btn.disabled = disabled;
+  };
+
   function scheduleBootstrapRetry(reason) {
     showToast(`Dashboard unavailable: ${reason}`, "error");
     const skeleton = document.querySelector("#view-root .boot-skeleton");
@@ -885,7 +883,7 @@
     const loading = document.querySelector("#view-root .loading");
     if (loading) loading.textContent = "Dashboard unavailable. Retrying automatically.";
     const retryHost = skeleton || byId("view-root");
-    if (retryHost && !document.querySelector("#bootstrap-retry-btn")) {
+    if (retryHost && !byId("bootstrap-retry-btn")) {
       const btn = mk("button", {
         id: "bootstrap-retry-btn",
         type: "button",
@@ -901,6 +899,7 @@
       });
       retryHost.appendChild(btn);
     }
+    setRetryBtnDisabled(false);
     revealAppShell();
     retryTimer ??= setTimeout(() => {
       retryTimer = null;
@@ -966,9 +965,7 @@
     ensurePolling();
     hooks?.onBootstrapSuccess?.();
   }
-
-  async function bootstrap() {
-    if (!instanceToken) return showTokenForm();
+  async function runBootstrapOnce() {
     try {
       const loaded = await loadBootstrapState();
       if (loaded.unauthorized || loaded.error) {
@@ -983,9 +980,17 @@
       await publishBootstrapped(loaded);
     } catch (error) {
       scheduleBootstrapRetry(errorMessage(error));
+    } finally {
+      bootstrapInFlight = null;
     }
   }
-
+  function bootstrap() {
+    if (!instanceToken) return Promise.resolve(showTokenForm());
+    if (bootstrapInFlight !== null) return bootstrapInFlight;
+    setRetryBtnDisabled(true);
+    bootstrapInFlight = runBootstrapOnce();
+    return bootstrapInFlight;
+  }
   const fromHash = takeTokenFromHash(window.location, window.history);
   instanceToken = instanceToken || fromHash;
   if (instanceToken) void bootstrap();

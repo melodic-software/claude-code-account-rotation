@@ -709,6 +709,15 @@ export function createStudioDrawer(host, options = {}) {
     controls.jsonPre.textContent = buildExportJson(state, policy);
   }
 
+  function reconcileSavedPolicy(sentPolicy) {
+    savedPolicy = parseAutomationPolicy({ ...savedPolicy, ...sentPolicy });
+    for (const key of Object.keys(sentPolicy)) {
+      if (policy[key] === sentPolicy[key]) {
+        dirtyPolicyKeys.delete(key);
+      }
+    }
+  }
+
   async function handleSaveServer() {
     if (typeof onSaveServer !== "function") {
       return;
@@ -716,6 +725,7 @@ export function createStudioDrawer(host, options = {}) {
     const sendUi = uiDirty || dirtyPolicyKeys.size === 0;
     const uiPayload = sendUi ? uiPreferencesFromState(lastState) : null;
     const policyPatch = dirtyPolicyKeys.size > 0 ? getPolicyPatch() : null;
+    const sentPolicy = policyPatch ? { ...policyPatch } : null;
     const { clearUi, clearPolicy } = resolveSaveFlags(
       await onSaveServer(uiPayload, policyPatch),
       sendUi,
@@ -723,9 +733,8 @@ export function createStudioDrawer(host, options = {}) {
     if (clearUi) {
       uiDirty = false;
     }
-    if (clearPolicy) {
-      savedPolicy = parseAutomationPolicy(policy);
-      dirtyPolicyKeys.clear();
+    if (clearPolicy && sentPolicy) {
+      reconcileSavedPolicy(sentPolicy);
     }
     syncDirtyUi();
   }
