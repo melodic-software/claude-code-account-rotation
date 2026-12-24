@@ -243,6 +243,9 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
         return UsageMerge.Merge(sources);
     }
 
+    public IReadOnlyList<UsageLimit> MergedLimitsFor(AccountEmail account) =>
+        MergedFor(account)?.Rows.Select(static row => row.Limit).ToList() ?? [];
+
     public void RecordObservation(UsageSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

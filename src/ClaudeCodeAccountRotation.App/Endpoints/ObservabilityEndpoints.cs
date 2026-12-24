@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -116,33 +118,18 @@ internal static class ObservabilityEndpoints
         UiTelemetryStore uiTelemetry,
         CancellationToken cancellationToken)
     {
-        if (http.Request.ContentLength is long contentLength && contentLength > MaxUiTelemetryBodyBytes)
+        Result<JsonObject, IResult> body = await ReadBoundedJsonObjectAsync(
+            http.Request,
+            MaxUiTelemetryBodyBytes,
+            tooLargeError: "UI telemetry payload exceeds 16 KB limit",
+            invalidError: "request body must be a valid JSON object",
+            cancellationToken);
+        if (body.IsFailure)
         {
-            return Results.Json(
-                new { error = "UI telemetry payload exceeds 16 KB limit" },
-                statusCode: StatusCodes.Status413PayloadTooLarge);
+            return body.Error;
         }
 
-        (byte[]? rawBytes, bool tooLarge) = await ReadBoundedBodyAsync(http.Request.Body, MaxUiTelemetryBodyBytes, cancellationToken);
-        if (tooLarge)
-        {
-            return Results.Json(
-                new { error = "UI telemetry payload exceeds 16 KB limit" },
-                statusCode: StatusCodes.Status413PayloadTooLarge);
-        }
-
-        if (rawBytes is null || rawBytes.Length == 0)
-        {
-            return Results.BadRequest(new { error = "request body must be a JSON object" });
-        }
-
-        JsonObject? body = TryParseBody(rawBytes);
-        if (body is null)
-        {
-            return Results.BadRequest(new { error = "request body must be a valid JSON object" });
-        }
-
-        (List<JsonObject>? items, string? validationError) = ExtractValidatedEvents(body);
+        (List<JsonObject>? items, string? validationError) = ExtractValidatedEvents(body.Value);
         if (validationError is not null || items is null)
         {
             return Results.BadRequest(new { error = validationError ?? "invalid UI telemetry payload" });
@@ -166,7 +153,31 @@ internal static class ObservabilityEndpoints
         });
     }
 
-    internal static async Task<(byte[]? Bytes, bool TooLarge)> ReadBoundedBodyAsync(
+    internal static async Task<Result<JsonObject, IResult>> ReadBoundedJsonObjectAsync(
+        HttpRequest request,
+        int maxBytes,
+        string tooLargeError,
+        string invalidError,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength > maxBytes || await ReadBoundedBodyAsync(request.Body, maxBytes, cancellationToken) is not byte[] rawBytes)
+        {
+            return Result<JsonObject, IResult>.Failure(Results.Json(
+                new { error = tooLargeError },
+                statusCode: StatusCodes.Status413PayloadTooLarge));
+        }
+
+        if (rawBytes.Length == 0)
+        {
+            return Result<JsonObject, IResult>.Failure(Results.BadRequest(new { error = "request body must be a JSON object" }));
+        }
+
+        return TryParseBody(rawBytes) is JsonObject body
+            ? Result<JsonObject, IResult>.Success(body)
+            : Result<JsonObject, IResult>.Failure(Results.BadRequest(new { error = invalidError }));
+    }
+
+    private static async Task<byte[]?> ReadBoundedBodyAsync(
         Stream stream,
         int maxBytes,
         CancellationToken cancellationToken)
@@ -188,13 +199,13 @@ internal static class ObservabilityEndpoints
             totalRead += read;
             if (totalRead > maxBytes)
             {
-                return (null, true);
+                return null;
             }
 
             await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
         }
 
-        return (buffer.ToArray(), false);
+        return buffer.ToArray();
     }
 
     private static JsonObject? TryParseBody(byte[] rawBytes)
@@ -217,7 +228,7 @@ internal static class ObservabilityEndpoints
             return ValidateBatch(batch);
         }
 
-        string? kind = body["kind"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+        string? kind = JsonText.ReadString(body, "kind");
         if (!UiTelemetryStore.IsAllowedKind(kind))
         {
             return (null, "event kind is missing or not allowlisted");
@@ -241,7 +252,7 @@ internal static class ObservabilityEndpoints
                 return (null, "each batch item must be a JSON object");
             }
 
-            string? kind = item["kind"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+            string? kind = JsonText.ReadString(item, "kind");
             if (!UiTelemetryStore.IsAllowedKind(kind))
             {
                 return (null, "batch contains a missing or disallowed event kind");

@@ -80,9 +80,9 @@ internal static partial class AppComposition
         }
 
         (ClaudeCodeAccountRotationConfiguration configuration, string configPath, SandboxRuntime? sandboxRuntime) = loaded.Value;
-        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken) is Result<bool, string> cliHandled)
+        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken))
         {
-            return cliHandled;
+            return Result<bool, string>.Success(false);
         }
 
         if (arguments.ReadCiUsage)

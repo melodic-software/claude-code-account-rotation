@@ -7,6 +7,22 @@ import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
 
+const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
+
+const jsonRes = (body, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => JSON.stringify(body),
+});
+
+function rejectOnAbort(signal, reject) {
+  signal.addEventListener("abort", () => {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    reject(err);
+  });
+}
+
 function makeAccount(email, overrides = {}) {
   return {
     email,
@@ -98,12 +114,8 @@ function makeFleetDashboard(accounts, overrides = {}) {
 function bootAppHarness(fetchHandler, options = {}) {
   const state = {
     toasts: [],
-    confirms: [],
     intervals: [],
-    clearedIntervals: [],
     timeouts: [],
-    clearedTimeouts: [],
-    busyEvents: [],
     api: null,
   };
   const toastEl = { hidden: true, replaceChildren() {}, setAttribute() {}, textContent: "" };
@@ -143,20 +155,19 @@ function bootAppHarness(fetchHandler, options = {}) {
     appSource,
   );
   let booted = false;
-  const bootDash = options.initialDashboard || {
-    accounts: [{ email: "a@example.com", roster: { alias: "A" } }],
-    refresh: { inProgress: false },
-  };
   const bootResponses = {
-    "/api/dashboard": JSON.stringify(bootDash),
-    "/api/sides": "[]",
-    "/api/browser-profiles": "[]",
-    "/api/remote-control": '{"running":false}',
-    "/api/refresh": "{}",
+    "/api/dashboard": {
+      accounts: [{ email: "a@example.com", roster: { alias: "A" } }],
+      refresh: { inProgress: false },
+    },
+    "/api/sides": [],
+    "/api/browser-profiles": [],
+    "/api/remote-control": { running: false },
+    "/api/refresh": {},
   };
   const fakeFetch = async (url, opts) => {
     if (!booted && Object.hasOwn(bootResponses, url)) {
-      return { ok: true, status: 200, text: async () => bootResponses[url] };
+      return jsonRes(bootResponses[url]);
     }
     return fetchHandler(url, opts);
   };
@@ -167,9 +178,6 @@ function bootAppHarness(fetchHandler, options = {}) {
     state.intervals.push({ id, fn, ms });
     return id;
   };
-  const clearIntervalFn = (id) => {
-    state.clearedIntervals.push(id);
-  };
   const setTimeoutFn = options.useRealTimers
     ? setTimeout
     : (fn, ms) => {
@@ -177,29 +185,23 @@ function bootAppHarness(fetchHandler, options = {}) {
         state.timeouts.push({ id, fn, ms });
         return id;
       };
-  const clearTimeoutFn = options.useRealTimers
-    ? clearTimeout
-    : (id) => {
-        state.clearedTimeouts.push(id);
-      };
+  const clearTimeoutFn = options.useRealTimers ? clearTimeout : () => {};
 
   runApp(
     doc,
     win,
     fakeFetch,
     setIntervalFn,
-    clearIntervalFn,
+    () => {},
     setTimeoutFn,
     clearTimeoutFn,
     (rt) => {
       state.api = rt.api;
       state.api.setHooks({
-        confirmAction: async (opts) => {
-          state.confirms.push(opts);
-          return options.confirmAnswers?.length ? options.confirmAnswers.shift() : true;
-        },
+        confirmAction: async () =>
+          options.confirmAnswers?.length ? options.confirmAnswers.shift() : true,
         pushToast: (_host, text, kind) => state.toasts.push({ text, kind }),
-        onBusyChange: (busy, map) => state.busyEvents.push({ busy, keys: Array.from(map.keys()) }),
+        onBusyChange: () => {},
         onDashboard: () => {},
         onConnectionState: () => {},
       });
@@ -210,13 +212,11 @@ function bootAppHarness(fetchHandler, options = {}) {
     state,
     async ready() {
       await Array.from({ length: 12 }).reduce(
-        (chain) => chain.then(() => new Promise((r) => setImmediate(r))),
+        (chain) => chain.then(flushMicrotasks),
         Promise.resolve(),
       );
       booted = true;
       state.toasts.length = 0;
-      state.confirms.length = 0;
-      state.busyEvents.length = 0;
       return state.api;
     },
   };
@@ -359,45 +359,37 @@ test("keyed inFlightActions prevents double-click spam, renders spinner on activ
   let switchCalls = 0;
   const harness = bootAppHarness(async (url, opts) => {
     if (url === "/api/remote-control") {
-      return { ok: true, status: 200, text: async () => '{"running":false}' };
+      return jsonRes({ running: false });
     }
     if (url.endsWith("/switch")) {
       switchCalls += 1;
       return new Promise((resolve, reject) => {
         if (opts?.signal) {
-          opts.signal.addEventListener("abort", () => {
-            const err = new Error("Aborted");
-            err.name = "AbortError";
-            reject(err);
-          });
+          rejectOnAbort(opts.signal, reject);
         }
         resolveSwitch = resolve;
       });
     }
-    return { ok: true, status: 200, text: async () => '{"accounts":[]}' };
+    return jsonRes({ accounts: [] });
   });
 
   const api = await harness.ready();
   const first = api.switchTo("a@example.com");
-  await new Promise((r) => setImmediate(r));
+  await flushMicrotasks();
   assert.equal(api.isActionInFlight("switch:local:a@example.com"), true);
 
   const dup = await api.switchTo("a@example.com");
   assert.equal(dup.skipped, true, "duplicate click suppressed while action is in flight");
   assert.equal(switchCalls, 1);
 
-  resolveSwitch({ ok: true, status: 200, text: async () => '{"now":"a@example.com"}' });
+  resolveSwitch(jsonRes({ now: "a@example.com" }));
   await first;
   assert.equal(api.isActionInFlight("switch:local:a@example.com"), false);
 
   const timeoutHarness = bootAppHarness(
     async (_url, opts) =>
       new Promise((_resolve, reject) => {
-        opts.signal.addEventListener("abort", () => {
-          const err = new Error("Aborted");
-          err.name = "AbortError";
-          reject(err);
-        });
+        rejectOnAbort(opts.signal, reject);
       }),
     { useRealTimers: true },
   );
@@ -454,31 +446,21 @@ test("non-stacking poll guard prevents overlapping ticks, accelerates to 2s duri
         dashCalls += 1;
         if (pauseDash) {
           return new Promise((resolve) => {
-            releaseDash = () =>
-              resolve({ ok: true, status: 200, text: async () => JSON.stringify(dashResponse) });
+            releaseDash = () => resolve(jsonRes(dashResponse));
           });
         }
-        return { ok: true, status: 200, text: async () => JSON.stringify(dashResponse) };
+        return jsonRes(dashResponse);
       }
       if (url === "/api/sides") {
-        return { ok: true, status: 200, text: async () => "[]" };
+        return jsonRes([]);
       }
       if (url === "/api/sides/wsl/accounts/a%40example.com/switch") {
-        return {
-          ok: false,
-          status: 409,
-          text: async () => JSON.stringify({ refusal: "ForeignFamily", message: "Superseded" }),
-        };
+        return jsonRes({ refusal: "ForeignFamily", message: "Superseded" }, 409);
       }
       if (url === "/api/sides/wsl/accounts/a%40example.com/switch?quarantineForeignFamily=true") {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({ side: "wsl", now: "a@example.com", quarantinedAt: "2026-12-23" }),
-        };
+        return jsonRes({ side: "wsl", now: "a@example.com", quarantinedAt: "2026-12-23" });
       }
-      return { ok: true, status: 200, text: async () => "{}" };
+      return jsonRes({});
     },
     { confirmAnswers: [true] },
   );
@@ -510,9 +492,9 @@ test("non-stacking poll guard prevents overlapping ticks, accelerates to 2s duri
 
   const jobHarness = bootAppHarness(async (url) => {
     if (url.startsWith("/api/assign/")) {
-      return { ok: true, status: 200, text: async () => '{"id":"job-1","done":false,"rows":[]}' };
+      return jsonRes({ id: "job-1", done: false, rows: [] });
     }
-    return { ok: true, status: 200, text: async () => '{"accounts":[]}' };
+    return jsonRes({ accounts: [] });
   });
   const jobApi = await jobHarness.ready();
   const jobPromise = jobApi.followAssignJob({ id: "job-1", done: false, rows: [] }, () => {}, {
@@ -707,7 +689,7 @@ test("actionable Notices parse quarantine paths with Inspect path toggle and 1-c
       (n) => n.tagName === "BUTTON" && n.collectText().includes("Delete old credential"),
     )[0];
     delBtn.click();
-    await new Promise((r) => setImmediate(r));
+    await flushMicrotasks();
     assert.deepEqual(deleted, [
       "quarantine/superseded/alice@example.com/7376710642f1/.credentials.json",
     ]);
@@ -768,7 +750,7 @@ test("Theme & policy studio drawer, CI Smart Rotate, attribution, fleet config e
       (n) => n.tagName === "BUTTON" && n.textContent === "Save settings",
     )[0];
     saveBtn.click();
-    await new Promise((r) => setImmediate(r));
+    await flushMicrotasks();
     assert.equal(savedArgs.pol.avoidLocalLiveHolders, false);
 
     doc.dispatch("keydown", { key: "Escape" });
@@ -826,7 +808,7 @@ test("Theme & policy studio drawer, CI Smart Rotate, attribution, fleet config e
         },
       });
     renderFleet();
-    await new Promise((r) => setImmediate(r));
+    await flushMicrotasks();
     const afterFail = renderFleet();
     assert.ok(rerenders >= 1);
     assert.match(
@@ -838,7 +820,7 @@ test("Theme & policy studio drawer, CI Smart Rotate, attribution, fleet config e
       (n) => n.tagName === "BUTTON" && n.textContent === "Load diagnostics",
     )[0];
     diagBtn.click();
-    await new Promise((r) => setImmediate(r));
+    await flushMicrotasks();
     const afterDiag = renderFleet();
     assert.match(afterDiag.collectText(), /Diagnostics endpoint is not enabled/);
   });

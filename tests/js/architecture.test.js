@@ -2,9 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { WWWROOT, walkFiles } = require("./wave4-test-harness.js");
 
-const REPO_ROOT = path.resolve(__dirname, "../..");
-const WWWROOT = path.join(REPO_ROOT, "src", "ClaudeCodeAccountRotation.App", "wwwroot");
 const MAX_ASSET_LINES = 1000;
 const PURE_DOMAIN_MODULES = [
   "modules/domain.js",
@@ -15,16 +14,15 @@ const PURE_DOMAIN_MODULES = [
 ];
 
 function collectFiles(dir, extensions) {
-  const results = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectFiles(fullPath, extensions));
-    } else if (extensions.has(path.extname(entry.name))) {
-      results.push(fullPath);
-    }
-  }
-  return results.sort((a, b) => a.localeCompare(b));
+  return walkFiles(dir)
+    .filter((filePath) => extensions.has(path.extname(filePath)))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function filesMatching(filePaths, pattern) {
+  return filePaths
+    .filter((filePath) => pattern.test(fs.readFileSync(filePath, "utf8")))
+    .map((filePath) => path.relative(WWWROOT, filePath));
 }
 
 function readCss(relPath) {
@@ -53,6 +51,14 @@ function assertSelectorHasProperties(css, selector, properties) {
   }
 }
 
+function assertBoundedScroll(
+  css,
+  selector,
+  { maxBlock = "max-block-size:", overflow = "overflow-y: auto;" } = {},
+) {
+  assertSelectorHasProperties(css, selector, [maxBlock, overflow, "overscroll-behavior: contain;"]);
+}
+
 test("all JS and CSS files under wwwroot stay within 1000 lines", () => {
   const files = collectFiles(WWWROOT, new Set([".js", ".css"]));
   assert.ok(files.length > 0, "Expected wwwroot to contain JS and CSS files");
@@ -73,13 +79,7 @@ test("all JS and CSS files under wwwroot stay within 1000 lines", () => {
 test("wwwroot JS files contain zero console logging calls", () => {
   const jsFiles = collectFiles(WWWROOT, new Set([".js"]));
   const consolePattern = /\bconsole\.(?:log|warn|error|debug)\s*\(/;
-  const violations = [];
-  for (const filePath of jsFiles) {
-    const content = fs.readFileSync(filePath, "utf8");
-    if (consolePattern.test(content)) {
-      violations.push(path.relative(WWWROOT, filePath));
-    }
-  }
+  const violations = filesMatching(jsFiles, consolePattern);
   assert.deepEqual(violations, [], `Unexpected console.* calls in: ${violations.join(", ")}`);
 });
 
@@ -87,13 +87,7 @@ test("wwwroot JS files never call Array methods directly on HTMLCollection .chil
   const jsFiles = collectFiles(WWWROOT, new Set([".js"]));
   const badCollectionCall =
     /(?<!Array\.from\([^)\n]*)\.children(?:\s*\|\|\s*\[\])?\)\s*\.\s*(?:find|filter|map|some|every|reduce)\s*\(|\b\.children\.(?:find|filter|map|some|every|reduce)\s*\(/;
-  const violations = [];
-  for (const filePath of jsFiles) {
-    const content = fs.readFileSync(filePath, "utf8");
-    if (badCollectionCall.test(content)) {
-      violations.push(path.relative(WWWROOT, filePath));
-    }
-  }
+  const violations = filesMatching(jsFiles, badCollectionCall);
   assert.deepEqual(
     violations,
     [],
@@ -103,13 +97,10 @@ test("wwwroot JS files never call Array methods directly on HTMLCollection .chil
 
 test("pure domain modules never reference document or window globals", () => {
   const browserGlobalPattern = /\b(?:document|window)\./;
-  const violations = [];
-  for (const relPath of PURE_DOMAIN_MODULES) {
-    const content = fs.readFileSync(path.join(WWWROOT, relPath), "utf8");
-    if (browserGlobalPattern.test(content)) {
-      violations.push(relPath);
-    }
-  }
+  const violations = filesMatching(
+    PURE_DOMAIN_MODULES.map((relPath) => path.join(WWWROOT, relPath)),
+    browserGlobalPattern,
+  );
   assert.deepEqual(
     violations,
     [],
@@ -128,75 +119,29 @@ test("multi-card grids prevent sibling stretch and bounded scroll containers enf
   assertSelectorHasProperties(viewsCss, ".fleet-health-grid", ["align-items: start;"]);
   assertSelectorHasProperties(fleetCss, ".fleet-manage-grid", ["align-items: start;"]);
 
-  assertSelectorHasProperties(viewsCss, ".history-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(viewsCss, ".cleanup-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
+  assertBoundedScroll(viewsCss, ".history-list");
+  assertBoundedScroll(viewsCss, ".cleanup-list");
   assertSelectorHasProperties(viewsCss, ".cleanup-foot", ["border-block-start:"]);
-  assertSelectorHasProperties(viewsCss, ".ribbon-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(viewsCss, ".notice-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(viewsCss, ".check-results", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(fleetCss, ".paired-peer-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
+  assertBoundedScroll(viewsCss, ".ribbon-list");
+  assertBoundedScroll(viewsCss, ".notice-list");
+  assertBoundedScroll(viewsCss, ".check-results");
+  assertBoundedScroll(fleetCss, ".paired-peer-list");
   assertSelectorHasProperties(fleetCss, ".remote-side-switch.no-release", [
     "grid-template-columns: minmax(0, 1fr) 68px;",
   ]);
-  assertSelectorHasProperties(studioCss, ".notices-stack", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".ks-list", [
-    "max-block-size:",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".ci-attribution-list", [
-    "max-block-size: 320px;",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".diag-ring-list", [
-    "max-block-size: 280px;",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".diag-status-pre", [
-    "max-block-size: 280px;",
-    "overflow: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".action-timeline-list", [
-    "max-block-size: 280px;",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(studioCss, ".studio-json-pre", [
-    "max-block-size: 240px;",
-    "overflow: auto;",
-    "overscroll-behavior: contain;",
-  ]);
+  assertBoundedScroll(studioCss, ".notices-stack");
+  assertBoundedScroll(studioCss, ".ks-list");
+  assertBoundedScroll(studioCss, ".ci-attribution-list", { maxBlock: "max-block-size: 320px;" });
+  assertBoundedScroll(studioCss, ".diag-ring-list", { maxBlock: "max-block-size: 280px;" });
+  assertBoundedScroll(studioCss, ".diag-status-pre", {
+    maxBlock: "max-block-size: 280px;",
+    overflow: "overflow: auto;",
+  });
+  assertBoundedScroll(studioCss, ".action-timeline-list", { maxBlock: "max-block-size: 280px;" });
+  assertBoundedScroll(studioCss, ".studio-json-pre", {
+    maxBlock: "max-block-size: 240px;",
+    overflow: "overflow: auto;",
+  });
   assertSelectorHasProperties(studioCss, ".diag-grid", [
     "position: sticky;",
     "inset-inline-start: 0;",
@@ -204,16 +149,8 @@ test("multi-card grids prevent sibling stretch and bounded scroll containers enf
   ]);
   assertSelectorHasProperties(studioCss, ".studio-body", ["min-block-size: 0;"]);
   assertSelectorHasProperties(drawerCss, ".drawer-body", ["min-block-size: 0;"]);
-  assertSelectorHasProperties(drawerCss, ".session-family-list", [
-    "max-block-size: 240px;",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
-  assertSelectorHasProperties(drawerCss, ".drawer-lane-groups", [
-    "max-block-size: 260px;",
-    "overflow-y: auto;",
-    "overscroll-behavior: contain;",
-  ]);
+  assertBoundedScroll(drawerCss, ".session-family-list", { maxBlock: "max-block-size: 240px;" });
+  assertBoundedScroll(drawerCss, ".drawer-lane-groups", { maxBlock: "max-block-size: 260px;" });
   assertSelectorHasProperties(overlaysCss, ".confirm-dialog-form", [
     "flex-direction: column;",
     "overflow: hidden;",

@@ -8,12 +8,13 @@ import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 const require = createRequire(import.meta.url);
 const {
-  createFakeDom,
   makeAccount,
   makeSampleDashboard,
   makeStubApi,
+  mountInstanceToken,
   mountShellDom,
   NOW,
+  withFakeDom: withShellDom,
 } = require("./wave4-test-harness.js");
 
 function makeMemoryStorage(initial = {}) {
@@ -27,6 +28,16 @@ function makeMemoryStorage(initial = {}) {
       map.delete(k);
     },
     dump: () => Object.fromEntries(map.entries()),
+  };
+}
+
+function makeWindow(storage) {
+  return {
+    localStorage: storage,
+    location: { hash: "", pathname: "/", search: "" },
+    history: { replaceState: () => {} },
+    addEventListener: () => {},
+    removeEventListener: () => {},
   };
 }
 
@@ -52,33 +63,22 @@ function makeHtmlCollectionLike(items) {
 }
 
 test("app.js always strips #t= fragment via replaceState even when meta tag already has a token (#6/#20)", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-
-  try {
-    mountShellDom(fakeDocument);
-    const meta = fakeDocument.createElement("meta");
-    meta.setAttribute("name", "ccar-instance-token");
-    meta.setAttribute("content", "meta-token-123");
-    fakeDocument.head.appendChild(meta);
-
-    const replaceCalls = [];
-    const authHeaders = [];
-    const fakeWin = {
-      localStorage: null,
-      location: { hash: "#t=hash-token-leaked", pathname: "/", search: "?tab=burn" },
-      history: {
-        replaceState(state, title, url) {
-          replaceCalls.push({ state, title, url });
-          fakeWin.location.hash = "";
-        },
+  const replaceCalls = [];
+  const fakeWin = {
+    ...makeWindow(null),
+    location: { hash: "#t=hash-token-leaked", pathname: "/", search: "?tab=burn" },
+    history: {
+      replaceState(state, title, url) {
+        replaceCalls.push({ state, title, url });
+        fakeWin.location.hash = "";
       },
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    };
-    globalThis.window = fakeWin;
+    },
+  };
+
+  await withShellDom({ window: fakeWin }, async (fakeDocument) => {
+    mountShellDom(fakeDocument);
+    mountInstanceToken(fakeDocument, "meta-token-123");
+    const authHeaders = [];
 
     const appSource = fs
       .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
@@ -125,10 +125,7 @@ test("app.js always strips #t= fragment via replaceState even when meta tag alre
     assert.equal(fakeWin.location.hash, "");
     assert.ok(authHeaders.length > 0);
     assert.equal(authHeaders[0].auth, "Bearer meta-token-123");
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("boot.js startup UI settings hydration does not clobber existing localStorage when server UI is unconfigured (#21)", async () => {
@@ -152,19 +149,8 @@ test("boot.js startup UI settings hydration does not clobber existing localStora
   );
 
   async function runBootScenario(localInitial, serverUiResponse) {
-    const { fakeDocument } = createFakeDom();
-    const prevDoc = globalThis.document;
-    const prevWin = globalThis.window;
     const storage = makeMemoryStorage(localInitial);
-    globalThis.document = fakeDocument;
-    globalThis.window = {
-      localStorage: storage,
-      location: { hash: "", pathname: "/", search: "" },
-      history: { replaceState: () => {} },
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    };
-    try {
+    return withShellDom({ window: makeWindow(storage) }, async (fakeDocument) => {
       const { shell } = mountShellDom(fakeDocument);
       const api = makeStubApi({
         fetchUiSettings: async () => serverUiResponse,
@@ -183,10 +169,7 @@ test("boot.js startup UI settings hydration does not clobber existing localStora
         themeAttr: fakeDocument.documentElement.getAttribute("data-theme"),
         presetAttr: fakeDocument.documentElement.getAttribute("data-preset"),
       };
-    } finally {
-      globalThis.document = prevDoc;
-      globalThis.window = prevWin;
-    }
+    });
   }
 
   const savedLocal = {
@@ -406,20 +389,7 @@ test("syncActionButtons handles genuine non-Array HTMLCollection-like children a
 });
 
 test("studio drawer skips PUT /api/settings/automation on theme-only save, sends partial policy patch, and reloads on open and Fleet toggle (#30)", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const storage = makeMemoryStorage();
-  globalThis.document = fakeDocument;
-  globalThis.window = {
-    localStorage: storage,
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState: () => {} },
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-
-  try {
+  await withShellDom({ window: makeWindow(makeMemoryStorage()) }, async (fakeDocument) => {
     mountShellDom(fakeDocument);
     const { startApp } = await loadMod("boot.js");
 
@@ -434,6 +404,7 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
       webhookUrl: null,
     };
     const requests = [];
+    const sentTo = (method, url) => requests.filter((r) => r.url === url && r.method === method);
 
     const routes = {
       "GET /api/settings/ui": () => ({ configured: false }),
@@ -498,11 +469,11 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
     await flushTicks();
 
     assert.ok(
-      requests.some((r) => r.url === "/api/fleet/machine" && r.method === "PATCH"),
+      sentTo("PATCH", "/api/fleet/machine").length > 0,
       "Fleet toggle should PATCH /api/fleet/machine",
     );
     assert.ok(
-      requests.some((r) => r.url === "/api/settings/automation" && r.method === "GET"),
+      sentTo("GET", "/api/settings/automation").length > 0,
       "Fleet toggle must reload /api/settings/automation after change",
     );
 
@@ -515,7 +486,7 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
     await flushTicks();
 
     assert.ok(
-      requests.some((r) => r.url === "/api/settings/automation" && r.method === "GET"),
+      sentTo("GET", "/api/settings/automation").length > 0,
       "Opening Studio drawer must reload /api/settings/automation",
     );
 
@@ -534,12 +505,12 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
     await flushTicks();
 
     assert.equal(
-      requests.filter((r) => r.url === "/api/settings/ui" && r.method === "PUT").length,
+      sentTo("PUT", "/api/settings/ui").length,
       1,
       "theme-only save should PUT /api/settings/ui once",
     );
     assert.equal(
-      requests.filter((r) => r.url === "/api/settings/automation" && r.method === "PUT").length,
+      sentTo("PUT", "/api/settings/automation").length,
       0,
       "theme-only save must NEVER send PUT /api/settings/automation",
     );
@@ -551,9 +522,7 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
     saveBtn.dispatch("click");
     await flushTicks();
 
-    const policyPuts = requests.filter(
-      (r) => r.url === "/api/settings/automation" && r.method === "PUT",
-    );
+    const policyPuts = sentTo("PUT", "/api/settings/automation");
     assert.equal(policyPuts.length, 1, "dirty policy save should PUT /api/settings/automation");
     assert.deepEqual(
       policyPuts[0].body,
@@ -561,12 +530,9 @@ test("studio drawer skips PUT /api/settings/automation on theme-only save, sends
       "policy PUT must send ONLY the changed fields",
     );
     assert.equal(
-      requests.filter((r) => r.url === "/api/settings/ui" && r.method === "PUT").length,
+      sentTo("PUT", "/api/settings/ui").length,
       0,
       "policy-only save must not resend PUT /api/settings/ui",
     );
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });

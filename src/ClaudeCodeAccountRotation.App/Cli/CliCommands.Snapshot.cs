@@ -227,17 +227,17 @@ internal static partial class CliSnapshotCommand
         return new SandboxAccountScenario(
             anonEmail,
             anonEmail[..anonEmail.IndexOf('@', StringComparison.Ordinal)],
-            ReadBool(card, "isLive"),
-            ReadBool(card, "hasCredentials"),
+            JsonText.Bool(card, "isLive") ?? false,
+            JsonText.Bool(card, "hasCredentials") ?? false,
             SanitizeBrowserFamily(JsonText.NonBlank(roster, "browser")),
             SanitizeProfileDirectory(JsonText.NonBlank(roster, "browserProfileDirectory"), maps.CustomProfiles),
-            ReadBool(roster, "paused"),
+            JsonText.Bool(roster, "paused") ?? false,
             ExtractUsageWindows(card["usage"] as JsonObject),
-            ExtractCiRoles(roster["ciRoles"] as JsonArray, maps.Organizations, maps.RolePrefixes, maps.FallbackOrganization),
+            ExtractCiRoles(roster["ciRoles"], maps),
             JsonText.NonBlank(roster, "consoleApiKeySetOn") is not null,
             JsonText.NonBlank(roster, "ciTokenStoredOn") is not null,
             JsonText.NonBlank(roster, "costSettingsConfirmedOn") is not null,
-            ReadInt(roster, "apiCreditResetDay"),
+            JsonText.Int(roster, "apiCreditResetDay"),
             maps.SecondaryHolders.GetValueOrDefault(rawEmail));
     }
 
@@ -287,34 +287,13 @@ internal static partial class CliSnapshotCommand
 
     private static Dictionary<string, string> BuildEmailMap(JsonObject dashboard, JsonObject status)
     {
-        SortedSet<string> rawEmails = new(StringComparer.OrdinalIgnoreCase);
-
-        if (dashboard["liveAccount"] is JsonObject live && JsonText.NonBlank(live, "email") is string liveEmail)
-        {
-            rawEmails.Add(liveEmail);
-        }
-
-        if (dashboard["accounts"] is JsonArray accounts)
-        {
-            foreach (JsonObject card in accounts.OfType<JsonObject>())
-            {
-                if (JsonText.NonBlank(card, "email") is string email)
-                {
-                    rawEmails.Add(email);
-                }
-            }
-        }
-
-        if (status["activeSides"] is JsonArray sides)
-        {
-            foreach (JsonObject side in sides.OfType<JsonObject>())
-            {
-                if (JsonText.NonBlank(side, "account") is string email)
-                {
-                    rawEmails.Add(email);
-                }
-            }
-        }
+        SortedSet<string> rawEmails = new(
+            JsonText.Objects(dashboard["accounts"])
+                .Append(dashboard["liveAccount"] as JsonObject)
+                .Select(static source => JsonText.NonBlank(source, "email"))
+                .Concat(JsonText.Objects(status["activeSides"]).Select(static side => JsonText.NonBlank(side, "account")))
+                .OfType<string>(),
+            StringComparer.OrdinalIgnoreCase);
 
         Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
         int sequence = 1;
@@ -429,12 +408,7 @@ internal static partial class CliSnapshotCommand
     private static List<SandboxUsageWindowScenario> ExtractUsageWindows(JsonObject? usageObj)
     {
         List<SandboxUsageWindowScenario> windows = [];
-        if (usageObj?["limits"] is not JsonArray limits)
-        {
-            return windows;
-        }
-
-        foreach (JsonObject limit in limits.OfType<JsonObject>())
+        foreach (JsonObject limit in JsonText.Objects(usageObj?["limits"]))
         {
             if (JsonText.NonBlank(limit, "kind") is not string kind)
             {
@@ -456,28 +430,19 @@ internal static partial class CliSnapshotCommand
         return windows;
     }
 
-    private static List<SandboxCiRoleScenario> ExtractCiRoles(
-        JsonArray? rawRoles,
-        Dictionary<string, string> orgMap,
-        Dictionary<string, string> rolePrefixMap,
-        string fallbackOrg)
+    private static List<SandboxCiRoleScenario> ExtractCiRoles(JsonNode? rawRoles, RedactionMaps maps)
     {
         List<SandboxCiRoleScenario> roles = [];
-        if (rawRoles is null)
-        {
-            return roles;
-        }
-
-        foreach (JsonObject role in rawRoles.OfType<JsonObject>())
+        foreach (JsonObject role in JsonText.Objects(rawRoles))
         {
             string rawPrefix = JsonText.NonBlank(role, "prefix")?.Trim() ?? string.Empty;
             string prefix = string.Empty;
             if (rawPrefix.Length > 0)
             {
-                prefix = rolePrefixMap.TryGetValue(rawPrefix, out string? mappedPrefix) ? mappedPrefix : "ROLE_00";
+                prefix = maps.RolePrefixes.TryGetValue(rawPrefix, out string? mappedPrefix) ? mappedPrefix : "ROLE_00";
             }
             string? rawOrg = JsonText.NonBlank(role, "organization");
-            string anonOrg = rawOrg is not null && orgMap.TryGetValue(rawOrg, out string? mapped) ? mapped : fallbackOrg;
+            string anonOrg = rawOrg is not null && maps.Organizations.TryGetValue(rawOrg, out string? mapped) ? mapped : maps.FallbackOrganization;
             bool keyed = JsonText.NonBlank(role, "keySecret") is not null;
             roles.Add(new SandboxCiRoleScenario(
                 prefix,
@@ -535,7 +500,7 @@ internal static partial class CliSnapshotCommand
             .Where(static role => JsonText.NonBlank(role, "prefix") is not null)
             .Select(role => (
                 rolePrefixMap.GetValueOrDefault(JsonText.NonBlank(role, "prefix")!.Trim(), "ROLE_00"),
-                ReadBool(role, "keyed"),
+                JsonText.Bool(role, "keyed") ?? false,
                 KnownCategory(JsonText.NonBlank(role, "category")?.Trim())));
         IEnumerable<(string Prefix, bool Keyed, string? Category)> accountRoles = accounts
             .SelectMany(static account => account.CiRoles)
@@ -625,12 +590,6 @@ internal static partial class CliSnapshotCommand
 
     [GeneratedRegex(@"^Profile [0-9]+$", RegexOptions.IgnoreCase)]
     private static partial Regex StandardProfileDirectoryPattern();
-
-    private static bool ReadBool(JsonObject obj, string key) =>
-        obj[key] is JsonValue v && v.TryGetValue(out bool parsed) && parsed;
-
-    private static int? ReadInt(JsonObject obj, string key) =>
-        obj[key] is JsonValue v && v.TryGetValue(out int parsed) ? parsed : null;
 
     private static DateTimeOffset? ReadInstant(JsonObject obj, string key) =>
         JsonText.NonBlank(obj, key) is string text

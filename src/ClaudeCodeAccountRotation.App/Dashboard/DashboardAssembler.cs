@@ -172,12 +172,9 @@ internal sealed partial class DashboardAssembler(
             warnings.Add(ExhaustedKeysWarning(autoRotationView.DisabledOrganizations, roster, capturedAt));
         }
 
-        IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
-            _quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
-
         List<FleetHolder> activeFleetHolders = CollectActiveFleetHolders(cards, fleet);
         var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
-        IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, Limits, capturedAt);
+        IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, _quota.MergedLimitsFor, capturedAt);
 
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
@@ -193,7 +190,7 @@ internal sealed partial class DashboardAssembler(
                 alert.Percent,
                 alert.Threshold,
                 alert.Window,
-                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
+                UsageAlerts.BestSpare(roster, alert.Account, _quota.MergedLimitsFor, capturedAt, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
             capturedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             TokenOnlyPrefixes(_laneCatalog.Snapshot.Catalog),
