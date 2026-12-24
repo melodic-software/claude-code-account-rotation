@@ -8,7 +8,6 @@ umask 077
 IFS= read -r -d '' payload || true
 [[ -n "$payload" ]] || exit 0
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 state_dir="${CCAR_HOOK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ccar-claude-hooks}"
 lock_mode=""
 lock_dir=""
@@ -62,7 +61,9 @@ trap release_session_lock EXIT
 use_jq=0
 if command -v jq >/dev/null 2>&1; then
   use_jq=1
-elif ! command -v python3 >/dev/null 2>&1; then
+elif command -v python3 >/dev/null 2>&1; then
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
   exit 0
 fi
 
@@ -110,100 +111,69 @@ acquire_session_lock "$state_dir/.$safe_id" || exit 0
 
 if ((use_jq == 1)); then
   tmp_file="$state_dir/.$safe_id.tmp.$$"
-  case "$event" in
-    SubagentStart)
-      TZ=UTC printf -v now '%(%Y-%m-%dT%H:%M:%SZ)T' -1
-      if [[ -f "$checkpoint" ]]; then
-        jq -c \
-          --arg sid "$session_id" \
-          --arg aid "$agent_id" \
-          --arg atype "$agent_type" \
-          --arg ts "$now" \
-          --arg tp "$transcript_path" \
-          '
-          .session_id = $sid
-          | .interrupted = (.interrupted // false)
-          | .error_type = (.error_type // null)
-          | .interrupted_at = (.interrupted_at // null)
-          | .active_subagents = (
-              [(.active_subagents // [])[] | select(.agent_id != $aid)]
-              + [{
-                  agent_id: $aid,
-                  agent_type: $atype,
-                  started_at: $ts,
-                  agent_transcript_path: $tp
-                }]
-            )
-          ' "$checkpoint" >"$tmp_file" 2>/dev/null || {
-          rm -f "$tmp_file"
-          jq -nc \
-            --arg sid "$session_id" \
-            --arg aid "$agent_id" \
-            --arg atype "$agent_type" \
-            --arg ts "$now" \
-            --arg tp "$transcript_path" \
-            '{
-              session_id: $sid,
-              interrupted: false,
-              error_type: null,
-              interrupted_at: null,
-              active_subagents: [{
-                agent_id: $aid,
-                agent_type: $atype,
-                started_at: $ts,
-                agent_transcript_path: $tp
-              }]
-            }' >"$tmp_file" 2>/dev/null || {
-            rm -f "$tmp_file"
-            exit 0
-          }
-        }
-      else
-        jq -nc \
-          --arg sid "$session_id" \
-          --arg aid "$agent_id" \
-          --arg atype "$agent_type" \
-          --arg ts "$now" \
-          --arg tp "$transcript_path" \
-          '{
-            session_id: $sid,
-            interrupted: false,
-            error_type: null,
-            interrupted_at: null,
-            active_subagents: [{
+  if [[ "$event" == "SubagentStart" ]]; then
+    TZ=UTC printf -v now '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+    if [[ ! -f "$checkpoint" ]] || ! jq -c \
+      --arg sid "$session_id" \
+      --arg aid "$agent_id" \
+      --arg atype "$agent_type" \
+      --arg ts "$now" \
+      --arg tp "$transcript_path" \
+      '
+      .session_id = $sid
+      | .interrupted = (.interrupted // false)
+      | .error_type = (.error_type // null)
+      | .interrupted_at = (.interrupted_at // null)
+      | .active_subagents = (
+          [(.active_subagents // [])[] | select(.agent_id != $aid)]
+          + [{
               agent_id: $aid,
               agent_type: $atype,
               started_at: $ts,
               agent_transcript_path: $tp
             }]
-          }' >"$tmp_file" 2>/dev/null || {
-          rm -f "$tmp_file"
-          exit 0
-        }
-      fi
-      mv -f "$tmp_file" "$checkpoint" 2>/dev/null || rm -f "$tmp_file"
-      ;;
-    SubagentStop)
-      [[ -f "$checkpoint" ]] || exit 0
-      jq -c \
+        )
+      ' "$checkpoint" >"$tmp_file" 2>/dev/null; then
+      jq -nc \
+        --arg sid "$session_id" \
         --arg aid "$agent_id" \
-        '
-        .active_subagents = [(.active_subagents // [])[] | select(.agent_id != $aid)]
-        | if (.active_subagents | length) == 0 then empty else . end
-        ' "$checkpoint" >"$tmp_file" 2>/dev/null || {
+        --arg atype "$agent_type" \
+        --arg ts "$now" \
+        --arg tp "$transcript_path" \
+        '{
+          session_id: $sid,
+          interrupted: false,
+          error_type: null,
+          interrupted_at: null,
+          active_subagents: [{
+            agent_id: $aid,
+            agent_type: $atype,
+            started_at: $ts,
+            agent_transcript_path: $tp
+          }]
+        }' >"$tmp_file" 2>/dev/null || {
         rm -f "$tmp_file"
         exit 0
       }
-      if [[ ! -s "$tmp_file" ]]; then
-        rm -f "$tmp_file" "$checkpoint" 2>/dev/null || true
-      else
-        mv -f "$tmp_file" "$checkpoint" 2>/dev/null || rm -f "$tmp_file"
-      fi
-      ;;
-    *)
+    fi
+    mv -f "$tmp_file" "$checkpoint" 2>/dev/null || rm -f "$tmp_file"
+  else
+    [[ -f "$checkpoint" ]] || exit 0
+    jq -c \
+      --arg aid "$agent_id" \
+      '
+      .active_subagents = [(.active_subagents // [])[] | select(.agent_id != $aid)]
+      | if (.active_subagents | length) == 0 then empty else . end
+      ' "$checkpoint" >"$tmp_file" 2>/dev/null || {
+      rm -f "$tmp_file"
       exit 0
-      ;;
-  esac
+    }
+    if [[ ! -s "$tmp_file" ]]; then
+      rm -f "$tmp_file" "$checkpoint" 2>/dev/null || true
+    else
+      mv -f "$tmp_file" "$checkpoint" 2>/dev/null || rm -f "$tmp_file"
+    fi
+  fi
 else
   python3 "$script_dir/checkpoint-helper.py" \
     update-checkpoint "$checkpoint" "$event" "$session_id" "$agent_id" "$agent_type" "$transcript_path" \

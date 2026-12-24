@@ -46,18 +46,13 @@ public sealed record CiAutomationOptions(
             return false;
         }
 
-        if (parsed.Scheme == Uri.UriSchemeHttps)
+        if (parsed.Scheme != Uri.UriSchemeHttps
+            && !(parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback))
         {
-            uri = parsed;
-            return true;
+            return false;
         }
 
-        if (parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback)
-        {
-            uri = parsed;
-            return true;
-        }
-
-        return false;
+        uri = parsed;
+        return true;
     }
 }

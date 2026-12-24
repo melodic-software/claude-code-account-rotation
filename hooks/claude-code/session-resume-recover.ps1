@@ -142,42 +142,33 @@ try {
         Remove-Item -LiteralPath $checkpoint -Force -ErrorAction SilentlyContinue
 
         $headerPrefix = "[ccar-recovery] Previous turn stopped ($errorType at $interruptedAt);"
-        if ($subs.Count -eq 1) {
-            $script:outputLines = @(
-                "$headerPrefix 1 interrupted subagent:",
-                (Format-SubagentLine -Item $subs[0]),
-                'Verify partial results or re-run the interrupted subagent before continuing.'
-            )
-        } elseif ($subs.Count -eq 2) {
-            $script:outputLines = @(
-                "$headerPrefix 2 interrupted subagents:",
-                (Format-SubagentLine -Item $subs[0]),
-                (Format-SubagentLine -Item $subs[1]),
-                'Verify partial results or re-run interrupted subagents before continuing.'
-            )
-        } else {
-            $extra = @()
-            for ($i = 2; $i -lt $subs.Count; $i++) {
-                $item = $subs[$i]
-                $aid = Get-FieldOrDefault -Obj $item -Name 'agent_id' -DefaultValue 'unknown'
-                $atype = Get-FieldOrDefault -Obj $item -Name 'agent_type' -DefaultValue 'unknown'
-                $tp = Get-FieldOrDefault -Obj $item -Name 'agent_transcript_path' -DefaultValue ''
-                if (-not [string]::IsNullOrWhiteSpace($tp)) {
-                    $extra += "${aid}(${atype}):${tp}"
-                } else {
-                    $extra += "${aid}(${atype})"
-                }
-            }
-            $overflow = $subs.Count - 2
+        $many = $subs.Count -gt 1
+        $noun = if ($many) { 'subagents' } else { 'subagent' }
+        $target = if ($many) { 'interrupted subagents' } else { 'the interrupted subagent' }
+        $lines = @(
+            "$headerPrefix $($subs.Count) interrupted ${noun}:",
+            (Format-SubagentLine -Item $subs[0])
+        )
+        if ($many) {
             $secondLine = Format-SubagentLine -Item $subs[1]
-            $extraSummary = $extra -join ', '
-            $script:outputLines = @(
-                "$headerPrefix $($subs.Count) interrupted subagents:",
-                (Format-SubagentLine -Item $subs[0]),
-                "$secondLine (+$overflow more: $extraSummary)",
-                'Verify partial results or re-run interrupted subagents before continuing.'
-            )
+            if ($subs.Count -gt 2) {
+                $extra = @()
+                for ($i = 2; $i -lt $subs.Count; $i++) {
+                    $item = $subs[$i]
+                    $aid = Get-FieldOrDefault -Obj $item -Name 'agent_id' -DefaultValue 'unknown'
+                    $atype = Get-FieldOrDefault -Obj $item -Name 'agent_type' -DefaultValue 'unknown'
+                    $tp = Get-FieldOrDefault -Obj $item -Name 'agent_transcript_path' -DefaultValue ''
+                    if (-not [string]::IsNullOrWhiteSpace($tp)) {
+                        $extra += "${aid}(${atype}):${tp}"
+                    } else {
+                        $extra += "${aid}(${atype})"
+                    }
+                }
+                $secondLine += " (+$($subs.Count - 2) more: $($extra -join ', '))"
+            }
+            $lines += $secondLine
         }
+        $script:outputLines = $lines + "Verify partial results or re-run $target before continuing."
     }
 
     if ($script:outputLines.Count -gt 0) {

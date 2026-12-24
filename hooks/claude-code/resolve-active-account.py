@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+from collections.abc import Callable
 
 
 def first_non_empty_str(item: dict[str, object], *keys: str) -> str | None:
@@ -21,39 +22,18 @@ def side_matches(item: dict[str, object], want_side: str, local_side: str) -> bo
     return True
 
 
-def resolve_from_active_sides(
-    data: dict[str, object], want_side: str, local_side: str
+def first_matching_account(
+    entries: object,
+    is_local: Callable[[dict[str, object]], bool],
+    want_side: str,
+    local_side: str,
 ) -> str | None:
-    active_sides = data.get("activeSides")
-    if not isinstance(active_sides, list):
+    if not isinstance(entries, list):
         return None
-    local_mid = data.get("machineId")
-    for item in active_sides:
+    for item in entries:
         if not isinstance(item, dict):
             continue
-        is_local = (
-            item.get("isLocal") is True
-            or (local_mid is not None and item.get("machineId") == local_mid)
-            or item.get("machineId") == "local"
-        )
-        if is_local and side_matches(item, want_side, local_side):
-            val = first_non_empty_str(item, "account", "email")
-            if val is not None:
-                return val
-    return None
-
-
-def resolve_from_sides(
-    data: dict[str, object], want_side: str, local_side: str
-) -> str | None:
-    sides = data.get("sides")
-    if not isinstance(sides, list):
-        return None
-    for item in sides:
-        if not isinstance(item, dict):
-            continue
-        is_local = item.get("isLocal") is True or item.get("current") is True
-        if is_local and side_matches(item, want_side, local_side):
+        if is_local(item) and side_matches(item, want_side, local_side):
             val = first_non_empty_str(item, "account", "email")
             if val is not None:
                 return val
@@ -86,9 +66,21 @@ def resolve_account(data: dict[str, object], target_side: str = "") -> str | Non
         raw_local_side.strip().lower() if isinstance(raw_local_side, str) else ""
     )
 
-    from_sides = resolve_from_active_sides(
-        data, want_side, local_side
-    ) or resolve_from_sides(data, want_side, local_side)
+    local_mid = data.get("machineId")
+
+    def is_local_active_side(item: dict[str, object]) -> bool:
+        return (
+            item.get("isLocal") is True
+            or (local_mid is not None and item.get("machineId") == local_mid)
+            or item.get("machineId") == "local"
+        )
+
+    def is_local_side(item: dict[str, object]) -> bool:
+        return item.get("isLocal") is True or item.get("current") is True
+
+    from_sides = first_matching_account(
+        data.get("activeSides"), is_local_active_side, want_side, local_side
+    ) or first_matching_account(data.get("sides"), is_local_side, want_side, local_side)
     if from_sides is not None:
         return from_sides
 
