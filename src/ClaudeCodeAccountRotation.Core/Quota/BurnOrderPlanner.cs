@@ -4,22 +4,13 @@ using ClaudeCodeAccountRotation.Core.Routing;
 
 namespace ClaudeCodeAccountRotation.Core.Quota;
 
-/// <summary>
-/// Controls whether CI selection excludes accounts that are currently live on
-/// an online machine/side (Desktop Win/WSL, Laptop Win/WSL, or manual tag).
-/// </summary>
 public enum ConflictPolicy
 {
-    /// <summary>Strictly exclude any account held live on an online machine/side.</summary>
     AvoidLiveHolders,
 
-    /// <summary>Allow selecting an account even when it is held live on an online machine/side.</summary>
     AllowOverlap,
 }
 
-/// <summary>
-/// Policy thresholds governing burn-now urgency and burn-order eligibility.
-/// </summary>
 public sealed record BurnPolicy(
     double BurnNowWindowHours = BurnPolicy.DefaultBurnNowWindowHours,
     double BurnNowMinUnusedPercent = BurnPolicy.DefaultBurnNowMinUnusedPercent,
@@ -38,10 +29,6 @@ public sealed record BurnPolicy(
     public static BurnPolicy Default { get; } = new();
 }
 
-/// <summary>
-/// One machine/side holding an account live across the fleet (for example
-/// Desktop Win, Desktop WSL, Laptop Win, Laptop WSL, or a manual DesktopApp tag).
-/// </summary>
 public sealed record FleetHolder(
     AccountEmail Account,
     string MachineId,
@@ -49,9 +36,6 @@ public sealed record FleetHolder(
     bool Online = true,
     bool IsLocal = false);
 
-/// <summary>
-/// Pure input view of one account for <see cref="BurnOrderPlanner"/>.
-/// </summary>
 public sealed record BurnCandidate(
     AccountEmail Email,
     bool IsPaused,
@@ -92,10 +76,6 @@ public sealed record BurnCandidate(
     }
 }
 
-/// <summary>
-/// One account ranked by <see cref="BurnOrderPlanner.RankBurnOrder"/> with its
-/// derived standing, weekly reset, headroom, burn-now flag, and live-holder state.
-/// </summary>
 public sealed record BurnRankedAccount(
     BurnCandidate Candidate,
     AvailabilityStanding Standing,
@@ -106,15 +86,8 @@ public sealed record BurnRankedAccount(
     bool IsBurnNow,
     bool IsHeldLiveOnOnlineSide);
 
-/// <summary>
-/// Pure, deterministic Single Source of Truth for burn-now urgency, burn-order
-/// ranking, and conflict-aware CI account selection across the fleet.
-/// </summary>
 public static class BurnOrderPlanner
 {
-    /// <summary>
-    /// Returns the set of accounts currently held live on any online machine/side.
-    /// </summary>
     public static IReadOnlySet<AccountEmail> OnlineLiveHolderAccounts(IEnumerable<FleetHolder>? fleetHolders)
     {
         HashSet<AccountEmail> accounts = [];
@@ -134,28 +107,12 @@ public static class BurnOrderPlanner
         return accounts;
     }
 
-    /// <summary>
-    /// Returns true when <paramref name="account"/> is held live by at least one
-    /// online machine/side in <paramref name="fleetHolders"/>.
-    /// </summary>
     public static bool IsHeldByOnlineHolder(AccountEmail account, IEnumerable<FleetHolder>? fleetHolders) =>
         fleetHolders is not null && fleetHolders.Any(holder => holder.Online && holder.Account == account);
 
-    /// <summary>
-    /// Returns true when <paramref name="snapshot"/> is usable and qualifies as
-    /// burn-now under <paramref name="policy"/> at <paramref name="now"/>:
-    /// either within <see cref="BurnPolicy.BurnNowWindowHours"/> of weekly reset
-    /// with at least <see cref="BurnPolicy.BurnNowMinUnusedPercent"/> unused, or
-    /// at least <see cref="BurnPolicy.BurnNowPaceGapPercent"/> behind weekly pace.
-    /// </summary>
     public static bool IsBurnNow(UsageSnapshot? snapshot, DateTimeOffset now, BurnPolicy? policy = null) =>
         snapshot is not null && IsBurnNow(snapshot.Limits, now, policy);
 
-    /// <summary>
-    /// Returns true when <paramref name="limits"/> represent an unspent weekly
-    /// window that qualifies as burn-now under <paramref name="policy"/> at
-    /// <paramref name="now"/>.
-    /// </summary>
     public static bool IsBurnNow(IReadOnlyList<UsageLimit> limits, DateTimeOffset now, BurnPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(limits);
@@ -189,11 +146,6 @@ public static class BurnOrderPlanner
             || (elapsedPercent - weekly.Percent >= effective.BurnNowPaceGapPercent);
     }
 
-    /// <summary>
-    /// Ranks every candidate deterministically: usable accounts first (earliest
-    /// weekly reset first, then highest remaining headroom, then email), then
-    /// model-limited, limited, exhausted, unread, and paused.
-    /// </summary>
     public static IReadOnlyList<BurnRankedAccount> RankBurnOrder(
         IReadOnlyList<BurnCandidate> accounts,
         IEnumerable<FleetHolder>? fleetHolders,
@@ -214,13 +166,6 @@ public static class BurnOrderPlanner
         return ranked;
     }
 
-    /// <summary>
-    /// Selects the next account for CI assignment or spare suggestion from
-    /// <paramref name="accounts"/>. Strictly excludes paused, unread, spent,
-    /// logged-out, explicitly excluded accounts, and any account active on an
-    /// online local/remote machine/side unless
-    /// <see cref="ConflictPolicy.AllowOverlap"/> is explicitly requested.
-    /// </summary>
     public static AccountEmail? SelectNextCiAccount(
         IReadOnlyList<BurnCandidate> accounts,
         IEnumerable<FleetHolder>? activeLocalHolders,

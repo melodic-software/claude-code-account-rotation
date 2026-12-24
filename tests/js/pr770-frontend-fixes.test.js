@@ -30,10 +30,11 @@ function makeMemoryStorage(initial = {}) {
   };
 }
 
-async function flushTicks(count = 8) {
-  for (let i = 0; i < count; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+function flushTicks(count = 8) {
+  return Array.from({ length: count }).reduce(
+    (chain) => chain.then(() => new Promise((resolve) => setImmediate(resolve))),
+    Promise.resolve(),
+  );
 }
 
 function makeHtmlCollectionLike(items) {

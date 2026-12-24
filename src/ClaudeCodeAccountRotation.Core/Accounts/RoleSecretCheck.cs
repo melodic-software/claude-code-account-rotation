@@ -3,43 +3,32 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>The two secrets of a role.</summary>
 public enum RoleHalf
 {
     Token,
     Key,
 }
 
-/// <summary>What GitHub's listing says about one half the roster records as set from an account.</summary>
 public enum RoleSecretVerdict
 {
-    /// <summary>The secret has not changed since the tool set it.</summary>
     Ok,
 
-    /// <summary>The secret changed after the tool set it, so someone else wrote it.</summary>
     ChangedOutsideTool,
 
-    /// <summary>Cannot be told; <see cref="UnknownReason"/> says why.</summary>
     Unknown,
 
-    /// <summary>The secret is gone.</summary>
     Missing,
 }
 
-/// <summary>Why a half's verdict is <see cref="RoleSecretVerdict.Unknown"/>.</summary>
 public enum UnknownReason
 {
-    /// <summary>The roster records only the day it was set, and GitHub stamps that same day.</summary>
     NoInstant,
 
-    /// <summary>GitHub lists it as older than the tool's own write, so it never recorded that write.</summary>
     OlderThanWrite,
 
-    /// <summary>GitHub listed it with no <c>updated_at</c> that could be read.</summary>
     NoListedTime,
 }
 
-/// <summary>One half a roster entry claims, its verdict, and, for an unknown one, why.</summary>
 public sealed record ClaimedHalf(
     AccountEmail Holder,
     CiRole Role,
@@ -48,32 +37,12 @@ public sealed record ClaimedHalf(
     RoleSecretVerdict Verdict,
     UnknownReason? Reason = null);
 
-/// <summary>
-/// A check of the roster against the listed secrets: a verdict per claimed half
-/// whose organization was read, and the roles whose secrets exist that no entry claims.
-/// </summary>
 public sealed record RoleSecretReport(DateTimeOffset CheckedAt, ImmutableArray<ClaimedHalf> Claimed, ImmutableArray<RoleSecrets> Unclaimed);
 
-/// <summary>
-/// Whether each CI role secret the roster says the tool set is still the one it
-/// set: the out-of-band change check. Pure: it compares the roster's dates with
-/// the listing's <c>updated_at</c> and reads nothing itself.
-/// </summary>
 public static class RoleSecretCheck
 {
-    /// <summary>
-    /// How much later than the tool's own write GitHub may stamp a secret before
-    /// the change counts as someone else's: the gap between this machine's clock
-    /// and GitHub's. Basis: judgment.
-    /// </summary>
     public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(2);
 
-    /// <param name="now">When the listing was read, carried on the report.</param>
-    /// <param name="zone">
-    /// The zone the roster's set-on dates were written in: the tool records
-    /// them as this machine's local date, so <c>updated_at</c> is compared as a
-    /// date in that zone.
-    /// </param>
     public static RoleSecretReport Evaluate(Roster roster, RoleCatalog secrets, DateTimeOffset now, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(roster);

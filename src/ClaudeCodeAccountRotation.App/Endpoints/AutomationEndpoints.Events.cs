@@ -195,7 +195,7 @@ internal static partial class AutomationEndpoints
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
         Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
-            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/v2/refresh", bytes, clock.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/refresh", bytes, clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {

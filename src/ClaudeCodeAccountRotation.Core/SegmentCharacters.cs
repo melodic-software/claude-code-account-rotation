@@ -1,6 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core;
 
-/// <summary>Names the first character that keeps a value from being a safe single-segment identifier.</summary>
 internal static class SegmentCharacters
 {
     public static string? FirstError(string value, string subject, Func<char, bool> isAllowed, string allowedDescription)

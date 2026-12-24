@@ -34,7 +34,7 @@ public sealed class RefusalAnswerContractTests
         string operation, int peerStatus, string peerBody, HttpStatusCode expected, string refusal, string message)
     {
         await using var mesh = InProcessPeerMesh.Create();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/remote-" + operation
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-" + operation
             ? new PeerTransportResponse(peerStatus, Encoding.UTF8.GetBytes(peerBody))
             : null;
         using HttpClient client = mesh.Desktop.CreateMutatingClient();

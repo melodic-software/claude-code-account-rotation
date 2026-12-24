@@ -185,7 +185,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
                 if (!hasStaged && !await HasLocalInstalledCopyAsync(email, expectedFp, cancellationToken))
                 {
-                    Result<int, string> aborted = await SendAckAsync(
+                    Result<PeerTransportResponse, string> aborted = await SendAckAsync(
                         sourceMachine.Value,
                         handoffId,
                         email,
@@ -193,7 +193,7 @@ internal sealed partial class ParkedFamilyHandoffService
                         accepted: false,
                         sends.Token);
                     TryDeleteDirectory(stagingDir);
-                    if (aborted.IsSuccess && (aborted.Value is >= 200 and < 300 || IsTerminalAckRejection(aborted.Value)))
+                    if (aborted.IsSuccess && (aborted.Value.StatusCode is >= 200 and < 300 || IsTerminalAckRejection(aborted.Value)))
                     {
                         StagedImportCredentialPairStore.DeleteIfPresent(file);
                         replayed++;
@@ -202,7 +202,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     continue;
                 }
 
-                Result<int, string> sent = await SendAckAsync(
+                Result<PeerTransportResponse, string> sent = await SendAckAsync(
                     sourceMachine.Value,
                     handoffId,
                     email,
@@ -214,7 +214,7 @@ internal sealed partial class ParkedFamilyHandoffService
                     continue;
                 }
 
-                if (sent.Value is >= 200 and < 300)
+                if (sent.Value.StatusCode is >= 200 and < 300)
                 {
                     await TryMarkPendingAckConfirmedAsync(
                         handoffId,
@@ -291,7 +291,7 @@ internal sealed partial class ParkedFamilyHandoffService
         StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
     }
 
-    private async Task<Result<int, string>> SendAckAsync(
+    private async Task<Result<PeerTransportResponse, string>> SendAckAsync(
         MachineId sourceMachine,
         string handoffId,
         string email,
@@ -308,11 +308,11 @@ internal sealed partial class ParkedFamilyHandoffService
         }.ToJsonString());
 
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(new TargetId(sourceMachine, SideName.Windows), "POST /api/peer/v2/families/pull/ack", payload, _clock.GetUtcNow()),
+            new PeerTransportRequest(new TargetId(sourceMachine, SideName.Windows), "POST /api/peer/families/pull/ack", payload, _clock.GetUtcNow()),
             cancellationToken);
         return response.IsSuccess
-            ? Result<int, string>.Success(response.Value.StatusCode)
-            : Result<int, string>.Failure(response.Error);
+            ? Result<PeerTransportResponse, string>.Success(response.Value)
+            : Result<PeerTransportResponse, string>.Failure(response.Error);
     }
 
     private async Task SendAckBestEffortAsync(
@@ -396,8 +396,34 @@ internal sealed partial class ParkedFamilyHandoffService
     private string RetiredReceiptsPath() =>
         Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", RetiredReceiptsFileName);
 
-    private static bool IsTerminalAckRejection(int statusCode) =>
-        statusCode is 400 or 403 or 404 or 409;
+    private static bool IsTerminalAckRejection(PeerTransportResponse response)
+    {
+        if (response.StatusCode is not (400 or 403 or 409) || response.Payload.IsEmpty)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(response.Payload.Span) is not JsonObject body)
+            {
+                return false;
+            }
+
+            return IsTrueFlag(body, "handoffRefusal")
+                || IsTrueFlag(body, "reclaimed")
+                || IsTrueFlag(body, "retired");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsTrueFlag(JsonObject body, string propertyName) =>
+        body.TryGetPropertyValue(propertyName, out JsonNode? node)
+        && node is JsonValue value
+        && value.GetValueKind() == JsonValueKind.True;
 
     private static async Task<bool> HasMatchingCredentialFileAsync(
         string path,

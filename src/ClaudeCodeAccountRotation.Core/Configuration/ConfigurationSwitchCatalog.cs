@@ -2,24 +2,18 @@ using System.Reflection;
 
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 
-/// <summary>Where a configuration switch variable lives in GitHub Actions.</summary>
 public enum ConfigurationSwitchScope
 {
     Organization,
     Repository,
 }
 
-/// <summary>Canonical suffix polarity of a configuration switch.</summary>
 public enum ConfigurationSwitchPolarity
 {
     Enabled,
     Disabled,
 }
 
-/// <summary>
-/// One canonical configuration switch from <c>switches.json</c>, including its
-/// polarity, fail-closed unset rule, and override scopes.
-/// </summary>
 public sealed record ConfigurationSwitchDefinition(
     string Name,
     ConfigurationSwitchScope Scope,
@@ -47,10 +41,6 @@ public sealed record ConfigurationSwitchDefinition(
     }
 }
 
-/// <summary>
-/// Single source of truth for GitHub Actions configuration switches loaded from
-/// the embedded copy of <c>standards/components/configuration-switches/switches.json</c>.
-/// </summary>
 public sealed class ConfigurationSwitchCatalog
 {
     public const int SupportedSchemaVersion = 1;

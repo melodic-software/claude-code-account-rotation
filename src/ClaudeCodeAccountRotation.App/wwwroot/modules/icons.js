@@ -1,4 +1,5 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
+const DEFAULT_ICON_SIZE = 16;
 
 const PATHS = {
   flame: [
@@ -71,7 +72,7 @@ const PATHS = {
 export function icon(name, options = {}) {
   const paths = PATHS[name] || PATHS.info;
   const svg = document.createElementNS(SVG_NS, "svg");
-  const size = options.size || 16;
+  const size = options.size || DEFAULT_ICON_SIZE;
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
   svg.setAttribute("viewBox", "0 0 16 16");

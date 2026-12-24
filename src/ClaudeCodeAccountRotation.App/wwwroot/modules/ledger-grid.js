@@ -12,6 +12,7 @@ import {
   loginExpired,
   loginOffered,
   loginSoon,
+  MS_PER_SECOND,
   meterTone,
   multiActiveBadge,
   normalizeKey,
@@ -176,7 +177,7 @@ function appendStaleAndDiagBadges(badgeRow, account, at, dashboard, policy) {
   const age = usageAge(account, at);
   if (age !== null && age > staleLimit) {
     const stalePill = badgeRow.appendChild(el("span", "badge stale-badge", formatStaleAge(age)));
-    stalePill.title = `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * 1000).toISOString(), at)}`;
+    stalePill.title = `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * MS_PER_SECOND).toISOString(), at)}`;
   }
   const diag = accountDiagnostic(account, dashboard, at);
   if (diag && diag.code !== "needs_login" && diag.code !== "paused") {
@@ -490,7 +491,7 @@ function buildDiagnosticPane(options) {
   const healthyDetail =
     age === null
       ? "No usage snapshot captured yet."
-      : `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * 1000).toISOString(), at)}.`;
+      : `Last usage read ${ago(account.usage?.capturedAt || new Date(at - age * MS_PER_SECOND).toISOString(), at)}.`;
   statusCol.appendChild(el("div", "diag-hint", diag ? diag.hint : healthyDetail));
   grid.appendChild(statusCol);
 
@@ -883,7 +884,10 @@ export function renderLedgerGrid(options) {
       ? allGroups
       : scopeMachineGroups(allGroups, state.selectedMachine);
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
-  const matrixScroll = totalLanes >= 5 || groups.length >= 3;
+  const MATRIX_SCROLL_MIN_LANES = 5;
+  const MATRIX_SCROLL_MIN_GROUPS = 3;
+  const matrixScroll =
+    totalLanes >= MATRIX_SCROLL_MIN_LANES || groups.length >= MATRIX_SCROLL_MIN_GROUPS;
 
   const wrapper = el("div", `ledger-shell${show5h ? "" : " no-5h"}`);
   wrapper.dataset.machineGroups = String(groups.length);

@@ -113,8 +113,9 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
 
   const fields = accountFields(form, account.roster, api.getProfiles());
 
+  const NOTES_TEXTAREA_ROWS = 3;
   const notes = el("textarea");
-  notes.rows = 3;
+  notes.rows = NOTES_TEXTAREA_ROWS;
   notes.value = account.roster?.notes || "";
   notes.placeholder = "Warnings and notes belong here";
   labeled(form, "Notes", notes);

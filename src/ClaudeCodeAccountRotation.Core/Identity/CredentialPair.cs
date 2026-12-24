@@ -2,11 +2,6 @@ using System.Text.Json.Nodes;
 
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
-/// <summary>
-/// One account's OAuth credential pair as Claude Code stores it. In-memory
-/// only. The token strings are read by the credential store and the token
-/// refresh client and by nothing else; no rendering of this type includes them.
-/// </summary>
 public sealed record CredentialPair
 {
     private CredentialPair(
@@ -34,27 +29,14 @@ public sealed record CredentialPair
 
     public DateTimeOffset AccessTokenExpiresAt { get; }
 
-    /// <summary>When the refresh token itself expires: the login's own lifetime.</summary>
     public DateTimeOffset? LoginExpiresAt { get; }
 
     public RefreshTokenFingerprint Fingerprint { get; }
 
     public IReadOnlyList<string> Scopes { get; }
 
-    /// <summary>
-    /// The failure a file returns when <c>accessToken</c> or <c>refreshToken</c>
-    /// is absent or empty. Callers treat this string as the logout signal and
-    /// do not log it back.
-    /// </summary>
     public const string LacksTokensReason = "credential file lacks accessToken or refreshToken";
 
-    /// <summary>
-    /// Whether <paramref name="raw"/> is what the CLI leaves behind a logout: no
-    /// <c>claudeAiOauth</c> object, or one whose <c>refreshToken</c> is absent or
-    /// empty. Narrower than <see cref="LacksTokensReason"/>, which an empty
-    /// access token beside a live refresh token also returns: a file this says
-    /// yes to holds no login that deleting it could lose.
-    /// </summary>
     public static bool IsLoggedOut(JsonObject raw)
     {
         ArgumentNullException.ThrowIfNull(raw);
@@ -66,11 +48,6 @@ public sealed record CredentialPair
         };
     }
 
-    /// <summary>
-    /// Reads the file shape <c>{ "claudeAiOauth": { accessToken, refreshToken,
-    /// expiresAt, refreshTokenExpiresAt?, scopes? } }</c>; epoch milliseconds for
-    /// both instants, as the CLI writes them.
-    /// </summary>
     public static Result<CredentialPair, string> FromJson(JsonObject raw)
     {
         ArgumentNullException.ThrowIfNull(raw);

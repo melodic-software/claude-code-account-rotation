@@ -89,11 +89,11 @@ internal sealed partial class FleetCiDelegationService(
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            string dryOp = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
+            string dryOp = "POST /api/peer/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
             return await ForwardToFirstAsync(dryRunPeers, dryOp, body, trackAssignJob: false, expectDryRun: true, cancellationToken);
         }
 
-        string operation = "POST /api/peer/v2/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
+        string operation = "POST /api/peer/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
         return await ForwardToFirstAsync(
             withSecrets.Select(static online => online.Peer),
             operation,
@@ -150,12 +150,12 @@ internal sealed partial class FleetCiDelegationService(
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            return await ForwardToFirstAsync(dryRunPeers, "POST /api/peer/v2/assign", body, trackAssignJob: false, expectDryRun: true, cancellationToken);
+            return await ForwardToFirstAsync(dryRunPeers, "POST /api/peer/assign", body, trackAssignJob: false, expectDryRun: true, cancellationToken);
         }
 
         return await ForwardToFirstAsync(
             withSecrets.Select(static online => online.Peer),
-            "POST /api/peer/v2/assign",
+            "POST /api/peer/assign",
             body,
             trackAssignJob: true,
             expectDryRun: false,
@@ -170,7 +170,7 @@ internal sealed partial class FleetCiDelegationService(
             return null;
         }
 
-        string operation = "GET /api/peer/v2/assign/" + Uri.EscapeDataString(jobId);
+        string operation = "GET /api/peer/assign/" + Uri.EscapeDataString(jobId);
         Result<PeerTransportResponse, string> response = await transport.SendAsync(
             new PeerTransportRequest(new TargetId(tracked.Peer, SideName.Windows), operation, ReadOnlyMemory<byte>.Empty, clock.GetUtcNow()),
             cancellationToken);
@@ -208,7 +208,7 @@ internal sealed partial class FleetCiDelegationService(
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/roles/check", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/roles/check", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
@@ -224,7 +224,7 @@ internal sealed partial class FleetCiDelegationService(
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/v2/kill-switches", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, "POST /api/peer/kill-switches", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
     }
 
     /// <summary>The first target's answer, trying the next when one gives none; null when none answers.</summary>

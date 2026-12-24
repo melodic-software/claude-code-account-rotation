@@ -1,25 +1,12 @@
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>
-/// The one rule for a browser-profile directory name, shared by the roster
-/// endpoints that accept one and the launcher that emits one. The value
-/// becomes <c>--profile-directory=&lt;value&gt;</c>, which the browser appends
-/// to its own user-data directory without normalizing it, so anything that is
-/// not exactly one plain directory name can select a profile the roster never
-/// named: a separator or a dot-segment walks elsewhere, a trailing dot or an
-/// NTFS stream suffix aliases a sibling on Windows, a control character
-/// truncates the command line, and a reserved device name never opens.
-/// The roster stores the name exactly as the browser wrote it, so nothing is
-/// trimmed or repaired here; a value that fails is refused with the reason.
-/// </summary>
 public static class BrowserProfileDirectory
 {
     private const int MaximumLength = 255;
 
     private static readonly System.Buffers.SearchValues<char> _refused = System.Buffers.SearchValues.Create("/\\<>:\"|?*");
 
-    // Win32 reads superscript digits as COM#/LPT# digits (COM¹ is COM1, in every directory):
-    // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
+    // Superscript digits in Win32 device names: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
     private static readonly HashSet<string> _reservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
@@ -55,8 +42,7 @@ public static class BrowserProfileDirectory
             return Failure("is a dot-segment or ends in a dot");
         }
 
-        // "CON.txt" is still CON to Win32; the check is on the stem:
-        // https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
+        // Win32 device names with an extension: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
         int dot = value.IndexOf('.', StringComparison.Ordinal);
         string stem = dot < 0 ? value : value[..dot];
         return IsReservedDeviceName(stem)

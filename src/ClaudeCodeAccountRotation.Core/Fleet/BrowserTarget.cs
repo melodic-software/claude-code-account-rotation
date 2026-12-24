@@ -1,13 +1,11 @@
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>Which host opens an interactive sign-in or Console URL.</summary>
 public enum BrowserTarget
 {
     Local,
     Caller,
 }
 
-/// <summary>Wire parsing and formatting for <see cref="BrowserTarget"/>.</summary>
 public static class BrowserTargetParser
 {
     public static Result<BrowserTarget, string> Parse(string? value)

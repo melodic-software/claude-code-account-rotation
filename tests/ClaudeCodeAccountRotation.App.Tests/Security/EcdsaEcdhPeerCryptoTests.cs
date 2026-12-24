@@ -45,7 +45,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         ReadOnlyMemory<byte> canonical = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = "POST",
-            PathAndQuery = "/api/peer/v2/import",
+            PathAndQuery = "/api/peer/import",
             BodySha256Hex = bodyHash,
             TimestampUnixSeconds = 1_760_000_000,
             Nonce = "nonce-1",
@@ -68,7 +68,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         ReadOnlyMemory<byte> tamperedBody = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = "POST",
-            PathAndQuery = "/api/peer/v2/import",
+            PathAndQuery = "/api/peer/import",
             BodySha256Hex = SignedRequestCanonicalizer.HashBodySha256Hex("{\"ok\":false}"u8),
             TimestampUnixSeconds = 1_760_000_000,
             Nonce = "nonce-1",
@@ -81,7 +81,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         ReadOnlyMemory<byte> tamperedPath = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = "POST",
-            PathAndQuery = "/api/peer/v2/drain/commit",
+            PathAndQuery = "/api/peer/drain/commit",
             BodySha256Hex = bodyHash,
             TimestampUnixSeconds = 1_760_000_000,
             Nonce = "nonce-1",
@@ -94,7 +94,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         ReadOnlyMemory<byte> tamperedMethod = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = "GET",
-            PathAndQuery = "/api/peer/v2/import",
+            PathAndQuery = "/api/peer/import",
             BodySha256Hex = bodyHash,
             TimestampUnixSeconds = 1_760_000_000,
             Nonce = "nonce-1",
@@ -107,7 +107,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         ReadOnlyMemory<byte> tamperedTarget = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
         {
             Method = "POST",
-            PathAndQuery = "/api/peer/v2/import",
+            PathAndQuery = "/api/peer/import",
             BodySha256Hex = bodyHash,
             TimestampUnixSeconds = 1_760_000_000,
             Nonce = "nonce-1",

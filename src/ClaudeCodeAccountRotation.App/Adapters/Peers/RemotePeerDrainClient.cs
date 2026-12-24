@@ -57,7 +57,7 @@ internal sealed class RemotePeerDrainClient : IPeerDrainClient
     private async Task<Result<PeerTransportResponse, string>> SendAsync(string operation, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(_target, "POST /api/peer/v2/drain/" + operation, payload, _clock.GetUtcNow()),
+            new PeerTransportRequest(_target, "POST /api/peer/drain/" + operation, payload, _clock.GetUtcNow()),
             cancellationToken);
         return response.IsFailure || IsSuccessStatus(response.Value.StatusCode)
             ? response

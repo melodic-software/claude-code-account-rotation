@@ -227,7 +227,7 @@ public sealed class PeerSyncEndToEndTests
 
         List<(MachineId From, MachineId To, string Operation, byte[] Payload)> syncRequests =
         [
-            .. mesh.SentRequests.Where(static req => req.Operation == "POST /api/peer/v2/sync"),
+            .. mesh.SentRequests.Where(static req => req.Operation == "POST /api/peer/sync"),
         ];
         syncRequests.Count.ShouldBeGreaterThan(2);
         foreach ((_, _, _, byte[] payload) in syncRequests)
@@ -261,14 +261,14 @@ public sealed class PeerSyncEndToEndTests
         var target = new TargetId(InProcessPeerMesh.DesktopId, SideName.Windows);
 
         Core.Result<PeerTransportResponse, string> readResp = await laptopTransport.SendAsync(
-            new PeerTransportRequest(target, "GET /api/peer/v2/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, mesh.Laptop.Clock.GetUtcNow()),
             Token);
         readResp.IsSuccess.ShouldBeTrue(readResp.IsFailure ? readResp.Error : null);
         readResp.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
 
         byte[] syncBody = "{\"protocolVersion\":2}"u8.ToArray();
         Core.Result<PeerTransportResponse, string> writeResp = await laptopTransport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/sync", syncBody, mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/sync", syncBody, mesh.Laptop.Clock.GetUtcNow()),
             Token);
         writeResp.IsSuccess.ShouldBeTrue(writeResp.IsFailure ? writeResp.Error : null);
         writeResp.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
@@ -312,7 +312,7 @@ public sealed class PeerSyncEndToEndTests
 
         string badPayload = """{"protocolVersion":2,"roster":{"accounts":[{"email":"rogue@example.com","notes":"clean"}]},"accessToken":"not-allowed"}""";
         Core.Result<PeerTransportResponse, string> badResp = await laptopTransport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/sync", System.Text.Encoding.UTF8.GetBytes(badPayload), mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/sync", System.Text.Encoding.UTF8.GetBytes(badPayload), mesh.Laptop.Clock.GetUtcNow()),
             Token);
         badResp.IsSuccess.ShouldBeTrue();
         badResp.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
@@ -346,33 +346,40 @@ public sealed class PeerSyncEndToEndTests
     [Fact]
     public async Task PeerSyncWorkerTriggersDebouncedSyncOnLocalRosterMutation()
     {
+        var hangLimit = TimeSpan.FromMinutes(1);
+        TaskCompletionSource rosterUpdated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource triggeredPassFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool debounced = false;
+
         await using var mesh = InProcessPeerMesh.Create(
+            syncTimeoutOverride: hangLimit,
             laptopOverrides: services =>
             {
-                services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>(static (interval, ct) =>
-                    interval == PeerSyncWorker.DebounceWindow
-                        ? Task.CompletedTask
-                        : Task.Delay(Timeout.Infinite, ct)));
+                services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>((interval, ct) =>
+                {
+                    if (interval == PeerSyncWorker.DebounceWindow)
+                    {
+                        debounced = true;
+                        return rosterUpdated.Task.WaitAsync(ct);
+                    }
+
+                    if (debounced)
+                    {
+                        triggeredPassFinished.TrySetResult();
+                    }
+
+                    return Task.Delay(Timeout.Infinite, ct);
+                }));
             });
 
         AccountEmail gamma = AccountEmail.Parse("gamma@example.com").Value;
         await mesh.Laptop.Services.GetRequiredService<RosterFile>().UpdateAsync(
             r => r.With(new RosterEntry(gamma, "Gamma", null, null, Paused: false, Notes: "pushed by worker")),
             Token);
+        rosterUpdated.SetResult();
+        await triggeredPassFinished.Task.WaitAsync(hangLimit, Token);
 
-        RosterFile desktopRoster = mesh.Desktop.Services.GetRequiredService<RosterFile>();
-        RosterEntry? converged = null;
-        for (int attempt = 0; attempt < 200; attempt++)
-        {
-            converged = (await desktopRoster.ReadAsync(Token)).Find(gamma);
-            if (converged is not null)
-            {
-                break;
-            }
-
-            await Task.Delay(50, Token);
-        }
-
+        RosterEntry? converged = (await mesh.Desktop.Services.GetRequiredService<RosterFile>().ReadAsync(Token)).Find(gamma);
         converged.ShouldNotBeNull();
         converged.Notes.ShouldBe("pushed by worker");
     }
@@ -417,7 +424,7 @@ public sealed class PeerSyncEndToEndTests
         outcome.Synced.ShouldBeTrue(outcome.Error);
         outcome.PagesExchanged.ShouldBeGreaterThanOrEqualTo(2);
         mesh.SentRequests
-            .Where(static req => req.Operation == "POST /api/peer/v2/sync")
+            .Where(static req => req.Operation == "POST /api/peer/sync")
             .ShouldAllBe(static req => req.Payload.Length <= maxSyncPayloadBytes);
 
         IReadOnlyList<LaneHistoryEntry> laptopHistory = await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token);

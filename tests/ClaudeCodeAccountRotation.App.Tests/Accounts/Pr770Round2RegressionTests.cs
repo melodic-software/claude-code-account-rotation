@@ -631,7 +631,7 @@ public sealed class Pr770Round2RegressionTests
                 ApiKeyAutoRotation: null),
             Token);
 
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/refresh"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/refresh"
             ? new PeerTransportResponse(
                 409,
                 Encoding.UTF8.GetBytes("""{"refusal":"RateLimited","retryAfterSeconds":1e300}"""))
@@ -648,7 +648,7 @@ public sealed class Pr770Round2RegressionTests
         DateTimeOffset later = now + AnthropicEndpoints.MaximumRetryAfter + TimeSpan.FromMinutes(2);
         mesh.Desktop.Clock.Advance(AnthropicEndpoints.MaximumRetryAfter + TimeSpan.FromMinutes(2));
         string farFutureRetryAt = later.AddDays(30).UtcDateTime.ToString("O");
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/refresh"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/refresh"
             ? new PeerTransportResponse(
                 200,
                 Encoding.UTF8.GetBytes(new JsonObject

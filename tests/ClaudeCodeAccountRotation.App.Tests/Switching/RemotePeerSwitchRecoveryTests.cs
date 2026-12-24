@@ -89,7 +89,7 @@ public sealed class RemotePeerSwitchRecoveryTests
                 desktopKeys,
                 laptopKeys,
                 laptop,
-                dropOperation: InterceptingTransport.DropOnce("POST /api/peer/v2/import/commit"));
+                dropOperation: InterceptingTransport.DropOnce("POST /api/peer/import/commit"));
 
             string incomingFolder = desktop.Profiles.FolderPathFor(new AccountEmail(Incoming));
             Directory.CreateDirectory(incomingFolder);
@@ -259,7 +259,7 @@ public sealed class RemotePeerSwitchRecoveryTests
             body.Account = badAccount;
             byte[] payload = JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
             Result<PeerTransportResponse, string> response = await transport.SendAsync(
-                new PeerTransportRequest(target, "POST /api/peer/v2/import", payload, laptop.Clock.GetUtcNow()),
+                new PeerTransportRequest(target, "POST /api/peer/import", payload, laptop.Clock.GetUtcNow()),
                 Token);
 
             response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
@@ -480,7 +480,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         Result<PeerTransportResponse, string> imported = await transport.SendAsync(
             new PeerTransportRequest(
                 target,
-                "POST /api/peer/v2/import",
+                "POST /api/peer/import",
                 JsonSerializer.SerializeToUtf8Bytes(importBody, PeerV2Protocol.JsonOptions),
                 laptop.Clock.GetUtcNow()),
             Token);
@@ -493,7 +493,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         Result<PeerTransportResponse, string> lateCommit = await transport.SendAsync(
             new PeerTransportRequest(
                 target,
-                "POST /api/peer/v2/import/commit",
+                "POST /api/peer/import/commit",
                 JsonSerializer.SerializeToUtf8Bytes(commitBody, PeerV2Protocol.JsonOptions),
                 laptop.Clock.GetUtcNow()),
             Token);
@@ -642,7 +642,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         Result<PeerTransportResponse, string> imported = await transport.SendAsync(
             new PeerTransportRequest(
                 target,
-                "POST /api/peer/v2/import",
+                "POST /api/peer/import",
                 JsonSerializer.SerializeToUtf8Bytes(importBody, PeerV2Protocol.JsonOptions),
                 laptop.Clock.GetUtcNow()),
             Token);
@@ -655,7 +655,7 @@ public sealed class RemotePeerSwitchRecoveryTests
         Result<PeerTransportResponse, string> lateCommit = await transport.SendAsync(
             new PeerTransportRequest(
                 target,
-                "POST /api/peer/v2/import/commit",
+                "POST /api/peer/import/commit",
                 JsonSerializer.SerializeToUtf8Bytes(commitBody, PeerV2Protocol.JsonOptions),
                 laptop.Clock.GetUtcNow()),
             Token);

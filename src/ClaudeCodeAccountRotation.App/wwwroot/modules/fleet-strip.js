@@ -3,6 +3,7 @@ import {
   countdown,
   headroom,
   multiActiveBadge,
+  PERCENT_MAX,
   pluralize,
   recommended,
   resetTitle,
@@ -100,7 +101,7 @@ function buildChipHead(lane, account, say, hasPrompt) {
       stat.className = "lane-chip-stat muted";
       stat.textContent = "Live";
     } else {
-      stat.className = `lane-chip-stat pct ${tier(100 - room)}`;
+      stat.className = `lane-chip-stat pct ${tier(PERCENT_MAX - room)}`;
       stat.textContent = `${room}%`;
       stat.title = `${room}% headroom left`;
     }
@@ -390,9 +391,15 @@ function scrollTrackBy(track, delta) {
   track.scrollLeft = Math.max(0, Number(track.scrollLeft || 0) + delta);
 }
 
+const STRIP_SCROLL_STEP_PX = 280;
+const CAROUSEL_MIN_CHIPS = 5;
+const STRIP_MAX_COLUMNS = 4;
+
 function buildScrollButton(track, dir) {
   const [side, iconName, delta] =
-    dir === "prev" ? ["left", "chevronLeft", -280] : ["right", "chevronRight", 280];
+    dir === "prev"
+      ? ["left", "chevronLeft", -STRIP_SCROLL_STEP_PX]
+      : ["right", "chevronRight", STRIP_SCROLL_STEP_PX];
   const btn = el("button", "btn quiet icon-btn fleet-strip-scroll");
   btn.type = "button";
   btn.dataset.dir = dir;
@@ -445,9 +452,9 @@ export function renderFleetStrip(options) {
       : scopeMachineGroups(visibleGroups, state.selectedMachine);
   const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
   const totalChips = groups.reduce((sum, group) => sum + Math.max(1, group.lanes.length), 0);
-  const isCarousel = totalChips >= 5;
+  const isCarousel = totalChips >= CAROUSEL_MIN_CHIPS;
 
-  const cols = Math.min(4, Math.max(1, totalChips));
+  const cols = Math.min(STRIP_MAX_COLUMNS, Math.max(1, totalChips));
   if (typeof host.style?.setProperty === "function") {
     host.style.setProperty("--lane-count", String(cols));
   } else if (host.style) {

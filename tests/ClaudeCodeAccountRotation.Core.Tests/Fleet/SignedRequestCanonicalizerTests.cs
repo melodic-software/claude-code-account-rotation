@@ -100,7 +100,7 @@ public sealed class SignedRequestCanonicalizerTests
         SignedRequestCanonicalizer.Build(_valid with
         {
             Method = "GET",
-            PathAndQuery = "/api/peer/v2/dashboard",
+            PathAndQuery = "/api/peer/dashboard",
             Nonce = "nonce-1",
             TargetMachine = targetMachine,
         }).IsFailure.ShouldBeTrue();

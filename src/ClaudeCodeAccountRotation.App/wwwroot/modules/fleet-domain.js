@@ -6,19 +6,30 @@ import {
   recommended,
   sameEmail,
 } from "./domain.js";
-import { joinNames, normalizeKey, pluralize, shortSideLabel } from "./format.js";
+import {
+  HOURS_PER_DAY,
+  joinNames,
+  MS_PER_SECOND,
+  normalizeKey,
+  pluralize,
+  SECONDS_PER_MINUTE,
+  shortSideLabel,
+} from "./format.js";
 import { MACHINE_ID_PATTERN } from "./store.js";
 
 const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
 const CHIP_HOLDER_PATTERN = /^in use by ([^(\s]+)(?:\s*\((offline)\))?$/i;
 const NATIVE_SIDE_NAMES = new Set(["windows", "win", "macos", "mac", "darwin", "linux", "local"]);
+const SHORT_SHA_LENGTH = 7;
+const JUST_NOW_MAX_SECONDS = 5;
+const COMPACT_AGO_HOURS_CAP = 48;
 
 export { isOnlineHolder, MACHINE_ID_PATTERN, peerMachineId, sameEmail, shortSideLabel };
 
 export function shortVersion(version) {
   const text = String(version || "").trim();
   const match = BUILD_SHA_PATTERN.exec(text);
-  return match ? `${match[1]}+${match[2].slice(0, 7)}` : text;
+  return match ? `${match[1]}+${match[2].slice(0, SHORT_SHA_LENGTH)}` : text;
 }
 
 export function localMachineLabel(dashboard) {
@@ -47,22 +58,22 @@ export function compactAgo(instant, at) {
   if (Number.isNaN(ms)) {
     return "";
   }
-  const seconds = Math.max(0, Math.round((at - ms) / 1000));
-  if (seconds < 5) {
+  const seconds = Math.max(0, Math.round((at - ms) / MS_PER_SECOND));
+  if (seconds < JUST_NOW_MAX_SECONDS) {
     return "just now";
   }
-  if (seconds < 60) {
+  if (seconds < SECONDS_PER_MINUTE) {
     return `${seconds}s ago`;
   }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) {
+  const minutes = Math.round(seconds / SECONDS_PER_MINUTE);
+  if (minutes < SECONDS_PER_MINUTE) {
     return `${minutes}m ago`;
   }
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) {
+  const hours = Math.round(minutes / SECONDS_PER_MINUTE);
+  if (hours < COMPACT_AGO_HOURS_CAP) {
     return `${hours}h ago`;
   }
-  return `${Math.round(hours / 24)}d ago`;
+  return `${Math.round(hours / HOURS_PER_DAY)}d ago`;
 }
 
 export function peerLabelForMachine(machineId, dashboard) {

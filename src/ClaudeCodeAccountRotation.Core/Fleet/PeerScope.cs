@@ -1,22 +1,16 @@
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>Least-privilege authorization scope granted to a peer in the fleet.</summary>
 public enum PeerScope
 {
-    /// <summary>A same-machine WSL follower sharing the local volume mailbox.</summary>
     LocalWsl,
 
-    /// <summary>A fully trusted operator host permitted full control-plane access.</summary>
     FullOperator,
 
-    /// <summary>A remote host leased at most one credential slot with no roster or CI access.</summary>
     SingleSlotLeased,
 
-    /// <summary>An observer permitted read-only fleet visibility and telemetry reporting only.</summary>
     ReadOnlyTelemetry,
 }
 
-/// <summary>Pure capability checks derived from a peer's <see cref="PeerScope"/>.</summary>
 public static class PeerScopePolicy
 {
     public static bool CanMutateControlPlane(PeerScope scope) => scope switch

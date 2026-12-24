@@ -229,7 +229,7 @@ internal sealed partial class RemotePeerSwitch
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
     {
-        string operation = "GET /api/peer/v2/import-status?email="
+        string operation = "GET /api/peer/import-status?email="
             + Uri.EscapeDataString(email.Value)
             + "&side=" + Uri.EscapeDataString(target.Side.Value)
             + "&fingerprint=" + Uri.EscapeDataString(fingerprint.Sha256Hex);
@@ -239,7 +239,7 @@ internal sealed partial class RemotePeerSwitch
     private async Task SendAbortAsync(TargetId target, AccountEmail email, CancellationToken cancellationToken)
     {
         PeerV2Protocol.PeerV2CommitBody body = new() { Email = email.Value, TargetSide = target.Side.Value };
-        _ = await SendJsonAsync<JsonObject>(target, "POST /api/peer/v2/import/abort", body, cancellationToken);
+        _ = await SendJsonAsync<JsonObject>(target, "POST /api/peer/import/abort", body, cancellationToken);
     }
 
     private async Task<Result<TResponse, string>> SendJsonAsync<TResponse>(

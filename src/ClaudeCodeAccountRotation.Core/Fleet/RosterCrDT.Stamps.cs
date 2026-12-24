@@ -6,7 +6,6 @@ namespace ClaudeCodeAccountRotation.Core.Fleet;
 
 public static partial class RosterCrDT
 {
-    /// <summary>Maximum allowed future clock skew on incoming remote CRDT stamps and tombstones.</summary>
     public static readonly TimeSpan MaxFutureSkew = TimeSpan.FromMinutes(5);
 
     [Flags]
