@@ -1,6 +1,4 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Configuration;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -113,9 +111,7 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
         _ = await Should.ThrowAsync<InvalidOperationException>(() => SandboxComposition.SeedSandboxFilesAsync(config, scenario, ct));
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        Result<StartupArguments, string> parsed = StartupArguments.Parse(["--sandbox", realLikeDir, "--port", "0"]);
-        parsed.IsSuccess.ShouldBeTrue();
-        Result<bool, string> composed = await AppComposition.ComposeAsync(builder, parsed.Value, ["--sandbox", realLikeDir, "--port", "0"], ct);
+        Result<bool, string> composed = await SandboxHost.ComposeAsync(builder, ["--sandbox", realLikeDir, "--port", "0"], ct);
         composed.IsFailure.ShouldBeTrue();
         composed.Error.ShouldContain(SandboxComposition.MarkerFileName);
 
@@ -146,11 +142,8 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
             using (heldLock.Value)
             {
                 WebApplicationBuilder subcommandBuilder = WebApplication.CreateBuilder();
-                Result<StartupArguments, string> subArgs = StartupArguments.Parse(["status", "--sandbox", sandboxDir]);
-                subArgs.IsSuccess.ShouldBeTrue();
-                Result<bool, string> subResult = await AppComposition.ComposeAsync(
+                Result<bool, string> subResult = await SandboxHost.ComposeAsync(
                     subcommandBuilder,
-                    subArgs.Value,
                     ["status", "--sandbox", sandboxDir],
                     ct);
                 subResult.IsSuccess.ShouldBeTrue();
@@ -160,11 +153,8 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
                 (await File.ReadAllTextAsync(rosterPath, ct)).ShouldBe("{\"accounts\":[],\"sentinel\":true}");
 
                 WebApplicationBuilder secondBuilder = WebApplication.CreateBuilder();
-                Result<StartupArguments, string> launchArgs = StartupArguments.Parse(["--sandbox", sandboxDir, "--port", "0"]);
-                launchArgs.IsSuccess.ShouldBeTrue();
-                Result<bool, string> secondResult = await AppComposition.ComposeAsync(
+                Result<bool, string> secondResult = await SandboxHost.ComposeAsync(
                     secondBuilder,
-                    launchArgs.Value,
                     ["--sandbox", sandboxDir, "--port", "0"],
                     ct);
                 secondResult.IsFailure.ShouldBeTrue();

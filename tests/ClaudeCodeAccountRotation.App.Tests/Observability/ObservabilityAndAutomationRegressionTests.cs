@@ -6,13 +6,10 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
-using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -30,14 +27,7 @@ public sealed class ObservabilityAndAutomationRegressionTests
     {
         AccountEmail wslLive = AccountEmail.Parse("wsl-side@example.com").Value;
         await using var factory = new AppFactory();
-        factory.Overrides = services =>
-        {
-            var stubPeer = new Peer(
-                new StubPeerInstance(SideName.Wsl, new PeerDashboard(SideName.Wsl, wslLive, LiveFingerprint: null, ImportJournalStep: null, Version: "test")),
-                Host: null,
-                StorePathFromPeer: "/mnt/c/store");
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([stubPeer])));
-        };
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([StubPeerInstance.WslLive(wslLive)])));
 
         using HttpClient client = factory.CreateMutatingClient();
         await factory.WriteStateFileAsync("win-side@example.com", Token);
@@ -130,7 +120,7 @@ public sealed class ObservabilityAndAutomationRegressionTests
         AppEventBus.ParseWebhookUrl("http://localhost:9090/events").ShouldNotBeNull();
 
         List<string> sentBodies = [];
-        using var handler = new RecordingHttpHandler(body => sentBodies.Add(body));
+        using var handler = new PostCaptureHandler((_, body) => sentBodies.Add(body));
         var clock = new TestClock(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
         var target = new Uri("https://hooks.example.com/events");
 
@@ -217,23 +207,17 @@ public sealed class ObservabilityAndAutomationRegressionTests
     [Fact]
     public async Task OtlpJsonExporterFlushesPendingSpansOnShutdown()
     {
-        List<Uri> posted = [];
-        using var handler = new RecordingHttpHandler(_ => { }, uri => posted.Add(uri));
-        using var exporter = new OtlpJsonExporter(
-            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-            NullLogger<OtlpJsonExporter>.Instance,
-            environment: static _ => null,
-            clientFactory: () => new HttpClient(handler, disposeHandler: false));
+        using var otlp = new OtlpCapture();
 
-        await exporter.StartAsync(Token);
+        await otlp.Exporter.StartAsync(Token);
         using (var telemetry = new AppTelemetry())
         {
             using Activity? span = telemetry.StartActivity("shutdown.flush.test");
             span?.SetTag("safe", "yes");
         }
 
-        await exporter.StopAsync(Token);
-        posted.ShouldContain(uri => uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
+        await otlp.Exporter.StopAsync(Token);
+        otlp.Posted.ShouldContain(post => post.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -311,14 +295,7 @@ public sealed class ObservabilityAndAutomationRegressionTests
         AccountEmail freeSpare = AccountEmail.Parse("free-spare@example.com").Value;
 
         await using var factory = new AppFactory();
-        factory.Overrides = services =>
-        {
-            var stubPeer = new Peer(
-                new StubPeerInstance(SideName.Wsl, new PeerDashboard(SideName.Wsl, wslLiveSpare, LiveFingerprint: null, ImportJournalStep: null, Version: "test")),
-                Host: null,
-                StorePathFromPeer: "/mnt/c/store");
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([stubPeer])));
-        };
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([StubPeerInstance.WslLive(wslLiveSpare)])));
 
         DateTimeOffset now = factory.Clock.GetUtcNow();
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-win", Token);
@@ -369,44 +346,4 @@ public sealed class ObservabilityAndAutomationRegressionTests
 
     private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
         new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
-
-    private sealed class RecordingHttpHandler(Action<string> onBody, Action<Uri>? onUri = null) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            onUri?.Invoke(request.RequestUri!);
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            onBody(body);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
-
-    private sealed class StubPeerInstance(SideName side, PeerDashboard dashboard) : IPeerRotationInstance
-    {
-        public SideName Side => side;
-
-        public Task<Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<PeerDashboard, string>.Success(dashboard));
-
-        public Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportAnswer, string>.Failure("stub"));
-
-        public Task<Result<ImportResult, string>> CommitImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportResult, string>.Failure("stub"));
-
-        public Task<Result<Unit, string>> AbortImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Failure("stub"));
-
-        public Task<Result<ImportStatus, string>> ImportStatusAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportStatus, string>.Failure("stub"));
-
-        public Task<Result<string, string>> ShutdownAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string, string>.Success("ok"));
-
-        public Task<Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<LogOutAnswer, string>.Failure("stub"));
-
-        public Task<Result<PeerUsageRead, string>> ReadUsageAsync(AccountEmail email, RefreshTokenFingerprint? expected, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<PeerUsageRead, string>.Failure("stub"));
-    }
 }

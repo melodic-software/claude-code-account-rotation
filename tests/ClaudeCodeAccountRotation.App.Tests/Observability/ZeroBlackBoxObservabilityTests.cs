@@ -293,7 +293,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             primarySource.ShouldBe("env:CCAR_OTLP_ENDPOINT");
 
             List<(Uri Uri, string Body)> posted = [];
-            using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
+            using var handler = new PostCaptureHandler((uri, body) => posted.Add((uri, body)));
             using var exporter = new OtlpJsonExporter(
                 new ObservabilityOptions(OtlpEndpoint: null),
                 NullLogger<OtlpJsonExporter>.Instance,
@@ -542,17 +542,11 @@ public sealed class ZeroBlackBoxObservabilityTests
             var spanRing = new LocalSpanRingBuffer();
             using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
             var actionRing = new OperatorActionRing();
-            List<(Uri Uri, string Body)> posted = [];
-            using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
-            using var exporter = new OtlpJsonExporter(
-                new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true),
-                NullLogger<OtlpJsonExporter>.Instance,
-                environment: static _ => null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false));
-            exporter.StartListeners();
+            using var otlp = new OtlpCapture(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
+            otlp.Exporter.StartListeners();
 
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
-            logProvider.AttachOtlpExporter(exporter);
+            logProvider.AttachOtlpExporter(otlp.Exporter);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.ListenOnLoopback();
@@ -601,7 +595,7 @@ public sealed class ZeroBlackBoxObservabilityTests
                     }));
             }
 
-            exporter.EnqueueLog(
+            otlp.Exporter.EnqueueLog(
                 LogLevel.Warning,
                 "EmailHashTest",
                 "Log mentioning alice@example.com and dana%40example.com",
@@ -609,10 +603,10 @@ public sealed class ZeroBlackBoxObservabilityTests
                 attributes: [new("account", "charlie@example.com"), new("encoded", "bob%40example.com")]);
 
             await app.StopAsync(Token);
-            await exporter.FlushOnceAsync(Token);
+            await otlp.Exporter.FlushOnceAsync(Token);
 
-            string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
-            string logsBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/logs", StringComparison.Ordinal)).Body;
+            string tracesBody = otlp.Body("/v1/traces");
+            string logsBody = otlp.Body("/v1/logs");
 
             foreach (string forbidden in (string[])
             [
@@ -658,17 +652,11 @@ public sealed class ZeroBlackBoxObservabilityTests
             var spanRing = new LocalSpanRingBuffer();
             using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
             var actionRing = new OperatorActionRing();
-            List<(Uri Uri, string Body)> posted = [];
-            using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
-            using var exporter = new OtlpJsonExporter(
-                new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true),
-                NullLogger<OtlpJsonExporter>.Instance,
-                environment: static _ => null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false));
-            exporter.StartListeners();
+            using var otlp = new OtlpCapture(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
+            otlp.Exporter.StartListeners();
 
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
-            logProvider.AttachOtlpExporter(exporter);
+            logProvider.AttachOtlpExporter(otlp.Exporter);
 
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.ListenOnLoopback();
@@ -692,7 +680,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             using HttpResponseMessage response = await client.SendAsync(request, Token);
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-            exporter.EnqueueLog(
+            otlp.Exporter.EnqueueLog(
                 LogLevel.Warning,
                 "DoubleEncodedTest",
                 "Action target a%2540b.com",
@@ -700,11 +688,11 @@ public sealed class ZeroBlackBoxObservabilityTests
                 attributes: [new("ccar.action", "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch")]);
 
             await app.StopAsync(Token);
-            await exporter.FlushOnceAsync(Token);
+            await otlp.Exporter.FlushOnceAsync(Token);
 
             string expectedHash = AppTelemetry.FormatAccountTag("a@b.com", hashAccountEmails: true);
-            string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
-            string logsBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/logs", StringComparison.Ordinal)).Body;
+            string tracesBody = otlp.Body("/v1/traces");
+            string logsBody = otlp.Body("/v1/logs");
             OperatorActionEntry actionEntry = actionRing.Snapshot(limit: 5).ShouldHaveSingleItem();
 
             foreach (string forbidden in (string[])["a@b.com", "a%40b.com", "a%2540b.com"])
@@ -913,16 +901,6 @@ public sealed class ZeroBlackBoxObservabilityTests
         }
 
         throw new InvalidOperationException("Could not locate repository root.");
-    }
-
-    private sealed class StubHttpHandler(Action<Uri, string> onPost) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            onPost(request.RequestUri!, body);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
     }
 
     private sealed class StatusStubHttpHandler(HttpStatusCode statusCode) : HttpMessageHandler

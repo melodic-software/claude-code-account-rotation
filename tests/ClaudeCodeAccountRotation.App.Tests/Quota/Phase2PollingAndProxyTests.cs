@@ -18,7 +18,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
@@ -189,9 +188,8 @@ public sealed class Phase2PollingAndProxyTests
     {
         const string outgoing = "alpha@example.com";
         const string incoming = "beta@example.com";
-        StubRemoteControl remoteControl = new();
-        await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(remoteControl)));
+        await using var mesh = InProcessPeerMesh.Create();
+        mesh.Laptop.RemoteControl.Running = true;
 
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha", Token);
         await mesh.Laptop.WriteStateFileAsync(outgoing, Token);
@@ -223,7 +221,7 @@ public sealed class Phase2PollingAndProxyTests
             Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        remoteControl.RestartCalls.ShouldBe(1);
+        mesh.Laptop.RemoteControl.Restarts.ShouldBe(1);
         DashboardSnapshot laptopSnapshot = mesh.Laptop.Services.GetRequiredService<DashboardState>().Read();
         laptopSnapshot.PreSwitchWindows.ShouldNotBeNull();
         laptopSnapshot.PreSwitchWindows.FiveHourResetsAt.ShouldBe(fiveHourReset);
@@ -309,22 +307,6 @@ public sealed class Phase2PollingAndProxyTests
             {
                 Directory.Delete(temp, recursive: true);
             }
-        }
-    }
-
-    private sealed class StubRemoteControl : IRemoteControlTask
-    {
-        public string Name => "claude-remote-control";
-
-        public int RestartCalls { get; private set; }
-
-        public Task<Result<bool, string>> IsRunningAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<bool, string>.Success(true));
-
-        public Task<Result<Unit, string>> RestartAsync(bool startIfStopped, CancellationToken cancellationToken)
-        {
-            RestartCalls++;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
         }
     }
 }

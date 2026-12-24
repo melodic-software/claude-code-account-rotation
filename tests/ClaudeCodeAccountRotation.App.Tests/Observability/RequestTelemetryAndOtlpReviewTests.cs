@@ -9,7 +9,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Observability;
 
@@ -157,14 +156,8 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         var spanRing = new LocalSpanRingBuffer(TestSpanRingCapacity);
         using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
         var actionRing = new OperatorActionRing();
-        List<(Uri Uri, string Body)> posted = [];
-        using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
-        using var exporter = new OtlpJsonExporter(
-            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-            NullLogger<OtlpJsonExporter>.Instance,
-            environment: static _ => null,
-            clientFactory: () => new HttpClient(handler, disposeHandler: false));
-        exporter.StartListeners();
+        using var otlp = new OtlpCapture();
+        otlp.Exporter.StartListeners();
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.ListenOnLoopback();
@@ -193,9 +186,9 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         string rootTraceId = rootResp.Headers.GetValues(RequestTelemetryMiddleware.TraceIdHeaderName).Single();
 
         await app.StopAsync(Token);
-        await exporter.FlushOnceAsync(Token);
+        await otlp.Exporter.FlushOnceAsync(Token);
 
-        string tracesBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal)).Body;
+        string tracesBody = otlp.Body("/v1/traces");
         JsonArray exportedSpans = JsonNode.Parse(tracesBody)!["resourceSpans"]![0]!["scopeSpans"]![0]!["spans"]!.AsArray();
 
         JsonObject childSpan = exportedSpans.OfType<JsonObject>()
@@ -210,13 +203,7 @@ public sealed class RequestTelemetryAndOtlpReviewTests
     [Fact]
     public async Task OtlpJsonExporterOmitsSpanIdWhenForeignTraceIdDiffersFromActiveSpan()
     {
-        List<(Uri Uri, string Body)> posted = [];
-        using var handler = new StubHttpHandler((uri, body) => posted.Add((uri, body)));
-        using var exporter = new OtlpJsonExporter(
-            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-            NullLogger<OtlpJsonExporter>.Instance,
-            environment: static _ => null,
-            clientFactory: () => new HttpClient(handler, disposeHandler: false));
+        using var otlp = new OtlpCapture();
         using var telemetry = new AppTelemetry(spanRingBuffer: new LocalSpanRingBuffer(TestSpanRingCapacity));
 
         string foreignTraceId = ActivityTraceId.CreateRandom().ToString();
@@ -230,14 +217,14 @@ public sealed class RequestTelemetryAndOtlpReviewTests
             activeSpanId = active.SpanId.ToString();
 
             DateTimeOffset now = TimeProvider.System.GetUtcNow();
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "foreign-log", now, traceId: foreignTraceId);
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "matching-log", now, traceId: activeTraceId);
-            exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "ambient-log", now);
+            otlp.Exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "foreign-log", now, traceId: foreignTraceId);
+            otlp.Exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "matching-log", now, traceId: activeTraceId);
+            otlp.Exporter.EnqueueLog(LogLevel.Warning, "ForeignTraceTest", "ambient-log", now);
         }
 
-        await exporter.FlushOnceAsync(Token);
+        await otlp.Exporter.FlushOnceAsync(Token);
 
-        string logsBody = posted.Single(p => p.Uri.AbsolutePath.EndsWith("/v1/logs", StringComparison.Ordinal)).Body;
+        string logsBody = otlp.Body("/v1/logs");
         JsonArray records = JsonNode.Parse(logsBody)!["resourceLogs"]![0]!["scopeLogs"]![0]!["logRecords"]!.AsArray();
 
         JsonObject foreignRecord = records.OfType<JsonObject>()
@@ -310,15 +297,5 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         pathEntry.Path.Any(char.IsControl).ShouldBeFalse();
         pathEntry.Action.Length.ShouldBeLessThanOrEqualTo(80);
         pathEntry.Action.Any(char.IsControl).ShouldBeFalse();
-    }
-
-    private sealed class StubHttpHandler(Action<Uri, string> onPost) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            onPost(request.RequestUri!, body);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
     }
 }

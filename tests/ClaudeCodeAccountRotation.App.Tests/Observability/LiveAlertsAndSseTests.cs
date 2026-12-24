@@ -7,14 +7,11 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
-using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -246,7 +243,7 @@ public sealed class LiveAlertsAndSseTests
     {
         var clock = new TestClock(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
         List<string> webhookBodies = [];
-        using var handler = new RecordingHttpHandler(body => webhookBodies.Add(body));
+        using var handler = new PostCaptureHandler((_, body) => webhookBodies.Add(body));
         var target = new Uri("https://hooks.example.com/events");
 
         using var bus = new AppEventBus(
@@ -414,66 +411,30 @@ public sealed class LiveAlertsAndSseTests
         AppEvent e2 = bus.Publish(AppEventTypes.RosterChanged, new JsonObject { ["rolesChanged"] = true, ["seqTag"] = "second" });
         AppEvent e3 = bus.Publish(AppEventTypes.QuotaUpdated, new JsonObject { ["account"] = "a@example.com" });
 
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
-        {
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events?replay=10", UriKind.Relative));
-            request.Headers.TryAddWithoutValidation("Last-Event-ID", e1.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string bySequence = await ReadEventsAsync(client, "/api/events?replay=10", e1.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), expectedEvents: 2);
+        bySequence.ShouldNotContain("seqTag\":\"first\"");
+        bySequence.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
+        bySequence.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
 
-            string frames = await ReadSseFramesAsync(response, expectedEvents: 2, cts.Token);
-            frames.ShouldNotContain("seqTag\":\"first\"");
-            frames.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
-            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
-        }
+        string byEventId = await ReadEventsAsync(client, "/api/events", bus.FormatEventId(e1.Sequence), expectedEvents: 2);
+        byEventId.ShouldNotContain("seqTag\":\"first\"");
+        byEventId.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
+        byEventId.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
 
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
-        {
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events", UriKind.Relative));
-            request.Headers.TryAddWithoutValidation("Last-Event-ID", bus.FormatEventId(e1.Sequence));
-            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-            string frames = await ReadSseFramesAsync(response, expectedEvents: 2, cts.Token);
-            frames.ShouldNotContain("seqTag\":\"first\"");
-            frames.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
-            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
-        }
-
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
-        {
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events", UriKind.Relative));
-            string staleEpoch = string.Equals(bus.Epoch, "deadbeef", StringComparison.OrdinalIgnoreCase) ? "cafebabe" : "deadbeef";
-            request.Headers.TryAddWithoutValidation("Last-Event-ID", $"{staleEpoch}-{e1.Sequence}");
-            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-            string frames = await ReadSseFramesAsync(response, expectedEvents: 1, cts.Token);
-            frames.ShouldContain("event: resync_required");
-            frames.ShouldContain("epoch_mismatch");
-            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
-        }
+        string staleEpoch = string.Equals(bus.Epoch, "deadbeef", StringComparison.OrdinalIgnoreCase) ? "cafebabe" : "deadbeef";
+        string staleEpochFrames = await ReadEventsAsync(client, "/api/events", $"{staleEpoch}-{e1.Sequence}", expectedEvents: 1);
+        staleEpochFrames.ShouldContain("event: resync_required");
+        staleEpochFrames.ShouldContain("epoch_mismatch");
+        staleEpochFrames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
 
         for (int index = 0; index < 105; index++)
         {
             _ = bus.Publish(AppEventTypes.QuotaUpdated, new JsonObject { ["account"] = $"overflow{index}@example.com" });
         }
 
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
-        {
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events", UriKind.Relative));
-            request.Headers.TryAddWithoutValidation("Last-Event-ID", e1.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-            string frames = await ReadSseFramesAsync(response, expectedEvents: 1, cts.Token);
-            frames.ShouldContain("event: resync_required");
-            frames.ShouldContain("event_buffer_overflow");
-        }
+        string overflowFrames = await ReadEventsAsync(client, "/api/events", e1.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), expectedEvents: 1);
+        overflowFrames.ShouldContain("event: resync_required");
+        overflowFrames.ShouldContain("event_buffer_overflow");
     }
 
     [Fact]
@@ -609,20 +570,7 @@ public sealed class LiveAlertsAndSseTests
     public async Task LaneHistorySupportsCursorPaginationAndValidatesQueryParameters()
     {
         await using var factory = new AppFactory();
-        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        DateTimeOffset t0 = factory.Clock.GetUtcNow();
-        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
-        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
-
-        await rosterFile.History.AppendAsync(
-            [
-                new LaneHistoryEntry(t0, reviews, LaneHistoryEntry.TokenHalf, "a@example.com", null, LaneVia.Assign),
-                new LaneHistoryEntry(t0, evals, LaneHistoryEntry.TokenHalf, "b@example.com", null, LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(1), reviews, LaneHistoryEntry.TokenHalf, "c@example.com", "a@example.com", LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(2), evals, LaneHistoryEntry.TokenHalf, "d@example.com", "b@example.com", LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(3), reviews, LaneHistoryEntry.TokenHalf, "e@example.com", "c@example.com", LaneVia.AutoRotate),
-            ],
-            Token);
+        await SeedLaneHistoryAsync(factory);
 
         using HttpClient client = factory.CreateClient();
 
@@ -634,13 +582,12 @@ public sealed class LiveAlertsAndSseTests
         int pages = 0;
         while (true)
         {
-            string url = cursor is null
-                ? "/api/lane-history?limit=2"
-                : "/api/lane-history?limit=2&cursor=" + Uri.EscapeDataString(cursor);
-            JsonObject page = (await client.GetFromJsonAsync<JsonObject>(new Uri(url, UriKind.Relative), Token))!;
+            string query = cursor is null
+                ? "limit=2"
+                : "limit=2&cursor=" + Uri.EscapeDataString(cursor);
+            JsonObject page = await LanePageAsync(client, query);
             pages++;
-            JsonArray entries = page["entries"]!.AsArray();
-            collectedAccounts.AddRange(entries.Select(static item => item!["account"]!.GetValue<string>()));
+            collectedAccounts.AddRange(Accounts(page));
 
             bool hasMore = page["hasMore"]!.GetValue<bool>();
             cursor = page["nextCursor"]?.GetValue<string>();
@@ -669,61 +616,35 @@ public sealed class LiveAlertsAndSseTests
     public async Task LaneHistoryDescendingOrderReturnsNewestEntriesFirstAndPagesBackwards()
     {
         await using var factory = new AppFactory();
-        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
-        DateTimeOffset t0 = factory.Clock.GetUtcNow();
-        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
-        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
-
-        await rosterFile.History.AppendAsync(
-            [
-                new LaneHistoryEntry(t0, reviews, LaneHistoryEntry.TokenHalf, "a@example.com", null, LaneVia.Assign),
-                new LaneHistoryEntry(t0, evals, LaneHistoryEntry.TokenHalf, "b@example.com", null, LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(1), reviews, LaneHistoryEntry.TokenHalf, "c@example.com", "a@example.com", LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(2), evals, LaneHistoryEntry.TokenHalf, "d@example.com", "b@example.com", LaneVia.Assign),
-                new LaneHistoryEntry(t0.AddMinutes(3), reviews, LaneHistoryEntry.TokenHalf, "e@example.com", "c@example.com", LaneVia.AutoRotate),
-            ],
-            Token);
+        await SeedLaneHistoryAsync(factory);
 
         using HttpClient client = factory.CreateClient();
 
-        JsonObject page1 = (await client.GetFromJsonAsync<JsonObject>(
-            new Uri("/api/lane-history?limit=2&order=desc", UriKind.Relative),
-            Token))!;
+        JsonObject page1 = await LanePageAsync(client, "limit=2&order=desc");
         page1["hasMore"]!.GetValue<bool>().ShouldBeTrue();
         string cursor1 = page1["nextCursor"]!.GetValue<string>();
         cursor1.ShouldNotBeNullOrWhiteSpace();
-        page1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
-            .ShouldBe(["e@example.com", "d@example.com"]);
+        Accounts(page1).ShouldBe(["e@example.com", "d@example.com"]);
 
-        JsonObject page2 = (await client.GetFromJsonAsync<JsonObject>(
-            new Uri("/api/lane-history?limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor1), UriKind.Relative),
-            Token))!;
+        JsonObject page2 = await LanePageAsync(client, "limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor1));
         page2["hasMore"]!.GetValue<bool>().ShouldBeTrue();
         string cursor2 = page2["nextCursor"]!.GetValue<string>();
         cursor2.ShouldNotBeNullOrWhiteSpace();
-        string[] page2Accounts = [.. page2["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
+        string[] page2Accounts = Accounts(page2);
         page2Accounts[0].ShouldBe("c@example.com");
 
-        JsonObject page3 = (await client.GetFromJsonAsync<JsonObject>(
-            new Uri("/api/lane-history?limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor2), UriKind.Relative),
-            Token))!;
+        JsonObject page3 = await LanePageAsync(client, "limit=2&order=desc&cursor=" + Uri.EscapeDataString(cursor2));
         page3["hasMore"]!.GetValue<bool>().ShouldBeFalse();
         page3["nextCursor"].ShouldBeNull();
-        string[] page3Accounts = [.. page3["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
+        string[] page3Accounts = Accounts(page3);
         page3Accounts.Length.ShouldBe(1);
         new[] { page2Accounts[1], page3Accounts[0] }.ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
 
-        JsonObject defaultPage1 = (await client.GetFromJsonAsync<JsonObject>(
-            new Uri("/api/lane-history?limit=2", UriKind.Relative),
-            Token))!;
-        defaultPage1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
-            .ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+        JsonObject defaultPage1 = await LanePageAsync(client, "limit=2");
+        Accounts(defaultPage1).ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
 
-        JsonObject ascPage1 = (await client.GetFromJsonAsync<JsonObject>(
-            new Uri("/api/lane-history?limit=2&order=asc", UriKind.Relative),
-            Token))!;
-        ascPage1["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())
-            .ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
+        JsonObject ascPage1 = await LanePageAsync(client, "limit=2&order=asc");
+        Accounts(ascPage1).ShouldBe(["a@example.com", "b@example.com"], ignoreOrder: true);
     }
 
     [Fact]
@@ -756,14 +677,7 @@ public sealed class LiveAlertsAndSseTests
     public async Task AcknowledgeSharedBrowserProfileClearsWarningWhileKeepingSharedInfoAndDashboardEmbedsSides()
     {
         await using var factory = new AppFactory();
-        factory.Overrides = services =>
-        {
-            var stubPeer = new Peer(
-                new StubPeerInstance(SideName.Wsl, new PeerDashboard(SideName.Wsl, AccountEmail.Parse("a@example.com").Value, LiveFingerprint: null, ImportJournalStep: null, Version: "test")),
-                Host: null,
-                StorePathFromPeer: "/mnt/c/store");
-            services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([stubPeer])));
-        };
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([StubPeerInstance.WslLive(AccountEmail.Parse("a@example.com").Value)])));
 
         using HttpClient client = factory.CreateMutatingClient();
         (await client.PostAsJsonAsync(
@@ -805,6 +719,41 @@ public sealed class LiveAlertsAndSseTests
         dashboardSides[0]!["side"]!.GetValue<string>().ShouldBe("wsl");
         dashboardSides[0]!["liveAccount"]!.GetValue<string>().ShouldBe("a@example.com");
         dashboardSides[0]!["side"]!.GetValue<string>().ShouldBe(endpointSides[0]!["side"]!.GetValue<string>());
+    }
+
+    private static async Task SeedLaneHistoryAsync(AppFactory factory)
+    {
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        DateTimeOffset t0 = factory.Clock.GetUtcNow();
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
+
+        await rosterFile.History.AppendAsync(
+            [
+                new LaneHistoryEntry(t0, reviews, LaneHistoryEntry.TokenHalf, "a@example.com", null, LaneVia.Assign),
+                new LaneHistoryEntry(t0, evals, LaneHistoryEntry.TokenHalf, "b@example.com", null, LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(1), reviews, LaneHistoryEntry.TokenHalf, "c@example.com", "a@example.com", LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(2), evals, LaneHistoryEntry.TokenHalf, "d@example.com", "b@example.com", LaneVia.Assign),
+                new LaneHistoryEntry(t0.AddMinutes(3), reviews, LaneHistoryEntry.TokenHalf, "e@example.com", "c@example.com", LaneVia.AutoRotate),
+            ],
+            Token);
+    }
+
+    private static async Task<JsonObject> LanePageAsync(HttpClient client, string query) =>
+        (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/lane-history?" + query, UriKind.Relative), Token))!;
+
+    private static string[] Accounts(JsonObject page) =>
+        [.. page["entries"]!.AsArray().Select(static item => item!["account"]!.GetValue<string>())];
+
+    private static async Task<string> ReadEventsAsync(HttpClient client, string url, string lastEventId, int expectedEvents)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, UriKind.Relative));
+        request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
+        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return await ReadSseFramesAsync(response, expectedEvents, cts.Token);
     }
 
     private static async Task<string> ReadSseFramesAsync(HttpResponseMessage response, int expectedEvents, CancellationToken cancellationToken)
@@ -938,44 +887,5 @@ public sealed class LiveAlertsAndSseTests
         public CancellationToken ApplicationStopping => CancellationToken.None;
         public CancellationToken ApplicationStopped => CancellationToken.None;
         public void StopApplication() { }
-    }
-
-    private sealed class RecordingHttpHandler(Action<string> onBody) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            onBody(body);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
-
-    private sealed class StubPeerInstance(SideName side, PeerDashboard dashboard) : IPeerRotationInstance
-    {
-        public SideName Side => side;
-
-        public Task<Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<PeerDashboard, string>.Success(dashboard));
-
-        public Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportAnswer, string>.Failure("stub"));
-
-        public Task<Result<ImportResult, string>> CommitImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportResult, string>.Failure("stub"));
-
-        public Task<Result<Unit, string>> AbortImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Failure("stub"));
-
-        public Task<Result<ImportStatus, string>> ImportStatusAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<ImportStatus, string>.Failure("stub"));
-
-        public Task<Result<string, string>> ShutdownAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string, string>.Success("ok"));
-
-        public Task<Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<LogOutAnswer, string>.Failure("stub"));
-
-        public Task<Result<PeerUsageRead, string>> ReadUsageAsync(AccountEmail email, RefreshTokenFingerprint? expected, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<PeerUsageRead, string>.Failure("stub"));
     }
 }

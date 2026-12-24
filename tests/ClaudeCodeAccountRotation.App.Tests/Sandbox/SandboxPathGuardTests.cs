@@ -1,5 +1,4 @@
 using ClaudeCodeAccountRotation.App.Configuration;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -133,28 +132,18 @@ public sealed class SandboxPathGuardTests : IDisposable
             $$"""{"profilesRoot":"{{customProfiles.Replace("\\", "\\\\", StringComparison.Ordinal)}}"}""",
             ct);
 
-        Result<StartupArguments, string> cliArgs = StartupArguments.Parse(
-            ["--sandbox", customProfiles, "--config", customConfigPath, "--port", "0"]);
-        cliArgs.IsSuccess.ShouldBeTrue();
-
         WebApplicationBuilder cliBuilder = WebApplication.CreateBuilder();
-        Result<bool, string> cliComposed = await AppComposition.ComposeAsync(
+        Result<bool, string> cliComposed = await SandboxHost.ComposeAsync(
             cliBuilder,
-            cliArgs.Value,
             ["--sandbox", customProfiles, "--config", customConfigPath, "--port", "0"],
             ct);
         cliComposed.IsFailure.ShouldBeTrue();
         cliComposed.Error.ShouldContain("profilesRoot");
 
-        Result<StartupArguments, string> envArgs = StartupArguments.Parse(
-            ["--sandbox", customProfiles, "--port", "0"]);
-        envArgs.IsSuccess.ShouldBeTrue();
-
         WebApplicationBuilder settingBuilder = WebApplication.CreateBuilder();
         settingBuilder.Configuration["ClaudeCodeAccountRotation:ConfigPath"] = customConfigPath;
-        Result<bool, string> settingComposed = await AppComposition.ComposeAsync(
+        Result<bool, string> settingComposed = await SandboxHost.ComposeAsync(
             settingBuilder,
-            envArgs.Value,
             ["--sandbox", customProfiles, "--port", "0"],
             ct);
         settingComposed.IsFailure.ShouldBeTrue();
