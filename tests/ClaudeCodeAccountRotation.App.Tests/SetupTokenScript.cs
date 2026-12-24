@@ -18,7 +18,19 @@ internal sealed class SetupTokenScript
     public const string SignInUrl =
         "https://claude.com/cai/oauth/authorize?code=true&client_id=cli&response_type=code&scope=user%3Ainference&code_challenge=c0de&code_challenge_method=S256&state=scripted";
 
-    public List<ScriptedSetupTokenChild> Children { get; } = [];
+    private readonly Lock _childrenGate = new();
+    private readonly List<ScriptedSetupTokenChild> _children = [];
+
+    public IReadOnlyList<ScriptedSetupTokenChild> Children
+    {
+        get
+        {
+            lock (_childrenGate)
+            {
+                return [.. _children];
+            }
+        }
+    }
 
     public ScriptedSetupTokenChild Last => Children[^1];
 
@@ -45,7 +57,11 @@ internal sealed class SetupTokenScript
         }
 
         ScriptedSetupTokenChild child = new(this, arguments, configDirectory);
-        Children.Add(child);
+        lock (_childrenGate)
+        {
+            _children.Add(child);
+        }
+
         return Result<ILoginChild, string>.Success(child);
     }
 }
