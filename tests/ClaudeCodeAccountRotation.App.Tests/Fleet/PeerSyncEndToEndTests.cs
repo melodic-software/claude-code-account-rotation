@@ -346,33 +346,40 @@ public sealed class PeerSyncEndToEndTests
     [Fact]
     public async Task PeerSyncWorkerTriggersDebouncedSyncOnLocalRosterMutation()
     {
+        var hangLimit = TimeSpan.FromMinutes(1);
+        TaskCompletionSource rosterUpdated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource triggeredPassFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool debounced = false;
+
         await using var mesh = InProcessPeerMesh.Create(
+            syncTimeoutOverride: hangLimit,
             laptopOverrides: services =>
             {
-                services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>(static (interval, ct) =>
-                    interval == PeerSyncWorker.DebounceWindow
-                        ? Task.CompletedTask
-                        : Task.Delay(Timeout.Infinite, ct)));
+                services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>((interval, ct) =>
+                {
+                    if (interval == PeerSyncWorker.DebounceWindow)
+                    {
+                        debounced = true;
+                        return rosterUpdated.Task.WaitAsync(ct);
+                    }
+
+                    if (debounced)
+                    {
+                        triggeredPassFinished.TrySetResult();
+                    }
+
+                    return Task.Delay(Timeout.Infinite, ct);
+                }));
             });
 
         AccountEmail gamma = AccountEmail.Parse("gamma@example.com").Value;
         await mesh.Laptop.Services.GetRequiredService<RosterFile>().UpdateAsync(
             r => r.With(new RosterEntry(gamma, "Gamma", null, null, Paused: false, Notes: "pushed by worker")),
             Token);
+        rosterUpdated.SetResult();
+        await triggeredPassFinished.Task.WaitAsync(hangLimit, Token);
 
-        RosterFile desktopRoster = mesh.Desktop.Services.GetRequiredService<RosterFile>();
-        RosterEntry? converged = null;
-        for (int attempt = 0; attempt < 200; attempt++)
-        {
-            converged = (await desktopRoster.ReadAsync(Token)).Find(gamma);
-            if (converged is not null)
-            {
-                break;
-            }
-
-            await Task.Delay(50, Token);
-        }
-
+        RosterEntry? converged = (await mesh.Desktop.Services.GetRequiredService<RosterFile>().ReadAsync(Token)).Find(gamma);
         converged.ShouldNotBeNull();
         converged.Notes.ShouldBe("pushed by worker");
     }
