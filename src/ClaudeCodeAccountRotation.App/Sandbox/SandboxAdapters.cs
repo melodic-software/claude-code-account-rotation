@@ -309,14 +309,6 @@ internal sealed class SandboxRuntime
         }
     }
 
-    public void ClearDirectoryLoggedOut(string configDirectory)
-    {
-        lock (_gate)
-        {
-            _loggedOutDirectories.Remove(Path.GetFullPath(configDirectory));
-        }
-    }
-
     public bool IsDirectoryLoggedOut(string configDirectory)
     {
         lock (_gate)
