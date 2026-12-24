@@ -65,7 +65,7 @@ public static class UsageResponseParser
             Flag(extra, "spend_limit_reached") ?? false);
     }
 
-    private static LimitKind KindOf(string rawKind) => rawKind switch
+    public static LimitKind KindOf(string rawKind) => rawKind switch
     {
         "session" => LimitKind.Session,
         "weekly_all" => LimitKind.WeeklyAll,

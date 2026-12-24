@@ -47,9 +47,8 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
 
         if (exit.ExitCode != 0 || status is < 200 or >= 300)
         {
-            string answered = status == 0 ? "gh api exited with code " + exit.ExitCode : "GitHub answered HTTP " + status;
             return Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(
-                answered + " for " + path + "; check `gh auth status`, the name, and that the sign-in may read it (admin:org for organization secrets)",
+                Answered(status, exit.ExitCode) + " for " + path + "; check `gh auth status`, the name, and that the sign-in may read it (admin:org for organization secrets)",
                 RateLimited: false,
                 status == 0 ? null : status));
         }
@@ -65,6 +64,11 @@ internal sealed class GhApiReader(string executable, TimeSpan timeout) : IGhApiR
             return Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("gh api returned something other than JSON for " + path, RateLimited: false));
         }
     }
+
+    internal static string Answered(int status, int exitCode) =>
+        status == 0
+            ? "gh api exited with code " + exitCode.ToString(CultureInfo.InvariantCulture)
+            : "GitHub answered HTTP " + status.ToString(CultureInfo.InvariantCulture);
 
     internal static (int Status, string[] Head, string Body) Split(string output)
     {
@@ -487,7 +491,7 @@ internal static class GhApiReads
         return Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure>.Success(found);
     }
 
-    private static bool TryReadPositiveLong(JsonNode? node, out long value)
+    internal static bool TryReadPositiveLong(JsonNode? node, out long value)
     {
         if (node is JsonValue number && number.GetValueKind() == JsonValueKind.Number
             && long.TryParse(number.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out value)

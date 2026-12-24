@@ -13,6 +13,8 @@ namespace ClaudeCodeAccountRotation.App.Sandbox;
 
 internal sealed class SandboxClaudeCli(SandboxRuntime runtime, ClaudeStateFile stateFile) : IClaudeCliAuthStatus, IClaudeCliLogout
 {
+    private static readonly ClaudeAuthStatus _loggedOut = new(false, null, "none", null, null, null);
+
     public async Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken)
     {
         string targetDir = string.IsNullOrWhiteSpace(configDirectory)
@@ -21,15 +23,13 @@ internal sealed class SandboxClaudeCli(SandboxRuntime runtime, ClaudeStateFile s
 
         if (runtime.IsDirectoryLoggedOut(targetDir))
         {
-            return Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(false, null, "none", null, null, null));
+            return Result<ClaudeAuthStatus, string>.Success(_loggedOut);
         }
 
-        OAuthAccountBlock? liveAccount = await stateFile.ReadAccountBlockAsync(cancellationToken);
-        string? email = liveAccount?.Email?.Value
-            ?? runtime.Scenario.Accounts.FirstOrDefault(static a => a.IsLive)?.Email;
+        string? email = await SandboxLiveAccount.EmailAsync(runtime, stateFile, cancellationToken);
 
         return email is null
-            ? Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(false, null, "none", null, null, null))
+            ? Result<ClaudeAuthStatus, string>.Success(_loggedOut)
             : Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(true, email, "claude.ai", "Sandbox Org", "max", null));
     }
 
@@ -41,11 +41,18 @@ internal sealed class SandboxClaudeCli(SandboxRuntime runtime, ClaudeStateFile s
         runtime.RecordSideEffect(
             "claude.logout",
             Path.GetFileName(Path.TrimEndingDirectorySeparator(normalized)),
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["configDirectory"] = normalized,
-            });
+            ("configDirectory", normalized));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+    }
+}
+
+internal static class SandboxLiveAccount
+{
+    public static async Task<string?> EmailAsync(SandboxRuntime runtime, ClaudeStateFile stateFile, CancellationToken cancellationToken)
+    {
+        OAuthAccountBlock? liveAccount = await stateFile.ReadAccountBlockAsync(cancellationToken);
+        return liveAccount?.Email?.Value
+            ?? runtime.Scenario.Accounts.FirstOrDefault(static a => a.IsLive)?.Email;
     }
 }
 
@@ -53,14 +60,12 @@ internal sealed class SandboxLiveUsageReader(SandboxRuntime runtime, ClaudeState
 {
     public async Task<Result<LiveUsageAnswer, string>> ReadAsync(CancellationToken cancellationToken)
     {
-        if (runtime.Faults.UsageRateLimited)
+        if (runtime.Faults.UsageFailureDetail() is string rateLimited)
         {
-            return Result<LiveUsageAnswer, string>.Failure(runtime.Faults.UsageErrorDetail ?? "sandbox injected HTTP 429 rate limit");
+            return Result<LiveUsageAnswer, string>.Failure(rateLimited);
         }
 
-        OAuthAccountBlock? liveAccount = await stateFile.ReadAccountBlockAsync(cancellationToken);
-        string? email = liveAccount?.Email?.Value
-            ?? runtime.Scenario.Accounts.FirstOrDefault(static a => a.IsLive)?.Email;
+        string? email = await SandboxLiveAccount.EmailAsync(runtime, stateFile, cancellationToken);
         if (email is null || runtime.FindAccountByEmail(email) is not SandboxAccountScenario account)
         {
             return Result<LiveUsageAnswer, string>.Failure("no live sandbox account found");
@@ -77,12 +82,9 @@ internal sealed class SandboxUsageEndpointClient(SandboxRuntime runtime) : IUsag
     public Task<Result<JsonDocument, UsageReadFailure>> ReadUsageAsync(string accessToken, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
-        if (runtime.Faults.UsageRateLimited)
+        if (runtime.Faults.UsageFailure() is UsageReadFailure rateLimited)
         {
-            return Task.FromResult(Result<JsonDocument, UsageReadFailure>.Failure(new UsageReadFailure(
-                UsageReadFailureKind.RateLimited,
-                runtime.Faults.UsageErrorDetail ?? "sandbox injected HTTP 429 rate limit",
-                TimeSpan.FromSeconds(60))));
+            return Task.FromResult(Result<JsonDocument, UsageReadFailure>.Failure(rateLimited));
         }
 
         if (runtime.FindAccountByToken(accessToken) is not SandboxAccountScenario account)
@@ -103,12 +105,9 @@ internal sealed class SandboxTokenRefreshClient(SandboxRuntime runtime) : IToken
     public Task<Result<RefreshedTokens, UsageReadFailure>> RefreshAsync(string refreshToken, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(refreshToken);
-        if (runtime.Faults.UsageRateLimited)
+        if (runtime.Faults.UsageFailure() is UsageReadFailure rateLimited)
         {
-            return Task.FromResult(Result<RefreshedTokens, UsageReadFailure>.Failure(new UsageReadFailure(
-                UsageReadFailureKind.RateLimited,
-                runtime.Faults.UsageErrorDetail ?? "sandbox injected HTTP 429 rate limit",
-                TimeSpan.FromSeconds(60))));
+            return Task.FromResult(Result<RefreshedTokens, UsageReadFailure>.Failure(rateLimited));
         }
 
         if (runtime.FindAccountByToken(refreshToken) is not SandboxAccountScenario account)
@@ -120,17 +119,14 @@ internal sealed class SandboxTokenRefreshClient(SandboxRuntime runtime) : IToken
 
         int seq = runtime.NextRefreshSequence();
         string suffix = "-r" + seq.ToString(CultureInfo.InvariantCulture);
-        string nextAccess = "sandbox-access-" + account.Email + suffix;
-        string nextRefresh = "sandbox-refresh-" + account.Email + suffix;
+        string nextAccess = SandboxRuntime.InitialAccessToken(account.Email) + suffix;
+        string nextRefresh = SandboxRuntime.InitialRefreshToken(account.Email) + suffix;
         runtime.RegisterTokens(account.Email, nextAccess, nextRefresh);
         runtime.RecordSideEffect(
             "token.refresh",
             account.Email,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = account.Email,
-                ["sequence"] = seq.ToString(CultureInfo.InvariantCulture),
-            });
+            ("email", account.Email),
+            ("sequence", seq.ToString(CultureInfo.InvariantCulture)));
 
         DateTimeOffset now = runtime.Clock.GetUtcNow();
         RefreshedTokens tokens = new(
@@ -170,52 +166,72 @@ internal sealed class SandboxAdminApiKeysClient(SandboxRuntime runtime) : IAdmin
     }
 }
 
-internal sealed class SandboxLoginSessionRunner(SandboxRuntime runtime) : ILoginSessionRunner, ISessionFamilyLoginRunner
+internal sealed class SandboxLoginSessions(SandboxRuntime runtime)
 {
     private readonly ConcurrentDictionary<string, LoginSession> _sessions = new(StringComparer.Ordinal);
 
-    public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken)
+    public LoginSession Open(AccountEmail email, Uri signInUrl, string message, SessionFamilyId? family = null)
     {
-        var id = LoginSessionId.New();
-        Uri url = new("https://claude.ai/oauth/authorize?sandbox=1&login_hint=" + Uri.EscapeDataString(email.Value));
-        LoginSession session = new(id, email, url, LoginSessionState.Pending, "Sandbox login session ready.", runtime.Clock.GetUtcNow().AddMinutes(10));
-        _sessions[id.Value] = session;
-        runtime.RecordSideEffect(
-            "claude.login.start",
-            email.Value,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = email.Value,
-                ["sessionId"] = id.Value,
-            });
-        return Task.FromResult(Result<LoginSession, string>.Success(session));
+        LoginSession session = new(
+            LoginSessionId.New(),
+            email,
+            signInUrl,
+            LoginSessionState.Pending,
+            message,
+            runtime.Clock.GetUtcNow().AddMinutes(10),
+            family);
+        _sessions[session.Id.Value] = session;
+        return session;
     }
 
-    public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken)
+    public Result<LoginSession, string> Complete(LoginSessionId id, string notFoundMessage, string completedMessage, string sideEffectKind)
     {
         if (!_sessions.TryGetValue(id.Value, out LoginSession? existing))
         {
-            return Task.FromResult(Result<LoginSession, string>.Failure("no sandbox login session with that id"));
+            return Result<LoginSession, string>.Failure(notFoundMessage);
         }
 
         LoginSession completed = existing with
         {
             State = LoginSessionState.Completed,
-            Message = "Sandbox login completed.",
+            Message = completedMessage,
         };
         _sessions[id.Value] = completed;
         runtime.RecordSideEffect(
-            "claude.login.complete",
+            sideEffectKind,
             existing.Email.Value,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = existing.Email.Value,
-                ["sessionId"] = id.Value,
-            });
-        return Task.FromResult(Result<LoginSession, string>.Success(completed));
+            ("email", existing.Email.Value),
+            ("sessionId", id.Value));
+        return Result<LoginSession, string>.Success(completed);
     }
 
     public LoginSession? Status(LoginSessionId id) => _sessions.GetValueOrDefault(id.Value);
+}
+
+internal sealed class SandboxLoginSessionRunner(SandboxRuntime runtime) : ILoginSessionRunner, ISessionFamilyLoginRunner
+{
+    private readonly SandboxLoginSessions _sessions = new(runtime);
+
+    public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken)
+    {
+        Uri url = new("https://claude.ai/oauth/authorize?sandbox=1&login_hint=" + Uri.EscapeDataString(email.Value));
+        LoginSession session = _sessions.Open(email, url, "Sandbox login session ready.");
+        runtime.RecordSideEffect(
+            "claude.login.start",
+            email.Value,
+            ("email", email.Value),
+            ("sessionId", session.Id.Value));
+        return Task.FromResult(Result<LoginSession, string>.Success(session));
+    }
+
+    public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
+        Task.FromResult(_sessions.Complete(
+            id,
+            notFoundMessage: "no sandbox login session with that id",
+            completedMessage: "Sandbox login completed.",
+            sideEffectKind: "claude.login.complete"));
+
+    public LoginSession? Status(LoginSessionId id) => _sessions.Status(id);
 
     public bool IsRunningAgainst(string folderPath) => false;
 
@@ -224,20 +240,15 @@ internal sealed class SandboxLoginSessionRunner(SandboxRuntime runtime) : ILogin
         SessionFamilyId? familyId,
         CancellationToken cancellationToken)
     {
-        var id = LoginSessionId.New();
         SessionFamilyId resolvedFamily = familyId ?? SessionFamilyId.Parse("s2").Value;
         Uri url = new("https://claude.ai/oauth/authorize?sandbox=1&family=" + Uri.EscapeDataString(resolvedFamily.Value));
-        LoginSession session = new(id, email, url, LoginSessionState.Pending, "Sandbox session-family login ready.", runtime.Clock.GetUtcNow().AddMinutes(10), resolvedFamily);
-        _sessions[id.Value] = session;
+        LoginSession session = _sessions.Open(email, url, "Sandbox session-family login ready.", resolvedFamily);
         runtime.RecordSideEffect(
             "claude.login.session-family.start",
             email.Value,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = email.Value,
-                ["family"] = resolvedFamily.Value,
-                ["sessionId"] = id.Value,
-            });
+            ("email", email.Value),
+            ("family", resolvedFamily.Value),
+            ("sessionId", session.Id.Value));
         return Task.FromResult(Result<LoginSession, SessionFamilyLoginError>.Success(session));
     }
 
@@ -246,52 +257,30 @@ internal sealed class SandboxLoginSessionRunner(SandboxRuntime runtime) : ILogin
 
 internal sealed class SandboxCiTokenSessionRunner(SandboxRuntime runtime) : ICiTokenSessionRunner
 {
-    private readonly ConcurrentDictionary<string, LoginSession> _sessions = new(StringComparer.Ordinal);
+    private readonly SandboxLoginSessions _sessions = new(runtime);
 
     public Task<Result<LoginSession, string>> StartAsync(CiTokenRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var id = LoginSessionId.New();
         Uri url = new("https://claude.ai/oauth/authorize?sandbox=1&setup_token=1&login_hint=" + Uri.EscapeDataString(request.Email.Value));
-        LoginSession session = new(id, request.Email, url, LoginSessionState.Pending, "Sandbox CI token session ready.", runtime.Clock.GetUtcNow().AddMinutes(10));
-        _sessions[id.Value] = session;
+        LoginSession session = _sessions.Open(request.Email, url, "Sandbox CI token session ready.");
         runtime.RecordSideEffect(
             "claude.setup-token.start",
             request.Email.Value,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = request.Email.Value,
-                ["roleCount"] = request.Roles.Count.ToString(CultureInfo.InvariantCulture),
-                ["sessionId"] = id.Value,
-            });
+            ("email", request.Email.Value),
+            ("roleCount", request.Roles.Count.ToString(CultureInfo.InvariantCulture)),
+            ("sessionId", session.Id.Value));
         return Task.FromResult(Result<LoginSession, string>.Success(session));
     }
 
-    public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken)
-    {
-        if (!_sessions.TryGetValue(id.Value, out LoginSession? existing))
-        {
-            return Task.FromResult(Result<LoginSession, string>.Failure("no sandbox CI token session with that id"));
-        }
+    public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
+        Task.FromResult(_sessions.Complete(
+            id,
+            notFoundMessage: "no sandbox CI token session with that id",
+            completedMessage: "Sandbox CI token generated and recorded.",
+            sideEffectKind: "claude.setup-token.complete"));
 
-        LoginSession completed = existing with
-        {
-            State = LoginSessionState.Completed,
-            Message = "Sandbox CI token generated and recorded.",
-        };
-        _sessions[id.Value] = completed;
-        runtime.RecordSideEffect(
-            "claude.setup-token.complete",
-            existing.Email.Value,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["email"] = existing.Email.Value,
-                ["sessionId"] = id.Value,
-            });
-        return Task.FromResult(Result<LoginSession, string>.Success(completed));
-    }
-
-    public LoginSession? Status(LoginSessionId id) => _sessions.GetValueOrDefault(id.Value);
+    public LoginSession? Status(LoginSessionId id) => _sessions.Status(id);
 }
 
 internal static class SandboxUsagePayload

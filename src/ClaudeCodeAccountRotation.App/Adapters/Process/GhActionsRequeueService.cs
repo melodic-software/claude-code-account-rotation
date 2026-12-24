@@ -1,8 +1,8 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -57,11 +57,8 @@ internal sealed class GhActionsRerunClient(string executable, TimeSpan timeout, 
             return Result<Unit, GhApiFailure>.Success(Unit.Value);
         }
 
-        string answered = status == 0
-            ? "gh api exited with code " + exit.ExitCode.ToString(CultureInfo.InvariantCulture)
-            : "GitHub answered HTTP " + status.ToString(CultureInfo.InvariantCulture);
         return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
-            answered + " while requeuing run " + runId.ToString(CultureInfo.InvariantCulture) + " in " + repository,
+            GhApiReader.Answered(status, exit.ExitCode) + " while requeuing run " + runId.ToString(CultureInfo.InvariantCulture) + " in " + repository,
             RateLimited: false,
             status == 0 ? null : status));
     }
@@ -161,7 +158,7 @@ internal sealed partial class GhActionsRequeueService(
             return;
         }
 
-        foreach (JsonObject run in (runsRead.Value["workflow_runs"] as JsonArray ?? []).OfType<JsonObject>())
+        foreach (JsonObject run in JsonText.Objects(runsRead.Value["workflow_runs"]))
         {
             if (pass.IsOver)
             {
@@ -219,7 +216,7 @@ internal sealed partial class GhActionsRequeueService(
             return "key-credit-stop";
         }
 
-        if (pass.RateLimited || pass.AllowedWorkflows is not { Count: > 0 })
+        if (pass.RateLimited || pass.AllowedWorkflows is null)
         {
             return null;
         }
@@ -231,7 +228,7 @@ internal sealed partial class GhActionsRequeueService(
             return null;
         }
 
-        List<JsonObject> failedJobs = [.. Objects(jobsRead.Value["jobs"]).Where(HasFailed)];
+        List<JsonObject> failedJobs = [.. JsonText.Objects(jobsRead.Value["jobs"]).Where(HasFailed)];
         foreach (JsonObject job in failedJobs)
         {
             if (MatchFailedJob(job) is string matched)
@@ -252,7 +249,7 @@ internal sealed partial class GhActionsRequeueService(
             return false;
         }
 
-        return Objects(artifactsRead.Value["artifacts"]).Any(IsLiveKeyCreditStop);
+        return JsonText.Objects(artifactsRead.Value["artifacts"]).Any(IsLiveKeyCreditStop);
     }
 
     private async Task<string?> FindAnnotatedReasonAsync(
@@ -262,7 +259,7 @@ internal sealed partial class GhActionsRequeueService(
         CancellationToken cancellationToken)
     {
         IEnumerable<long> jobIds = failedJobs
-            .Select(static job => TryReadPositiveLong(job["id"], out long jobId) ? jobId : 0)
+            .Select(static job => GhApiReads.TryReadPositiveLong(job["id"], out long jobId) ? jobId : 0)
             .Where(static jobId => jobId > 0)
             .Take(MaxAnnotatedJobsPerRun);
         foreach (long jobId in jobIds)
@@ -282,7 +279,7 @@ internal sealed partial class GhActionsRequeueService(
                 continue;
             }
 
-            string? matched = Objects(annotationsRead.Value).Select(MatchAnnotation).FirstOrDefault(static reason => reason is not null);
+            string? matched = JsonText.Objects(annotationsRead.Value).Select(MatchAnnotation).FirstOrDefault(static reason => reason is not null);
             if (matched is not null)
             {
                 return matched;
@@ -292,14 +289,12 @@ internal sealed partial class GhActionsRequeueService(
         return null;
     }
 
-    private static IEnumerable<JsonObject> Objects(JsonNode? node) => (node as JsonArray ?? []).OfType<JsonObject>();
-
     private static bool HasFailed(JsonObject item) =>
         string.Equals(item["conclusion"]?.GetValue<string>(), "failure", StringComparison.OrdinalIgnoreCase);
 
     private static string? MatchFailedJob(JsonObject job) =>
         MatchLimitIndicator(job["name"]?.GetValue<string>())
-        ?? Objects(job["steps"])
+        ?? JsonText.Objects(job["steps"])
             .Where(HasFailed)
             .Select(static step => MatchLimitIndicator(step["name"]?.GetValue<string>()))
             .FirstOrDefault(static reason => reason is not null);
@@ -322,9 +317,8 @@ internal sealed partial class GhActionsRequeueService(
         out long runId,
         out string? workflowName)
     {
-        runId = 0;
         workflowName = null;
-        if (!TryReadPositiveLong(run["id"], out runId))
+        if (!GhApiReads.TryReadPositiveLong(run["id"], out runId))
         {
             return false;
         }
@@ -341,7 +335,7 @@ internal sealed partial class GhActionsRequeueService(
         }
 
         if (run["run_attempt"] is not null
-            && (!TryReadPositiveLong(run["run_attempt"], out long attempt) || attempt >= MaxRunAttempt))
+            && (!GhApiReads.TryReadPositiveLong(run["run_attempt"], out long attempt) || attempt >= MaxRunAttempt))
         {
             return false;
         }
@@ -352,7 +346,7 @@ internal sealed partial class GhActionsRequeueService(
         }
 
         workflowName = run["name"]?.GetValue<string>();
-        if (allowedWorkflows is { Count: > 0 })
+        if (allowedWorkflows is not null)
         {
             string? workflowPath = run["path"]?.GetValue<string>();
             string? workflowFile = string.IsNullOrWhiteSpace(workflowPath) ? null : Path.GetFileName(workflowPath.Trim());
@@ -366,8 +360,8 @@ internal sealed partial class GhActionsRequeueService(
     }
 
     private static bool ComesFromItsOwnRepository(JsonObject run) =>
-        TryReadPositiveLong(run["repository"]?["id"], out long repositoryId)
-        && TryReadPositiveLong(run["head_repository"]?["id"], out long headRepositoryId)
+        GhApiReads.TryReadPositiveLong(run["repository"]?["id"], out long repositoryId)
+        && GhApiReads.TryReadPositiveLong(run["head_repository"]?["id"], out long headRepositoryId)
         && headRepositoryId == repositoryId;
 
     private static bool WasUpdatedSince(JsonObject run, DateTimeOffset cutoff)
@@ -396,19 +390,6 @@ internal sealed partial class GhActionsRequeueService(
 
     [GeneratedRegex(@"\b(?:http(?:\s*/?\s*\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s*|error\s+)429\b|\b429\s+(?:too\s+many\s+requests|rate[\s_-]*limit)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Http429ContextPattern();
-
-    private static bool TryReadPositiveLong(JsonNode? node, out long value)
-    {
-        if (node is JsonValue number && number.GetValueKind() == JsonValueKind.Number
-            && long.TryParse(number.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out value)
-            && value > 0)
-        {
-            return true;
-        }
-
-        value = 0;
-        return false;
-    }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Requeued failed GitHub Actions run {RunId} in {Repository} (matched {Reason})")]
     private partial void LogRequeued(string repository, long runId, string reason);

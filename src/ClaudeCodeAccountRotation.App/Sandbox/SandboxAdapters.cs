@@ -109,10 +109,16 @@ internal sealed class SandboxRuntime
         }
     }
 
-    public SandboxSideEffect RecordSideEffect(string kind, string target, IReadOnlyDictionary<string, string?>? details = null)
+    public SandboxSideEffect RecordSideEffect(string kind, string target, params ReadOnlySpan<(string Key, string? Value)> details)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        Dictionary<string, string?> recorded = new(StringComparer.Ordinal);
+        foreach ((string key, string? value) in details)
+        {
+            recorded[key] = value;
+        }
+
         lock (_gate)
         {
             SandboxSideEffect entry = new(
@@ -120,7 +126,7 @@ internal sealed class SandboxRuntime
                 _clock.GetUtcNow(),
                 kind,
                 target,
-                details ?? new Dictionary<string, string?>(StringComparer.Ordinal));
+                recorded);
             _sideEffects.Add(entry);
             return entry;
         }
@@ -433,12 +439,9 @@ internal sealed class SandboxSecretStore(SandboxRuntime runtime) : ISecretStore
         runtime.RecordSideEffect(
             "secret.write",
             key,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["kind"] = SecretNames.Kind(kind),
-                ["email"] = email.Value,
-                ["length"] = value.Length.ToString(CultureInfo.InvariantCulture),
-            });
+            ("kind", SecretNames.Kind(kind)),
+            ("email", email.Value),
+            ("length", value.Length.ToString(CultureInfo.InvariantCulture)));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 
@@ -455,11 +458,8 @@ internal sealed class SandboxSecretStore(SandboxRuntime runtime) : ISecretStore
         runtime.RecordSideEffect(
             "secret.delete",
             key,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["kind"] = SecretNames.Kind(kind),
-                ["email"] = email.Value,
-            });
+            ("kind", SecretNames.Kind(kind)),
+            ("email", email.Value));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }
@@ -472,13 +472,10 @@ internal sealed class SandboxBrowserLauncher(SandboxRuntime runtime) : IBrowserL
         runtime.RecordSideEffect(
             "browser.launch",
             browser.ToString().ToLowerInvariant(),
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["browser"] = browser.ToString().ToLowerInvariant(),
-                ["profileDirectory"] = profileDirectory,
-                ["urlHost"] = signInUrl.Host,
-                ["urlPath"] = signInUrl.AbsolutePath,
-            });
+            ("browser", browser.ToString().ToLowerInvariant()),
+            ("profileDirectory", profileDirectory),
+            ("urlHost", signInUrl.Host),
+            ("urlPath", signInUrl.AbsolutePath));
         return Result<Unit, string>.Success(Unit.Value);
     }
 }
@@ -523,11 +520,8 @@ internal sealed class SandboxRemoteControlTask(SandboxRuntime runtime) : IRemote
         runtime.RecordSideEffect(
             "remote-control.restart",
             Name!,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["startIfStopped"] = startIfStopped ? "true" : "false",
-                ["running"] = runtime.RemoteControlRunning ? "true" : "false",
-            });
+            ("startIfStopped", startIfStopped ? "true" : "false"),
+            ("running", runtime.RemoteControlRunning ? "true" : "false"));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }
@@ -539,11 +533,8 @@ internal sealed class SandboxDesktopNotifier(SandboxRuntime runtime) : IDesktopN
         runtime.RecordSideEffect(
             "desktop.notify",
             title,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["title"] = title,
-                ["body"] = body,
-            });
+            ("title", title),
+            ("body", body));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }
@@ -564,13 +555,10 @@ internal sealed class SandboxPeerTransport(SandboxRuntime runtime, IPeerCrypto c
         runtime.RecordSideEffect(
             "peer.send.blocked",
             request.Target.ToString(),
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["machine"] = request.Target.Machine.Value,
-                ["side"] = request.Target.Side.Value,
-                ["operation"] = request.Operation,
-                ["payloadBytes"] = request.Payload.Length.ToString(CultureInfo.InvariantCulture),
-            });
+            ("machine", request.Target.Machine.Value),
+            ("side", request.Target.Side.Value),
+            ("operation", request.Operation),
+            ("payloadBytes", request.Payload.Length.ToString(CultureInfo.InvariantCulture)));
         return Task.FromResult(Result<PeerTransportResponse, string>.Failure(RefusalMessage));
     }
 
@@ -582,11 +570,8 @@ internal sealed class SandboxPeerTransport(SandboxRuntime runtime, IPeerCrypto c
         runtime.RecordSideEffect(
             "peer.probe.blocked",
             target.ToString(),
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["machine"] = target.Machine.Value,
-                ["side"] = target.Side.Value,
-            });
+            ("machine", target.Machine.Value),
+            ("side", target.Side.Value));
         return Task.FromResult(Result<Unit, string>.Failure(RefusalMessage));
     }
 }

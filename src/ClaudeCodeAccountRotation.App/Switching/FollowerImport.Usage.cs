@@ -21,7 +21,6 @@ internal sealed partial class FollowerImport
         await ReconcileOnceAsync(cancellationToken);
         CredentialPair? live;
         bool tokenExpired;
-        bool trackingExpiredRenewal = false;
         await _sync.WaitAsync(cancellationToken);
         try
         {
@@ -50,7 +49,6 @@ internal sealed partial class FollowerImport
             if (tokenExpired)
             {
                 _expiredCliReadsInProgress++;
-                trackingExpiredRenewal = true;
             }
         }
         finally
@@ -71,7 +69,7 @@ internal sealed partial class FollowerImport
         }
         finally
         {
-            if (trackingExpiredRenewal)
+            if (tokenExpired)
             {
                 await EndExpiredCliReadAsync();
             }
