@@ -21,16 +21,22 @@ public sealed class RosterFileCiRoleTests : IDisposable
         }
     }
 
-    private async Task<RosterEntry> ReadOneWrittenBy210Async(string secret)
+    private async Task WriteRosterAsync(string json)
     {
         Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(
-            RosterPath,
+        await File.WriteAllTextAsync(RosterPath, json, TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<RosterEntry> FindAAsync(RosterFile file) =>
+        (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com")).ShouldNotBeNull();
+
+    private async Task<RosterEntry> ReadOneWrittenBy210Async(string secret)
+    {
+        await WriteRosterAsync(
             """{ "accounts": [ { "email": "a@example.com", "alias": null, "browser": null, "browserProfileDirectory": null, "paused": false, "notes": null, "ciTokenGeneratedOn": "2026-03-04", "ciTokenSecret": """
-            + secret + " } ] }",
-            TestContext.Current.CancellationToken);
+            + secret + " } ] }");
         using RosterFile file = new(_appData);
-        return (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        return await FindAAsync(file);
     }
 
     [Fact]
@@ -99,7 +105,7 @@ public sealed class RosterFileCiRoleTests : IDisposable
         string written = await File.ReadAllTextAsync(RosterPath, TestContext.Current.CancellationToken);
         await file.UpdateAsync(static roster => new Roster(roster.Entries), TestContext.Current.CancellationToken);
 
-        RosterEntry stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        RosterEntry stored = await FindAAsync(file);
         stored.ShouldBe(entry);
         stored.CiRoles.ShouldBe(entry.CiRoles);
         (await File.ReadAllTextAsync(RosterPath, TestContext.Current.CancellationToken)).ShouldBe(written);
@@ -113,18 +119,15 @@ public sealed class RosterFileCiRoleTests : IDisposable
     [Fact]
     public async Task AFileWithBothKeysReadsItsRolesAndNotTheSingleSecret()
     {
-        Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(
-            RosterPath,
+        await WriteRosterAsync(
             """
             { "accounts": [ { "email": "a@example.com", "ciTokenGeneratedOn": "2026-10-06",
               "ciTokenSecret": { "name": "CLAUDE_CODE_OAUTH_TOKEN", "repository": "octo/lane-one" },
               "ciRoles": [ { "prefix": "REVIEWS", "organization": "octo", "tokenSetOn": "2026-10-06" } ] } ] }
-            """,
-            TestContext.Current.CancellationToken);
+            """);
         using RosterFile file = new(_appData);
 
-        RosterEntry stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        RosterEntry stored = await FindAAsync(file);
 
         stored.CiRoles.ShouldBe([new CiRoleAssignment(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 10, 6))]);
     }
@@ -143,7 +146,7 @@ public sealed class RosterFileCiRoleTests : IDisposable
         root["accounts"]![0]!.AsObject().Remove("ciRoles");
         await File.WriteAllTextAsync(RosterPath, root.ToJsonString(), TestContext.Current.CancellationToken);
 
-        RosterEntry stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        RosterEntry stored = await FindAAsync(file);
         stored.CiRoles.ShouldBe([new CiRoleAssignment(new CiRole(string.Empty, CiSecretScope.Repository, "octo/lane-one"), new DateOnly(2026, 10, 6))]);
         stored.CiTokenGeneratedOn.ShouldBe(new DateOnly(2026, 10, 6));
     }
@@ -151,20 +154,17 @@ public sealed class RosterFileCiRoleTests : IDisposable
     [Fact]
     public async Task ARecordedRoleWithNeitherHalfOrABadPrefixIsDropped()
     {
-        Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(
-            RosterPath,
+        await WriteRosterAsync(
             """
             { "accounts": [ { "email": "a@example.com", "ciRoles": [
               { "prefix": "AUTOMATIONS", "organization": "octo" },
               { "prefix": "9LIVES", "organization": "octo", "tokenSetOn": "2026-10-06" },
               { "prefix": "REVIEWS", "organization": "octo", "keySetOn": "2026-10-06" }
             ] } ] }
-            """,
-            TestContext.Current.CancellationToken);
+            """);
         using RosterFile file = new(_appData);
 
-        RosterEntry stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        RosterEntry stored = await FindAAsync(file);
 
         stored.CiRoles.Single().Role.Prefix.ShouldBe("REVIEWS");
     }

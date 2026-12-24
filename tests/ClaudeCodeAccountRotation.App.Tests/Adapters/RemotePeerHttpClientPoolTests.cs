@@ -18,29 +18,23 @@ public sealed class RemotePeerHttpClientPoolTests
     {
         using var keysA = PeerKeyMaterial.Generate();
         using var keysB = PeerKeyMaterial.Generate();
-        RemotePeerConfiguration peerA = MakePeer(_peerId, "Peer A", keysA.PublicBundle.ToPinnedString(), paused: false);
+        RemotePeerConfiguration peerA = MakePeer("Peer A", keysA.PublicBundle.ToPinnedString());
         RemotePeerRegistry registry = new([peerA]);
         using RemotePeerHttpClientPool pool = new(registry);
 
-        Result<HttpClient, string> firstDefault = pool.TryGetClient(peerA, useSyncProbeTimeout: false);
-        Result<HttpClient, string> firstProbe = pool.TryGetClient(peerA, useSyncProbeTimeout: true);
-        firstDefault.IsSuccess.ShouldBeTrue();
-        firstProbe.IsSuccess.ShouldBeTrue();
+        (HttpClient firstDefault, HttpClient firstProbe) = ClientPair(pool, peerA);
 
-        RemotePeerConfiguration peerB = MakePeer(_peerId, "Peer A", keysB.PublicBundle.ToPinnedString(), paused: false);
+        RemotePeerConfiguration peerB = MakePeer("Peer A", keysB.PublicBundle.ToPinnedString());
         registry.Upsert(peerB);
 
-        await Should.ThrowAsync<ObjectDisposedException>(() => firstDefault.Value.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
-        await Should.ThrowAsync<ObjectDisposedException>(() => firstProbe.Value.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
+        await Should.ThrowAsync<ObjectDisposedException>(() => firstDefault.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
+        await Should.ThrowAsync<ObjectDisposedException>(() => firstProbe.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
 
         pool.TryGetClient(peerA, useSyncProbeTimeout: false).IsFailure.ShouldBeTrue();
 
-        Result<HttpClient, string> secondDefault = pool.TryGetClient(peerB, useSyncProbeTimeout: false);
-        Result<HttpClient, string> secondProbe = pool.TryGetClient(peerB, useSyncProbeTimeout: true);
-        secondDefault.IsSuccess.ShouldBeTrue();
-        secondProbe.IsSuccess.ShouldBeTrue();
-        ReferenceEquals(firstDefault.Value, secondDefault.Value).ShouldBeFalse();
-        ReferenceEquals(firstProbe.Value, secondProbe.Value).ShouldBeFalse();
+        (HttpClient secondDefault, HttpClient secondProbe) = ClientPair(pool, peerB);
+        ReferenceEquals(firstDefault, secondDefault).ShouldBeFalse();
+        ReferenceEquals(firstProbe, secondProbe).ShouldBeFalse();
     }
 
     [Fact]
@@ -48,43 +42,34 @@ public sealed class RemotePeerHttpClientPoolTests
     {
         using var keys = PeerKeyMaterial.Generate();
         string pin = keys.PublicBundle.ToPinnedString();
-        RemotePeerConfiguration original = MakePeer(_peerId, "Original", pin, paused: false);
+        RemotePeerConfiguration original = MakePeer("Original", pin);
         RemotePeerRegistry registry = new([original]);
         using RemotePeerHttpClientPool pool = new(registry);
 
-        Result<HttpClient, string> defaultBefore = pool.TryGetClient(original, useSyncProbeTimeout: false);
-        Result<HttpClient, string> probeBefore = pool.TryGetClient(original, useSyncProbeTimeout: true);
-        defaultBefore.IsSuccess.ShouldBeTrue();
-        probeBefore.IsSuccess.ShouldBeTrue();
+        (HttpClient defaultBefore, HttpClient probeBefore) = ClientPair(pool, original);
 
         RemotePeerConfiguration updated = original with { Label = "Renamed", Paused = true };
         registry.Upsert(updated);
 
-        Result<HttpClient, string> defaultAfter = pool.TryGetClient(updated, useSyncProbeTimeout: false);
-        Result<HttpClient, string> probeAfter = pool.TryGetClient(updated, useSyncProbeTimeout: true);
-        defaultAfter.IsSuccess.ShouldBeTrue();
-        probeAfter.IsSuccess.ShouldBeTrue();
-        ReferenceEquals(defaultBefore.Value, defaultAfter.Value).ShouldBeTrue();
-        ReferenceEquals(probeBefore.Value, probeAfter.Value).ShouldBeTrue();
+        (HttpClient defaultAfter, HttpClient probeAfter) = ClientPair(pool, updated);
+        ReferenceEquals(defaultBefore, defaultAfter).ShouldBeTrue();
+        ReferenceEquals(probeBefore, probeAfter).ShouldBeTrue();
     }
 
     [Fact]
     public async Task RemoveDisposesCachedClientsAndFailsClosed()
     {
         using var keys = PeerKeyMaterial.Generate();
-        RemotePeerConfiguration peer = MakePeer(_peerId, "Peer", keys.PublicBundle.ToPinnedString(), paused: false);
+        RemotePeerConfiguration peer = MakePeer("Peer", keys.PublicBundle.ToPinnedString());
         RemotePeerRegistry registry = new([peer]);
         using RemotePeerHttpClientPool pool = new(registry);
 
-        Result<HttpClient, string> defaultClient = pool.TryGetClient(peer, useSyncProbeTimeout: false);
-        Result<HttpClient, string> probeClient = pool.TryGetClient(peer, useSyncProbeTimeout: true);
-        defaultClient.IsSuccess.ShouldBeTrue();
-        probeClient.IsSuccess.ShouldBeTrue();
+        (HttpClient defaultClient, HttpClient probeClient) = ClientPair(pool, peer);
 
         registry.Remove(_peerId).ShouldBeTrue();
 
-        await Should.ThrowAsync<ObjectDisposedException>(() => defaultClient.Value.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
-        await Should.ThrowAsync<ObjectDisposedException>(() => probeClient.Value.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
+        await Should.ThrowAsync<ObjectDisposedException>(() => defaultClient.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
+        await Should.ThrowAsync<ObjectDisposedException>(() => probeClient.GetAsync(new Uri("https://127.0.0.1:1/health"), Token));
 
         pool.TryGetClient(_peerId, useSyncProbeTimeout: false).IsFailure.ShouldBeTrue();
         pool.TryGetClient(_peerId, useSyncProbeTimeout: true).IsFailure.ShouldBeTrue();
@@ -95,7 +80,7 @@ public sealed class RemotePeerHttpClientPoolTests
     public async Task UnparsablePinFailsClosedAndTransportReturnsFailureWithoutUnpinnedFallback()
     {
         using var localKeys = PeerKeyMaterial.Generate();
-        RemotePeerConfiguration invalidPinPeer = MakePeer(_peerId, "CorruptPin", "not-a-valid-pinned-spki", paused: false);
+        RemotePeerConfiguration invalidPinPeer = MakePeer("CorruptPin", "not-a-valid-pinned-spki");
         RemotePeerRegistry registry = new([invalidPinPeer]);
         using RemotePeerHttpClientPool pool = new(registry);
 
@@ -103,16 +88,7 @@ public sealed class RemotePeerHttpClientPoolTests
         poolResult.IsFailure.ShouldBeTrue();
         poolResult.Error.ShouldContain("invalid pinned public key", Case.Insensitive);
 
-        var crypto = new EcdsaEcdhPeerCrypto(localKeys, registry);
-        var transport = new DirectMeshHttpsTransport(
-            crypto,
-            (peer, useSyncProbeTimeout) => pool.TryGetClient(peer, useSyncProbeTimeout),
-            registry,
-            TimeProvider.System);
-
-        Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
-            Token);
+        Result<PeerTransportResponse, string> response = await SendDashboardAsync(pool, registry, localKeys);
         response.IsFailure.ShouldBeTrue();
         response.Error.ShouldContain("no remote peer configured", Case.Insensitive);
     }
@@ -122,34 +98,43 @@ public sealed class RemotePeerHttpClientPoolTests
     {
         using var localKeys = PeerKeyMaterial.Generate();
         using var peerKeys = PeerKeyMaterial.Generate();
-        RemotePeerConfiguration peer = MakePeer(_peerId, "Peer", peerKeys.PublicBundle.ToPinnedString(), paused: false);
+        RemotePeerConfiguration peer = MakePeer("Peer", peerKeys.PublicBundle.ToPinnedString());
         RemotePeerRegistry registry = new([peer]);
         RemotePeerHttpClientPool pool = new(registry);
-        var crypto = new EcdsaEcdhPeerCrypto(localKeys, registry);
-        var transport = new DirectMeshHttpsTransport(
-            crypto,
-            (snapshot, useSyncProbeTimeout) => pool.TryGetClient(snapshot, useSyncProbeTimeout),
-            registry,
-            TimeProvider.System);
-
         pool.Dispose();
 
         Result<HttpClient, string> poolResult = pool.TryGetClient(peer, useSyncProbeTimeout: false);
         poolResult.IsFailure.ShouldBeTrue();
         poolResult.Error.ShouldContain("disposed", Case.Insensitive);
 
-        Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
-            Token);
+        Result<PeerTransportResponse, string> response = await SendDashboardAsync(pool, registry, localKeys);
         response.IsFailure.ShouldBeTrue();
         response.Error.ShouldContain("disposed", Case.Insensitive);
     }
 
-    private static RemotePeerConfiguration MakePeer(MachineId id, string label, string pinnedPublicKey, bool paused) =>
+    private static (HttpClient Default, HttpClient Probe) ClientPair(RemotePeerHttpClientPool pool, RemotePeerConfiguration peer)
+    {
+        Result<HttpClient, string> defaultClient = pool.TryGetClient(peer, useSyncProbeTimeout: false);
+        Result<HttpClient, string> probeClient = pool.TryGetClient(peer, useSyncProbeTimeout: true);
+        defaultClient.IsSuccess.ShouldBeTrue();
+        probeClient.IsSuccess.ShouldBeTrue();
+        return (defaultClient.Value, probeClient.Value);
+    }
+
+    private static async Task<Result<PeerTransportResponse, string>> SendDashboardAsync(RemotePeerHttpClientPool pool, RemotePeerRegistry registry, PeerKeyMaterial localKeys)
+    {
+        var crypto = new EcdsaEcdhPeerCrypto(localKeys, registry);
+        var transport = new DirectMeshHttpsTransport(crypto, (peer, useSyncProbeTimeout) => pool.TryGetClient(peer, useSyncProbeTimeout), registry, TimeProvider.System);
+        return await transport.SendAsync(
+            new PeerTransportRequest(new TargetId(_peerId, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
+            Token);
+    }
+
+    private static RemotePeerConfiguration MakePeer(string label, string pinnedPublicKey) =>
         new(
-            id,
+            _peerId,
             label,
             new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://100.64.0.10:48215"), pinnedPublicKey),
             new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget),
-            paused);
+            Paused: false);
 }

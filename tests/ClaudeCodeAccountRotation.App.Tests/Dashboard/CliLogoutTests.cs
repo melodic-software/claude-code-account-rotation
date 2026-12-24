@@ -18,9 +18,7 @@ public sealed class CliLogoutTests
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+        await SeedLiveAndParkedAsync(factory, cancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         JsonElement before = await DashboardAsync(client, cancellationToken);
@@ -37,30 +35,28 @@ public sealed class CliLogoutTests
         Card(loggedOut, ParkedEmail).GetProperty("canSwitchHere").GetBoolean().ShouldBeFalse();
         Card(loggedOut, ParkedEmail).GetProperty("cliLoggedOut").ValueKind.ShouldBe(JsonValueKind.Null);
         loggedOut.GetProperty("banner").ValueKind.ShouldBe(JsonValueKind.Null);
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        AssertLoggedOnce(factory);
 
-        using HttpResponseMessage refused = await client.PostAsync(SwitchUri(ParkedEmail), content: null, cancellationToken);
-        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
+        JsonObject body = await RefusedSwitchAsync(client, SwitchUri(ParkedEmail), cancellationToken);
         body["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
         body["message"]!.GetValue<string>().ShouldContain("The CLI logged out");
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        AssertLoggedOnce(factory);
 
         factory.Clock.Advance(TimeSpan.FromHours(3));
         JsonElement held = await DashboardAsync(client, cancellationToken);
         Card(held, LiveEmail).GetProperty("cliLoggedOut").GetString().ShouldBe(SameDaySentence);
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        AssertLoggedOnce(factory);
 
         factory.Clock.Advance(TimeSpan.FromDays(1));
         JsonElement dated = await DashboardAsync(client, cancellationToken);
         Card(dated, LiveEmail).GetProperty("cliLoggedOut").GetString().ShouldBe(DatedSentence);
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        AssertLoggedOnce(factory);
 
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
         JsonElement cleared = await DashboardAsync(client, cancellationToken);
         Card(cleared, LiveEmail).GetProperty("cliLoggedOut").ValueKind.ShouldBe(JsonValueKind.Null);
         Card(cleared, ParkedEmail).GetProperty("canSwitchHere").GetBoolean().ShouldBeTrue();
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        AssertLoggedOnce(factory);
 
         factory.Clock.Advance(TimeSpan.FromHours(1));
         await StripTokensAsync(factory, cancellationToken);
@@ -78,9 +74,7 @@ public sealed class CliLogoutTests
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+        await SeedLiveAndParkedAsync(factory, cancellationToken);
         using HttpClient client = factory.CreateClient();
         _ = await DashboardAsync(client, cancellationToken);
 
@@ -98,9 +92,7 @@ public sealed class CliLogoutTests
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+        await SeedLiveAndParkedAsync(factory, cancellationToken);
         using HttpClient client = factory.CreateClient();
         _ = await DashboardAsync(client, cancellationToken);
 
@@ -162,9 +154,7 @@ public sealed class CliLogoutTests
         await StripTokensAsync(factory, cancellationToken);
         JsonElement dashboard = await DashboardAsync(client, cancellationToken);
 
-        dashboard.GetProperty("warnings").EnumerateArray()
-            .Select(static warning => warning.GetString())
-            .ShouldContain(SameDaySentence);
+        Warnings(dashboard).ShouldContain(SameDaySentence);
         dashboard.GetProperty("accounts").GetArrayLength().ShouldBe(0);
         string[] lines = LogoutLines(factory);
         lines.Length.ShouldBe(1);
@@ -186,9 +176,7 @@ public sealed class CliLogoutTests
         await StripTokensAsync(factory, cancellationToken);
         JsonElement dashboard = await DashboardAsync(client, cancellationToken);
 
-        dashboard.GetProperty("warnings").EnumerateArray()
-            .Select(static warning => warning.GetString())
-            .ShouldContain(SameDaySentence);
+        Warnings(dashboard).ShouldContain(SameDaySentence);
         string[] lines = LogoutLines(factory);
         lines.Length.ShouldBe(1);
         lines[0].ShouldContain("Error the CLI logged out");
@@ -202,9 +190,7 @@ public sealed class CliLogoutTests
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         await using AppFactory factory = new();
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+        await SeedLiveAndParkedAsync(factory, cancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         _ = await DashboardAsync(client, cancellationToken);
 
@@ -214,15 +200,10 @@ public sealed class CliLogoutTests
 
         JsonElement dashboard = await DashboardAsync(client, cancellationToken);
         Card(dashboard, LiveEmail).GetProperty("cliLoggedOut").GetString().ShouldBe(SameDaySentence);
-        dashboard.GetProperty("warnings").EnumerateArray()
-            .Select(static warning => warning.GetString())
-            .ShouldNotContain(SameDaySentence);
+        Warnings(dashboard).ShouldNotContain(SameDaySentence);
 
-        using HttpResponseMessage refused = await client.PostAsync(SwitchUri(ParkedEmail), content: null, cancellationToken);
-        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
-        body["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        (await RefusedSwitchAsync(client, SwitchUri(ParkedEmail), cancellationToken))["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
+        AssertLoggedOnce(factory);
     }
 
     [Fact]
@@ -232,33 +213,39 @@ public sealed class CliLogoutTests
         bound.CancelAfter(TimeSpan.FromSeconds(20));
         CancellationToken cancellationToken = bound.Token;
         await using AppFactory factory = new(sharedStore: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
-        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
-        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+        await SeedLiveAndParkedAsync(factory, cancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         _ = await DashboardAsync(client, cancellationToken);
 
         await StripTokensAsync(factory, cancellationToken);
         _ = await DashboardAsync(client, cancellationToken);
 
-        using HttpResponseMessage refused = await client.PostAsync(SideSwitchUri(ParkedEmail), content: null, cancellationToken);
-        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject body = (await refused.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
-        body["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
+        (await RefusedSwitchAsync(client, SideSwitchUri(ParkedEmail), cancellationToken))["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
 
         File.Delete(Path.Combine(factory.LiveDirectory, CredentialFiles.FileName));
-        using HttpResponseMessage removed = await client.PostAsync(SideSwitchUri(ParkedEmail), content: null, cancellationToken);
-        removed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonObject removedBody = (await removed.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
-        removedBody["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
-        AssertLoggedOnce(factory, "the CLI logged out of " + LiveEmail);
+        (await RefusedSwitchAsync(client, SideSwitchUri(ParkedEmail), cancellationToken))["refusal"]!.GetValue<string>().ShouldBe("CliLoggedOut");
+        AssertLoggedOnce(factory);
     }
 
-    private static void AssertLoggedOnce(AppFactory factory, string message)
+    private static async Task SeedLiveAndParkedAsync(AppFactory factory, CancellationToken cancellationToken)
+    {
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", cancellationToken);
+        await factory.WriteStateFileAsync(LiveEmail, cancellationToken);
+        await factory.ParkedProfileAsync(ParkedEmail, "refresh-b", cancellationToken);
+    }
+
+    private static async Task<JsonObject> RefusedSwitchAsync(HttpClient client, Uri switchUri, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage refused = await client.PostAsync(switchUri, content: null, cancellationToken);
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        return (await refused.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
+    }
+
+    private static void AssertLoggedOnce(AppFactory factory)
     {
         string[] lines = LogoutLines(factory);
         lines.Length.ShouldBe(1);
-        lines[0].ShouldContain("Error " + message);
+        lines[0].ShouldContain("Error the CLI logged out of " + LiveEmail);
         lines[0].ShouldNotContain(factory.LiveDirectory);
         lines[0].ShouldNotContain("refresh-");
         lines[0].ShouldNotContain("access-");
@@ -273,6 +260,9 @@ public sealed class CliLogoutTests
 
     private static async Task<JsonElement> DashboardAsync(HttpClient client, CancellationToken cancellationToken) =>
         (await client.GetFromJsonAsync<JsonElement>(new Uri("/api/dashboard", UriKind.Relative), cancellationToken));
+
+    private static IEnumerable<string?> Warnings(JsonElement dashboard) =>
+        dashboard.GetProperty("warnings").EnumerateArray().Select(static warning => warning.GetString());
 
     private static JsonElement Card(JsonElement dashboard, string email) =>
         dashboard.GetProperty("accounts").EnumerateArray().Single(card => card.GetProperty("email").GetString() == email);
