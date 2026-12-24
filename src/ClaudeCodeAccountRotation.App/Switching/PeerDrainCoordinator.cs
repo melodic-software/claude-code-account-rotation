@@ -67,14 +67,15 @@ internal sealed class PeerDrainCoordinator : IDisposable
                 }
             }
 
-            IDisposable? permit = await _gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
-            if (permit is null)
-            {
-                return new PeerDrainPrepareResult(false, null, "another credential change is in progress");
-            }
-
+            IDisposable? permit = null;
             try
             {
+                permit = await _gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+                if (permit is null)
+                {
+                    return new PeerDrainPrepareResult(false, null, "another credential change is in progress");
+                }
+
                 if (await _isJournalOpen(cancellationToken))
                 {
                     return new PeerDrainPrepareResult(false, null, "a switch or import is in flight");

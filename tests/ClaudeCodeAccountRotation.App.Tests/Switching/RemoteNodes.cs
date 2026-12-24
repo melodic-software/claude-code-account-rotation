@@ -1,7 +1,9 @@
+using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -43,6 +45,21 @@ internal static class RemoteNodes
             services.Replace(ServiceDescriptor.Singleton(new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toChild), null, child.Roots.Store)])));
         };
         return server;
+    }
+
+    public static async Task<PeerTransportResponse> SendAsync(
+        DirectMeshHttpsTransport transport,
+        AppFactory server,
+        SideName side,
+        string operation,
+        object? body = null)
+    {
+        byte[] payload = body is null ? [] : JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
+        Result<PeerTransportResponse, string> sent = await transport.SendAsync(
+            new PeerTransportRequest(new TargetId(MachineId.Parse("laptop-01").Value, side), operation, payload, server.Clock.GetUtcNow()),
+            TestContext.Current.CancellationToken);
+        sent.IsSuccess.ShouldBeTrue(sent.IsFailure ? sent.Error : null);
+        return sent.Value;
     }
 
     private static RemotePeerConfiguration Caller(PeerKeyMaterial callerKeys, TimeSpan? commitBudget) =>

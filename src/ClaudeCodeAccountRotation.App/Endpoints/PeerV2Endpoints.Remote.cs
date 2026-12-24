@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -13,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
@@ -41,7 +43,8 @@ internal static partial class PeerV2Endpoints
         QuotaRefresh Refresh,
         RosterFile RosterFile,
         ParkedFamilyHandoffService HandoffService,
-        PeerSyncTrigger SyncTrigger);
+        PeerSyncTrigger SyncTrigger,
+        AppEventBus EventBus);
 
     private static async Task<IResult> RefreshAsync(
         HttpContext http,
@@ -211,6 +214,7 @@ internal static partial class PeerV2Endpoints
             var windows = PreSwitchWindows.From(before);
             services.DashboardState.Publish(current => current with { PreSwitchWindows = windows });
             services.SyncTrigger.NotifyLocalMutation();
+            SwitchEndpoints.PublishLocalSwitch(services.EventBus, outcome.Value.Now.Value, outcome.Value.ParkedAs?.Value);
 
             bool remoteControlWasRunning = remoteControlState.IsFailure || remoteControlState.Value;
             (bool restarted, string? remoteControlWarning) = remoteControlWasRunning
@@ -265,6 +269,7 @@ internal static partial class PeerV2Endpoints
         var windows = PreSwitchWindows.From(before);
         services.DashboardState.Publish(current => current.WithSidePreSwitchWindows(side, windows));
         services.SyncTrigger.NotifyLocalMutation();
+        SideEndpoints.PublishSideSwitch(services.EventBus, side, outcome.Value.Now?.Value ?? email.Value, outcome.Value.ParkedAs?.Value);
         return Results.Ok(new
         {
             machine = services.RuntimeConfig.Machine.Id.Value,
@@ -354,6 +359,8 @@ internal static partial class PeerV2Endpoints
         }
 
         syncTrigger.NotifyLocalMutation();
+        SideEndpoints.PublishSideRelease(
+            http.RequestServices.GetRequiredService<AppEventBus>(), targetSide, releaseOutcome.Value.ParkedAs?.Value);
         return Results.Ok(new
         {
             machine = runtimeConfig.Machine.Id.Value,

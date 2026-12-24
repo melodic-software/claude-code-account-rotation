@@ -8,6 +8,7 @@ using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -360,6 +361,17 @@ public sealed class CrossOsFleetDecouplingTests
         string macToDeskReleaseBody = await macToDesktopWslRelease.Content.ReadAsStringAsync(Token);
         macToDesktopWslRelease.StatusCode.ShouldBe(HttpStatusCode.OK, macToDeskReleaseBody);
         JsonNode.Parse(macToDeskReleaseBody)!.AsObject()["parkedAs"]!.GetValue<string>().ShouldBe("gamma@example.com");
+
+        mesh.Desktop.Services.GetRequiredService<AppEventBus>().Recent()
+            .Where(static evt => (evt.Type is AppEventTypes.AccountSwitched or AppEventTypes.SideChanged) && evt.Payload["machine"] is null)
+            .Select(static evt => evt.Type + " " + evt.Payload.ToJsonString())
+            .ShouldBe(
+            [
+                "account_switched " + new JsonObject { ["scope"] = "local", ["side"] = PeerV2ImportHandler.LocalSideName.Value, ["account"] = BetaEmail, ["previousAccount"] = deskNativeEmail }.ToJsonString(),
+                "account_switched " + new JsonObject { ["scope"] = "side", ["side"] = "wsl", ["account"] = "gamma@example.com", ["previousAccount"] = AlphaEmail }.ToJsonString(),
+                "side_changed " + new JsonObject { ["side"] = "wsl", ["action"] = "switch", ["account"] = "gamma@example.com", ["previousAccount"] = AlphaEmail }.ToJsonString(),
+                "side_changed " + new JsonObject { ["side"] = "wsl", ["action"] = "release", ["previousAccount"] = "gamma@example.com" }.ToJsonString(),
+            ]);
 
         HttpResponseMessage desktopToMacRelease = await desktopClient.PostAsync(
             new Uri("/api/machines/laptop-01/sides/macos/release", UriKind.Relative),

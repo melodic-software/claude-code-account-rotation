@@ -50,12 +50,7 @@ internal static class SideEndpoints
             {
                 state.Publish(current => current with { HandOffBanner = null });
                 syncTrigger.NotifyLocalMutation();
-                _ = eventBus.Publish(AppEventTypes.SideChanged, new JsonObject
-                {
-                    ["side"] = named.Value,
-                    ["action"] = "release",
-                    ["previousAccount"] = outcome.Value.ParkedAs?.Value,
-                });
+                PublishSideRelease(eventBus, named, outcome.Value.ParkedAs?.Value);
             }
             else if (await coordinator.HandOffInFlightAsync(cancellationToken))
             {
@@ -179,20 +174,7 @@ internal static class SideEndpoints
         {
             PublishSideWindows(services.State, named, before, inTransitBanner: null);
             services.SyncTrigger.NotifyLocalMutation();
-            _ = services.EventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
-            {
-                ["scope"] = "side",
-                ["side"] = named.Value,
-                ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
-                ["previousAccount"] = outcome.Value.ParkedAs?.Value,
-            });
-            _ = services.EventBus.Publish(AppEventTypes.SideChanged, new JsonObject
-            {
-                ["side"] = named.Value,
-                ["action"] = "switch",
-                ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
-                ["previousAccount"] = outcome.Value.ParkedAs?.Value,
-            });
+            PublishSideSwitch(services.EventBus, named, outcome.Value.Now?.Value ?? target.Value.Value, outcome.Value.ParkedAs?.Value);
             return View(outcome);
         }
 
@@ -214,6 +196,32 @@ internal static class SideEndpoints
 
         return View(outcome);
     }
+
+    internal static void PublishSideSwitch(AppEventBus eventBus, SideName side, string account, string? previousAccount)
+    {
+        _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+        {
+            ["scope"] = "side",
+            ["side"] = side.Value,
+            ["account"] = account,
+            ["previousAccount"] = previousAccount,
+        });
+        _ = eventBus.Publish(AppEventTypes.SideChanged, new JsonObject
+        {
+            ["side"] = side.Value,
+            ["action"] = "switch",
+            ["account"] = account,
+            ["previousAccount"] = previousAccount,
+        });
+    }
+
+    internal static void PublishSideRelease(AppEventBus eventBus, SideName side, string? previousAccount) =>
+        eventBus.Publish(AppEventTypes.SideChanged, new JsonObject
+        {
+            ["side"] = side.Value,
+            ["action"] = "release",
+            ["previousAccount"] = previousAccount,
+        });
 
     private static async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchWithFleetPullAsync(
         SideSwitchServices services,

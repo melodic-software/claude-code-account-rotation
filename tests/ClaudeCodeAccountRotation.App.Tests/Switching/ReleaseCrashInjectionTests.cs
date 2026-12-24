@@ -27,8 +27,14 @@ public sealed class ReleaseCrashInjectionTests
         using FollowerRoots roots = new();
         RefreshTokenFingerprint fa = await roots.WriteLiveAsync(HeldEmail, "refresh-a", Token);
         string configPath = ImportCrashInjectionTests.WriteFollowerConfig(roots);
+        JsonObject request = new()
+        {
+            ["email"] = HeldEmail,
+            ["fingerprint"] = fa.Sha256Hex,
+            ["exportPath"] = roots.ExportPath(HeldEmail),
+        };
 
-        bool killed = await RunUntilTheCrashAsync(roots, configPath, FollowerProcess.FreePort(), injection, fa);
+        bool killed = await FollowerProcess.RunUntilTheCrashAsync(configPath, injection, request, Token);
         killed.ShouldBeTrue("the injected step never killed the process");
 
         await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
@@ -58,36 +64,4 @@ public sealed class ReleaseCrashInjectionTests
     }
 
     private static bool RemovalHadLanded(string injection) => ImportCrashInjectionTests.SwapHadLanded(injection);
-
-    private static async Task<bool> RunUntilTheCrashAsync(
-        FollowerRoots roots,
-        string configPath,
-        int port,
-        string injection,
-        RefreshTokenFingerprint held)
-    {
-        await using FollowerProcess follower = await FollowerProcess.StartAsync(configPath, port, injection, Token);
-        using HttpClient client = follower.Client();
-        JsonObject request = new()
-        {
-            ["email"] = HeldEmail,
-            ["fingerprint"] = held.Sha256Hex,
-            ["exportPath"] = roots.ExportPath(HeldEmail),
-        };
-
-        using HttpResponseMessage? exported = await FollowerProcess.PostOrDieAsync(client, "/api/import", request, Token);
-        if (follower.HasExited || exported is null)
-        {
-            return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), Token) && follower.ExitCode != 0;
-        }
-
-        exported.IsSuccessStatusCode.ShouldBeTrue(await exported.Content.ReadAsStringAsync(Token));
-        using HttpResponseMessage? committed = await FollowerProcess.PostOrDieAsync(
-            client,
-            "/api/import/commit",
-            new JsonObject { ["email"] = HeldEmail },
-            Token);
-        _ = committed;
-        return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), Token) && follower.ExitCode != 0;
-    }
 }

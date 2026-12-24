@@ -68,6 +68,22 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return follower;
     }
 
+    public static async Task<bool> RunUntilTheCrashAsync(string configPath, string injection, JsonObject request, CancellationToken cancellationToken)
+    {
+        await using FollowerProcess follower = await StartAsync(configPath, FreePort(), injection, cancellationToken);
+        using HttpClient client = follower.Client();
+        using HttpResponseMessage? prepared = await PostOrDieAsync(client, "/api/import", request, cancellationToken);
+        if (!follower.HasExited && prepared is not null)
+        {
+            prepared.IsSuccessStatusCode.ShouldBeTrue(await prepared.Content.ReadAsStringAsync(cancellationToken));
+            JsonObject commit = new() { ["email"] = request["email"]!.DeepClone() };
+            using HttpResponseMessage? committed = await PostOrDieAsync(client, "/api/import/commit", commit, cancellationToken);
+            _ = committed;
+        }
+
+        return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), cancellationToken) && follower.ExitCode != 0;
+    }
+
     public static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
@@ -103,7 +119,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return lines[1].Trim();
     }
 
-    public static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
+    private static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
     {
         using StringContent content = new(body.ToJsonString(), Encoding.UTF8, "application/json");
         try
@@ -120,7 +136,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         }
     }
 
-    public async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
+    private async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(bound);

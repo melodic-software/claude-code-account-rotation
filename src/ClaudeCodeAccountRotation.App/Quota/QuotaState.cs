@@ -359,13 +359,10 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
         AccountEmail account,
         RefreshTokenFingerprint? fingerprint)
     {
-        if (fingerprint is not RefreshTokenFingerprint known)
-        {
-            tracked.Remove(account);
-        }
-        else if (tracked.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, TValue>? families)
-            && families.Remove(known)
-            && families.Count == 0)
+        if (fingerprint is not RefreshTokenFingerprint known
+            || (tracked.TryGetValue(account, out Dictionary<RefreshTokenFingerprint, TValue>? families)
+                && families.Remove(known)
+                && families.Count == 0))
         {
             tracked.Remove(account);
         }

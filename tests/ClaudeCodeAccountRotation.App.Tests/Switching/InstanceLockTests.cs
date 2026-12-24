@@ -63,6 +63,9 @@ public sealed class InstanceLockTests : IDisposable
             second.Error.ShouldContain("an unknown address");
             second.Error.ShouldNotContain(first.Value.Token);
             second.Error.ShouldNotContain("do-not-echo");
+
+            File.WriteAllText(Path.Combine(_appData, InstanceLock.UrlFileName), "http://127.0.0.1:48299");
+            InstanceLock.TryAcquire(_appData, "http://127.0.0.1:48212").Error.ShouldContain("http://127.0.0.1:48299");
         }
     }
 

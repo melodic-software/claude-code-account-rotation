@@ -5,10 +5,8 @@ Releases from v1.0.0 on read the files the previous release wrote. There is no m
 schema bump. Do not edit `config.json`, `roster.json`, or `state/live-owner.json`, and do not
 copy a template over an existing config.
 
-The app calls the GitHub API only through `gh`, for the lane catalog, Check roles, CI secret writes,
-kill-switch toggles, the key-credit reset after a key push, the secret metadata those need, and the
-opt-in `apiKeyAutoRotation` checks, and never to look for releases; the dashboard has no "update
-available" line. Compare `claude-code-account-rotation --version` with
+The app never looks for releases, and the dashboard has no "update available" line. Compare
+`claude-code-account-rotation --version` with
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.
 
 If a tool such as chezmoi installs a pinned release on the machine, raise the pin and let that tool
@@ -29,9 +27,10 @@ has to stop the other side.
    or an Assign roles job is still sending, so the leader was left running: try again once it
    finishes. If a scheduled task starts the
    leader at logon, disable it before the stop and enable it after the start.
-3. **WSL side.** Replace the Linux binary and the wrapper while the follower runs. Rename a new
-   file over each one, as chezmoi does. Do not copy over the running binary: Linux refuses that
-   with "Text file busy". Leave the follower running.
+3. **WSL side.** Run `chmod +x` on the downloaded Linux binary and wrapper: a release download does
+   not keep the executable bit, and neither starts without it. Then replace both while the follower
+   runs. Rename a new file over each one, as chezmoi does. Do not copy over the running binary:
+   Linux refuses that with "Text file busy". Leave the follower running.
 
 What happens after each order:
 

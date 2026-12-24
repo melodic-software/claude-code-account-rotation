@@ -13,20 +13,15 @@ internal sealed class InstanceLock : IDisposable
     public const string UrlFileName = "instance.url";
 
     private readonly FileStream _stream;
-    private readonly string _urlFilePath;
     private readonly byte[] _tokenBytes;
 
-    private InstanceLock(FileStream stream, string lockFilePath, string urlFilePath, byte[] tokenBytes, string token)
+    private InstanceLock(FileStream stream, string urlFilePath, byte[] tokenBytes, string token)
     {
         _stream = stream;
-        _urlFilePath = urlFilePath;
         _tokenBytes = tokenBytes;
-        LockFilePath = lockFilePath;
         UrlFilePath = urlFilePath;
         Token = token;
     }
-
-    public string LockFilePath { get; }
 
     public string UrlFilePath { get; }
 
@@ -66,12 +61,12 @@ internal sealed class InstanceLock : IDisposable
             }
             catch (IOException)
             {
-                return Result<InstanceLock, string>.Failure("another instance is running at " + ReadRunningUrl(urlFilePath) + " (lock file " + lockFilePath + ")");
+                return Result<InstanceLock, string>.Failure("another instance is running at " + (ReadInstanceFile(urlFilePath)?.Url ?? "an unknown address") + " (lock file " + lockFilePath + ")");
             }
 
             WriteInstanceFile(urlFilePath, listenUrl, token);
 
-            InstanceLock acquired = new(stream, lockFilePath, urlFilePath, tokenBytes, token);
+            InstanceLock acquired = new(stream, urlFilePath, tokenBytes, token);
             stream = null;
             return Result<InstanceLock, string>.Success(acquired);
         }
@@ -84,7 +79,7 @@ internal sealed class InstanceLock : IDisposable
     public void PublishListenUrl(string listenUrl)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(listenUrl);
-        WriteInstanceFile(_urlFilePath, listenUrl, Token);
+        WriteInstanceFile(UrlFilePath, listenUrl, Token);
     }
 
     public bool MatchesPresented(string presented)
@@ -99,7 +94,7 @@ internal sealed class InstanceLock : IDisposable
     {
         try
         {
-            File.Delete(_urlFilePath);
+            File.Delete(UrlFilePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -124,49 +119,21 @@ internal sealed class InstanceLock : IDisposable
     public static (string Url, string Token)? ReadRunning(string appDataDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
+        return ReadInstanceFile(Path.Combine(appDataDirectory, UrlFileName)) is { Token.Length: > 0 } running ? running : null;
+    }
+
+    private static (string Url, string Token)? ReadInstanceFile(string path)
+    {
         try
         {
-            string[] lines = File.ReadAllText(Path.Combine(appDataDirectory, UrlFileName)).Split('\n');
+            string[] lines = File.ReadAllText(path).Split('\n');
             string url = lines[0].Trim('\r', ' ', '\t');
             string token = lines.Length > 1 ? lines[1].Trim('\r', ' ', '\t') : string.Empty;
-            return Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttp && token.Length > 0 ? (url, token) : null;
+            return Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttp ? (url, token) : null;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return null;
         }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private static string ReadRunningUrl(string urlFilePath)
-    {
-        try
-        {
-            string line = FirstLine(File.ReadAllText(urlFilePath));
-            if (Uri.TryCreate(line, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttp)
-            {
-                return line;
-            }
-
-            return "an unknown address";
-        }
-        catch (IOException)
-        {
-            return "an unknown address";
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return "an unknown address";
-        }
-    }
-
-    private static string FirstLine(string text)
-    {
-        int newline = text.IndexOf('\n', StringComparison.Ordinal);
-        string line = newline < 0 ? text : text[..newline];
-        return line.Trim('\r', ' ', '\t');
     }
 }

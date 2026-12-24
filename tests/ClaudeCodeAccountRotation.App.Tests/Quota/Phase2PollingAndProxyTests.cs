@@ -18,6 +18,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
@@ -278,6 +279,22 @@ public sealed class Phase2PollingAndProxyTests
         using HttpClient client = factory.CreateClient();
         (await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await client.GetAsync(new Uri("/api/sides", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task WslReconciliationSchedulerCompletesTheCurrentRunWhenDisposedRightAfterATrigger()
+    {
+        await using AppFactory factory = new();
+        WslSwitch coordinator = factory.Services.GetRequiredService<WslSwitch>();
+        DashboardState state = factory.Services.GetRequiredService<DashboardState>();
+
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            using WslReconciliationScheduler scheduler = new(coordinator, state, factory.Clock, NullLogger<WslReconciliationScheduler>.Instance);
+            scheduler.Trigger().ShouldBeTrue();
+            scheduler.Dispose();
+            await scheduler.CurrentRun.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        }
     }
 
     [Fact]
