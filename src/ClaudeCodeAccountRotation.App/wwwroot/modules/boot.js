@@ -19,9 +19,6 @@ import {
   uiPreferencesFromState,
 } from "./store.js";
 import { attachStudioApi, saveServerSettings } from "./studio-api.js";
-
-export { saveServerSettings } from "./studio-api.js";
-
 import { applyUiPreferences, createStudioDrawer, syncActionButtons } from "./studio-drawer.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";

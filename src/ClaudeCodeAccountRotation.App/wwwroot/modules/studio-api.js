@@ -134,7 +134,7 @@ export function smartRotateCi(api, body) {
   );
 }
 
-export function deleteOldCredential(api, path, actionKey) {
+function deleteOldCredential(api, path, actionKey) {
   return api.mutate(
     "/api/old-credentials/delete",
     "POST",

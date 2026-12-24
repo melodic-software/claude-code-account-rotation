@@ -15,7 +15,6 @@ import {
   SECONDS_PER_MINUTE,
   shortSideLabel,
 } from "./format.js";
-import { MACHINE_ID_PATTERN } from "./store.js";
 
 const BUILD_SHA_PATTERN = /^([^+]+)\+([0-9a-f]{10,})$/i;
 const CHIP_HOLDER_PATTERN = /^in use by ([^(\s]+)(?:\s*\((offline)\))?$/i;
@@ -24,7 +23,7 @@ const SHORT_SHA_LENGTH = 7;
 const JUST_NOW_MAX_SECONDS = 5;
 const COMPACT_AGO_HOURS_CAP = 48;
 
-export { isOnlineHolder, MACHINE_ID_PATTERN, peerMachineId, sameEmail, shortSideLabel };
+export { isOnlineHolder, peerMachineId, sameEmail, shortSideLabel };
 
 export function shortVersion(version) {
   const text = String(version || "").trim();
@@ -46,7 +45,7 @@ export function localNativeSideLabel(dashboard) {
   return shortSideLabel(localNativeSideName(dashboard));
 }
 
-export function isNativeSideName(side) {
+function isNativeSideName(side) {
   return NATIVE_SIDE_NAMES.has(normalizeKey(side));
 }
 

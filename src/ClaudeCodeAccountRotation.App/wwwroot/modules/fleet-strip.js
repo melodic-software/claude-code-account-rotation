@@ -32,7 +32,7 @@ import { icon } from "./icons.js";
 import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
 import { meterTicks } from "./roles.js";
 
-export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
+function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
   const nonLive = (accounts || []).filter(
     (account) => !account.roster?.paused && !isActiveOnAnyLane(account, dashboard, sides),
   );

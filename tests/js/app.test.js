@@ -9,9 +9,7 @@ const {
   headroom,
   recommended,
   switchPrompts,
-  promptWording,
   uniqueName,
-  renameLabel,
   nearestLimit,
   tier,
   asOf,
@@ -20,20 +18,46 @@ const {
   ciRoleBadges,
   removedCiRoles,
   changedCiTokenDate,
-  ciTag,
   ciSecretBody,
   repairOffers,
   repairSecrets,
   remoteControlQuestion,
   switchedToast,
-  historyLines,
-  historyReadLines,
-  assignableRoles,
   assignTargets,
   newRoleItem,
   ciPanelWords,
   catalogNotice,
+  assignRows,
+  jobSummary,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const {
+  promptWording,
+  creditsLine,
+  extraDetailLimits,
+  layoutKey,
+  reordered,
+  modelLabel,
+  motionKeys,
+  motionPlan,
+  pickControl,
+  fiveHourSparse,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js");
+const {
+  renameLabel,
+  historyLines,
+  historyReadLines,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/format.js");
+const {
+  ciTag,
+  assignableRoles,
+  limitStopNotice,
+  shows,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/roles.js");
+const {
+  parseView,
+  readView,
+  writeView,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js");
 
 function limit(kind, percent, fields) {
   return Object.assign({ kind, percent, known: true, windowReset: false }, fields);
@@ -2192,7 +2216,6 @@ test("canonical switches render with clear polarity and read-only labels", () =>
 
 const {
   limitStopSources,
-  limitStopNotice,
   limitStopGate,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
@@ -2400,9 +2423,7 @@ const {
   costSettingsBody,
   extraUsageStatus,
   compactNotice,
-  creditsLine,
   typedRoleNeedsKey,
-  extraDetailLimits,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 const KEY_CATALOG = {
@@ -2754,16 +2775,10 @@ test("a stranded card without login flags reads error and offers no login", () =
 const {
   countdown,
   resetTitle,
-  parseView,
-  readView,
-  writeView,
   arrange,
-  shows,
   needsAttention,
   filterCounts,
   fleetSummary,
-  layoutKey,
-  reordered,
   groupOf,
   groupHeading,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
@@ -3289,7 +3304,6 @@ test("the fleet summary counts usable accounts, the 7-day quota they have left, 
 
 const {
   fiveHourShown,
-  modelLabel,
   ciSummary,
   cellReading,
   rowNotices,
@@ -3479,12 +3493,7 @@ test("a best-spare button shows the role alone and keeps the full label for its 
   assert.strictEqual(alertRole("Something else"), "Something else");
 });
 
-const {
-  motionKeys,
-  motionPlan,
-  pickControl,
-  viewAnnouncement,
-} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const { viewAnnouncement } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 test("the reorder motion keys a row by its address and each header by its run, so two runs of one group stay apart", () => {
   const items = [
@@ -3551,7 +3560,6 @@ const {
   usableNow,
   rowStatus,
   localStamps,
-  fiveHourSparse,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 function blocked(email, hours, fields) {
@@ -3744,7 +3752,6 @@ const NO_HALVES = { email: "none@x", roster: { ciRoles: [] } };
 const ASSIGN_ACCOUNTS = [BOTH_HALVES, TOKEN_HALF, NO_HALVES];
 
 test("every role row keeps its current backer until the owner picks an account", () => {
-  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   const rows = assignRows(ASSIGN_ACCOUNTS, roles, []);
   assert.deepStrictEqual(
@@ -3758,10 +3765,7 @@ test("every role row keeps its current backer until the owner picks an account",
 });
 
 test("Set all points every role row at the seed account", () => {
-  const {
-    assignRows,
-    seededChoices,
-  } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const { seededChoices } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   const choices = seededChoices(roles, "token@x");
   assert.deepStrictEqual(choices, ["token@x", "token@x"]);
@@ -3775,7 +3779,6 @@ test("Set all points every role row at the seed account", () => {
 });
 
 test("one account sends every half a role reads, and a token-only role never gets a key half", () => {
-  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   const rows = assignRows(ASSIGN_ACCOUNTS, roles, ["both@x", "both@x"]);
   assert.deepStrictEqual(
@@ -3785,7 +3788,6 @@ test("one account sends every half a role reads, and a token-only role never get
 });
 
 test("a changed row names each half its chosen account has not stored", () => {
-  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   assert.deepStrictEqual(
     assignRows(ASSIGN_ACCOUNTS, roles, ["token@x", "token@x"]).map((row) => row.missing),
@@ -3802,10 +3804,7 @@ test("a changed row names each half its chosen account has not stored", () => {
 });
 
 test("Apply counts the changed rows and stays off with none, or while a changed row lacks a half", () => {
-  const {
-    assignRows,
-    applyState,
-  } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const { applyState } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   const state = (choices) => applyState(assignRows(ASSIGN_ACCOUNTS, roles, choices));
   assert.deepStrictEqual(state([]), { count: 0, text: "Apply 0 changes", disabled: true });
@@ -3828,7 +3827,6 @@ test("Apply counts the changed rows and stays off with none, or while a changed 
 
 test("the batch body sends only changed rows, with cost answers for each account that sends a key", () => {
   const {
-    assignRows,
     batchBody,
     keyAccounts,
   } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
@@ -3883,7 +3881,6 @@ const AUTOMATIONS_BOTH = Object.assign({}, AUTOMATIONS_TOKEN, { keySetOn: "2026-
 
 test("a chosen account that already holds every half its role reads leaves the row unchanged and unsent", () => {
   const {
-    assignRows,
     applyState,
     batchBody,
   } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
@@ -3914,7 +3911,6 @@ test("a chosen account that already holds every half its role reads leaves the r
 });
 
 test("a keyed role whose key another account holds is changed when its token holder is chosen", () => {
-  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const tokenSide = {
     email: "tokenside@x",
     roster: {
@@ -3944,10 +3940,7 @@ test("a keyed role whose key another account holds is changed when its token hol
 });
 
 test("a keyed row sends the halves its Send select names, and a token-only row always sends the token", () => {
-  const {
-    assignRows,
-    SEND_CHOICES,
-  } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const { SEND_CHOICES } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   assert.deepStrictEqual(
     SEND_CHOICES.map((choice) => [choice.value, choice.label]),
@@ -3974,10 +3967,7 @@ test("a keyed row sends the halves its Send select names, and a token-only row a
 });
 
 test("a row blocks Apply only when its account lacks a half the chosen Send includes", () => {
-  const {
-    assignRows,
-    applyState,
-  } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+  const { applyState } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const keyHalf = { email: "key@x", roster: { consoleApiKeySetOn: "2026-11-01", ciRoles: [] } };
   const accounts = ASSIGN_ACCOUNTS.concat([keyHalf]);
   const roles = assignableRoles(accounts, null, ASSIGN_CATALOG);
@@ -3994,7 +3984,6 @@ test("a row blocks Apply only when its account lacks a half the chosen Send incl
 });
 
 test("a row is changed when its account lacks a half the chosen Send includes", () => {
-  const { assignRows } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const roles = assignableRoles(ASSIGN_ACCOUNTS, null, ASSIGN_CATALOG);
   const changed = (send) => assignRows(ASSIGN_ACCOUNTS, roles, ["both@x"], [send])[0].changed;
   assert.strictEqual(changed("token"), false);
@@ -4004,7 +3993,6 @@ test("a row is changed when its account lacks a half the chosen Send includes", 
 
 test("a Key only row sends the key half with its cost answers, and a Token only row asks none", () => {
   const {
-    assignRows,
     batchBody,
     keyAccounts,
   } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
@@ -4087,7 +4075,6 @@ test("each assign job row shows its state and the server's message in a tone", (
 });
 
 test("a finished assign job toasts the applied count, or how many of the rows failed", () => {
-  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const row = (state) => ({ account: "a@x", role: {}, state, message: "" });
   assert.deepStrictEqual(
     jobSummary({ done: true, rows: [row("sent"), row("sent")], failedRows: 0 }),
@@ -4104,7 +4091,6 @@ test("a finished assign job toasts the applied count, or how many of the rows fa
 });
 
 test("a one-row assign job that fails toasts the server's reason, so it outlives the panel", () => {
-  const { jobSummary } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
   const failed = { account: "a@x", role: {}, state: "failed", message: "gh exited 1." };
   const notSent = { account: "a@x", role: {}, state: "notSent", message: "Rate limited." };
   assert.deepStrictEqual(jobSummary({ done: true, rows: [failed], failedRows: 1 }), {

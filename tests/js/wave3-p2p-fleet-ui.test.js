@@ -284,7 +284,9 @@ function makeDashboard(accounts, overrides = {}) {
 }
 
 test("store.js validates machineFilter, showRemoteHolders, and showRemotePeersInRail", async () => {
-  const { DEFAULT_VIEW_V2, parseViewV2 } = await loadMod("store.js");
+  const { DEFAULT_VIEW_V2, parseViewV2 } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js"
+  );
   assert.equal(DEFAULT_VIEW_V2.machineFilter, "all");
   assert.equal(DEFAULT_VIEW_V2.showRemoteHolders, true);
   assert.equal(DEFAULT_VIEW_V2.showRemotePeersInRail, true);
@@ -312,7 +314,7 @@ test("fleet-domain.js handles holders, machine filters, and fleetSyncSummary sta
     matchesMachineFilter,
     peerLabelForMachine,
     sharedHoldersTooltip,
-  } = await loadMod("fleet-domain.js");
+  } = await import("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/fleet-domain.js");
 
   const dashboard = makeDashboard([]);
   assert.equal(peerLabelForMachine("desktop-01", dashboard), "Desktop");

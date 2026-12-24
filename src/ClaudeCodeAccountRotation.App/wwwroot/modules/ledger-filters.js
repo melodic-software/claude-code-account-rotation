@@ -21,7 +21,7 @@ export function resolveEffectiveMachineFilter(machineFilter, dashboard) {
   return exists ? filter : "all";
 }
 
-export function activeFilterCount(state, dashboard) {
+function activeFilterCount(state, dashboard) {
   let count = 0;
   if (state.statusFilter !== "all") {
     count += 1;

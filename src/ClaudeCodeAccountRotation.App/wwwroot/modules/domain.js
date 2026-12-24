@@ -94,7 +94,7 @@ function unknownWindow(account) {
   return missing ? missing[1] : null;
 }
 
-export function current(account, at) {
+function current(account, at) {
   const age = usageAge(account, at);
   return age !== null && age <= STALE_SECONDS && unknownWindow(account) === null;
 }
@@ -115,7 +115,7 @@ export function recommended(accounts, takes, at) {
   return usableFor(accounts, takes).find((account) => current(account, at)) || null;
 }
 
-export function unverified(accounts, takes, at) {
+function unverified(accounts, takes, at) {
   return usableFor(accounts, takes).find((account) => !current(account, at)) || null;
 }
 

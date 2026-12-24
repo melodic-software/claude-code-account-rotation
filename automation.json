@@ -13,12 +13,7 @@
       "commentLintMaxFindings": 0
     },
     "staticAnalysis": {
-      "mode": "enforcing",
-      "tools": {
-        "knip": {
-          "mode": "auto"
-        }
-      }
+      "mode": "enforcing"
     },
     "codeql": {
       "languages": ["actions", "csharp", "javascript-typescript"]

@@ -15,13 +15,7 @@ const {
 } = require("./wave4-test-harness.js");
 
 const {
-  VIEW_KEY_V1,
-  VIEW_KEY_V2,
   DEFAULT_VIEW_V2,
-  parseViewV2,
-  migrateV1ToV2,
-  readViewV2,
-  writeViewV2,
   createStore,
   elapsedWeekPercent,
   isBurnNow,
@@ -30,10 +24,20 @@ const {
   matchesSearch,
   liveHoldersMap,
   smartFillAssignments,
-  assignableRoles,
   extraUsageStatus,
   oldCredentialLine,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const {
+  VIEW_KEY_V1,
+  VIEW_KEY_V2,
+  parseViewV2,
+  migrateV1ToV2,
+  readViewV2,
+  writeViewV2,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js");
+const {
+  assignableRoles,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/roles.js");
 
 test("ccar.view.v2 validates all fields, rejects unknown values, and drops foreign keys", () => {
   assert.deepEqual(parseViewV2(null), DEFAULT_VIEW_V2);

@@ -147,7 +147,7 @@ async function withFakeDom(fn) {
 test("notices resolve old-credential paths against GET /api/old-credentials and surface exact refusal reasons", async () => {
   await withFakeDom(async () => {
     const { normalizeOldCredentialPath, resolveOldCredentialPath, renderActionableNotices } =
-      await loadMod("notices.js");
+      await import("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/notices.js");
 
     assert.equal(
       normalizeOldCredentialPath(
@@ -218,7 +218,9 @@ test("notices resolve old-credential paths against GET /api/old-credentials and 
 test("assign-view passes allowLiveOverlap based on assignGuard, boot saveServerSettings checks both endpoints with settings:save lock, and store clamps align with backend", async () => {
   const { batchBody } = await loadMod("assign-logic.js");
   const { parseAutomationPolicy, DEFAULT_VIEW_V2 } = await loadMod("store.js");
-  const { saveServerSettings } = await loadMod("boot.js");
+  const { saveServerSettings } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/studio-api.js"
+  );
 
   const highPolicy = parseAutomationPolicy({
     staleThresholdMinutes: 1440,
@@ -505,7 +507,9 @@ test("notices show index of total, burn alerts scope Smart rotate CI per account
 });
 
 test("smartRotateCi toasts total failure, partial failure, rate limit, dry-run, and non-rotated states accurately", async () => {
-  const { smartRotateCi } = await loadMod("studio-api.js");
+  const { smartRotateCi } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/studio-api.js"
+  );
   const cases = [
     {
       label: "total failure",

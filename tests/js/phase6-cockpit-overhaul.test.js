@@ -224,7 +224,7 @@ function bootAppHarness(fetchHandler, options = {}) {
 
 test("selectedMachine defaults to local, scopes fleet strip (2-up) and matrix columns while preserving full roster and cross-machine badges", async () => {
   const { DEFAULT_VIEW_V2, parseViewV2, uiPreferencesFromState, statePatchFromUiPreferences } =
-    await loadMod("store.js");
+    await import("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js");
   assert.equal(DEFAULT_VIEW_V2.selectedMachine, "local");
   assert.equal(DEFAULT_VIEW_V2.preset, "anthropic");
   assert.equal(DEFAULT_VIEW_V2.accentHue, 38);
@@ -658,7 +658,9 @@ test("Sentence-case diagnostic dictionary prevents raw PascalCase leakage and le
 
 test("actionable Notices parse quarantine paths with Inspect path toggle and 1-click Delete old credential", async () => {
   await withFakeDom(async () => {
-    const { parseNotice, renderActionableNotices } = await loadMod("notices.js");
+    const { parseNotice, renderActionableNotices } = await import(
+      "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/notices.js"
+    );
     const rawWarning =
       "Superseded token family quarantined for alice@example.com at /tmp/ccar-test/quarantine/superseded/alice@example.com/7376710642f1/.credentials.json";
     const parsed = parseNotice(rawWarning, 0);

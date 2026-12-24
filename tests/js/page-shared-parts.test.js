@@ -11,13 +11,17 @@ const {
   makeSampleDashboard,
 } = require("./wave4-test-harness.js");
 const {
-  creditsLine,
   creditsValue,
   historyEntryParts,
-  historyLines,
   keyAccounts,
   oldCredentialQuestion,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const {
+  creditsLine,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js");
+const {
+  historyLines,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/format.js");
 
 const loadMod = (name) => import(pathToFileURL(path.join(WWWROOT, "modules", name)).href);
 

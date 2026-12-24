@@ -23,7 +23,8 @@ const BASH_SKIP_REASON =
       ? false
       : "bash is unavailable in PATH";
 
-const PWSH_SKIP_REASON = hasCommand("pwsh") ? false : "pwsh is unavailable in PATH";
+const PWSH = "pwsh";
+const PWSH_SKIP_REASON = hasCommand(PWSH) ? false : `${PWSH} is unavailable in PATH`;
 
 test("Claude Code hook suite passes via hooks/claude-code/test-hooks.sh", {
   skip: BASH_SKIP_REASON,
@@ -72,7 +73,7 @@ test("PowerShell claude-loop-wrapper.ps1 binds -ClaudeFlags, single positional p
     const noInstLiteral = path.join(tmpDir, "missing.url").replaceAll("'", "''");
 
     const flagged = spawnSync(
-      "pwsh",
+      PWSH,
       [
         "-NoProfile",
         "-NonInteractive",
@@ -84,7 +85,7 @@ test("PowerShell claude-loop-wrapper.ps1 binds -ClaudeFlags, single positional p
     assert.equal(flagged.status, 0, `${flagged.stdout}\n${flagged.stderr}`);
 
     const positional = spawnSync(
-      "pwsh",
+      PWSH,
       [
         "-NoProfile",
         "-NonInteractive",
@@ -96,7 +97,7 @@ test("PowerShell claude-loop-wrapper.ps1 binds -ClaudeFlags, single positional p
     assert.equal(positional.status, 0, `${positional.stdout}\n${positional.stderr}`);
 
     const ambiguous = spawnSync(
-      "pwsh",
+      PWSH,
       [
         "-NoProfile",
         "-NonInteractive",

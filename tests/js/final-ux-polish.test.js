@@ -9,11 +9,13 @@ const {
   DEFAULT_VIEW_V2,
   creditsValue,
   isBurnNow,
-  isCooldownBudgetSkip,
   isRefreshError,
   needsAttention,
   rowNotices,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const {
+  isCooldownBudgetSkip,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js");
 
 function makeAccount(email, overrides = {}) {
   return {
