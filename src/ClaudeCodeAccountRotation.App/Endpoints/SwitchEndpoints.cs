@@ -155,13 +155,7 @@ internal static class SwitchEndpoints
         services.Telemetry.RecordSwitch("local", succeeded: true, Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds);
 
         SwitchOutcome done = outcome.Value;
-        _ = services.EventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
-        {
-            ["scope"] = "local",
-            ["side"] = PeerV2ImportHandler.LocalSideName.Value,
-            ["account"] = done.Now.Value,
-            ["previousAccount"] = done.ParkedAs?.Value,
-        });
+        PublishLocalSwitch(services.EventBus, done.Now.Value, done.ParkedAs?.Value);
         (bool restarted, string? warning) = remoteControlWasRunning
             ? await RestartRemoteControlAsync(services.RemoteControl, done, startIfStopped: remoteControlState.IsSuccess)
             : (false, null);
@@ -175,6 +169,15 @@ internal static class SwitchEndpoints
             restarted,
             warning));
     }
+
+    internal static void PublishLocalSwitch(AppEventBus eventBus, string account, string? previousAccount) =>
+        eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+        {
+            ["scope"] = "local",
+            ["side"] = PeerV2ImportHandler.LocalSideName.Value,
+            ["account"] = account,
+            ["previousAccount"] = previousAccount,
+        });
 
     private static string? CliError(Result<ClaudeAuthStatus, string> verification)
     {

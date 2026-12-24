@@ -575,6 +575,29 @@ test("client-telemetry mints W3C traceparent, splits batches across 16KB cap, fl
   telemetry.stop();
 });
 
+test("client-telemetry sends the events left in the queue after a send throws", async () => {
+  const { createClientTelemetry } = await loadMod("ui/client-telemetry.js");
+  const sent = [];
+  let calls = 0;
+  const telemetry = createClientTelemetry({
+    flushMs: TELEMETRY_TEST_FLUSH_MS,
+    maxBatch: 1,
+    win: null,
+    doc: null,
+    sendBatch: (body) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error("offline");
+      }
+      sent.push(JSON.parse(body).events[0].summary);
+    },
+  });
+  telemetry.recordToast("first");
+  telemetry.recordToast("second");
+  await new Promise((resolve) => setTimeout(resolve, TELEMETRY_TEST_FLUSH_MS * 8));
+  assert.deepEqual(sent, ["second"]);
+});
+
 test("refreshLiveAgoNodes updates elapsed text while preserving prefix and suffix across views", async () => {
   await withFakeDom({ matches: matchSelector }, async (fakeDocument) => {
     const { refreshLiveAgoNodes } = await loadMod("dom.js");

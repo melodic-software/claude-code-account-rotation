@@ -338,13 +338,10 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         {
             foreach (JsonObject item in JsonText.Objects(root["buckets"]))
             {
-                if (item["day"]?.GetValue<string>() is string dayText
-                    && DateOnly.TryParseExact(dayText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
-                    && item["role"]?.GetValue<string>() is string role
-                    && !string.IsNullOrWhiteSpace(role))
+                if (JsonText.Date(item, "day") is DateOnly day && JsonText.NonBlank(item, "role") is string role)
                 {
-                    double delta = item["deltaPercent"]?.GetValue<double>() ?? 0.0;
-                    int runs = item["runs"]?.GetValue<int>() ?? 0;
+                    double delta = JsonText.Number(item, "deltaPercent") ?? 0.0;
+                    int runs = JsonText.Int(item, "runs") ?? 0;
                     _buckets[(day, NormalizeRole(role))] = new DailyBucket(delta, runs);
                 }
             }
@@ -358,11 +355,11 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
                         continue;
                     }
 
-                    double percent = mark["weeklyPercent"]?.GetValue<double>() ?? 0.0;
-                    DateTimeOffset? resetsAt = PeerSyncJson.ParseInstant(mark["weeklyResetsAt"]?.GetValue<string>());
-                    DateTimeOffset capturedAt = PeerSyncJson.ParseInstant(mark["capturedAt"]?.GetValue<string>()) ?? DateTimeOffset.MinValue;
+                    double percent = JsonText.Number(mark, "weeklyPercent") ?? 0.0;
+                    DateTimeOffset? resetsAt = JsonText.Instant(mark, "weeklyResetsAt");
+                    DateTimeOffset capturedAt = JsonText.Instant(mark, "capturedAt") ?? DateTimeOffset.MinValue;
                     IReadOnlyList<string>? roles = mark["roles"] is JsonArray rolesArray
-                        ? [.. rolesArray.Select(static n => n?.GetValue<string>()).Where(static r => !string.IsNullOrWhiteSpace(r)).Select(static r => NormalizeRole(r!))]
+                        ? [.. PeerSyncJson.ParseStringList(rolesArray).Select(NormalizeRole)]
                         : null;
                     _watermarks[email] = new AccountWatermark(percent, resetsAt, capturedAt, roles);
                 }
@@ -372,12 +369,11 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
 
     private async Task PersistAsync(CancellationToken cancellationToken)
     {
-        JsonObject doc = BuildDocument();
         await _gate.WaitAsync(cancellationToken);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            await AtomicJsonFile.WriteAsync(_path, doc, cancellationToken);
+            await AtomicJsonFile.WriteAsync(_path, BuildDocument(), cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
