@@ -5,10 +5,8 @@ Releases from v1.0.0 on read the files the previous release wrote. There is no m
 schema bump. Do not edit `config.json`, `roster.json`, or `state/live-owner.json`, and do not
 copy a template over an existing config.
 
-The app calls the GitHub API only through `gh`, for the lane catalog, Check roles, CI secret writes,
-kill-switch toggles, the key-credit reset after a key push, the secret metadata those need, and the
-opt-in `apiKeyAutoRotation` checks, and never to look for releases; the dashboard has no "update
-available" line. Compare `claude-code-account-rotation --version` with
+The app never looks for releases, and the dashboard has no "update available" line. Compare
+`claude-code-account-rotation --version` with
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.
 
 If a tool such as chezmoi installs a pinned release on the machine, raise the pin and let that tool
