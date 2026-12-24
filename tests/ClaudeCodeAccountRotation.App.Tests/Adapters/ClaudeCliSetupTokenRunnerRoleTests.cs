@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>What Generate CI token records on the roster: the role's token half, to the instant.</summary>
 public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
 {
     private static readonly DateTimeOffset _now = new(2026, 10, 20, 12, 0, 0, TimeSpan.Zero);
@@ -113,7 +112,6 @@ public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
         Directory.CreateDirectory(path);
     }
 
-    /// <summary>A fixed clock whose local zone is UTC, so the day it reads is the same on every machine.</summary>
     private sealed class UtcClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

@@ -44,7 +44,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
 
     private static JsonObject AccountJson(string email) => new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };
 
-    /// <summary>A temporary file name in the shape <c>AtomicBytesFile</c> forms it.</summary>
     private static string TemporaryName(string intendedFileName) =>
         "." + intendedFileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
@@ -1043,7 +1042,6 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : "");
     }
 
-    /// <summary>What the coordinator's L2 leaves behind: the account's pair renamed into the other side's mailbox.</summary>
     private async Task ClaimIntoTheWslMailboxAsync(string email)
     {
         string mailbox = FileSystemCredentialPairStore.MailboxPath(_profilesRoot, SideName.Wsl);
@@ -1135,20 +1133,12 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         reconciled.StaleRecord.ShouldBeTrue();
     }
 
-    /// <summary>
-    /// Forwards to the real store. <see cref="AfterPark"/> is the seam a request
-    /// abort needs. <see cref="AfterParkAsync"/> is awaited in that same place,
-    /// after the park rename and before this method returns, which is while the
-    /// switch still holds the mutation gate and before the unpark.
-    /// </summary>
     private sealed class DelegatingPairStore(ICredentialPairStore inner) : ICredentialPairStore
     {
         public Action? AfterPark { get; init; }
 
-        /// <summary>Awaited after the park, still inside the gate, so a test can hold that window open.</summary>
         public Func<Task>? AfterParkAsync { get; init; }
 
-        /// <summary>Runs just before the unpark rename: the seam a crash between the record write and the move needs.</summary>
         public Action? BeforeUnpark { get; init; }
 
         public Task<CredentialPair?> ReadLiveAsync(CancellationToken cancellationToken) => inner.ReadLiveAsync(cancellationToken);

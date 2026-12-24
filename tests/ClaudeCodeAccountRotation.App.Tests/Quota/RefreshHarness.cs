@@ -9,19 +9,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// One refresh engine over a temp layout: the real credential store, the real
-/// budget, the real recovery files, the real switch executor, and scripted
-/// doubles for the two things that would otherwise leave this machine. Nothing
-/// here touches the operator's live directories and no test reaches the network.
-/// <para>
-/// The clock is frozen and moved by hand, and the pacer records rather than
-/// waits, so a pass that spends a minute of its own time costs the test
-/// microseconds. Every expiry a test sets up is derived from
-/// <see cref="Clock"/>: the credential fixture's defaults come from the wall
-/// clock, which means nothing to an engine reading a frozen one.
-/// </para>
-/// </summary>
 internal sealed class RefreshHarness : IDisposable
 {
     private readonly PeerRegistry? _peers;
@@ -85,7 +72,6 @@ internal sealed class RefreshHarness : IDisposable
             liveUsage: LiveUsage);
     }
 
-    /// <summary>How long this harness's engine waits for the mutation gate before it gives the turn up.</summary>
     public static TimeSpan GateWait => TimeSpan.FromMilliseconds(50);
 
     public string Root { get; }
@@ -98,7 +84,6 @@ internal sealed class RefreshHarness : IDisposable
 
     public string AppData { get; }
 
-    /// <summary>The shared store's slot reader, off unless the harness was built with it on.</summary>
     public SharedStoreSlots Slots { get; }
 
     public TestClock Clock { get; } = new(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
@@ -129,7 +114,6 @@ internal sealed class RefreshHarness : IDisposable
 
     public RefreshBudget Budget { get; }
 
-    /// <summary>The real cache file under this harness's app data, so a pass's saves are the ones a test reads back.</summary>
     public UsageSnapshotCache Cache { get; }
 
     public QuotaRefresh Engine { get; }
@@ -138,20 +122,14 @@ internal sealed class RefreshHarness : IDisposable
 
     public RecordingLogger<RecoveryFiles> RecoveryLog { get; } = new();
 
-    /// <summary>An access token the endpoint would reject: the ordinary state of a parked pair.</summary>
     public DateTimeOffset Expired => Clock.GetUtcNow() - TimeSpan.FromHours(1);
 
-    /// <summary>An access token still good, so the pass reads without refreshing first.</summary>
     public DateTimeOffset Valid => Clock.GetUtcNow() + TimeSpan.FromHours(1);
 
     public static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
 
     public string FolderFor(string email) => Path.Combine(ProfilesRoot, email);
 
-    /// <summary>
-    /// Parks one account with a credential pair and a profile, both expiries
-    /// stated outright.
-    /// </summary>
     public async Task<string> ParkAsync(
         string email,
         string refreshToken,
@@ -180,7 +158,6 @@ internal sealed class RefreshHarness : IDisposable
     public Task AddToRosterAsync(string email, CancellationToken cancellationToken) =>
         _roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(email), null, null, null, Paused: false, null)), cancellationToken);
 
-    /// <summary>What the state file says is live, which is the only thing that decides it.</summary>
     public Task WriteLiveIdentityAsync(string email, CancellationToken cancellationToken) =>
         File.WriteAllTextAsync(
             StateFilePath,
@@ -193,7 +170,6 @@ internal sealed class RefreshHarness : IDisposable
             CredentialFiles.Shape(refreshToken, accessTokenExpiresAt, Clock.GetUtcNow().AddDays(28)).ToJsonString(),
             cancellationToken);
 
-    /// <summary>The parked credential file as it now stands on disk, for the assertions about what a write-back changed.</summary>
     public static async Task<JsonObject> ParkedOAuthAsync(string folder, CancellationToken cancellationToken) =>
         JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), cancellationToken))!
             .AsObject()["claudeAiOauth"]!

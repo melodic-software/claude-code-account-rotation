@@ -5,7 +5,6 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
 public sealed class UsageResponseParserTests
 {
-    /// <summary>Spike 01's recorded response shape, codenamed null buckets included.</summary>
     private static JsonDocument Spike01() =>
         JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "usage-response-spike01.json")));
 

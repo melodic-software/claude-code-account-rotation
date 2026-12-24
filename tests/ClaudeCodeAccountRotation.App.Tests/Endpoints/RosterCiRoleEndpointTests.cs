@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>Editing an account's CI roles by hand, and how the dashboard shows them.</summary>
 public sealed class RosterCiRoleEndpointTests
 {
     private const string LiveEmail = "live@example.com";

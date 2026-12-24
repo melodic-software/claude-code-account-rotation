@@ -5,12 +5,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// Routing across organization, enterprise, and repository scopes through
-/// <see cref="GitHubScopeTarget"/> and <see cref="ActionsScopePath"/> in
-/// <see cref="GhApiReads"/>, <see cref="GhVariableWriter"/>, and
-/// <see cref="GhSecretWriter"/>.
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class GitHubScopeTargetRoutingTests : IDisposable
 {

@@ -3,12 +3,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
-/// <summary>
-/// Pins the one conversion that lets the tee's two windows travel the same road
-/// as an on-demand read. The card model is driven by the generic limits array,
-/// so a snapshot that stayed a shape of its own would need a second renderer and
-/// a second set of rules for what "unknown" means.
-/// </summary>
 public sealed class UsageSnapshotTests
 {
     private static readonly AccountEmail _account = new("dev.a@example.com");

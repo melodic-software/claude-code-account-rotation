@@ -7,13 +7,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The lane catalog read through the contents API. Answers follow GitHub's
-/// documented "Get repository content" shape for a file: <c>type</c>
-/// <c>file</c>, <c>encoding</c> <c>base64</c>, and the base64 <c>content</c>
-/// wrapped at 60 characters
-/// (https://docs.github.com/en/rest/repos/contents#get-repository-content).
-/// </summary>
 public sealed class GhApiReaderCatalogTests
 {
     private const string Catalog = """
@@ -22,6 +15,7 @@ public sealed class GhApiReaderCatalogTests
           "category": "intake", "lanes": [] } ] }
         """;
 
+    // Response body: https://docs.github.com/en/rest/repos/contents#get-repository-content
     private static JsonObject File(string text)
     {
         string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));

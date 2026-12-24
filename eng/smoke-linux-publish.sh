@@ -7,7 +7,10 @@ cd "$repository_root"
 work="$(mktemp -d)"
 follower_pid=""
 cleanup() {
-  [[ -n "$follower_pid" ]] && kill "$follower_pid" 2>/dev/null
+  if [[ -n "$follower_pid" ]]; then
+    kill "$follower_pid" 2>/dev/null || true
+    wait "$follower_pid" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT

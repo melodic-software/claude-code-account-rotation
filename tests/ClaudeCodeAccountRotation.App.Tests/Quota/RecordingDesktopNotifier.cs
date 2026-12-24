@@ -3,7 +3,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>A desktop that records each notification instead of showing it, failing when told to.</summary>
 internal sealed class RecordingDesktopNotifier : IDesktopNotifier
 {
     private readonly Lock _mutex = new();

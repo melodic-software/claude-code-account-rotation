@@ -5,22 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The kill-switch PATCH: the value of one organization variable plus the
-/// visibility read back before it, never <c>gh variable set</c>, never a
-/// repository or environment path, one at a time a second apart, and a 404
-/// told apart from a rate limit.
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class GhVariableWriterTests : IDisposable
 {
-    /// <summary>
-    /// The 404 body GitHub returned to <c>gh api -i --method GET</c> for an
-    /// organization variable in an organization that does not exist (gh 2.x,
-    /// 2026-10-21), headers dropped, as gh prints it without <c>--include</c>:
-    /// the body on standard output, the status on standard error, exit 1. A
-    /// GET, not a PATCH: the tests never send a write to GitHub.
-    /// </summary>
     private const string Recorded404Body =
         "{\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/actions/variables#get-an-organization-variable\",\"status\":\"404\"}";
 
@@ -187,7 +174,6 @@ public sealed class GhVariableWriterTests : IDisposable
         (at[2] - at[1]).ShouldBeGreaterThanOrEqualTo(1_000_000_000L);
     }
 
-    /// <summary>A gh that appends its arguments to <paramref name="calls"/>, then runs <paramref name="then"/>.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private string StandIn(string calls, string then) =>
         StandInScripts.WriteShell(Path.Combine(_root, "gh"), "echo \"$*\" >> '" + calls + "'\n" + then);

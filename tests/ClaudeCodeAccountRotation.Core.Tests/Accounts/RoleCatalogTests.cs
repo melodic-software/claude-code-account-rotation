@@ -2,7 +2,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
-/// <summary>Roles derived from an organization's secret names, as the plan's acceptance lists them.</summary>
 public sealed class RoleCatalogTests
 {
     private static readonly DateTimeOffset _updated = new(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);

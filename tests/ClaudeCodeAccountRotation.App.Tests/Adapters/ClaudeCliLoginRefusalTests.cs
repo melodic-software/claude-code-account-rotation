@@ -7,7 +7,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>What the login runner says when it refuses a session login, a sign-in code, or a child that printed no URL.</summary>
 public sealed class ClaudeCliLoginRefusalTests : IDisposable
 {
     private const string Account = "parked@example.com";

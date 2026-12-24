@@ -5,11 +5,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// Every row of the follower's crash table, driven by writing the journal and
-/// the files a crash at that step would have left and asserting what a fresh
-/// reconciliation does with them.
-/// </summary>
 public sealed class ImportReconcilerTests : IDisposable
 {
     private const string OutgoingEmail = "a@example.com";
@@ -85,11 +80,6 @@ public sealed class ImportReconcilerTests : IDisposable
         (await _roots.NonStagingFilesHoldingAsync(fb, Token)).Count.ShouldBe(1);
     }
 
-    /// <summary>
-    /// A live file that does not parse as a pair is not an absent one: it may
-    /// still hold a refresh token. A release at Exported over it unwinds, and
-    /// the file stays exactly as it was.
-    /// </summary>
     [Fact]
     public async Task AReleaseAtExportedOverALiveFileThatIsNotAPairUnwindsRatherThanFinishing()
     {
@@ -105,11 +95,6 @@ public sealed class ImportReconcilerTests : IDisposable
         File.Exists(_roots.ExportPath(OutgoingEmail)).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// A logout holds no refresh token, so it finishes like an absent file.
-    /// Whether the logout revoked the pair is not known, and the export may be
-    /// the only valid copy of the login, so it is kept for the leader to park.
-    /// </summary>
     [Fact]
     public async Task AReleaseAtExportedOverALoggedOutLiveFileFinishesAndKeepsTheExport()
     {

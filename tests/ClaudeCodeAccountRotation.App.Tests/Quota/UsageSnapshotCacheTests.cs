@@ -5,19 +5,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The file that lets a card keep its numbers across a restart. The operator
-/// restarts the tool to install a build, and a pass costs the rate window, so
-/// the alternative to this file is ten cards reading "unknown" until the window
-/// pays for them again.
-/// <para>
-/// Two properties matter more than the round trip itself. The file holds
-/// percentages and instants and nothing else, because it is a second on-disk
-/// artifact written beside credential files and must never become one; and
-/// every read of it is tolerant, because it is read at startup, where an
-/// unreadable file must cost its own contents rather than the tool.
-/// </para>
-/// </summary>
 public sealed class UsageSnapshotCacheTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -146,7 +133,6 @@ public sealed class UsageSnapshotCacheTests
     private static UsageSnapshot Snapshot(string email, DateTimeOffset capturedAt, params UsageLimit[] limits) =>
         new(Email(email), capturedAt, QuotaSource.OnDemandRefresh, limits, new ExtraUsageState(IsEnabled: true, "not_configured", SpendLimitReached: false));
 
-    /// <summary>One cache over a temp app-data directory, deleted with the test.</summary>
     private sealed class CacheFixture : IDisposable
     {
         public CacheFixture()
@@ -166,10 +152,8 @@ public sealed class UsageSnapshotCacheTests
 
         public UsageSnapshotCache Cache { get; }
 
-        /// <summary>The file the cache owns, for the facts about what is in it and what a torn one does.</summary>
         public string FilePath => Path.Combine(Root, "state", UsageSnapshotCache.FileName);
 
-        /// <summary>Puts bytes in the cache's place that the cache did not write: a torn file, or one edited by hand.</summary>
         public async Task WriteRawAsync(string content)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);

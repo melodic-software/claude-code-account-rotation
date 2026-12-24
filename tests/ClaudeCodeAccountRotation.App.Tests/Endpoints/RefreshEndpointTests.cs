@@ -15,16 +15,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The two refresh routes through the whole host: the same-origin guards, the
-/// two 409 refusals, and one real pass end to end, with the socket underneath
-/// both outbound clients scripted so nothing leaves this machine.
-/// <para>
-/// Every instant here is derived from the factory's frozen clock. The host reads
-/// that clock to decide whether an access token has expired and how long a
-/// lockout still has to run, so a wall-clock expiry would mean nothing to it.
-/// </para>
-/// </summary>
 public sealed class RefreshEndpointTests
 {
     private const string LiveEmail = "a@example.com";
@@ -210,10 +200,6 @@ public sealed class RefreshEndpointTests
         card["refresh"]!["state"]!.GetValue<string>().ShouldBe("session-will-refresh");
     }
 
-    /// <summary>
-    /// The live account's card is filled from the CLI's answer when it gives a
-    /// fresh one, and nothing of the tool's own reaches the usage endpoint (#220).
-    /// </summary>
     [Fact]
     public async Task ARefreshOfTheLiveAccountIsReadThroughTheCli()
     {
@@ -632,17 +618,9 @@ public sealed class RefreshEndpointTests
                 .ClaimingToken(new CiRole(prefix, CiSecretScope.Organization, "octo"), new DateOnly(2026, 9, 1), setAt: null)),
             TestContext.Current.CancellationToken);
 
-    /// <summary>The usage answer below with its 7-day figure replaced.</summary>
     private static string Usage(int weekly) =>
         UsageResponse.Replace("\"percent\": 20,", "\"percent\": " + weekly.ToString(CultureInfo.InvariantCulture) + ",", StringComparison.Ordinal);
 
-    /// <summary>
-    /// One live account whose pair is expired unless asked otherwise (so a pass
-    /// over it sends nothing) and one parked account. Both credential files are written here rather than
-    /// through the factory's helper because both expiries have to come from the
-    /// frozen clock: the fixture's own defaults are wall-clock and mean nothing to
-    /// a host four days behind them.
-    /// </summary>
     private static async Task<AppFactory> LiveAndParkedAsync(CancellationToken cancellationToken, bool parkedExpired = false, bool liveExpired = true)
     {
         AppFactory factory = new();
@@ -675,11 +653,6 @@ public sealed class RefreshEndpointTests
     private static async Task<JsonNode> DashboardAsync(HttpClient client) =>
         (await client.GetFromJsonAsync<JsonNode>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
 
-    /// <summary>
-    /// The rotation the token host answers with. The tokens carry the
-    /// <c>refresh-</c> and <c>access-</c> prefixes every secrets assertion in this
-    /// repository looks for, so a leak fails a test rather than passing quietly.
-    /// </summary>
     private const string TokenResponse = """
         {
           "access_token": "access-rotated",
@@ -690,15 +663,6 @@ public sealed class RefreshEndpointTests
         }
         """;
 
-    /// <summary>
-    /// The usage endpoint's answer: the <c>limits</c> and <c>extra_usage</c>
-    /// blocks of the spike-01 capture the Core parser is tested against
-    /// (<c>Core.Tests/Fixtures/usage-response-spike01.json</c>), verbatim. Copied
-    /// rather than linked because this project builds no fixture content, and
-    /// trimmed to the two blocks a card is built from: the capture's other
-    /// top-level keys are the endpoint's own per-bucket duplicates, which this
-    /// build reads nothing from and names nowhere.
-    /// </summary>
     private const string UsageResponse = """
         {
           "limits": [

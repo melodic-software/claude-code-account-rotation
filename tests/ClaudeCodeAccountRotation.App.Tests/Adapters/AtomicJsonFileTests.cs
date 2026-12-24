@@ -26,13 +26,6 @@ public sealed class AtomicJsonFileTests : IDisposable
         Directory.GetFiles(_directory).ShouldBe([path]);
     }
 
-    /// <summary>
-    /// A placement that fails must leave the previous bytes. Windows
-    /// <c>File.Replace</c> with no backup does the opposite on Win32 1176: the
-    /// destination is already gone when the call throws. This failure is the
-    /// one <c>File.Move(overwrite: true)</c> has, and it is the call the
-    /// Windows branch makes. The Win32 code itself is not raised on this host.
-    /// </summary>
     [Fact]
     public void AFailedPlacementLeavesTheExistingBytesInPlace()
     {
@@ -53,12 +46,6 @@ public sealed class AtomicJsonFileTests : IDisposable
         File.Exists(temporary).ShouldBeTrue();
     }
 
-    /// <summary>
-    /// <c>MoveFileEx</c> reports a destination opened with no sharing as access
-    /// denied, not as a sharing violation. The retry has to treat that as the
-    /// same brief hold, or the first refusal fails the write while the previous
-    /// bytes are still there.
-    /// </summary>
     [Fact]
     public async Task AHeldDestinationIsRetriedWhenTheMoveIsRefusedAsAccessDenied()
     {
@@ -116,10 +103,6 @@ public sealed class AtomicJsonFileTests : IDisposable
         (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldBe("""{"fresh":true}""");
     }
 
-    /// <summary>
-    /// The files this writer creates hold credential pairs, so they are readable
-    /// by their owner and by nobody else. One leg runs per machine; CI runs both.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnUnix), Skip = "File modes are a Unix behavior")]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task CreatesOwnerOnlyFilesOnUnix()

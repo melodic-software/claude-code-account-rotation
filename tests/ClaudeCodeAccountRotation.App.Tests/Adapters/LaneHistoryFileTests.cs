@@ -5,10 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The lane history: which account backed which half of which role, appended
-/// by every roster update and read back by the page and the limit-stop warning.
-/// </summary>
 public sealed class LaneHistoryFileTests : IDisposable
 {
     private static readonly CiRole _pair = new("AUTOMATIONS", CiSecretScope.Organization, "octo");

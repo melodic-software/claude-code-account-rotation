@@ -4,10 +4,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 
-/// <summary>
-/// Contract and polarity tests for the canonical <c>switches.json</c> manifest
-/// embedded from <c>standards/components/configuration-switches/switches.json</c>.
-/// </summary>
 public sealed partial class ConfigurationSwitchCatalogTests
 {
     [Fact]

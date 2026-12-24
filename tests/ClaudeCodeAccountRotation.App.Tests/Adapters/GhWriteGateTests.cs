@@ -2,7 +2,6 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>The gate's spacing, on a clock whose timers fire early the way the system's can.</summary>
 public sealed class GhWriteGateTests
 {
     [Fact]
@@ -19,11 +18,6 @@ public sealed class GhWriteGateTests
     }
 }
 
-/// <summary>
-/// A clock that stands still until a timer is made, then moves to just short
-/// of that timer's due time and fires it: a timer on the system clock can
-/// return up to a millisecond before the span it was given.
-/// </summary>
 internal sealed class EarlyFiringClock : TimeProvider
 {
     private static readonly TimeSpan _earlyBy = TimeSpan.FromMilliseconds(1);

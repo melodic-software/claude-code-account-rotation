@@ -16,10 +16,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// Assign roles: several rows, each one account's stored halves for one role,
-/// checked in full before any write and then sent in order with one call.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     private static readonly string _previousToken = SetupTokenScript.FakeToken('Q', 60);
@@ -36,7 +32,6 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private static Uri Job(string id) => new("/api/assign/" + Uri.EscapeDataString(id), UriKind.Relative);
 
-    /// <summary>Posts the batch, asserts the 202 with every row pending, and returns the job's id and the raw body.</summary>
     private static async Task<(string Id, string Body)> AcceptedAsync(HttpClient client, object body)
     {
         using HttpResponseMessage assigned = await AssignBatchAsync(client, body);
@@ -47,7 +42,6 @@ public sealed partial class CiTokenRoleEndpointTests
         return (answer["id"]!.GetValue<string>(), text);
     }
 
-    /// <summary>Reads the job until it says it is done, and returns that answer.</summary>
     private static async Task<JsonNode> DoneAsync(HttpClient client, string id)
     {
         JsonNode job;
@@ -75,7 +69,6 @@ public sealed partial class CiTokenRoleEndpointTests
     private static string[] States(JsonNode job) =>
         [.. job["rows"]!.AsArray().Select(static row => row!["state"]!.GetValue<string>())];
 
-    /// <summary>The started account with its token pasted, and <see cref="Previous"/> on the roster with its own token, when asked.</summary>
     private static async Task<(AppFactory Factory, PathReader Reader)> TwoAccountsAsync(bool withKey, bool previousHasToken)
     {
         (AppFactory factory, PathReader reader) = await StartAsync(withKey, TestContext.Current.CancellationToken);
@@ -411,7 +404,6 @@ public sealed partial class CiTokenRoleEndpointTests
         return factory;
     }
 
-    /// <summary>The started account with its token pasted, on a leader whose one side is <paramref name="side"/>.</summary>
     private static async Task<AppFactory> OneAccountBesideAsync(FakePeerRotationInstance side)
     {
         PathReader reader = new();
@@ -617,7 +609,6 @@ public sealed partial class CiTokenRoleEndpointTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
-    /// <summary>A <see cref="PathReader"/> that runs <see cref="OnRead"/> on each path before answering it.</summary>
     private sealed class HookedReader(PathReader inner) : IGhApiReader
     {
         public Func<string, Task>? OnRead { get; set; }
@@ -633,10 +624,6 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
-    /// <summary>
-    /// Records each variable PATCH after yielding the thread, as a real write
-    /// would, and completes <see cref="Reached"/> once <c>expected</c> have landed.
-    /// </summary>
     private sealed class AwaitedVariableWriter(int expected) : IGhVariableWriter
     {
         private readonly ConcurrentQueue<(string Organization, string Name, string Value, string Visibility)> _calls = new();

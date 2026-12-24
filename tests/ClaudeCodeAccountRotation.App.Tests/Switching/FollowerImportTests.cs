@@ -12,11 +12,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The follower's staged import over two temp roots: the export gate, the lock
-/// budget, the no-outgoing case, and the negative paths. Every assertion is
-/// against what is on disk, by fingerprint.
-/// </summary>
 public sealed class FollowerImportTests : IDisposable
 {
     private const string OutgoingEmail = "a@example.com";
@@ -30,7 +25,6 @@ public sealed class FollowerImportTests : IDisposable
 
     public void Dispose() => _roots.Dispose();
 
-    /// <summary>Seeds A live in WSL and B claimed in the mailbox, the ordinary hand-off.</summary>
     private async Task<(RefreshTokenFingerprint Outgoing, RefreshTokenFingerprint Incoming)> SeedAsync()
     {
         RefreshTokenFingerprint outgoing = await _roots.WriteLiveAsync(OutgoingEmail, OutgoingToken, Token);
@@ -758,12 +752,6 @@ public sealed class FollowerImportTests : IDisposable
 
     public static bool OnUnix => !OperatingSystem.IsWindows();
 
-    /// <summary>
-    /// The staging file is the one F5 renames over the live pair, and a rename
-    /// carries the mode with it: a staging file at the umask default would
-    /// hand the CLI's own owner-only credential file a world-readable mode on
-    /// every import. One leg runs per machine; CI runs both.
-    /// </summary>
     [UnsupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnUnix), Skip = "File modes are a Unix behavior")]
     public async Task TheStagedAndSwappedPairsAreOwnerOnlyOnUnix()

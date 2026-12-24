@@ -17,17 +17,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Dashboard;
 
-/// <summary>
-/// The tee file is last-writer-wins across every session on the machine, so a
-/// card shows a snapshot only when the snapshot names that card's account and
-/// is not the outgoing account's windows carried across a switch (6.6, AC 10).
-/// <para>
-/// The tee is also only one of the sources a card is built from, so the rest of
-/// these facts are about the merge: a card always shows the same rows, each row
-/// comes from whichever source captured that bucket last, and a row admits it
-/// when nothing knows it or when its window has moved on.
-/// </para>
-/// </summary>
 public sealed class DashboardAssemblerTests
 {
     private const string LiveEmail = "dev.a@example.com";
@@ -67,11 +56,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("usageNote").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
-    /// <summary>
-    /// After a switch the tee names the incoming account, so it says nothing
-    /// about the outgoing one any more. The figures it carried while that
-    /// account was live stay on its card, with their age (#184).
-    /// </summary>
     [Fact]
     public async Task TheOutgoingAccountKeepsItsLastTeeFiguresAfterASwitch()
     {
@@ -735,7 +719,6 @@ public sealed class DashboardAssemblerTests
         factory.Logs.Lines.ShouldNotContain(line => line.Contains("refresh-b", StringComparison.Ordinal));
     }
 
-    /// <summary>The rows a card shows before anything has numbers for it: named, ordered, and every one of them unknown.</summary>
     private static void ShouldBeAllUnknown(JsonElement card)
     {
         Usage(card).GetProperty("source").ValueKind.ShouldBe(JsonValueKind.Null);
@@ -776,11 +759,6 @@ public sealed class DashboardAssemblerTests
         OfferedTo(card).ShouldBe(["wsl"]);
     }
 
-    /// <summary>
-    /// A parked pair whose login has run out is no more switchable by the other
-    /// side than by this one — its planner refuses it with
-    /// <c>TargetLoginExpired</c> — so the picker does not offer it either.
-    /// </summary>
     [Fact]
     public async Task AParkedAccountWhoseLoginHasExpiredIsOfferedToNoSide()
     {
@@ -798,11 +776,6 @@ public sealed class DashboardAssemblerTests
         OfferedTo(card).ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// A parked login the token endpoint refused reads as expired though its
-    /// recorded expiry is weeks away: no Switch on either side, and the flag the
-    /// page reads to offer the login. A new login's pair clears it.
-    /// </summary>
     [Fact]
     public async Task AParkedLoginTheTokenEndpointRejectedIsDeadAndOfferedToNoSide()
     {
@@ -831,12 +804,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("canSwitchHere").GetBoolean().ShouldBeTrue();
     }
 
-    /// <summary>
-    /// The side is live on the account through a login made there while the
-    /// rejected pair is still parked here. A login here would be a second live
-    /// family the self-heal cannot clear, so the card names the side and says
-    /// the next hand-off sets the pair aside.
-    /// </summary>
     [Fact]
     public async Task ADeadParkedLoginForAnAccountLiveOnAnOnlineSideOffersNoLoginHere()
     {
@@ -871,10 +838,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("liveOn").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
-    /// <summary>
-    /// A paused login keeps Switch on both sides, because the switch retries
-    /// it first, and the card says so.
-    /// </summary>
     [Fact]
     public async Task APausedParkedLoginStaysSwitchableAndSaysSwitchRetriesItFirst()
     {
@@ -906,11 +869,6 @@ public sealed class DashboardAssemblerTests
         OfferedTo(card).ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// Recovery, not a login, is what a stranded folder needs, so its own state
-    /// and sentence outrank every login sentence: paused, roster-paused, and
-    /// either one for an account an online side is live on.
-    /// </summary>
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]
@@ -953,11 +911,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("refresh").GetProperty("message").GetString().ShouldBe(RefreshMessages.LoginPausedLiveOn("wsl"));
     }
 
-    /// <summary>
-    /// The card R6 is about: the pair is in the other side's live directory, so
-    /// neither this side's Switch nor that side's may take it until that side
-    /// parks it back.
-    /// </summary>
     [Fact]
     public async Task AnAccountTheWslSideHoldsSaysSoAndNeitherSwitchOffersIt()
     {
@@ -972,7 +925,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("hasCredentials").GetBoolean().ShouldBeFalse();
     }
 
-    /// <summary>Design 11's "distro off" row: the pair is still there, and the chip says why nothing can reach it.</summary>
     [Fact]
     public async Task AnAccountTheWslSideHoldsWhileThatSideIsOfflineSaysOffline()
     {
@@ -1001,12 +953,6 @@ public sealed class DashboardAssemblerTests
         OfferedTo(card).ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// The other direction, which the record cannot tell apart on its own: a
-    /// pair coming back to the store reads as an <i>export</i> in the mailbox,
-    /// and a card that read the record for this would tell an operator watching
-    /// a park-back that the pair was heading the other way.
-    /// </summary>
     [Fact]
     public async Task AnAccountBeingHandedBackSaysItIsComingFromThatSide()
     {
@@ -1022,11 +968,6 @@ public sealed class DashboardAssemblerTests
         OfferedTo(card).ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// Design 12: the leader never reads a held pair's usage, so the card's
-    /// figures are the follower's own tee, carried on its dashboard, and the
-    /// card says where they came from and when they were taken.
-    /// </summary>
     [Fact]
     public async Task AWslHeldAccountsFiguresComeFromThatSidesTeeWithItsCaptureAge()
     {
@@ -1043,13 +984,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("usageNote").GetString().ShouldBe("in use by wsl; figures come from wsl sessions and from Refresh");
     }
 
-    /// <summary>
-    /// A switch hands the pair to the other side before any session there has
-    /// written the tee for it, so the tee still names another account. What
-    /// the leader read before the switch is still the newest thing known about
-    /// this account, and the card keeps it with its source and age instead of
-    /// reading "unknown" (#184).
-    /// </summary>
     [Fact]
     public async Task AWslHeldAccountKeepsTheLeadersReadUntilFresherFiguresArrive()
     {
@@ -1067,10 +1001,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("standing").GetString().ShouldBe("usable");
     }
 
-    /// <summary>
-    /// The newer of the two wins per bucket: once a session on that side writes
-    /// the tee for this account, its figures replace the leader's older read.
-    /// </summary>
     [Fact]
     public async Task AWslHeldAccountsNewerTeeOutranksAnOlderLeaderRead()
     {
@@ -1085,11 +1015,6 @@ public sealed class DashboardAssemblerTests
         Limit(card, 1).GetProperty("percent").GetDouble().ShouldBe(12);
     }
 
-    /// <summary>
-    /// The tee is last-writer-wins: once a session on another account writes
-    /// it, it no longer names this one. The figures it carried for this account
-    /// stay on the card rather than vanishing with the next write.
-    /// </summary>
     [Fact]
     public async Task AWslTeeObservationOutlivesTheNextWriteForAnotherAccount()
     {
@@ -1106,11 +1031,6 @@ public sealed class DashboardAssemblerTests
         Limit(card, 0).GetProperty("percent").GetDouble().ShouldBe(31);
     }
 
-    /// <summary>
-    /// The WSL half of the pre-switch guard: a session on that side mid-turn at
-    /// the switch writes the outgoing account's windows under the incoming
-    /// account's name. Those windows are not shown on the incoming card.
-    /// </summary>
     [Fact]
     public async Task AWslTeeStillCarryingTheOutgoingWindowsIsNotShownUnderTheIncomingAccount()
     {
@@ -1128,13 +1048,6 @@ public sealed class DashboardAssemblerTests
         ShouldBeAllUnknown(card);
     }
 
-    /// <summary>
-    /// The number the month is planned around. One family per account means one
-    /// login expiry, and for an account the other side holds there is no local
-    /// file left to read it from — the 28-day window is fixed and a refresh does
-    /// not move it, so a card that silently dropped this would hide the one
-    /// re-login the operator has to schedule.
-    /// </summary>
     [Fact]
     public async Task AWslHeldAccountsLoginExpiryComesFromTheSideThatHoldsIt()
     {
@@ -1148,11 +1061,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("loginExpiresAt").GetDateTimeOffset().ShouldBe(_teeCapturedAt.AddDays(3));
     }
 
-    /// <summary>
-    /// With the distribution off there is no one to ask, and the slot holds no
-    /// file: the card says nothing about the expiry rather than something from
-    /// before the hand-off.
-    /// </summary>
     [Fact]
     public async Task AWslHeldAccountsLoginExpiryIsAbsentWhileThatSideIsOffline()
     {
@@ -1168,7 +1076,6 @@ public sealed class DashboardAssemblerTests
         card.GetProperty("chip").GetString().ShouldBe("in use by wsl (offline)");
     }
 
-    /// <summary>A tee whose windows have moved on keeps its age and loses its figures.</summary>
     [Fact]
     public async Task AWslHeldAccountsFiguresGoWhenTheirWindowHasResetSinceTheyWereTaken()
     {
@@ -1383,7 +1290,6 @@ public sealed class DashboardAssemblerTests
         Card(dashboard, OtherEmail).GetProperty("canSwitchHere").GetBoolean().ShouldBeTrue();
     }
 
-    /// <summary>The instant the fake side's tee is taken at, three hours before the factory's own clock.</summary>
     private static readonly DateTimeOffset _teeCapturedAt = new(2026, 9, 7, 9, 0, 0, TimeSpan.Zero);
 
     private const string ParkedEmail = "parked@example.com";
@@ -1392,7 +1298,6 @@ public sealed class DashboardAssemblerTests
 
     private const string ExpiredEmail = "expired@example.com";
 
-    /// <summary>A side that answers, holds nothing, and reports this build's own version.</summary>
     private static FakePeerRotationInstance Side() => new(mailbox: Path.GetTempPath()) { OutgoingEmail = null, OutgoingRefreshToken = null };
 
     private static FakePeerRotationInstance SideLiveOnExpired()
@@ -1427,11 +1332,6 @@ public sealed class DashboardAssemblerTests
     private static IReadOnlyList<string?> OfferedTo(JsonElement card) =>
         [.. card.GetProperty("offeredTo").EnumerateArray().Select(static side => side.GetString())];
 
-    /// <summary>
-    /// A shared store holding the three slots every chip fact reads: the live
-    /// one, a parked one, and one the WSL side has taken, with
-    /// <paramref name="side"/> standing in for the distribution's own process.
-    /// </summary>
     private static async Task<AppFactory> SharedStoreAsync(FakePeerRotationInstance side)
     {
         AppFactory factory = new(sharedStore: true);
@@ -1447,12 +1347,6 @@ public sealed class DashboardAssemblerTests
         return factory;
     }
 
-    /// <summary>
-    /// A claim in flight, as the coordinator's L2 leaves one: the record goes in
-    /// first, then the pair leaves the slot for that side's mailbox. The side is
-    /// told to answer "imported", because a claim with no journal whose side
-    /// says it never imported is one reconciliation puts straight back.
-    /// </summary>
     private static async Task InTransitAsync(AppFactory factory, FakePeerRotationInstance side, string email)
     {
         side.Status = new ImportStatus(Imported: true, JournalStep: null, LiveFingerprint: null, LiveAccount: null, "imported already");
@@ -1468,11 +1362,6 @@ public sealed class DashboardAssemblerTests
             Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email)));
     }
 
-    /// <summary>
-    /// What a release in flight leaves in the store: the slot's record still
-    /// names the side that holds the account, and its file in the mailbox is an
-    /// export rather than a claim.
-    /// </summary>
     private static async Task ReturningAsync(AppFactory factory, string email)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -1496,7 +1385,6 @@ public sealed class DashboardAssemblerTests
             token);
     }
 
-    /// <summary>Puts one on-demand read into the state the page reads, the way a pass does.</summary>
     private static void Record(AppFactory factory, string email, DateTimeOffset capturedAt, params UsageLimit[] limits) =>
         RecordFrom(factory, QuotaSource.OnDemandRefresh, email, capturedAt, limits);
 
@@ -1507,30 +1395,21 @@ public sealed class DashboardAssemblerTests
         factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(
             new UsageSnapshot(AccountEmail.Parse(email).Value, capturedAt, source, limits, ExtraUsage: null));
 
-    /// <summary>The seven-day window, the one the usable order is keyed on. No reset instant means the endpoint gave none.</summary>
     private static UsageLimit Weekly(double percent, DateTimeOffset? resetsAt = null) =>
         new("weekly_all", LimitKind.WeeklyAll, "weekly", percent, "ok", resetsAt, null, IsActive: true);
 
-    /// <summary>A roster entry for an account the operator has put on the machine but not logged in.</summary>
     private static RosterEntry Entry(string email, bool paused = false) =>
         new(AccountEmail.Parse(email).Value, Paused: paused);
 
-    /// <summary>
-    /// Writes the roster the page reads. A roster entry alone is enough for a
-    /// card, so an ordering fact needs no profile folder: the numbers come from
-    /// the quota state and the pause flag from here.
-    /// </summary>
     private static async Task RosterAsync(AppFactory factory, params RosterEntry[] entries)
     {
         using RosterFile roster = new(factory.AppData);
         _ = await roster.UpdateAsync(_ => new Roster(entries), TestContext.Current.CancellationToken);
     }
 
-    /// <summary>A weekly window the endpoint scoped to one model and named itself.</summary>
     private static UsageLimit Scoped(string displayName, double percent, DateTimeOffset resetsAt) =>
         new("weekly_scoped", LimitKind.WeeklyScoped, "weekly", percent, "warning", resetsAt, displayName, IsActive: true);
 
-    /// <summary>Parks a rotated pair in the recovery directory, which is what "stranded" means on a card.</summary>
     private static async Task StrandAsync(AppFactory factory, string folder) =>
         (await factory.Services.GetRequiredService<RecoveryFiles>().WriteAsync(
             folder,
@@ -1542,11 +1421,6 @@ public sealed class DashboardAssemblerTests
 
     private static JsonElement Limit(JsonElement card, int index) => Usage(card).GetProperty("limits")[index];
 
-    /// <summary>
-    /// The tee file shaped like <see cref="RateLimitsTeeFileReaderTests.Tee"/>,
-    /// but with a session figure that helper cannot produce: the merge fact needs
-    /// a session percentage past the exhaustion line, not the helper's fixed 69.
-    /// </summary>
     private static string TeeWithSessionPercent(DateTimeOffset capturedAt, DateTimeOffset sessionResetsAt, DateTimeOffset weeklyResetsAt) =>
         new JsonObject
         {
@@ -1616,13 +1490,6 @@ public sealed class DashboardAssemblerTests
         return new Payload(await client.GetStringAsync(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken));
     }
 
-    /// <summary>
-    /// One dashboard payload read two ways: as a node tree for the assertions that
-    /// need the whole document, and as an element for the per-card reads. Every
-    /// string the page renders as a sentence is collected once, because the
-    /// assertion that matters is about messages and not about a card's folder,
-    /// which is a path by design.
-    /// </summary>
     private sealed class Payload(string body)
     {
         public JsonNode Raw { get; } = JsonNode.Parse(body)!;

@@ -5,10 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The CI roles in <c>roster.json</c>: what a file the 2.1.0 and 2.2.0 writers
-/// made reads as, and that the new shape comes back exactly as written.
-/// </summary>
 public sealed class RosterFileCiRoleTests : IDisposable
 {
     private readonly string _appData = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));

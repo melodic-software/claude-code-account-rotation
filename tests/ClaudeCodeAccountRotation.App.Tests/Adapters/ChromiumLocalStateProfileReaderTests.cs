@@ -10,12 +10,6 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
 
     public ChromiumLocalStateProfileReaderTests() => Directory.CreateDirectory(_directory);
 
-    /// <summary>
-    /// The shape a Chromium-family browser actually writes, minus the dozens of
-    /// keys this reader never looks at. Edge is the reason both fields are
-    /// shown: its directory key and its display name disagree, so neither one
-    /// alone tells the operator which profile they are picking.
-    /// </summary>
     private static string LocalState(params (string Directory, string? Name, string? UserName)[] profiles)
     {
         JsonObject cache = [];

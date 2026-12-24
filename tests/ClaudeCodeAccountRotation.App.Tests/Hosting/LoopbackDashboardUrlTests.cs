@@ -2,11 +2,6 @@ using ClaudeCodeAccountRotation.App.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// A fixed port binds through <c>ListenLocalhost</c>, which reports
-/// <c>localhost</c> rather than 127.0.0.1. Without it being read as loopback,
-/// the default launch printed no dashboard URL and <c>--open</c> opened nothing.
-/// </summary>
 public sealed class LoopbackDashboardUrlTests
 {
     [Theory]

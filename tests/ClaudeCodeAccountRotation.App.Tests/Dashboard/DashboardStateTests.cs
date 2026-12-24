@@ -5,12 +5,6 @@ using ClaudeCodeAccountRotation.App.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Dashboard;
 
-/// <summary>
-/// A dashboard poll reads one publication. The reconciliation report and the
-/// pre-switch windows in that publication were written together, so a reader
-/// racing a writer must not see a new report beside the previous windows, or
-/// the previous report beside new windows.
-/// </summary>
 public sealed class DashboardStateTests
 {
     [Fact]
@@ -148,11 +142,6 @@ public sealed class DashboardStateTests
         };
     }
 
-    /// <summary>
-    /// Report and windows carry the same generation, or both are absent. The
-    /// hand-off line is either still absent or the one the other writer publishes,
-    /// never a generation of its own.
-    /// </summary>
     private static void AssertOnePublication(DashboardSnapshot seen)
     {
         ReconciliationReport? report = seen.LastReconciliation;

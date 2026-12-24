@@ -15,16 +15,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// Startup puts back any credential pair a refresh rotated and could not write.
-/// The sweep runs before the first request and must never be able to stop the
-/// tool: an operator locked out of the page by the very file that explains the
-/// problem has no way back in.
-/// <para>
-/// Startup also loads the usage cache, which is what makes the first dashboard
-/// read after a restart show numbers at all.
-/// </para>
-/// </summary>
 public sealed class StartupReconciliationTests
 {
     [Fact]

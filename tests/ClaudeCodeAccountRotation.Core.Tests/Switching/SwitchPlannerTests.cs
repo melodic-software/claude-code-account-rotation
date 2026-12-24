@@ -48,10 +48,6 @@ public sealed class SwitchPlannerTests
             Now: _now);
     }
 
-    /// <summary>
-    /// The baseline with the target's pair out of its slot, which is how a slot
-    /// the other side holds and one with a hand-off in flight both look on disk.
-    /// </summary>
     private static SwitchPlanningInput EmptiedSlot(SlotState slot)
     {
         SwitchPlanningInput input = Baseline();

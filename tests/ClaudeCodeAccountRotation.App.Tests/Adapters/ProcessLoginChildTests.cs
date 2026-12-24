@@ -4,13 +4,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The one class in the login path that talks to a real process. Everything
-/// else is asserted against a scripted child, so these tests are what stand
-/// between "the tests pass" and "the operator's first login works": a real
-/// pipe, a real npm-shim command line, a prompt printed with no line ending,
-/// and a code read back off standard input.
-/// </summary>
 public sealed class ProcessLoginChildTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
@@ -19,11 +12,6 @@ public sealed class ProcessLoginChildTests : IDisposable
 
     public static bool OnWindows => OperatingSystem.IsWindows();
 
-    /// <summary>
-    /// A batch file that behaves the way the spike saw the CLI behave: it prints
-    /// the URL, then a prompt with no newline, rejects the first code and prompts
-    /// again, and exits on the second.
-    /// </summary>
     private ClaudeExecutable FakeLoginCli()
     {
         string path = Path.Combine(_root, "claude.cmd");
@@ -44,7 +32,6 @@ public sealed class ProcessLoginChildTests : IDisposable
         return new ClaudeExecutable(Path.Combine(Environment.SystemDirectory, "cmd.exe"), [], Shim: path);
     }
 
-    /// <summary>Reads until the child ends, so the assertions see everything it printed.</summary>
     private static async Task<string> DrainAsync(ILoginChild child, CancellationToken cancellationToken)
     {
         StringBuilder output = new();

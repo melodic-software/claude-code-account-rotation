@@ -10,13 +10,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// <c>PUT</c> and <c>DELETE /api/accounts/{email}/admin-key</c>, and
-/// <c>POST .../api-key/check</c>, which lists the organization's keys through
-/// the Admin API on the click only. The store is doubled; the Admin API is the
-/// factory's scripted outbound handler, whose bodies follow the documented
-/// List API Keys example.
-/// </summary>
 public sealed class AdminKeyEndpointTests
 {
     private const string Parked = "parked@example.com";
@@ -42,7 +35,6 @@ public sealed class AdminKeyEndpointTests
         return factory;
     }
 
-    /// <summary>Both keys stored through their routes, as the page stores them.</summary>
     private static async Task<List<string>> StoreBothAsync(HttpClient client)
     {
         using HttpResponseMessage console = await client.PutAsJsonAsync(Route(Parked, "/api-key"), new { key = ConsoleKey }, TestContext.Current.CancellationToken);

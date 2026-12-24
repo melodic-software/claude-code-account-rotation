@@ -5,12 +5,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The refresh pass's live read through the CLI (#220): the live account goes
-/// through the CLI and nothing else when it answers fresh, through the usage
-/// endpoint with the reason logged when it does not, and a parked account
-/// never goes near the CLI.
-/// </summary>
 public sealed class LiveUsageReadTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
