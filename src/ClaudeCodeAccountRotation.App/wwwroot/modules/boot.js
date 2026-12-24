@@ -232,15 +232,15 @@ function captureFocusState(container) {
   if (!activeEl || !container.contains(activeEl)) {
     return null;
   }
-  const focusKey = activeEl.dataset?.focusKey || activeEl.getAttribute?.("data-focus-key");
+  const focusKey = activeEl.getAttribute("data-focus-key");
   if (!focusKey) {
     return null;
   }
   return {
     focusKey,
-    selectionStart: activeEl.selectionStart ?? null,
-    selectionEnd: activeEl.selectionEnd ?? null,
-    selectionDirection: activeEl.selectionDirection || "none",
+    selectionStart: "selectionStart" in activeEl ? activeEl.selectionStart : null,
+    selectionEnd: "selectionEnd" in activeEl ? activeEl.selectionEnd : null,
+    selectionDirection: ("selectionDirection" in activeEl && activeEl.selectionDirection) || "none",
   };
 }
 
@@ -592,7 +592,9 @@ export function startApp(runtime) {
 
   function updateNavBusyButtons(isBusy, activeActions) {
     const { keyed, refreshBusy, disabledByKey } = computeNavBusyState(isBusy, activeActions);
-    for (const btn of navHost.querySelectorAll("button.nav-busy-target")) {
+    /** @type {NodeListOf<HTMLButtonElement>} */
+    const busyTargets = navHost.querySelectorAll("button.nav-busy-target");
+    for (const btn of busyTargets) {
       const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
       btn.disabled = disabledByKey[key] ?? Boolean(isBusy);
     }
@@ -905,22 +907,23 @@ export function startApp(runtime) {
     return Boolean(document.querySelector("dialog[open]"));
   }
 
-  document.addEventListener("click", (event) => {
-    for (const open of document.querySelectorAll(
-      "details.filter-flyout[open], details.settings-flyout[open]",
-    )) {
-      if (!open.contains(event.target)) {
-        open.open = false;
+  /** @returns {NodeListOf<HTMLDetailsElement>} */
+  function openFlyouts() {
+    return document.querySelectorAll("details.filter-flyout[open], details.settings-flyout[open]");
+  }
+
+  document.addEventListener("click", ({ target }) => {
+    for (const flyout of openFlyouts()) {
+      if (!(target instanceof Node && flyout.contains(target))) {
+        flyout.open = false;
       }
     }
   });
 
   function closeOpenFlyouts() {
-    for (const open of document.querySelectorAll(
-      "details.filter-flyout[open], details.settings-flyout[open]",
-    )) {
-      open.open = false;
-      const summary = open.querySelector("summary");
+    for (const flyout of openFlyouts()) {
+      flyout.open = false;
+      const summary = flyout.querySelector("summary");
       summary?.focus?.({ preventScroll: true });
     }
   }
@@ -939,6 +942,7 @@ export function startApp(runtime) {
   }
 
   function focusActiveSearch(event) {
+    /** @type {HTMLInputElement | null} */
     const search =
       viewRoot.querySelector('[data-focus-key="burn-search"]') ||
       viewRoot.querySelector('[data-focus-key="assign-search"]') ||

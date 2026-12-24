@@ -13,27 +13,39 @@ internal static class WindowsHoldResolver
         RefreshTokenFingerprint? liveFingerprint,
         ProfileFolderStore profiles,
         LiveOwnerRecord? liveOwner,
-        CancellationToken cancellationToken,
-        MachineId? localMachine = null)
+        MachineId? localMachine,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profiles);
         LiveOwner? owner = liveOwner is null
             ? null
             : await liveOwner.ResolveAsync(liveFingerprint, liveAccount, cancellationToken);
-        SessionFamilyId? family = owner is not null && owner.Email == liveAccount?.Email
-            ? owner.SessionFamily
-            : null;
-        if (family is null && liveAccount?.Email is AccountEmail liveEmail)
+        return await WithFamilyAsync(new WindowsHold(liveAccount?.Email, liveFingerprint), owner, profiles, localMachine, cancellationToken);
+    }
+
+    public static async Task<WindowsHold> WithFamilyAsync(
+        WindowsHold live,
+        LiveOwner? owner,
+        ProfileFolderStore profiles,
+        MachineId? localMachine,
+        CancellationToken cancellationToken)
+    {
+        if (owner is { SessionFamily: SessionFamilyId recorded } && owner.Email == live.Account)
         {
-            string accountFolder = profiles.FolderPathFor(liveEmail);
+            return live with { SessionFamily = recorded };
+        }
+
+        if (live.Account is AccountEmail account)
+        {
+            string accountFolder = profiles.FolderPathFor(account);
             if (Directory.Exists(accountFolder)
-                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken, localMachine) is string heldSlot)
+                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, live.Fingerprint, localMachine, cancellationToken) is string heldSlot)
             {
-                family = SessionFamilyStore.FamilyIdFor(profiles.ProfilesRoot, heldSlot);
+                return live with { SessionFamily = SessionFamilyStore.FamilyIdFor(profiles.ProfilesRoot, heldSlot) };
             }
         }
 
-        return new WindowsHold(liveAccount?.Email, liveFingerprint, family);
+        return live;
     }
 
     public static async Task<WindowsHold> ReadAsync(
@@ -41,13 +53,13 @@ internal static class WindowsHoldResolver
         ICredentialPairStore pairs,
         ProfileFolderStore profiles,
         LiveOwnerRecord? liveOwner,
-        CancellationToken cancellationToken,
-        MachineId? localMachine = null)
+        MachineId? localMachine,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stateFile);
         ArgumentNullException.ThrowIfNull(pairs);
         OAuthAccountBlock? account = await stateFile.ReadAccountBlockAsync(cancellationToken);
         CredentialPair? pair = await pairs.TryReadLiveAsync(cancellationToken);
-        return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, cancellationToken, localMachine);
+        return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, localMachine, cancellationToken);
     }
 }

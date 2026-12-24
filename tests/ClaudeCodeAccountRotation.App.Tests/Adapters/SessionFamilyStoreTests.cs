@@ -251,7 +251,7 @@ public sealed class SessionFamilyStoreTests : IDisposable
         (await FindAsync(SideName.Wsl, laptop)).ShouldBeNull();
 
         Task<string?> FindAsync(SideName side, MachineId localMachine) => SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(
-            accountFolder, side, fingerprint: null, TestContext.Current.CancellationToken, localMachine);
+            accountFolder, side, fingerprint: null, localMachine, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -287,19 +287,19 @@ public sealed class SessionFamilyStoreTests : IDisposable
 
         await SupersededFamilyFile.WriteAsync(s2Folder, sideOnly, token);
         await SupersededFamilyFile.WriteAsync(s3Folder, exact, token);
-        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, token)).ShouldBeNull();
-        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, wanted, token)).ShouldBe(s3Folder);
-        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, token)).ShouldBe(s2Folder);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, localMachine: null, token)).ShouldBeNull();
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, wanted, localMachine: null, token)).ShouldBe(s3Folder);
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, localMachine: null, token)).ShouldBe(s2Folder);
 
         await HolderRecordFile.WriteAsync(accountFolder, exact with { Machine = MachineId.Parse("laptop-01").Value }, token);
         await HolderRecordFile.WriteAsync(s2Folder, sideOnly, token);
         await HolderRecordFile.WriteAsync(s3Folder, exact, token);
-        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, token, local)).ShouldBe(s3Folder);
-        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, token, local)).ShouldBe(s2Folder);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, local, token)).ShouldBe(s3Folder);
+        (await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, SideName.Wsl, fingerprint: null, local, token)).ShouldBe(s2Folder);
 
         await CredentialFiles.WriteAsync(s3Folder, "refresh-s3", token);
-        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, token, local)).ShouldBe(s2Folder);
-        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, wanted, token, local)).ShouldBeNull();
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Wsl, wanted, local, token)).ShouldBe(s2Folder);
+        (await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, wanted, local, token)).ShouldBeNull();
     }
 
     [Fact]

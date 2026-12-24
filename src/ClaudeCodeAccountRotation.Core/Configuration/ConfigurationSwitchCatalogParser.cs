@@ -138,27 +138,15 @@ internal static partial class ConfigurationSwitchCatalogParser
             return EntryFailure("gives " + name + " an invalid kind");
         }
 
-        if (scope == ConfigurationSwitchScope.Organization
-            && (string.Equals(kind, "cost-gate", StringComparison.Ordinal) || string.Equals(kind, "safety-brake", StringComparison.Ordinal))
-            && overrideScopes.Value.Count > 0)
+        if (overrideScopes.Value.Count > 0 && ForbidsOverrides(scope, kind))
         {
             return EntryFailure("forbids overrideScopes on organization " + kind + " switch " + name);
         }
 
-        if (ParsePolarity(Text(item, "polarity")) is not ConfigurationSwitchPolarity polarity)
+        Result<UnsetBehavior, string> behavior = ParseUnsetBehavior(item, name);
+        if (behavior.IsFailure)
         {
-            return EntryFailure("gives " + name + " an invalid polarity");
-        }
-
-        if (item["failClosed"] is not JsonValue failClosedValue || !failClosedValue.TryGetValue(out bool failClosed))
-        {
-            return EntryFailure("gives " + name + " a non-boolean failClosed");
-        }
-
-        if (Text(item, "unsetState") is not string unsetState
-            || (!string.Equals(unsetState, "enabled", StringComparison.Ordinal) && !string.Equals(unsetState, "disabled", StringComparison.Ordinal)))
-        {
-            return EntryFailure("gives " + name + " an invalid unsetState");
+            return EntryFailure(behavior.Error);
         }
 
         if (Text(item, "activationValue") is not string activationValue || !string.Equals(activationValue, "true", StringComparison.Ordinal))
@@ -172,7 +160,7 @@ internal static partial class ConfigurationSwitchCatalogParser
             return EntryFailure("gives " + name + " an empty description");
         }
 
-        string? polarityError = ValidatePolarityInvariants(name, polarity, failClosed, unsetState);
+        string? polarityError = ValidatePolarityInvariants(name, behavior.Value.Polarity, behavior.Value.FailClosed, behavior.Value.UnsetState);
         if (polarityError is not null)
         {
             return EntryFailure(polarityError);
@@ -183,11 +171,34 @@ internal static partial class ConfigurationSwitchCatalogParser
             scope,
             overrideScopes.Value,
             kind,
-            polarity,
-            failClosed,
-            unsetState,
+            behavior.Value.Polarity,
+            behavior.Value.FailClosed,
+            behavior.Value.UnsetState,
             activationValue,
             description));
+    }
+
+    private static bool ForbidsOverrides(ConfigurationSwitchScope scope, string kind) =>
+        scope == ConfigurationSwitchScope.Organization && kind is "cost-gate" or "safety-brake";
+
+    private static Result<UnsetBehavior, string> ParseUnsetBehavior(JsonObject item, string name)
+    {
+        if (ParsePolarity(Text(item, "polarity")) is not ConfigurationSwitchPolarity polarity)
+        {
+            return Result<UnsetBehavior, string>.Failure("gives " + name + " an invalid polarity");
+        }
+
+        if (item["failClosed"] is not JsonValue failClosedValue || !failClosedValue.TryGetValue(out bool failClosed))
+        {
+            return Result<UnsetBehavior, string>.Failure("gives " + name + " a non-boolean failClosed");
+        }
+
+        if (Text(item, "unsetState") is not string unsetState || unsetState is not ("enabled" or "disabled"))
+        {
+            return Result<UnsetBehavior, string>.Failure("gives " + name + " an invalid unsetState");
+        }
+
+        return Result<UnsetBehavior, string>.Success(new UnsetBehavior(polarity, failClosed, unsetState));
     }
 
     private static string? ValidatePolarityInvariants(
@@ -259,4 +270,6 @@ internal static partial class ConfigurationSwitchCatalogParser
 
     [GeneratedRegex("^[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED)$", RegexOptions.CultureInvariant)]
     private static partial Regex SwitchNamePattern();
+
+    private sealed record UnsetBehavior(ConfigurationSwitchPolarity Polarity, bool FailClosed, string UnsetState);
 }

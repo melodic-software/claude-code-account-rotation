@@ -40,25 +40,30 @@ internal sealed class GhActionsRerunClient(string executable, TimeSpan timeout, 
                 return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(run.Error, RateLimited: false));
             }
 
-            (int status, string[] head, string body) = GhApiReader.Split(run.Value.StandardOutput);
-            if (status is 403 or 429 && GhApiReader.RateLimited(status, head, body))
-            {
-                return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, status));
-            }
-
-            if (run.Value.ExitCode != 0 || status is < 200 or >= 300)
-            {
-                string answered = status == 0
-                    ? "gh api exited with code " + run.Value.ExitCode.ToString(CultureInfo.InvariantCulture)
-                    : "GitHub answered HTTP " + status.ToString(CultureInfo.InvariantCulture);
-                return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
-                    answered + " while requeuing run " + runId.ToString(CultureInfo.InvariantCulture) + " in " + repository,
-                    RateLimited: false,
-                    status == 0 ? null : status));
-            }
-
-            return Result<Unit, GhApiFailure>.Success(Unit.Value);
+            return ReadAnswer(run.Value, repository, runId);
         }, cancellationToken);
+    }
+
+    private static Result<Unit, GhApiFailure> ReadAnswer(GhExit exit, string repository, long runId)
+    {
+        (int status, string[] head, string body) = GhApiReader.Split(exit.StandardOutput);
+        if (status is 403 or 429 && GhApiReader.RateLimited(status, head, body))
+        {
+            return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, status));
+        }
+
+        if (exit.ExitCode == 0 && status is >= 200 and < 300)
+        {
+            return Result<Unit, GhApiFailure>.Success(Unit.Value);
+        }
+
+        string answered = status == 0
+            ? "gh api exited with code " + exit.ExitCode.ToString(CultureInfo.InvariantCulture)
+            : "GitHub answered HTTP " + status.ToString(CultureInfo.InvariantCulture);
+        return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
+            answered + " while requeuing run " + runId.ToString(CultureInfo.InvariantCulture) + " in " + repository,
+            RateLimited: false,
+            status == 0 ? null : status));
     }
 }
 
@@ -86,6 +91,7 @@ internal sealed partial class GhActionsRequeueService(
 
     private const int RunsPerRepo = 30;
     private const int MaxRunsRequeuedPerPass = 10;
+    private const int MaxAnnotatedJobsPerRun = 5;
 
     private static readonly HashSet<string> _trustedEvents = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -125,95 +131,69 @@ internal sealed partial class GhActionsRequeueService(
             return new RequeueSummary(0, 0, [], RateLimited: false, []);
         }
 
-        DateTimeOffset cutoff = clock.GetUtcNow() - (failureWindow ?? DefaultFailureWindow);
-        HashSet<string>? allowedWorkflows = BuildAllowedLaneWorkflows(laneCatalog?.Snapshot.Catalog);
-        bool allowTextMatching = allowedWorkflows is { Count: > 0 };
-        List<RequeuedRunInfo> requeued = [];
-        List<string> errors = [];
-        int scanned = 0;
-        int candidates = 0;
-        bool rateLimited = false;
-
+        RequeuePass pass = new(
+            clock.GetUtcNow() - (failureWindow ?? DefaultFailureWindow),
+            BuildAllowedLaneWorkflows(laneCatalog?.Snapshot.Catalog));
         foreach (string repository in targets)
         {
-            if (rateLimited || requeued.Count >= MaxRunsRequeuedPerPass)
+            if (pass.IsOver)
             {
                 break;
             }
 
-            scanned++;
-            string runsPath = $"repos/{repository}/actions/runs?status=failure&per_page={RunsPerRepo.ToString(CultureInfo.InvariantCulture)}";
-            Result<JsonNode, GhApiFailure> runsRead = await reader.GetAsync(runsPath, cancellationToken);
-            if (runsRead.IsFailure)
-            {
-                errors.Add($"{repository}: {runsRead.Error.Message}");
-                if (runsRead.Error.RateLimited)
-                {
-                    rateLimited = true;
-                    break;
-                }
-
-                continue;
-            }
-
-            if (runsRead.Value["workflow_runs"] is not JsonArray runs)
-            {
-                continue;
-            }
-
-            foreach (JsonObject run in runs.OfType<JsonObject>())
-            {
-                if (rateLimited || requeued.Count >= MaxRunsRequeuedPerPass)
-                {
-                    break;
-                }
-
-                if (!TryReadRunCandidate(run, cutoff, allowedWorkflows, out long runId, out string? workflowName))
-                {
-                    continue;
-                }
-
-                candidates++;
-                (string? matchReason, bool inspectRateLimited) = await FindLimitFailureReasonAsync(
-                    repository,
-                    runId,
-                    allowTextMatching,
-                    errors,
-                    cancellationToken);
-                if (inspectRateLimited)
-                {
-                    rateLimited = true;
-                    break;
-                }
-
-                if (matchReason is null)
-                {
-                    continue;
-                }
-
-                Result<Unit, GhApiFailure> rerun = await rerunClient.RerunFailedJobsAsync(repository, runId, cancellationToken);
-                if (rerun.IsFailure)
-                {
-                    errors.Add($"{repository} run {runId.ToString(CultureInfo.InvariantCulture)}: {rerun.Error.Message}");
-                    if (rerun.Error.RateLimited)
-                    {
-                        rateLimited = true;
-                        break;
-                    }
-
-                    continue;
-                }
-
-                requeued.Add(new RequeuedRunInfo(repository, runId, workflowName, matchReason));
-                telemetry.RecordGhRequeuedRuns(1, repository);
-                LogRequeued(repository, runId, matchReason);
-            }
+            await RequeueRepositoryAsync(pass, repository, cancellationToken);
         }
 
-        activity?.SetTag("requeue.scanned_repos", scanned);
-        activity?.SetTag("requeue.requeued_runs", requeued.Count);
-        activity?.SetTag("requeue.rate_limited", rateLimited);
-        return new RequeueSummary(scanned, candidates, requeued, rateLimited, errors);
+        activity?.SetTag("requeue.scanned_repos", pass.ScannedRepositories);
+        activity?.SetTag("requeue.requeued_runs", pass.Requeued.Count);
+        activity?.SetTag("requeue.rate_limited", pass.RateLimited);
+        return new RequeueSummary(pass.ScannedRepositories, pass.CandidateRuns, pass.Requeued, pass.RateLimited, pass.Errors);
+    }
+
+    private async Task RequeueRepositoryAsync(RequeuePass pass, string repository, CancellationToken cancellationToken)
+    {
+        pass.ScannedRepositories++;
+        string runsPath = $"repos/{repository}/actions/runs?status=failure&per_page={RunsPerRepo.ToString(CultureInfo.InvariantCulture)}";
+        Result<JsonNode, GhApiFailure> runsRead = await reader.GetAsync(runsPath, cancellationToken);
+        if (runsRead.IsFailure)
+        {
+            pass.Record(repository, runsRead.Error);
+            return;
+        }
+
+        foreach (JsonObject run in (runsRead.Value["workflow_runs"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (pass.IsOver)
+            {
+                break;
+            }
+
+            if (TryReadRunCandidate(run, pass.Cutoff, pass.AllowedWorkflows, out long runId, out string? workflowName))
+            {
+                pass.CandidateRuns++;
+                await RequeueRunAsync(pass, new CandidateRun(repository, runId, workflowName), cancellationToken);
+            }
+        }
+    }
+
+    private async Task RequeueRunAsync(RequeuePass pass, CandidateRun run, CancellationToken cancellationToken)
+    {
+        string? matchReason = await FindLimitFailureReasonAsync(pass, run, cancellationToken);
+        if (matchReason is null)
+        {
+            return;
+        }
+
+        Result<Unit, GhApiFailure> rerun = await rerunClient.RerunFailedJobsAsync(run.Repository, run.RunId, cancellationToken);
+        if (rerun.IsFailure)
+        {
+            pass.Record(run.Label, rerun.Error);
+            return;
+        }
+
+        pass.Requeued.Add(new RequeuedRunInfo(run.Repository, run.RunId, run.WorkflowName, matchReason));
+        telemetry.RecordGhRequeuedRuns(1, run.Repository);
+        LogRequeued(run.Repository, run.RunId, matchReason);
     }
 
     internal static string? MatchLimitIndicator(string? text)
@@ -232,117 +212,107 @@ internal sealed partial class GhActionsRequeueService(
         return Http429ContextPattern().IsMatch(text) ? "http_429" : null;
     }
 
-    private async Task<(string? Reason, bool RateLimited)> FindLimitFailureReasonAsync(
-        string repository,
-        long runId,
-        bool allowTextMatching,
-        List<string> errors,
-        CancellationToken cancellationToken)
+    private async Task<string?> FindLimitFailureReasonAsync(RequeuePass pass, CandidateRun run, CancellationToken cancellationToken)
     {
-        string artifactsPath = $"repos/{repository}/actions/runs/{runId.ToString(CultureInfo.InvariantCulture)}/artifacts?per_page=30";
-        Result<JsonNode, GhApiFailure> artifactsRead = await reader.GetAsync(artifactsPath, cancellationToken);
-        if (artifactsRead.IsFailure)
+        if (await HasKeyCreditStopAsync(pass, run, cancellationToken))
         {
-            if (artifactsRead.Error.RateLimited)
-            {
-                errors.Add($"{repository} run {runId.ToString(CultureInfo.InvariantCulture)} artifacts: {artifactsRead.Error.Message}");
-                return (null, true);
-            }
-        }
-        else if (artifactsRead.Value["artifacts"] is JsonArray artifacts)
-        {
-            foreach (JsonObject artifact in artifacts.OfType<JsonObject>())
-            {
-                bool expired = artifact["expired"] is JsonValue expVal && expVal.TryGetValue(out bool isExp) && isExp;
-                string? name = artifact["name"]?.GetValue<string>();
-                if (!expired && !string.IsNullOrWhiteSpace(name) && name.StartsWith("key-credit-stop-", StringComparison.Ordinal))
-                {
-                    return ("key-credit-stop", false);
-                }
-            }
+            return "key-credit-stop";
         }
 
-        if (!allowTextMatching)
+        if (pass.RateLimited || pass.AllowedWorkflows is not { Count: > 0 })
         {
-            return (null, false);
+            return null;
         }
-        string jobsPath = $"repos/{repository}/actions/runs/{runId.ToString(CultureInfo.InvariantCulture)}/jobs?per_page=50";
-        Result<JsonNode, GhApiFailure> jobsRead = await reader.GetAsync(jobsPath, cancellationToken);
+
+        Result<JsonNode, GhApiFailure> jobsRead = await reader.GetAsync(run.Path + "/jobs?per_page=50", cancellationToken);
         if (jobsRead.IsFailure)
         {
-            errors.Add($"{repository} run {runId.ToString(CultureInfo.InvariantCulture)} jobs: {jobsRead.Error.Message}");
-            return (null, jobsRead.Error.RateLimited);
+            pass.Record(run.Label + " jobs", jobsRead.Error);
+            return null;
         }
 
-        if (jobsRead.Value["jobs"] is not JsonArray jobs)
+        List<JsonObject> failedJobs = [.. Objects(jobsRead.Value["jobs"]).Where(HasFailed)];
+        foreach (JsonObject job in failedJobs)
         {
-            return (null, false);
-        }
-
-        List<long> failedJobIds = [];
-        foreach (JsonObject job in jobs.OfType<JsonObject>())
-        {
-            string? conclusion = job["conclusion"]?.GetValue<string>();
-            if (!string.Equals(conclusion, "failure", StringComparison.OrdinalIgnoreCase))
+            if (MatchFailedJob(job) is string matched)
             {
-                continue;
-            }
-
-            if (MatchLimitIndicator(job["name"]?.GetValue<string>()) is string jobNameMatch)
-            {
-                return (jobNameMatch, false);
-            }
-
-            if (job["steps"] is JsonArray steps)
-            {
-                foreach (JsonObject step in steps.OfType<JsonObject>())
-                {
-                    if (string.Equals(step["conclusion"]?.GetValue<string>(), "failure", StringComparison.OrdinalIgnoreCase)
-                        && MatchLimitIndicator(step["name"]?.GetValue<string>()) is string stepMatch)
-                    {
-                        return (stepMatch, false);
-                    }
-                }
-            }
-
-            if (TryReadPositiveLong(job["id"], out long jobId))
-            {
-                failedJobIds.Add(jobId);
+                return matched;
             }
         }
 
-        foreach (long jobId in failedJobIds.Take(5))
+        return await FindAnnotatedReasonAsync(pass, run.Repository, failedJobs, cancellationToken);
+    }
+
+    private async Task<bool> HasKeyCreditStopAsync(RequeuePass pass, CandidateRun run, CancellationToken cancellationToken)
+    {
+        Result<JsonNode, GhApiFailure> artifactsRead = await reader.GetAsync(run.Path + "/artifacts?per_page=30", cancellationToken);
+        if (artifactsRead.IsFailure)
         {
-            string annotationsPath = $"repos/{repository}/check-runs/{jobId.ToString(CultureInfo.InvariantCulture)}/annotations?per_page=50";
-            Result<JsonNode, GhApiFailure> annotationsRead = await reader.GetAsync(annotationsPath, cancellationToken);
+            pass.RecordRateLimit(run.Label + " artifacts", artifactsRead.Error);
+            return false;
+        }
+
+        return Objects(artifactsRead.Value["artifacts"]).Any(IsLiveKeyCreditStop);
+    }
+
+    private async Task<string?> FindAnnotatedReasonAsync(
+        RequeuePass pass,
+        string repository,
+        IEnumerable<JsonObject> failedJobs,
+        CancellationToken cancellationToken)
+    {
+        IEnumerable<long> jobIds = failedJobs
+            .Select(static job => TryReadPositiveLong(job["id"], out long jobId) ? jobId : 0)
+            .Where(static jobId => jobId > 0)
+            .Take(MaxAnnotatedJobsPerRun);
+        foreach (long jobId in jobIds)
+        {
+            string checkRun = jobId.ToString(CultureInfo.InvariantCulture);
+            Result<JsonNode, GhApiFailure> annotationsRead = await reader.GetAsync(
+                $"repos/{repository}/check-runs/{checkRun}/annotations?per_page=50",
+                cancellationToken);
             if (annotationsRead.IsFailure)
             {
-                if (annotationsRead.Error.RateLimited)
+                pass.RecordRateLimit($"{repository} check-run {checkRun}", annotationsRead.Error);
+                if (pass.RateLimited)
                 {
-                    errors.Add($"{repository} check-run {jobId.ToString(CultureInfo.InvariantCulture)}: {annotationsRead.Error.Message}");
-                    return (null, true);
+                    return null;
                 }
 
                 continue;
             }
 
-            if (annotationsRead.Value is not JsonArray annotations)
+            string? matched = Objects(annotationsRead.Value).Select(MatchAnnotation).FirstOrDefault(static reason => reason is not null);
+            if (matched is not null)
             {
-                continue;
-            }
-
-            foreach (JsonObject annotation in annotations.OfType<JsonObject>())
-            {
-                string? matched = MatchLimitIndicator(annotation["message"]?.GetValue<string>())
-                    ?? MatchLimitIndicator(annotation["title"]?.GetValue<string>());
-                if (matched is not null)
-                {
-                    return (matched, false);
-                }
+                return matched;
             }
         }
 
-        return (null, false);
+        return null;
+    }
+
+    private static IEnumerable<JsonObject> Objects(JsonNode? node) => (node as JsonArray ?? []).OfType<JsonObject>();
+
+    private static bool HasFailed(JsonObject item) =>
+        string.Equals(item["conclusion"]?.GetValue<string>(), "failure", StringComparison.OrdinalIgnoreCase);
+
+    private static string? MatchFailedJob(JsonObject job) =>
+        MatchLimitIndicator(job["name"]?.GetValue<string>())
+        ?? Objects(job["steps"])
+            .Where(HasFailed)
+            .Select(static step => MatchLimitIndicator(step["name"]?.GetValue<string>()))
+            .FirstOrDefault(static reason => reason is not null);
+
+    private static string? MatchAnnotation(JsonObject annotation) =>
+        MatchLimitIndicator(annotation["message"]?.GetValue<string>())
+        ?? MatchLimitIndicator(annotation["title"]?.GetValue<string>());
+
+    private static bool IsLiveKeyCreditStop(JsonObject artifact)
+    {
+        bool expired = artifact["expired"] is JsonValue value && value.TryGetValue(out bool isExpired) && isExpired;
+        string? name = artifact["name"]?.GetValue<string>();
+        return !expired && name is not null && name.StartsWith("key-credit-stop-", StringComparison.Ordinal);
     }
 
     private static bool TryReadRunCandidate(
@@ -359,9 +329,7 @@ internal sealed partial class GhActionsRequeueService(
             return false;
         }
 
-        if (!TryReadPositiveLong(run["repository"]?["id"], out long repositoryId)
-            || !TryReadPositiveLong(run["head_repository"]?["id"], out long headRepositoryId)
-            || headRepositoryId != repositoryId)
+        if (!ComesFromItsOwnRepository(run))
         {
             return false;
         }
@@ -378,10 +346,7 @@ internal sealed partial class GhActionsRequeueService(
             return false;
         }
 
-        string? stamp = run["updated_at"]?.GetValue<string>() ?? run["created_at"]?.GetValue<string>();
-        if (string.IsNullOrWhiteSpace(stamp)
-            || !DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset updatedAt)
-            || updatedAt < cutoff)
+        if (!WasUpdatedSince(run, cutoff))
         {
             return false;
         }
@@ -398,6 +363,18 @@ internal sealed partial class GhActionsRequeueService(
         }
 
         return true;
+    }
+
+    private static bool ComesFromItsOwnRepository(JsonObject run) =>
+        TryReadPositiveLong(run["repository"]?["id"], out long repositoryId)
+        && TryReadPositiveLong(run["head_repository"]?["id"], out long headRepositoryId)
+        && headRepositoryId == repositoryId;
+
+    private static bool WasUpdatedSince(JsonObject run, DateTimeOffset cutoff)
+    {
+        string? stamp = run["updated_at"]?.GetValue<string>() ?? run["created_at"]?.GetValue<string>();
+        return DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset updatedAt)
+            && updatedAt >= cutoff;
     }
 
     private static HashSet<string>? BuildAllowedLaneWorkflows(LaneCatalog? catalog)
@@ -435,4 +412,46 @@ internal sealed partial class GhActionsRequeueService(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Requeued failed GitHub Actions run {RunId} in {Repository} (matched {Reason})")]
     private partial void LogRequeued(string repository, long runId, string reason);
+
+    private sealed class RequeuePass(DateTimeOffset cutoff, HashSet<string>? allowedWorkflows)
+    {
+        public DateTimeOffset Cutoff => cutoff;
+
+        public HashSet<string>? AllowedWorkflows => allowedWorkflows;
+
+        public List<RequeuedRunInfo> Requeued { get; } = [];
+
+        public List<string> Errors { get; } = [];
+
+        public int ScannedRepositories { get; set; }
+
+        public int CandidateRuns { get; set; }
+
+        public bool RateLimited { get; private set; }
+
+        public bool IsOver => RateLimited || Requeued.Count >= MaxRunsRequeuedPerPass;
+
+        public void Record(string subject, GhApiFailure failure)
+        {
+            Errors.Add(subject + ": " + failure.Message);
+            RateLimited |= failure.RateLimited;
+        }
+
+        public void RecordRateLimit(string subject, GhApiFailure failure)
+        {
+            if (failure.RateLimited)
+            {
+                Record(subject, failure);
+            }
+        }
+    }
+
+    private sealed record CandidateRun(string Repository, long RunId, string? WorkflowName)
+    {
+        private string Number => RunId.ToString(CultureInfo.InvariantCulture);
+
+        public string Path => $"repos/{Repository}/actions/runs/{Number}";
+
+        public string Label => $"{Repository} run {Number}";
+    }
 }

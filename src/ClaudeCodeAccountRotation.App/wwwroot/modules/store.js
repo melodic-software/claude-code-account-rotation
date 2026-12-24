@@ -254,12 +254,12 @@ export function uiPreferencesFromState(state) {
   };
 }
 
-const UI_ENUM_FIELDS = [
-  ["preset", "preset", UI_PRESETS],
-  ["shell", "shell", VIEW_SHELLS],
-  ["density", "density", UI_DENSITIES],
-  ["typography", "typography", UI_TYPOGRAPHIES],
-];
+const UI_ENUM_FIELDS = {
+  preset: UI_PRESETS,
+  shell: VIEW_SHELLS,
+  density: UI_DENSITIES,
+  typography: UI_TYPOGRAPHIES,
+};
 
 export function statePatchFromUiPreferences(prefs) {
   if (
@@ -270,9 +270,9 @@ export function statePatchFromUiPreferences(prefs) {
     return null;
   }
   const patch = {};
-  for (const [src, dst, allowed] of UI_ENUM_FIELDS) {
-    if (typeof prefs[src] === "string" && allowed.includes(prefs[src])) {
-      patch[dst] = prefs[src];
+  for (const [field, allowed] of Object.entries(UI_ENUM_FIELDS)) {
+    if (typeof prefs[field] === "string" && allowed.includes(prefs[field])) {
+      patch[field] = prefs[field];
     }
   }
   const modeVal = prefs.mode ?? prefs.theme;

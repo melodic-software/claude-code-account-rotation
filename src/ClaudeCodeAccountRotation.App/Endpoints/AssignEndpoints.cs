@@ -28,95 +28,87 @@ internal static partial class AssignEndpoints
     {
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
-        api.MapPost("/accounts/{email}/assign", static async (
-            string email,
-            JsonObject body,
-            HttpContext http,
-            [AsParameters] Services services,
-            FleetCiDelegationService delegation,
-            CancellationToken cancellationToken) =>
-        {
-            Result<AssignGuardOptions, string> guardResult = ReadGuardOptions(http.Request, body);
-            if (guardResult.IsFailure)
-            {
-                return Results.BadRequest(new { error = guardResult.Error });
-            }
-
-            AssignGuardOptions guards = guardResult.Value;
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsSuccess && ParseRow(parsed.Value, body) is { IsSuccess: true } row)
-            {
-                JsonObject forwarded = WithGuardOptions(body, guards);
-                IResult? delegated = await delegation.TryDelegateSingleAssignAsync(
-                    row.Value.Account,
-                    row.Value.Token,
-                    row.Value.Key,
-                    forwarded,
-                    services.RosterFile,
-                    services.Store,
-                    services.Writer,
-                    services.GitHub,
-                    cancellationToken);
-                if (delegated is not null)
-                {
-                    return delegated;
-                }
-            }
-
-            return await AssignAsync(email, body, services, cancellationToken, guards);
-        });
-        api.MapPost("/assign", static async (
-            JsonObject body,
-            HttpContext http,
-            [AsParameters] Services services,
-            FleetCiDelegationService delegation,
-            CancellationToken cancellationToken) =>
-        {
-            Result<AssignGuardOptions, string> guardResult = ReadGuardOptions(http.Request, body);
-            if (guardResult.IsFailure)
-            {
-                return Results.BadRequest(new { error = guardResult.Error });
-            }
-
-            AssignGuardOptions guards = guardResult.Value;
-            if (TryExtractBatchDelegationRows(body) is { Count: > 0 } batchRows)
-            {
-                JsonObject forwarded = WithGuardOptions(body, guards);
-                IResult? delegated = await delegation.TryDelegateBatchAssignAsync(
-                    batchRows,
-                    forwarded,
-                    services.RosterFile,
-                    services.Store,
-                    services.Writer,
-                    services.GitHub,
-                    cancellationToken);
-                if (delegated is not null)
-                {
-                    return delegated;
-                }
-            }
-
-            return await AssignBatchAsync(body, services, cancellationToken, guards);
-        });
+        api.MapPost("/accounts/{email}/assign", AssignOrDelegateAsync);
+        api.MapPost("/assign", AssignBatchOrDelegateAsync);
         MapSmartRotate(api);
-        routes.MapGet("/api/assign/{id}", static async (
-            string id,
-            AssignJobs jobs,
-            FleetCiDelegationService delegation,
-            CancellationToken cancellationToken) =>
-        {
-            if (jobs.Find(id) is AssignJob job)
-            {
-                return Results.Ok(job.View());
-            }
+        routes.MapGet("/api/assign/{id}", ReadJobAsync);
+    }
 
-            if (await delegation.TryGetDelegatedAssignJobAsync(id, cancellationToken) is IResult delegated)
+    private static async Task<IResult> AssignOrDelegateAsync(
+        string email,
+        JsonObject body,
+        HttpContext http,
+        [AsParameters] Services services,
+        FleetCiDelegationService delegation,
+        CancellationToken cancellationToken)
+    {
+        Result<AssignGuardOptions, string> guards = ReadGuardOptions(http.Request, body);
+        if (guards.IsFailure)
+        {
+            return Results.BadRequest(new { error = guards.Error });
+        }
+
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsSuccess && ParseRow(parsed.Value, body) is { IsSuccess: true } row)
+        {
+            IResult? delegated = await delegation.TryDelegateSingleAssignAsync(
+                row.Value.Account,
+                row.Value.Token,
+                row.Value.Key,
+                WithGuardOptions(body, guards.Value),
+                services.LocalAccess,
+                cancellationToken);
+            if (delegated is not null)
             {
                 return delegated;
             }
+        }
 
-            return Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
-        });
+        return await AssignAsync(email, body, services, cancellationToken, guards.Value);
+    }
+
+    private static async Task<IResult> AssignBatchOrDelegateAsync(
+        JsonObject body,
+        HttpContext http,
+        [AsParameters] Services services,
+        FleetCiDelegationService delegation,
+        CancellationToken cancellationToken)
+    {
+        Result<AssignGuardOptions, string> guards = ReadGuardOptions(http.Request, body);
+        if (guards.IsFailure)
+        {
+            return Results.BadRequest(new { error = guards.Error });
+        }
+
+        if (TryExtractBatchDelegationRows(body) is { Count: > 0 } batchRows)
+        {
+            IResult? delegated = await delegation.TryDelegateBatchAssignAsync(
+                batchRows,
+                WithGuardOptions(body, guards.Value),
+                services.LocalAccess,
+                cancellationToken);
+            if (delegated is not null)
+            {
+                return delegated;
+            }
+        }
+
+        return await AssignBatchAsync(body, services, cancellationToken, guards.Value);
+    }
+
+    private static async Task<IResult> ReadJobAsync(
+        string id,
+        AssignJobs jobs,
+        FleetCiDelegationService delegation,
+        CancellationToken cancellationToken)
+    {
+        if (jobs.Find(id) is AssignJob job)
+        {
+            return Results.Ok(job.View());
+        }
+
+        return await delegation.TryGetDelegatedAssignJobAsync(id, cancellationToken)
+            ?? Results.NotFound(new { error = "no assign job with that id is running or finished in the last 10 minutes" });
     }
 
     internal static async Task<IResult> AssignAsync(
@@ -199,40 +191,15 @@ internal static partial class AssignEndpoints
             return Results.BadRequest(new { error = "rows is a list of one or more " + RowShape });
         }
 
-        List<AssignRow> rows = [];
-        HashSet<CiRole> roles = [];
-        foreach (JsonNode? item in items)
+        Result<IReadOnlyList<AssignRow>, IResult> rows = ParseBatchRows(items);
+        if (rows.IsFailure)
         {
-            if (item is not JsonObject rowBody)
-            {
-                return Results.BadRequest(new { error = "each row is " + RowShape });
-            }
-
-            Result<AccountEmail, string> account = rowBody["account"] is JsonValue value && value.TryGetValue(out string? text)
-                ? AccountEmail.Parse(text)
-                : Result<AccountEmail, string>.Failure("each row names its account");
-            if (account.IsFailure)
-            {
-                return Results.BadRequest(new { error = account.Error });
-            }
-
-            Result<AssignRow, IResult> row = ParseRow(account.Value, rowBody);
-            if (row.IsFailure)
-            {
-                return row.Error;
-            }
-
-            if (!roles.Add(row.Value.Role))
-            {
-                return Results.BadRequest(new { error = "role: " + row.Value.Role + " is in more than one row" });
-            }
-
-            rows.Add(row.Value);
+            return rows.Error;
         }
 
         Dictionary<AccountEmail, JsonObject> costSettings = CostSettingsByAccount(body["costSettings"] as JsonObject);
         Result<IReadOnlyList<PreparedRow>, IResult> prepared = await PrepareAsync(
-            rows,
+            rows.Value,
             account => ApiKeyEndpoints.CostAnswerFromSettings(costSettings.GetValueOrDefault(account)),
             services,
             effectiveGuards,
@@ -254,6 +221,45 @@ internal static partial class AssignEndpoints
         return accepted.IsFailure
             ? Refused(accepted.Error.Code, accepted.Error.Message)
             : Results.Accepted("/api/assign/" + accepted.Value.Id, new AssignAcceptedView(accepted.Value.Id, accepted.Value.Rows));
+    }
+
+    private static Result<IReadOnlyList<AssignRow>, IResult> ParseBatchRows(JsonArray items)
+    {
+        static Result<IReadOnlyList<AssignRow>, IResult> Refuse(string error) =>
+            Result<IReadOnlyList<AssignRow>, IResult>.Failure(Results.BadRequest(new { error }));
+
+        List<AssignRow> rows = [];
+        HashSet<CiRole> roles = [];
+        foreach (JsonNode? item in items)
+        {
+            if (item is not JsonObject rowBody)
+            {
+                return Refuse("each row is " + RowShape);
+            }
+
+            Result<AccountEmail, string> account = rowBody["account"] is JsonValue value && value.TryGetValue(out string? text)
+                ? AccountEmail.Parse(text)
+                : Result<AccountEmail, string>.Failure("each row names its account");
+            if (account.IsFailure)
+            {
+                return Refuse(account.Error);
+            }
+
+            Result<AssignRow, IResult> row = ParseRow(account.Value, rowBody);
+            if (row.IsFailure)
+            {
+                return Result<IReadOnlyList<AssignRow>, IResult>.Failure(row.Error);
+            }
+
+            if (!roles.Add(row.Value.Role))
+            {
+                return Refuse("role: " + row.Value.Role + " is in more than one row");
+            }
+
+            rows.Add(row.Value);
+        }
+
+        return Result<IReadOnlyList<AssignRow>, IResult>.Success(rows);
     }
 
     private static Dictionary<AccountEmail, JsonObject> CostSettingsByAccount(JsonObject? settings)
@@ -368,86 +374,105 @@ internal static partial class AssignEndpoints
     {
         static Result<PreparedRow, IResult> Refuse(IResult refusal) => Result<PreparedRow, IResult>.Failure(refusal);
 
-        (AccountEmail account, CiRole target, bool wantToken, bool wantKey, _, _) = row;
+        AccountEmail account = row.Account;
         RosterEntry? entry = checks.Roster.Find(account);
         if (entry is null)
         {
             return Refuse(NotOnRoster(account));
         }
 
-        if (checks.Catalog is LaneCatalog catalog && !services.LaneCatalog.IsListed(target, catalog))
+        if (RoleRefusal(row, checks, services) is IResult roleRefusal)
         {
-            return Refuse(Results.BadRequest(new { error = "role: " + target + " is not in the lane catalog or extraTokenSecrets" }));
+            return Refuse(roleRefusal);
         }
 
-        if (wantKey && checks.Keying.KeyHalfRefusal is string unreadable)
+        List<(bool IsKey, CiTokenSecret Secret, string Value)> halves = [];
+        if (row.Token)
         {
-            return Refuse(Refused("CatalogUnreadable", unreadable));
+            Result<string, IResult> token = await ReadStoredAsync(entry, SecretKind.CiToken, services, cancellationToken);
+            if (token.IsFailure)
+            {
+                return Refuse(token.Error);
+            }
+
+            halves.Add((false, row.Role.TokenSecret, token.Value));
         }
 
-        if (wantKey && (!checks.Keyed(target) || target.KeySecret is null))
+        if (row.Key)
         {
-            return Refuse(Refused("NoKeySecret", target + " takes no API key: its lanes read a token only. Assign its token alone."));
-        }
-
-        string? tokenValue = null;
-        if (wantToken)
-        {
-            Result<string?, string> read = await services.Store.ReadRecordedAsync(entry, SecretKind.CiToken, cancellationToken);
-            if (read.IsFailure)
+            Result<string, IResult> key = await ReadStoredAsync(entry, SecretKind.ConsoleApiKey, services, cancellationToken);
+            if (key.IsFailure)
             {
-                return Refuse(Refused("KeyStoreUnavailable", read.Error));
+                return Refuse(key.Error);
             }
-
-            if (read.Value is null)
-            {
-                return Refuse(Refused("NoStoredToken", "No CI token is stored for " + account.Value + " on this machine. Generate CI token, or paste one with Store CI token."));
-            }
-
-            tokenValue = read.Value;
-        }
-
-        string? keyValue = null;
-        if (wantKey)
-        {
-            Result<string?, string> read = await services.Store.ReadRecordedAsync(entry, SecretKind.ConsoleApiKey, cancellationToken);
-            if (read.IsFailure)
-            {
-                return Refuse(Refused("KeyStoreUnavailable", read.Error));
-            }
-
-            if (read.Value is null)
-            {
-                return Refuse(Refused("NoConsoleKey", "No Console API key is stored for " + account.Value + " on this machine. Set it first (Set API key)."));
-            }
-
-            keyValue = read.Value;
 
             if (checks.FirstKeyRowOf(account)
                 && await ApiKeyEndpoints.CostGateAsync(account, checks.CostAnswer(account), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gate)
             {
                 return Refuse(gate);
             }
+
+            halves.Add((true, row.Role.KeySecret!, key.Value));
         }
 
         List<(bool IsKey, SecretTarget Secret, string Value)> writes = [];
-        foreach ((bool isKey, CiTokenSecret secret, string? half) in new[] { (false, target.TokenSecret, tokenValue), (true, target.KeySecret!, keyValue) })
+        foreach ((bool isKey, CiTokenSecret secret, string value) in halves)
         {
-            if (half is null)
-            {
-                continue;
-            }
-
             Result<SecretTarget, GhApiFailure> access = await services.GitHub.ReadAccessAsync(secret, cancellationToken);
             if (access.IsFailure)
             {
                 return Refuse(Refused("SecretUnreadable", CiTokenEndpoints.Describe(access.Error)));
             }
 
-            writes.Add((isKey, access.Value, half));
+            writes.Add((isKey, access.Value, value));
         }
 
-        return Result<PreparedRow, IResult>.Success(new PreparedRow(account, target, entry.CiTokenStoredOn, writes));
+        return Result<PreparedRow, IResult>.Success(new PreparedRow(account, row.Role, entry.CiTokenStoredOn, writes));
+    }
+
+    private static IResult? RoleRefusal(AssignRow row, RowChecks checks, Services services)
+    {
+        CiRole role = row.Role;
+        if (checks.Catalog is LaneCatalog catalog && !services.LaneCatalog.IsListed(role, catalog))
+        {
+            return Results.BadRequest(new { error = "role: " + role + " is not in the lane catalog or extraTokenSecrets" });
+        }
+
+        if (!row.Key)
+        {
+            return null;
+        }
+
+        if (checks.Keying.KeyHalfRefusal is string unreadable)
+        {
+            return Refused("CatalogUnreadable", unreadable);
+        }
+
+        return checks.Keyed(role) && role.KeySecret is not null
+            ? null
+            : Refused("NoKeySecret", role + " takes no API key: its lanes read a token only. Assign its token alone.");
+    }
+
+    private static async Task<Result<string, IResult>> ReadStoredAsync(
+        RosterEntry entry,
+        SecretKind kind,
+        Services services,
+        CancellationToken cancellationToken)
+    {
+        Result<string?, string> read = await services.Store.ReadRecordedAsync(entry, kind, cancellationToken);
+        if (read.IsFailure)
+        {
+            return Result<string, IResult>.Failure(Refused("KeyStoreUnavailable", read.Error));
+        }
+
+        if (read.Value is string stored)
+        {
+            return Result<string, IResult>.Success(stored);
+        }
+
+        return Result<string, IResult>.Failure(kind == SecretKind.CiToken
+            ? Refused("NoStoredToken", "No CI token is stored for " + entry.Email.Value + " on this machine. Generate CI token, or paste one with Store CI token.")
+            : Refused("NoConsoleKey", "No Console API key is stored for " + entry.Email.Value + " on this machine. Set it first (Set API key)."));
     }
 
     private static async Task SendJobAsync(AssignJob job, IReadOnlyList<PreparedRow> rows, Services services)
@@ -610,6 +635,8 @@ internal static partial class AssignEndpoints
         DiagnosticsRingBuffer? Diagnostics = null)
     {
         public ILogger Logger { get; } = Loggers.CreateLogger(typeof(AssignEndpoints).FullName!);
+
+        public LocalCiAccess LocalAccess { get; } = new(RosterFile, Store, Writer, GitHub);
     }
 }
 

@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.16.0] - 2026-12-24
+
+### Added
+
+- **On-demand peer machine parity for MCP, CLI, and automation HTTP reads:**
+  - Added optional `machine` targeting to `get_status` and `get_diagnostics` in `McpStdioServer`,
+    `--machine <id>` to `status` and `diagnostics` in `CliCommands`, and `?machine=<id>` to
+    `GET /api/status` and `GET /api/diagnostics` in `AutomationEndpoints` (#793).
+  - Added authenticated, sanitized peer-to-peer read endpoints `GET /api/peer/status` and
+    `GET /api/peer/diagnostics` (`SyncRead` capability, `X-Ccar-Protocol-Version: 2`) that run
+    strictly on demand with zero background polling overhead, omit host-local paths/endpoints,
+    preserve stable ETag/304 semantics across remote peers, and refuse version-drift 404 or
+    secret-bearing responses cleanly.
+
 ## [3.15.0] - 2026-12-23
 
 ### Fixed

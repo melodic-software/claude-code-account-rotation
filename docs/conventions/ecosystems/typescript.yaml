@@ -3,8 +3,8 @@ globs: ["*.js", "*.mjs", "*.cjs"]
 project-discovery: []
 build-cmd: null
 test-cmd: "node --test tests/js/*.test.js"
-check-cmd: null
+check-cmd: "node_modules/.bin/tsc -p ."
 fix-cmd: null
 code-fix-cmd: null
-install-hint: "node at the version .node-version names: https://nodejs.org"
+install-hint: "node at the version .node-version names: https://nodejs.org; then npm ci --ignore-scripts for the type check"
 gates: []

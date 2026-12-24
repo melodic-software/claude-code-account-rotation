@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -247,8 +246,8 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         LiveOwner? liveOwnerRecord = await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken);
         AccountEmail? liveOwner = liveOwnerRecord?.Email;
         DateTimeOffset now = _timeProvider.GetUtcNow();
-        SessionFamilyId outgoingFamily = await ResolveOutgoingFamilyAsync(live.Account?.Email, liveCredentials?.Fingerprint, liveOwnerRecord, cancellationToken);
-        WindowsHold windowsHold = new(live.Account?.Email, liveCredentials?.Fingerprint, outgoingFamily);
+        WindowsHold windowsHold = await WindowsHoldResolver.WithFamilyAsync(
+            new WindowsHold(live.Account?.Email, liveCredentials?.Fingerprint), liveOwnerRecord, _profiles, _slots.LocalMachine, cancellationToken);
 
         IReadOnlyList<SessionFamilySlotDetail> targetFamilies = await SessionFamilyStore.ReadSlotsAsync(
             target, targetProfile.FolderPath, windowsHold, _slots, cancellationToken);
@@ -285,12 +284,12 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         bool targetStranded = _recovery.HasRecoveryFor(planningTarget.FolderPath);
 
         string? outgoingSlot = live.Account?.Email is AccountEmail outgoingAccount
-            ? _sessionFamilies.SlotPathFor(outgoingAccount, outgoingFamily)
+            ? _sessionFamilies.SlotPathFor(outgoingAccount, windowsHold.EffectiveSessionFamily)
             : null;
         bool outgoingInTransit = outgoingSlot is not null && _slots.HasTransitFile(outgoingSlot);
 
         bool targetIsOutgoingSlot = outgoingSlot is not null && SwitchPlanner.SameDirectory(outgoingSlot, planningTarget.FolderPath);
-        CredentialPair? olderFamily = outgoingSlot is null || targetIsOutgoingSlot ? null : await ReadOutgoingSlotAsync(outgoingSlot, cancellationToken);
+        CredentialPair? olderFamily = outgoingSlot is null || targetIsOutgoingSlot ? null : await _pairs.TryReadParkedAsync(outgoingSlot, cancellationToken);
         bool setAsideOlderFamily = olderFamily is not null && liveCredentials is not null && olderFamily.Fingerprint != liveCredentials.Fingerprint;
         bool outgoingSlotHoldsPair = outgoingSlot is not null
             && !setAsideOlderFamily
@@ -391,42 +390,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
 
         return Result<SwitchOutcome, SwitchRefusal>.Success(new SwitchOutcome(plan.Incoming, plan.Outgoing, verification, mismatch, _timeProvider.GetUtcNow()));
-    }
-
-    private async Task<CredentialPair?> ReadOutgoingSlotAsync(string slot, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _pairs.ReadParkedAsync(slot, cancellationToken);
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private async Task<SessionFamilyId> ResolveOutgoingFamilyAsync(
-        AccountEmail? liveAccount,
-        RefreshTokenFingerprint? liveFingerprint,
-        LiveOwner? liveOwner,
-        CancellationToken cancellationToken)
-    {
-        if (liveOwner is { SessionFamily: SessionFamilyId recorded } && liveOwner.Email == liveAccount)
-        {
-            return recorded;
-        }
-
-        if (liveAccount is AccountEmail account)
-        {
-            string accountFolder = _profiles.FolderPathFor(account);
-            if (Directory.Exists(accountFolder)
-                && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, SideName.Windows, liveFingerprint, cancellationToken, _slots.LocalMachine) is string heldSlot)
-            {
-                return _sessionFamilies.FamilyIdFor(heldSlot);
-            }
-        }
-
-        return SessionFamilyId.Default;
     }
 
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)

@@ -150,7 +150,7 @@ internal sealed partial class WslDistributionPeerHost : IPeerProcessHost, IDispo
         start.ArgumentList.Add("--list");
         start.ArgumentList.Add("--running");
         start.ArgumentList.Add("--quiet");
-        // wsl.exe writes UTF-16 without this:
+        // Makes wsl.exe write UTF-8:
         // https://github.com/microsoft/WSL/releases/tag/0.64.0
         start.Environment["WSL_UTF8"] = "1";
         return start;

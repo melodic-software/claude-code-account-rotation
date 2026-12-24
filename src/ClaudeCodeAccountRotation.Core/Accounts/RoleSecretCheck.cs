@@ -62,12 +62,12 @@ public static class RoleSecretCheck
 
                 if (assignment.TokenSetOn is DateOnly tokenSetOn)
                 {
-                    claimed.Add(Judge(entry.Email, assignment.Role, RoleHalf.Token, assignment.Role.TokenSecretName, tokenSetOn, assignment.TokenSetAt, secrets, zone));
+                    claimed.Add(Judge(new HalfClaim(entry.Email, assignment.Role, RoleHalf.Token, assignment.Role.TokenSecretName, tokenSetOn, assignment.TokenSetAt), secrets, zone));
                 }
 
                 if (assignment.KeySetOn is DateOnly keySetOn && assignment.Role.KeySecretName is string keySecret)
                 {
-                    claimed.Add(Judge(entry.Email, assignment.Role, RoleHalf.Key, keySecret, keySetOn, assignment.KeySetAt, secrets, zone));
+                    claimed.Add(Judge(new HalfClaim(entry.Email, assignment.Role, RoleHalf.Key, keySecret, keySetOn, assignment.KeySetAt), secrets, zone));
                 }
             }
         }
@@ -79,29 +79,21 @@ public static class RoleSecretCheck
         return new RoleSecretReport(now, claimed.ToImmutable(), unclaimed);
     }
 
-    private static ClaimedHalf Judge(
-        AccountEmail holder,
-        CiRole role,
-        RoleHalf half,
-        string secretName,
-        DateOnly setOn,
-        DateTimeOffset? setAt,
-        RoleCatalog secrets,
-        TimeZoneInfo zone)
+    private static ClaimedHalf Judge(HalfClaim claim, RoleCatalog secrets, TimeZoneInfo zone)
     {
-        ListedSecret? listed = secrets.Find(role.Owner, secretName);
+        ListedSecret? listed = secrets.Find(claim.Role.Owner, claim.SecretName);
         (RoleSecretVerdict verdict, UnknownReason? reason) = listed switch
         {
             null => (RoleSecretVerdict.Missing, null),
             { UpdatedAt: not DateTimeOffset } => (RoleSecretVerdict.Unknown, UnknownReason.NoListedTime),
-            { UpdatedAt: DateTimeOffset updated } when setAt is DateTimeOffset at =>
+            { UpdatedAt: DateTimeOffset updated } when claim.SetAt is DateTimeOffset at =>
                 CompareToWriteInstant(updated, at),
             { UpdatedAt: DateTimeOffset updated } =>
-                DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(updated, zone).DateTime) > setOn
+                DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(updated, zone).DateTime) > claim.SetOn
                     ? (RoleSecretVerdict.ChangedOutsideTool, null)
                     : (RoleSecretVerdict.Unknown, UnknownReason.NoInstant),
         };
-        return new ClaimedHalf(holder, role, half, secretName, verdict, reason);
+        return new ClaimedHalf(claim.Holder, claim.Role, claim.Half, claim.SecretName, verdict, reason);
     }
 
     private static (RoleSecretVerdict Verdict, UnknownReason? Reason) CompareToWriteInstant(DateTimeOffset updated, DateTimeOffset written)
@@ -118,4 +110,12 @@ public static class RoleSecretCheck
 
         return (RoleSecretVerdict.Ok, null);
     }
+
+    private sealed record HalfClaim(
+        AccountEmail Holder,
+        CiRole Role,
+        RoleHalf Half,
+        string SecretName,
+        DateOnly SetOn,
+        DateTimeOffset? SetAt);
 }

@@ -248,9 +248,10 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 provider.GetRequiredService<RosterFile>(),
                 Clock,
                 provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
-                keys: provider.GetRequiredService<ISecretStore>(),
-                gate: provider.GetRequiredService<CredentialMutationGate>(),
-                marks: provider.GetRequiredService<KeyCreditMarks>())));
+                storedKeys: new StoredKeyAccess(
+                    provider.GetRequiredService<ISecretStore>(),
+                    provider.GetRequiredService<CredentialMutationGate>(),
+                    provider.GetRequiredService<KeyCreditMarks>()))));
             Overrides?.Invoke(services);
         });
     }

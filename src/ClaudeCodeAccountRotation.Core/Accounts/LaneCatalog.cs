@@ -177,40 +177,62 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
             return RoleFailure("gives " + prefix + " a keyed that is not true or false");
         }
 
-        if (item["lanes"] is JsonNode laneList && laneList is not JsonArray)
+        Result<IReadOnlyList<LaneCatalogLane>, string> lanes = ParseLanes(item["lanes"], prefix, organization);
+        if (lanes.IsFailure)
         {
-            return RoleFailure("gives " + prefix + " lanes that are not a list");
+            return RoleFailure(lanes.Error);
+        }
+
+        return Result<LaneCatalogRole, string>.Success(new LaneCatalogRole(Text(item, "id") ?? prefix.ToLowerInvariant(), role.Prefix, keyed, Text(item, "category") ?? string.Empty, lanes.Value));
+    }
+
+    private static Result<IReadOnlyList<LaneCatalogLane>, string> ParseLanes(JsonNode? node, string prefix, string organization)
+    {
+        if (node is not null and not JsonArray)
+        {
+            return Result<IReadOnlyList<LaneCatalogLane>, string>.Failure("gives " + prefix + " lanes that are not a list");
         }
 
         List<LaneCatalogLane> lanes = [];
-        foreach (JsonNode? laneNode in item["lanes"] as JsonArray ?? [])
+        foreach (JsonNode? laneNode in node as JsonArray ?? [])
         {
             if (laneNode is not JsonObject lane)
             {
-                return RoleFailure("gives " + prefix + " a lane that is not an object");
+                return Result<IReadOnlyList<LaneCatalogLane>, string>.Failure("gives " + prefix + " a lane that is not an object");
             }
 
-            if (lane["currentSecrets"] is JsonNode secretList && secretList is not JsonArray)
+            Result<IReadOnlyList<string>, string> secrets = ParseCurrentSecrets(lane["currentSecrets"], prefix, organization);
+            if (secrets.IsFailure)
             {
-                return RoleFailure("gives a lane of " + prefix + " currentSecrets that are not a list");
+                return Result<IReadOnlyList<LaneCatalogLane>, string>.Failure(secrets.Error);
             }
 
-            List<string> secrets = [];
-            foreach (JsonNode? secret in lane["currentSecrets"] as JsonArray ?? [])
-            {
-                string? name = JsonText.Read(secret);
-                if (name is null || CiTokenSecret.Parse(name, null, organization).IsFailure)
-                {
-                    return RoleFailure("gives a lane of " + prefix + " a current secret that is not a secret name");
-                }
-
-                secrets.Add(name);
-            }
-
-            lanes.Add(new LaneCatalogLane(Text(lane, "id") ?? string.Empty, Text(lane, "workflow") ?? string.Empty, Text(lane, "launcher") ?? string.Empty, secrets));
+            lanes.Add(new LaneCatalogLane(Text(lane, "id") ?? string.Empty, Text(lane, "workflow") ?? string.Empty, Text(lane, "launcher") ?? string.Empty, secrets.Value));
         }
 
-        return Result<LaneCatalogRole, string>.Success(new LaneCatalogRole(Text(item, "id") ?? prefix.ToLowerInvariant(), role.Prefix, keyed, Text(item, "category") ?? string.Empty, lanes));
+        return Result<IReadOnlyList<LaneCatalogLane>, string>.Success(lanes);
+    }
+
+    private static Result<IReadOnlyList<string>, string> ParseCurrentSecrets(JsonNode? node, string prefix, string organization)
+    {
+        if (node is not null and not JsonArray)
+        {
+            return Result<IReadOnlyList<string>, string>.Failure("gives a lane of " + prefix + " currentSecrets that are not a list");
+        }
+
+        List<string> secrets = [];
+        foreach (JsonNode? secret in node as JsonArray ?? [])
+        {
+            string? name = JsonText.Read(secret);
+            if (name is null || CiTokenSecret.Parse(name, null, organization).IsFailure)
+            {
+                return Result<IReadOnlyList<string>, string>.Failure("gives a lane of " + prefix + " a current secret that is not a secret name");
+            }
+
+            secrets.Add(name);
+        }
+
+        return Result<IReadOnlyList<string>, string>.Success(secrets);
     }
 
     private static string? Text(JsonObject node, string key) => JsonText.Read(node[key])?.Trim();

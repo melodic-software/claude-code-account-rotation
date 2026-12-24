@@ -27,12 +27,15 @@ internal sealed class NoRemoteControlTask : IRemoteControlTask
         Task.FromResult(Result<Unit, string>.Failure("no Remote Control task is configured"));
 }
 
+internal sealed record ScheduledTaskTools(
+    CommandRunner Schtasks,
+    CommandRunner PowerShell,
+    ProcessLister ListProcesses,
+    ProcessKiller Kill);
+
 internal sealed partial class ScheduledTaskRemoteControl(
     string name,
-    CommandRunner schtasks,
-    CommandRunner powershell,
-    ProcessLister listProcesses,
-    ProcessKiller kill,
+    ScheduledTaskTools tools,
     TimeProvider timeProvider,
     TimeSpan stopBound,
     TimeSpan pollInterval,
@@ -60,7 +63,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return status;
         }
 
-        Result<(int ExitCode, string Output), string> definition = await schtasks(["/Query", "/TN", name, "/XML"], cancellationToken);
+        Result<(int ExitCode, string Output), string> definition = await tools.Schtasks(["/Query", "/TN", name, "/XML"], cancellationToken);
         if (definition.IsFailure)
         {
             return Result<bool, string>.Failure("the task is not running, but its action could not be read: " + definition.Error);
@@ -72,7 +75,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return status;
         }
 
-        Result<IReadOnlyList<ProcessEntry>, string> table = await listProcesses(cancellationToken);
+        Result<IReadOnlyList<ProcessEntry>, string> table = await tools.ListProcesses(cancellationToken);
         if (table.IsFailure)
         {
             return Result<bool, string>.Failure("the task is not running, but its processes could not be listed: " + table.Error);
@@ -83,7 +86,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
 
     private async Task<Result<bool, string>> StatusAsync(CancellationToken cancellationToken)
     {
-        Result<(int ExitCode, string Output), string> query = await powershell(
+        Result<(int ExitCode, string Output), string> query = await tools.PowerShell(
             ["-NoProfile", "-NonInteractive", "-Command", StateScript(name)],
             cancellationToken);
         if (query.IsFailure)
@@ -137,7 +140,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
 
     private async Task<Result<Unit, string>> RestartCoreAsync(bool startIfStopped, CancellationToken cancellationToken)
     {
-        Result<(int ExitCode, string Output), string> definition = await schtasks(["/Query", "/TN", name, "/XML"], cancellationToken);
+        Result<(int ExitCode, string Output), string> definition = await tools.Schtasks(["/Query", "/TN", name, "/XML"], cancellationToken);
         if (definition.IsFailure)
         {
             return Result<Unit, string>.Failure(definition.Error);
@@ -149,7 +152,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return Result<Unit, string>.Failure("the task's action could not be read: " + definition.Value.Output.Trim());
         }
 
-        Result<IReadOnlyList<ProcessEntry>, string> table = await listProcesses(cancellationToken);
+        Result<IReadOnlyList<ProcessEntry>, string> table = await tools.ListProcesses(cancellationToken);
         if (table.IsFailure)
         {
             return Result<Unit, string>.Failure("the task's processes could not be listed: " + table.Error);
@@ -163,28 +166,35 @@ internal sealed partial class ScheduledTaskRemoteControl(
         }
 
         IReadOnlyList<ProcessEntry> tree = Walk(table.Value, [.. roots, .. orphans]);
-        if (roots.Count == 0)
+        return roots.Count == 0
+            ? await StartStoppedAsync(tree, startIfStopped, cancellationToken)
+            : await EndAndRunAsync(tree, cancellationToken);
+    }
+
+    private async Task<Result<Unit, string>> StartStoppedAsync(IReadOnlyList<ProcessEntry> tree, bool startIfStopped, CancellationToken cancellationToken)
+    {
+        Result<bool, string> status = await StatusAsync(cancellationToken);
+        if (status.IsFailure)
         {
-            Result<bool, string> status = await StatusAsync(cancellationToken);
-            if (status.IsFailure)
-            {
-                return Result<Unit, string>.Failure("the task's state could not be read: " + status.Error);
-            }
-
-            if (status.Value)
-            {
-                return Result<Unit, string>.Failure("the task is running but its processes could not be identified");
-            }
-
-            if (!startIfStopped)
-            {
-                return Result<Unit, string>.Failure("the task is not running and its state before the switch could not be read, so it was not started");
-            }
-
-            Result<Unit, string> cleared = await EndAllAsync(tree, "the task had stopped but could not end ", cancellationToken);
-            return cleared.IsFailure ? cleared : await StepAsync("/Run", cancellationToken);
+            return Result<Unit, string>.Failure("the task's state could not be read: " + status.Error);
         }
 
+        if (status.Value)
+        {
+            return Result<Unit, string>.Failure("the task is running but its processes could not be identified");
+        }
+
+        if (!startIfStopped)
+        {
+            return Result<Unit, string>.Failure("the task is not running and its state before the switch could not be read, so it was not started");
+        }
+
+        Result<Unit, string> cleared = await EndAllAsync(tree, "the task had stopped but could not end ", cancellationToken);
+        return cleared.IsFailure ? cleared : await StepAsync("/Run", cancellationToken);
+    }
+
+    private async Task<Result<Unit, string>> EndAndRunAsync(IReadOnlyList<ProcessEntry> tree, CancellationToken cancellationToken)
+    {
         Result<Unit, string> ended = await StepAsync("/End", cancellationToken);
         if (ended.IsFailure)
         {
@@ -224,7 +234,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
         List<string> survivors = [];
         foreach (ProcessEntry process in tree.Reverse())
         {
-            Result<Unit, string> killed = await kill(process, cancellationToken);
+            Result<Unit, string> killed = await tools.Kill(process, cancellationToken);
             if (killed.IsFailure)
             {
                 survivors.Add(process.Name + " (process " + process.Id + "): " + killed.Error);
@@ -311,7 +321,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
 
     private async Task<Result<Unit, string>> StepAsync(string verb, CancellationToken cancellationToken)
     {
-        Result<(int ExitCode, string Output), string> step = await schtasks([verb, "/TN", name], cancellationToken);
+        Result<(int ExitCode, string Output), string> step = await tools.Schtasks([verb, "/TN", name], cancellationToken);
         if (step.IsFailure)
         {
             return Result<Unit, string>.Failure(step.Error);

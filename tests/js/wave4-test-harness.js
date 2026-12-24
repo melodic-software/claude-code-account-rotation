@@ -89,6 +89,11 @@ function matchesSimpleSelector(node, selector) {
       Boolean(node.open)
     );
   }
+  if (/^\.[\w-]+$/.test(selector)) {
+    return String(node.className || "")
+      .split(" ")
+      .includes(selector.slice(1));
+  }
   if (selector === "#view-root .loading") {
     return String(node.className || "").includes("loading");
   }

@@ -9,7 +9,11 @@ internal static class DirectoryLinks
     // https://man7.org/linux/man-pages/man7/path_resolution.7.html
     private const int MaxHops = 40;
 
+    private const string Unresolvable = "could not be resolved";
+
     internal readonly record struct CanonicalPath(string Path, bool TargetMissing);
+
+    private readonly record struct LinkHop(string Path, bool CrossedLink, bool TargetMissing);
 
     public static bool ItselfALink(string path)
     {
@@ -27,90 +31,97 @@ internal static class DirectoryLinks
     public static Result<CanonicalPath, string> Canonicalize(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        string pending;
-        try
+        string? pending = NormalizeOrNull(path);
+        if (pending is null)
         {
-            pending = Normalize(path);
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
-        {
-            return Result<CanonicalPath, string>.Failure("could not be resolved");
+            return Result<CanonicalPath, string>.Failure(Unresolvable);
         }
 
         bool targetMissing = false;
         for (int hop = 0; hop < MaxHops; hop++)
         {
-            string? root = Path.GetPathRoot(pending);
-            if (string.IsNullOrEmpty(root))
+            Result<LinkHop, string> followed = FollowFirstLink(pending);
+            if (followed.IsFailure)
             {
-                return Result<CanonicalPath, string>.Failure("could not be resolved");
+                return Result<CanonicalPath, string>.Failure(followed.Error);
             }
 
-            string[] parts = pending.Length > root.Length
-                ? pending[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)
-                : [];
-            string current = root;
-            int index = 0;
-            for (; index < parts.Length; index++)
+            LinkHop step = followed.Value;
+            targetMissing |= step.TargetMissing;
+            if (!step.CrossedLink)
             {
-                current = Path.Combine(current, parts[index]);
-                ComponentKind kind = Classify(current);
-                if (kind == ComponentKind.Unreadable)
-                {
-                    return Result<CanonicalPath, string>.Failure("could not be resolved");
-                }
-
-                if (kind != ComponentKind.Link)
-                {
-                    continue;
-                }
-
-                Result<string, string> target = ReadFinalTarget(current);
-                if (target.IsFailure)
-                {
-                    return Result<CanonicalPath, string>.Failure(target.Error);
-                }
-
-                if (!ContainsLink(target.Value))
-                {
-                    if (File.Exists(target.Value) && !Directory.Exists(target.Value))
-                    {
-                        return Result<CanonicalPath, string>.Failure("has a junction or symbolic link that does not name a directory");
-                    }
-
-                    if (!Directory.Exists(target.Value))
-                    {
-                        targetMissing = true;
-                    }
-                }
-
-                string remainder = string.Join(Path.DirectorySeparatorChar, parts[(index + 1)..]);
-                string next = string.IsNullOrEmpty(remainder) ? target.Value : Path.Combine(target.Value, remainder);
-                try
-                {
-                    next = Normalize(next);
-                }
-                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
-                {
-                    return Result<CanonicalPath, string>.Failure("could not be resolved");
-                }
-
-                if (string.Equals(next, pending, Comparison))
-                {
-                    return Result<CanonicalPath, string>.Failure("has a junction or symbolic link that could not be resolved");
-                }
-
-                pending = next;
-                break;
+                return Result<CanonicalPath, string>.Success(new CanonicalPath(step.Path, targetMissing));
             }
 
-            if (index == parts.Length)
-            {
-                return Result<CanonicalPath, string>.Success(new CanonicalPath(Normalize(current), targetMissing));
-            }
+            pending = step.Path;
         }
 
         return Result<CanonicalPath, string>.Failure("has too many junctions or symbolic links");
+    }
+
+    private static Result<LinkHop, string> FollowFirstLink(string path)
+    {
+        string? root = Path.GetPathRoot(path);
+        if (string.IsNullOrEmpty(root))
+        {
+            return Result<LinkHop, string>.Failure(Unresolvable);
+        }
+
+        string[] parts = path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        string current = root;
+        for (int index = 0; index < parts.Length; index++)
+        {
+            current = Path.Combine(current, parts[index]);
+            ComponentKind kind = Classify(current);
+            if (kind == ComponentKind.Unreadable)
+            {
+                return Result<LinkHop, string>.Failure(Unresolvable);
+            }
+
+            if (kind == ComponentKind.Link)
+            {
+                return CrossLink(path, current, string.Join(Path.DirectorySeparatorChar, parts[(index + 1)..]));
+            }
+        }
+
+        return Result<LinkHop, string>.Success(new LinkHop(Normalize(current), CrossedLink: false, TargetMissing: false));
+    }
+
+    private static Result<LinkHop, string> CrossLink(string path, string link, string remainder)
+    {
+        Result<string, string> target = ReadFinalTarget(link);
+        if (target.IsFailure)
+        {
+            return Result<LinkHop, string>.Failure(target.Error);
+        }
+
+        bool targetMissing = !ContainsLink(target.Value) && !Directory.Exists(target.Value);
+        if (targetMissing && File.Exists(target.Value))
+        {
+            return Result<LinkHop, string>.Failure("has a junction or symbolic link that does not name a directory");
+        }
+
+        string? next = NormalizeOrNull(string.IsNullOrEmpty(remainder) ? target.Value : Path.Combine(target.Value, remainder));
+        if (next is null)
+        {
+            return Result<LinkHop, string>.Failure(Unresolvable);
+        }
+
+        return string.Equals(next, path, Comparison)
+            ? Result<LinkHop, string>.Failure("has a junction or symbolic link that could not be resolved")
+            : Result<LinkHop, string>.Success(new LinkHop(next, CrossedLink: true, targetMissing));
+    }
+
+    private static string? NormalizeOrNull(string path)
+    {
+        try
+        {
+            return Normalize(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            return null;
+        }
     }
 
     public static Result<string, string> DirectChild(string profilesRoot, string folderPath)

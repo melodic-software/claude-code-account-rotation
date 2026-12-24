@@ -167,28 +167,17 @@ internal static partial class RoleEndpoints
         if (visibility.IsFailure)
         {
             LogKillSwitchNotSet(log, kill.Name, organization, value, visibility.Error.Message);
-            if (visibility.Error.RateLimited)
-            {
-                return RateLimited(visibility.Error);
-            }
-
-            return visibility.Error.Status == 404
-                ? Results.NotFound(new { error = kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it." })
-                : Results.Json(new { error = "nothing was written: " + visibility.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
+            return NotWritten(
+                visibility.Error,
+                whenNotFound: kill.Name + " is not set in org " + organization + " or not visible to this sign-in. The tool never creates it.",
+                otherwise: "nothing was written: " + visibility.Error.Message);
         }
 
         Result<Unit, GhApiFailure> set = await services.Writer.SetOrganizationVariableAsync(organization, kill.Name, value, visibility.Value, CancellationToken.None);
         if (set.IsFailure)
         {
             LogKillSwitchNotSet(log, kill.Name, organization, value, set.Error.Message);
-            if (set.Error.RateLimited)
-            {
-                return RateLimited(set.Error);
-            }
-
-            return set.Error.Status == 404
-                ? Results.NotFound(new { error = set.Error.Message })
-                : Results.Json(new { error = set.Error.Message }, statusCode: StatusCodes.Status502BadGateway);
+            return NotWritten(set.Error, whenNotFound: set.Error.Message, otherwise: set.Error.Message);
         }
 
         LogKillSwitchSet(log, kill.Name, organization, value);
@@ -220,6 +209,18 @@ internal static partial class RoleEndpoints
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "kill switch {Name} in org {Organization} not set to {Value}: {Reason}")]
     private static partial void LogKillSwitchNotSet(ILogger logger, string name, string organization, bool value, string reason);
+
+    private static IResult NotWritten(GhApiFailure failure, string whenNotFound, string otherwise)
+    {
+        if (failure.RateLimited)
+        {
+            return RateLimited(failure);
+        }
+
+        return failure.Status == 404
+            ? Results.NotFound(new { error = whenNotFound })
+            : Results.Json(new { error = otherwise }, statusCode: StatusCodes.Status502BadGateway);
+    }
 
     private static IResult RateLimited(GhApiFailure failure) =>
         EndpointRefusals.Refused("RateLimited", failure.Message);

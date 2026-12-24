@@ -19,32 +19,17 @@ internal sealed partial class DashboardAssembler
             card.Refresh.State == Kebab(RefreshOutcomeKind.BudgetRefused)
             && string.Equals(card.Refresh.Message, RefreshMessages.BudgetSpent, StringComparison.Ordinal));
 
-        List<string> counts = [];
-        int upToDateCount = 0;
-        foreach (KeyValuePair<RefreshOutcomeKind, int> entry in summary
-            .Where(static count => count.Value > 0)
-            .OrderBy(static count => count.Key))
-        {
-            if (entry.Key == RefreshOutcomeKind.BudgetRefused && cooldownCount > 0)
-            {
-                upToDateCount = Math.Min(entry.Value, cooldownCount);
-                int remainingRefused = entry.Value - upToDateCount;
-                if (spentCount > 0)
-                {
-                    remainingRefused = Math.Min(remainingRefused, spentCount);
-                }
-
-                if (remainingRefused > 0)
-                {
-                    counts.Add(remainingRefused.ToString(CultureInfo.InvariantCulture) + " budget refused");
-                }
-
-                continue;
-            }
-
-            counts.Add(entry.Value.ToString(CultureInfo.InvariantCulture) + " " + Kebab(entry.Key).Replace('-', ' '));
-        }
-
+        int upToDateCount = Math.Min(summary.GetValueOrDefault(RefreshOutcomeKind.BudgetRefused), cooldownCount);
+        List<string> counts =
+        [
+            .. summary
+                .OrderBy(static count => count.Key)
+                .Select(count => (count.Key, Shown: count.Key == RefreshOutcomeKind.BudgetRefused
+                    ? RefusedForBudget(count.Value, upToDateCount, spentCount)
+                    : count.Value))
+                .Where(static count => count.Shown > 0)
+                .Select(static count => count.Shown.ToString(CultureInfo.InvariantCulture) + " " + Kebab(count.Key).Replace('-', ' ')),
+        ];
         if (counts.Count == 0 && upToDateCount > 0)
         {
             return new RefreshView(quota.InProgress, lockedUntil, "all up to date");
@@ -59,6 +44,12 @@ internal sealed partial class DashboardAssembler
             quota.InProgress,
             lockedUntil,
             counts.Count == 0 ? null : "last pass: " + string.Join(", ", counts));
+    }
+
+    private static int RefusedForBudget(int refused, int upToDateCount, int spentCount)
+    {
+        int remaining = refused - upToDateCount;
+        return upToDateCount > 0 && spentCount > 0 ? Math.Min(remaining, spentCount) : remaining;
     }
 
     internal static bool IsCooldownBudgetSkip(RefreshStateView refresh) =>

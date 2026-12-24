@@ -36,20 +36,9 @@ internal sealed partial class FollowerImport
                 return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, "this side holds no live pair");
             }
 
-            OAuthAccountBlock? named = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-            var owner = LiveOwnerRecord.At(_liveOwnerPath, _timeProvider, _logger);
-            bool owned = File.Exists(owner.Path)
-                ? await owner.NamesOwnerAsync(email, live.Fingerprint, named, cancellationToken)
-                : live.Fingerprint == expected && named?.Email == email;
-            if (!owned)
+            if (await NotOwnedReasonAsync(email, live.Fingerprint, expected, cancellationToken) is string notOwned)
             {
-                return new PeerUsageRead(
-                    PeerUsageOutcome.NotHeld,
-                    null,
-                    null,
-                    await owner.ReleasedAsync(email, cancellationToken)
-                        ? PeerUsageRead.NotOwnedDetail(email)
-                        : "this side's owner record still names " + email.Value);
+                return new PeerUsageRead(PeerUsageOutcome.NotHeld, null, null, notOwned);
             }
 
             tokenExpired = live.AccessTokenExpiresAt <= _timeProvider.GetUtcNow();
@@ -111,6 +100,27 @@ internal sealed partial class FollowerImport
             UsageReadFailureKind.RateLimited => new PeerUsageRead(PeerUsageOutcome.RateLimited, null, read.Error.RetryAfter, "rate limited"),
             _ => new PeerUsageRead(PeerUsageOutcome.Failed, null, null, read.Error.Kind.ToString()),
         };
+    }
+
+    private async Task<string?> NotOwnedReasonAsync(
+        AccountEmail email,
+        RefreshTokenFingerprint live,
+        RefreshTokenFingerprint? expected,
+        CancellationToken cancellationToken)
+    {
+        OAuthAccountBlock? named = await _stateFile.ReadAccountBlockAsync(cancellationToken);
+        var owner = LiveOwnerRecord.At(_liveOwnerPath, _timeProvider, _logger);
+        bool owned = File.Exists(owner.Path)
+            ? await owner.NamesOwnerAsync(email, live, named, cancellationToken)
+            : live == expected && named?.Email == email;
+        if (owned)
+        {
+            return null;
+        }
+
+        return await owner.ReleasedAsync(email, cancellationToken)
+            ? PeerUsageRead.NotOwnedDetail(email)
+            : "this side's owner record still names " + email.Value;
     }
 
     private async Task EndExpiredCliReadAsync()

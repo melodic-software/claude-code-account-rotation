@@ -88,22 +88,19 @@ public sealed partial class PostureContractTests
             for (int index = 0; index < lines.Length; index++)
             {
                 string trimmed = lines[index].TrimStart();
+                int lineNumber = index + 1;
                 if (trimmed.StartsWith("//", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                foreach (string disallowed in _disallowedInferencePaths)
-                {
-                    if (trimmed.Contains(disallowed, StringComparison.OrdinalIgnoreCase))
-                    {
-                        violations.Add($"{relative}:{index + 1} references disallowed model API path '{disallowed}'");
-                    }
-                }
+                violations.AddRange(_disallowedInferencePaths
+                    .Where(disallowed => trimmed.Contains(disallowed, StringComparison.OrdinalIgnoreCase))
+                    .Select(disallowed => $"{relative}:{lineNumber} references disallowed model API path '{disallowed}'"));
 
                 if (!isEndpointRegistry && AnthropicApiHostPattern().IsMatch(trimmed))
                 {
-                    violations.Add($"{relative}:{index + 1} hardcodes an Anthropic host outside AnthropicEndpoints.cs");
+                    violations.Add($"{relative}:{lineNumber} hardcodes an Anthropic host outside AnthropicEndpoints.cs");
                 }
             }
         }

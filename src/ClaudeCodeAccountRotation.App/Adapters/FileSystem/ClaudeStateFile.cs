@@ -155,18 +155,8 @@ internal sealed class ClaudeStateFile
 
             ValueSpan? account = null;
             ValueSpan? onboarding = null;
-            while (reader.Read())
+            while (reader.Read() && (reader.TokenType != JsonTokenType.EndObject || reader.CurrentDepth != 0))
             {
-                if (reader.TokenType == JsonTokenType.EndObject && reader.CurrentDepth == 0)
-                {
-                    if (reader.Read())
-                    {
-                        throw CaughtHalfWritten(cause: null);
-                    }
-
-                    return (account, onboarding);
-                }
-
                 if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1)
                 {
                     continue;
@@ -174,27 +164,14 @@ internal sealed class ClaudeStateFile
 
                 bool isAccount = reader.ValueTextEquals(AccountPropertyName);
                 bool isOnboarding = locateOnboarding && reader.ValueTextEquals(OnboardingPropertyName);
-                reader.Read();
-                if (!isAccount && !isOnboarding)
-                {
-                    reader.TrySkip();
-                    continue;
-                }
+                ValueSpan span = ReadValueSpan(ref reader);
+                account = isAccount ? span : account;
+                onboarding = isOnboarding ? span : onboarding;
+            }
 
-                int start = checked((int)reader.TokenStartIndex);
-                JsonTokenType tokenType = reader.TokenType;
-                reader.TrySkip();
-                int end = checked((int)reader.BytesConsumed);
-                ValueSpan span = new(start, end - start, tokenType);
-                if (isAccount)
-                {
-                    account = span;
-                }
-
-                if (isOnboarding)
-                {
-                    onboarding = span;
-                }
+            if (reader.Read())
+            {
+                throw CaughtHalfWritten(cause: null);
             }
 
             return (account, onboarding);
@@ -203,6 +180,16 @@ internal sealed class ClaudeStateFile
         {
             throw CaughtHalfWritten(exception);
         }
+    }
+
+    private static ValueSpan ReadValueSpan(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        int start = checked((int)reader.TokenStartIndex);
+        JsonTokenType tokenType = reader.TokenType;
+        reader.TrySkip();
+        int end = checked((int)reader.BytesConsumed);
+        return new ValueSpan(start, end - start, tokenType);
     }
 
     private InvalidDataException CaughtHalfWritten(JsonException? cause) =>

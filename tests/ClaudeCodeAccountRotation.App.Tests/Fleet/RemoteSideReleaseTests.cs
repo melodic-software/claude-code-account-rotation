@@ -240,7 +240,7 @@ public sealed class RemoteSideReleaseTests
     [InlineData(PeerScope.SingleSlotLeased)]
     public async Task MachineSideReleaseRefusesNonFullOperatorPeersWithoutCallingRemote(PeerScope scope)
     {
-        await using var mesh = InProcessPeerMesh.Create(desktopSeesLaptopScope: scope);
+        await using var mesh = InProcessPeerMesh.Create(desktopPairing: new MeshPairing(scope));
         using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
         mesh.SentRequests.Clear();
 

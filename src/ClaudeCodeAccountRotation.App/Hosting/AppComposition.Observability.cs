@@ -100,6 +100,7 @@ internal static partial class AppComposition
             ? new GhActionsRerunClient(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
             : new UnavailableGhActionsRerunClient(gh.Error));
         services.AddSingleton<GhActionsRequeueService>();
+        services.AddSingleton<CiFailoverSignals>();
         services.AddSingleton<CiFailoverCoordinator>();
     }
 

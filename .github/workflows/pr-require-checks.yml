@@ -110,8 +110,19 @@ jobs:
           tests/js/**
           CHANGELOG.md
           .node-version
+          package.json
           automation.json
           .github/**
+        tsc:
+          **/*.js
+          **/*.mjs
+          **/*.cjs
+          **/*.d.ts
+          package.json
+          package-lock.json
+          tsconfig.json
+          .github/workflows/pr-require-checks.yml
+          automation.json
         workflows:
           .github/**
 
