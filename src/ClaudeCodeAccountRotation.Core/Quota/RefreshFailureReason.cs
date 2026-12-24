@@ -1,10 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Quota;
 
-/// <summary>
-/// Structured diagnostic reason explaining why an account's usage could not be
-/// refreshed during a pass. Serialized in canonical <c>snake_case</c> on JSON
-/// APIs and OTel telemetry; UI layers map it to plain-English copy.
-/// </summary>
 public enum RefreshFailureReason
 {
     None,
@@ -23,7 +18,6 @@ public enum RefreshFailureReason
     Skipped,
 }
 
-/// <summary>Canonical wire helpers for <see cref="RefreshFailureReason"/>.</summary>
 public static class RefreshFailureReasons
 {
     public static string? ToWireCode(RefreshFailureReason reason) => reason switch

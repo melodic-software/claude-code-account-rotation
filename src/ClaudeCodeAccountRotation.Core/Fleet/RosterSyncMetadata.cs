@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>
-/// Deterministic last-writer-wins logical clock for a single fleet-shared
-/// roster field or tombstone: newest UTC instant wins, with ordinal
-/// <see cref="MachineId"/> tie-breaking.
-/// </summary>
 public readonly record struct FieldStamp(DateTimeOffset UpdatedAt, MachineId UpdatedBy) : IComparable<FieldStamp>
 {
     public static FieldStamp Zero { get; } = new(DateTimeOffset.MinValue, MachineId.Local);
@@ -32,20 +27,16 @@ public readonly record struct FieldStamp(DateTimeOffset UpdatedAt, MachineId Upd
     public static bool operator <=(FieldStamp left, FieldStamp right) => left.CompareTo(right) <= 0;
 }
 
-/// <summary>Which half of a <see cref="CiRole"/> a claim or tombstone refers to.</summary>
 public enum CiRoleHalf
 {
     Token,
     Key,
 }
 
-/// <summary>Composite key identifying one half of one CI funding role.</summary>
 public sealed record CiRoleHalfKey(CiRole Role, CiRoleHalf Half);
 
-/// <summary>LWW stamp and tombstone state for one account's claim on one <see cref="CiRoleHalfKey"/>.</summary>
 public readonly record struct CiRoleHalfStamp(FieldStamp Stamp, bool IsDeleted = false);
 
-/// <summary>Per-field LWW timestamps for the fleet-shared fields of one <see cref="RosterEntry"/>.</summary>
 public sealed record RosterEntrySyncMetadata(
     FieldStamp CreatedAt,
     FieldStamp Alias,
@@ -57,11 +48,6 @@ public sealed record RosterEntrySyncMetadata(
     FieldStamp ApiCreditExhaustedAt,
     ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> CiRoleHalves)
 {
-    /// <summary>
-    /// Highest deletion tombstone superseded by this entry's incarnation, so
-    /// re-added accounts never resurrect stale fields from pre-deletion peers
-    /// and 3-peer merges remain strictly associative.
-    /// </summary>
     public FieldStamp DeletedBefore { get; init; } = FieldStamp.Zero;
 
     public static RosterEntrySyncMetadata Empty { get; } = new(
@@ -122,17 +108,11 @@ public sealed record RosterEntrySyncMetadata(
     }
 }
 
-/// <summary>90-day deletion tombstone for an account removed from the roster.</summary>
 public sealed record AccountTombstone(
     AccountEmail Email,
     FieldStamp Deleted,
     ImmutableDictionary<CiRoleHalfKey, FieldStamp>? DeletedCiRoleHalves = null)
 {
-    /// <summary>
-    /// Role-half deletion evidence carried forward from the deleted account so
-    /// cross-account CI exclusivity converges associatively across 3+ peers even
-    /// when one peer deletes the winning holder before merging with an older claimant.
-    /// </summary>
     public ImmutableDictionary<CiRoleHalfKey, FieldStamp> DeletedCiRoleHalves { get; init; } =
         DeletedCiRoleHalves ?? ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Empty;
 
@@ -155,12 +135,10 @@ public sealed record AccountTombstone(
     public override int GetHashCode() => HashCode.Combine(Email, Deleted, DeletedCiRoleHalves.Count);
 }
 
-/// <summary>Fleet-wide CRDT sync metadata persisted alongside <see cref="Roster"/>.</summary>
 public sealed record RosterSyncMetadata(
     ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata> Entries,
     ImmutableDictionary<AccountEmail, AccountTombstone> Tombstones)
 {
-    /// <summary>Account and role-half deletion tombstones are retained for 90 days.</summary>
     public static readonly TimeSpan TombstoneRetention = TimeSpan.FromDays(90);
 
     public static RosterSyncMetadata Empty { get; } = new(
@@ -172,7 +150,6 @@ public sealed record RosterSyncMetadata(
     public RosterEntrySyncMetadata MetadataFor(AccountEmail email) =>
         Entries.GetValueOrDefault(email) ?? RosterEntrySyncMetadata.Empty;
 
-    /// <summary>Returns a copy with account and role-half tombstones older than <see cref="TombstoneRetention"/> removed.</summary>
     public RosterSyncMetadata PruneExpiredTombstones(DateTimeOffset now)
     {
         ImmutableDictionary<AccountEmail, AccountTombstone>.Builder tombstones =
@@ -224,11 +201,9 @@ public sealed record RosterSyncMetadata(
     public override int GetHashCode() => HashCode.Combine(Entries.Count, Tombstones.Count);
 }
 
-/// <summary>A <see cref="Roster"/> paired with its per-field LWW <see cref="RosterSyncMetadata"/>.</summary>
 public sealed record RosterSnapshot(Roster Roster, RosterSyncMetadata Metadata)
 {
     public static RosterSnapshot Empty { get; } = new(Roster.Empty, RosterSyncMetadata.Empty);
 }
 
-/// <summary>Output of <see cref="RosterCrDT.Merge"/>, indicating whether the local state changed.</summary>
 public sealed record RosterMergeResult(RosterSnapshot Merged, bool Changed);

@@ -1,9 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Providers;
 
-/// <summary>
-/// A normalized provider slug (<c>a-z</c>, <c>0-9</c>, and <c>-</c>) identifying
-/// which CLI or service family an account or credential belongs to.
-/// </summary>
 public readonly record struct ProviderId(string Value)
 {
     public const int MaximumLength = 64;

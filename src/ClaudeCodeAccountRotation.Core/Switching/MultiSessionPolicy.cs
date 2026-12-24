@@ -3,65 +3,37 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Switching;
 
-/// <summary>
-/// Summary of all OAuth session families discovered for one account.
-/// </summary>
 public sealed record SessionFamilySummary(
     int TotalCount,
     int ParkedCount,
     IReadOnlyList<SideName> ActiveHolders,
     IReadOnlyList<SessionFamilySlot> Families)
 {
-    /// <summary>True when the account is active on two or more targets concurrently.</summary>
     public bool IsMultiActive => ActiveHolders.Count >= 2;
 }
 
-/// <summary>
-/// Verdict of evaluating whether an account can be assigned to a target side
-/// given its current session family slots.
-/// </summary>
 public enum MultiSessionAssignmentKind
 {
-    /// <summary>A free parked session family exists and can be switched immediately.</summary>
     UseParkedFamily,
 
-    /// <summary>The account is already live on the requested target side.</summary>
     AlreadyActiveOnTarget,
 
-    /// <summary>
-    /// Every existing session family is held on other target(s); assigning this
-    /// target requires minting an independent additional session login.
-    /// </summary>
     NeedsAdditionalSession,
 
-    /// <summary>A session family for this account is currently in transit.</summary>
     BlockedInTransit,
 
-    /// <summary>The account has no logged-in or parked session family.</summary>
     NoCredentials,
 }
 
-/// <summary>
-/// Pure result of <see cref="MultiSessionPolicy.EvaluateAssignment"/>.
-/// </summary>
 public sealed record MultiSessionAssignmentDecision(
     MultiSessionAssignmentKind Kind,
     SessionFamilyId? SelectedFamily,
     IReadOnlyList<SideName> ActiveHolders);
 
-/// <summary>
-/// Pure domain rules governing <c>1..N</c> independent single-holder OAuth
-/// session families per account. Nothing here touches the file system or network.
-/// </summary>
 public static class MultiSessionPolicy
 {
-    /// <summary>Maximum concurrent session families permitted for one account.</summary>
     public const int MaxFamiliesPerAccount = 8;
 
-    /// <summary>
-    /// Computes aggregate family counts, deduplicated active holders, and
-    /// multi-active status from the account's session family slots.
-    /// </summary>
     public static SessionFamilySummary Summarize(IReadOnlyList<SessionFamilySlot> slots)
     {
         ArgumentNullException.ThrowIfNull(slots);
@@ -96,12 +68,6 @@ public static class MultiSessionPolicy
         return new SessionFamilySummary(orderedFamilies.Count, parkedCount, holders, orderedFamilies);
     }
 
-    /// <summary>
-    /// Decides whether assigning an account to <paramref name="targetSide"/> can
-    /// proceed immediately with a free parked family, is already active on
-    /// <paramref name="targetSide"/>, is blocked in transit, needs an additional
-    /// session login, or has no credentials at all.
-    /// </summary>
     public static MultiSessionAssignmentDecision EvaluateAssignment(
         IReadOnlyList<SessionFamilySlot> slots,
         SideName targetSide)
@@ -133,11 +99,6 @@ public static class MultiSessionPolicy
             new(kind, selectedFamily, summary.ActiveHolders);
     }
 
-    /// <summary>
-    /// Allocates the next automatic secondary session family id (<c>s2</c>,
-    /// <c>s3</c>, ...) when the account is below <see cref="MaxFamiliesPerAccount"/>,
-    /// or fails when the cap has been reached.
-    /// </summary>
     public static Result<SessionFamilyId, string> AllocateNextFamilyId(IEnumerable<SessionFamilyId> existing)
     {
         ArgumentNullException.ThrowIfNull(existing);

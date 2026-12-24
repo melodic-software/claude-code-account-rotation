@@ -1,10 +1,5 @@
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 
-/// <summary>
-/// Configurable design-system and cockpit UI preferences persisted in
-/// <c>config.json</c>, preserving the warm Anthropic OKLCH charcoal/terracotta
-/// preset as the default.
-/// </summary>
 public sealed record UiPreferencesOptions(
     string Preset = UiPreferencesOptions.DefaultPreset,
     string Mode = UiPreferencesOptions.DefaultMode,

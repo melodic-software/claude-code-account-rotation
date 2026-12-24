@@ -2,10 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace ClaudeCodeAccountRotation.Core;
 
-/// <summary>
-/// An expected outcome: either a value or a typed error. Expected failures are
-/// results, not exceptions; exceptions are reserved for defects and I/O faults.
-/// </summary>
 public readonly record struct Result<TValue, TError>
 {
     private readonly TValue? _value;
@@ -44,7 +40,6 @@ public readonly record struct Result<TValue, TError>
     }
 }
 
-/// <summary>The value of a result that carries no payload.</summary>
 public readonly record struct Unit
 {
     public static Unit Value => default;

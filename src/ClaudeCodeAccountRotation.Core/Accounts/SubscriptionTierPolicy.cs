@@ -4,26 +4,15 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>Whether an account may join the rotation under the active tier policy.</summary>
 public enum SubscriptionTierVerdict
 {
-    /// <summary>Nothing on disk says yet what this account is; it joins as "needs login".</summary>
     Unknown,
 
-    /// <summary>An admitted personal consumer subscription tier.</summary>
     Admitted,
 
-    /// <summary>A Team, Enterprise, or non-admitted subscription tier. Never rotated.</summary>
     Refused,
 }
 
-/// <summary>
-/// Evaluates whether an account's subscription tier is eligible for rotation from
-/// the CLI's <c>claude auth status --json</c> and the folder's
-/// <c>organizationRateLimitTier</c>. Commercial seats (<c>team</c>,
-/// <c>enterprise</c>) are always refused; admitted personal consumer tiers are
-/// configurable so new consumer tier names do not require code changes.
-/// </summary>
 public sealed class SubscriptionTierPolicy
 {
     private static readonly ImmutableHashSet<string> _commercialSeats =
@@ -53,11 +42,6 @@ public sealed class SubscriptionTierPolicy
 
     public IReadOnlyList<string> AdmittedRateLimitTierTokens { get; }
 
-    /// <summary>
-    /// Validates optional custom tier allowlists without throwing, falling back
-    /// to <see cref="Default"/> for any omitted list and refusing empty lists,
-    /// blank entries, or commercial seat tiers (<c>team</c>, <c>enterprise</c>).
-    /// </summary>
     public static Result<SubscriptionTierPolicy, string> Create(
         IReadOnlyList<string>? admittedSubscriptionTypes,
         IReadOnlyList<string>? admittedRateLimitTierTokens)
@@ -84,12 +68,6 @@ public sealed class SubscriptionTierPolicy
         return Result<SubscriptionTierPolicy, string>.Success(new SubscriptionTierPolicy((subscriptions.Value, tokens.Value)));
     }
 
-    /// <summary>
-    /// Judges an account from whatever evidence exists. Both arguments may be
-    /// null (a folder that has never been logged in), which is
-    /// <see cref="SubscriptionTierVerdict.Unknown"/>: the account joins the
-    /// roster and the tier is judged again once it has a login to read.
-    /// </summary>
     public (SubscriptionTierVerdict Verdict, string? Reason) Evaluate(ClaudeAuthStatus? status, OAuthAccountBlock? account)
     {
         if (status is { LoggedIn: true, SubscriptionType: string subscription } && !string.IsNullOrWhiteSpace(subscription))

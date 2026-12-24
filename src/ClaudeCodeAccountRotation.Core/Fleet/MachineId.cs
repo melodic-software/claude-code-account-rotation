@@ -2,11 +2,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-/// <summary>
-/// A validated, single-segment identifier for one physical or virtual host in a
-/// fleet. Restricted to lowercase ASCII letters, digits, hyphens, and underscores
-/// so it is safe as both a path segment and a wire identifier across platforms.
-/// </summary>
 public readonly record struct MachineId(string Value)
 {
     public const int MaximumLength = 64;

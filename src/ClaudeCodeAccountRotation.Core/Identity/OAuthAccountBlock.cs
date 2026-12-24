@@ -2,10 +2,6 @@ using System.Text.Json.Nodes;
 
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
-/// <summary>
-/// The <c>oauthAccount</c> block of Claude Code's state file. Kept as raw JSON so
-/// every key, known or not, round-trips byte-for-byte through park and unpark.
-/// </summary>
 public sealed record OAuthAccountBlock
 {
     private OAuthAccountBlock(JsonObject raw, AccountEmail? email, string? organizationRateLimitTier, DateTimeOffset? profileFetchedAt)
@@ -22,7 +18,6 @@ public sealed record OAuthAccountBlock
 
     public string? OrganizationRateLimitTier { get; }
 
-    /// <summary>When the CLI last fetched the profile it stamped this block from (<c>profileFetchedAt</c>, epoch milliseconds), or null.</summary>
     public DateTimeOffset? ProfileFetchedAt { get; }
 
     public static OAuthAccountBlock FromJson(JsonObject raw)

@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>One lane a catalog role funds, and the secrets it reads today.</summary>
 public sealed record LaneCatalogLane(string Id, string Workflow, string Launcher, IReadOnlyList<string> CurrentSecrets)
 {
     public string WorkflowFile => LaneCatalog.WorkflowFileName(Workflow);
@@ -11,21 +10,12 @@ public sealed record LaneCatalogLane(string Id, string Workflow, string Launcher
     public bool IsCanonicalCapability => LaneCatalog.IsCanonicalCapabilityWorkflow(Workflow);
 }
 
-/// <summary>One role a lane catalog names, by its secret prefix in the catalog's organization.</summary>
 public sealed record LaneCatalogRole(string Id, string Prefix, bool Keyed, string Category, IReadOnlyList<LaneCatalogLane> Lanes);
 
-/// <summary>
-/// A lane-funding catalog (version 1): the organization whose secrets fund the
-/// CI lanes, and each role with its lanes. A role's token and key secrets must
-/// be <c>&lt;PREFIX&gt;_CLAUDE_CODE_OAUTH_TOKEN</c> and
-/// <c>&lt;PREFIX&gt;_CLAUDE_API_KEY</c>, and every name is held to
-/// <see cref="CiTokenSecret.Parse"/>'s rules. Any other shape is refused whole.
-/// </summary>
 public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogRole> Roles)
 {
     public const int Version = 1;
 
-    /// <summary>Phase 1 Wave 1A/1B/1C capability workflows in <c>ci-workflows</c>.</summary>
     public static IReadOnlySet<string> CanonicalCapabilityWorkflows { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "implement-work-item.yml",
@@ -67,12 +57,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
     public static bool IsCanonicalCapabilityWorkflow(string? workflow) =>
         CanonicalCapabilityWorkflows.Contains(WorkflowFileName(workflow));
 
-    /// <summary>
-    /// Whether <paramref name="role"/> is keyed: the catalog marks it keyed, or
-    /// any lane in the catalog still reads its key secret. Null when the
-    /// catalog does not speak for the role: another organization, or a
-    /// repository role.
-    /// </summary>
     public bool? IsKeyed(CiRole role)
     {
         ArgumentNullException.ThrowIfNull(role);
@@ -90,12 +74,10 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
             || Roles.SelectMany(static named => named.Lanes).Any(lane => lane.CurrentSecrets.Contains(key, StringComparer.OrdinalIgnoreCase));
     }
 
-    /// <summary>Whether <paramref name="role"/> is an organization role of the catalog's organization.</summary>
     internal bool Covers(CiRole role) =>
         role.Scope == CiSecretScope.Organization
         && string.Equals(role.Owner, Organization, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether the catalog names <paramref name="role"/>'s prefix, for a role in the catalog's organization.</summary>
     public bool Lists(CiRole role)
     {
         ArgumentNullException.ThrowIfNull(role);

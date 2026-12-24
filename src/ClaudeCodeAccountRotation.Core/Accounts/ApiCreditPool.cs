@@ -3,36 +3,18 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.Core.Accounts;
 
-/// <summary>
-/// Per-account monthly subscriber API credit exhaustion, reset math, and
-/// fail-closed zero-billing candidate selection for unattended CI API key rotation.
-/// </summary>
 public static class ApiCreditPool
 {
     public const int MinResetDay = 1;
 
     public const int MaxResetDay = 31;
 
-    /// <summary>
-    /// UTC settlement buffer after an account's billing day so subscription
-    /// payment and monthly credit grant clear before the key is promoted again.
-    /// </summary>
     public static readonly TimeSpan ResetSettlementBuffer = TimeSpan.FromDays(1);
 
-    /// <summary>
-    /// Fallback window when an account has no configured billing reset day:
-    /// 31 days guarantees at least one monthly cycle has elapsed with zero probes.
-    /// </summary>
     public static readonly TimeSpan FallbackResetWindow = TimeSpan.FromDays(31);
 
     public static bool IsValidResetDay(int? day) => day is >= MinResetDay and <= MaxResetDay;
 
-    /// <summary>
-    /// The UTC instant at which an exhaustion recorded at <paramref name="exhaustedAt"/>
-    /// clears: the next occurrence of <paramref name="resetDay"/> (clamped to each
-    /// month's length) plus <see cref="ResetSettlementBuffer"/>, or
-    /// <paramref name="exhaustedAt"/> plus <see cref="FallbackResetWindow"/> when unset.
-    /// </summary>
     public static DateTimeOffset NextResetAfter(DateTimeOffset exhaustedAt, int? resetDay)
     {
         if (resetDay is not int day || !IsValidResetDay(day))
@@ -52,10 +34,6 @@ public static class ApiCreditPool
         return ResetInstantForMonth(nextMonth.Year, nextMonth.Month, day);
     }
 
-    /// <summary>
-    /// The next upcoming reset instant for an account with a configured
-    /// <paramref name="resetDay"/>, or null when unset.
-    /// </summary>
     public static DateTimeOffset? UpcomingResetAt(DateTimeOffset now, int? resetDay) =>
         IsValidResetDay(resetDay) ? NextResetAfter(now, resetDay) : null;
 
@@ -79,10 +57,6 @@ public static class ApiCreditPool
         return now < reset ? reset : null;
     }
 
-    /// <summary>
-    /// Evaluates whether <paramref name="entry"/> passes the fail-closed
-    /// zero-billing and live-holder conflict guard for unattended CI Console API key promotion.
-    /// </summary>
     public static ApiCreditCandidate Evaluate(
         RosterEntry entry,
         ExtraUsageState? extraUsage,
@@ -131,13 +105,6 @@ public static class ApiCreditPool
         return new ApiCreditCandidate(entry, Eligible: true, Reason: null);
     }
 
-    /// <summary>
-    /// Ranks every eligible account for unattended API key promotion:
-    /// excluding accounts active on an online machine/side when
-    /// <paramref name="conflictPolicy"/> is <see cref="ConflictPolicy.AvoidLiveHolders"/>,
-    /// then soonest-expiring promo credit first (dated before undated), then fewest
-    /// currently-held keyed roles, then email.
-    /// </summary>
     public static IReadOnlyList<RosterEntry> RankEligible(
         Roster roster,
         Func<AccountEmail, ExtraUsageState?> extraUsageOf,
@@ -175,5 +142,4 @@ public static class ApiCreditPool
     }
 }
 
-/// <summary>One account's eligibility verdict for unattended Console API key promotion.</summary>
 public sealed record ApiCreditCandidate(RosterEntry Entry, bool Eligible, string? Reason);
