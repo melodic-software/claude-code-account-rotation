@@ -1,9 +1,1 @@
 test-cmd: "node --test tests/js/*.test.js"
-check-cmd: null
-fix-cmd: null
-code-fix-cmd: null
-requires:
-  check-cmd: null
-  fix-cmd: null
-  code-fix-cmd: null
-notes: "The organization's Biome commands read only this repository's biome.jsonc. It holds only additions to the shared configuration and sets no format, so the commands would reindent the files with tabs. The pre-commit hooks run Biome with both files."
