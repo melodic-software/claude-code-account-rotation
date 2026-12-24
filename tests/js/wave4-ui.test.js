@@ -2,16 +2,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const {
   WWWROOT,
   NOW,
   makeAccount,
   walkFiles,
-  createFakeDom,
   makeStubApi,
-  mountShellDom,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
+  loadStartShell,
+  openFirstAccount,
 } = require("./wave4-test-harness.js");
 
 const {
@@ -343,7 +344,7 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
   const loadedMods = await Promise.all(
     mods.map(async (mod) => ({
       mod,
-      loaded: await import(pathToFileURL(path.join(WWWROOT, "modules", mod)).href),
+      loaded: await loadMod(mod),
     })),
   );
   for (const { mod, loaded } of loadedMods) {
@@ -352,10 +353,7 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
 });
 
 test("all 4 views and inspector drawer render cleanly with sentence-case copy, versionDrift badge, and Escape close", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDom({}, async (fakeDocument) => {
     const [
       { renderBurnView },
       { createAssignView },
@@ -363,11 +361,11 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
       { createAccountsView },
       { createInspectorDrawer },
     ] = await Promise.all([
-      import(pathToFileURL(path.join(WWWROOT, "modules/views/burn-view.js")).href),
-      import(pathToFileURL(path.join(WWWROOT, "modules/views/assign-view.js")).href),
-      import(pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href),
-      import(pathToFileURL(path.join(WWWROOT, "modules/views/accounts-view.js")).href),
-      import(pathToFileURL(path.join(WWWROOT, "modules/inspector-drawer.js")).href),
+      loadMod("views/burn-view.js"),
+      loadMod("views/assign-view.js"),
+      loadMod("views/fleet-view.js"),
+      loadMod("views/accounts-view.js"),
+      loadMod("inspector-drawer.js"),
     ]);
 
     const accounts = [
@@ -396,28 +394,8 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
       },
     );
     const dashboard = {
-      capturedAt: new Date(NOW).toISOString(),
-      version: "2.0.0",
-      accounts,
-      alerts: [],
+      ...makeSampleDashboard(accounts),
       warnings: ["Test notice at 2026-12-20T12:00:00Z"],
-      setup: null,
-      banner: null,
-      refresh: { inProgress: false, summary: "All up to date" },
-      alertThresholds: [80, 90],
-      laneCatalog: {
-        configured: true,
-        organization: "octo",
-        roles: [
-          {
-            prefix: "REVIEWS",
-            organization: "octo",
-            tokenSecret: "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN",
-            keySecret: null,
-            keyed: false,
-          },
-        ],
-      },
     };
     const sides = [
       {
@@ -428,28 +406,7 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
         versionDrift: "v1.9.0",
       },
     ];
-    const stubApi = {
-      isBusy: () => false,
-      getLastRoleCheck: () => null,
-      getProfiles: () => [],
-      showToast: () => {},
-      switchTo: () => {},
-      switchSide: () => {},
-      releaseSide: () => {},
-      startSide: () => {},
-      startLogin: () => {},
-      loginFromSide: () => {},
-      adopt: () => {},
-      refreshAll: () => {},
-      refreshAccount: () => {},
-      openAccountPage: () => {},
-      setPaused: () => {},
-      removeAccount: () => {},
-      clearApiKey: () => {},
-      clearCiTokenValue: () => {},
-      stopService: () => {},
-      checkApiKey: () => {},
-    };
+    const stubApi = makeStubApi({ send: undefined, mutate: undefined });
     const ctx = {
       dashboard,
       sides,
@@ -511,30 +468,20 @@ test("all 4 views and inspector drawer render cleanly with sentence-case copy, v
     assert.equal(dtLabels.filter((label) => label === "Opus weekly").length, 1);
     fakeDocument.dispatch("keydown", { key: "Escape" });
     assert.equal(closed, true);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("onOpenLoginSession renders inspector from cold start and when switching from another account", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { inspectorHost } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const accounts = [
       makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } }),
       makeAccount("beta@example.com", { roster: { alias: "Beta", ciRoles: [] } }),
     ];
     const api = makeStubApi();
-    startApp({
+    const startShell = await loadStartShell();
+    const { inspectorHost } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard(accounts),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard(accounts),
     });
 
     const hooks = api.getHooks();
@@ -553,21 +500,11 @@ test("onOpenLoginSession renders inspector from cold start and when switching fr
     const secondText = inspectorHost.collectText();
     assert.match(secondText, /Signing alpha@example\.com in/);
     assert.equal(secondText.includes("Signing beta@example.com in"), false);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
 
 test("open inspector updates after dashboard refresh, preserves focused drawer edits, closes on removal, and restores header after rename", async () => {
-  const { fakeDocument } = createFakeDom();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = { localStorage: null };
-  try {
-    const { viewRoot, inspectorHost, primaryNav } = mountShellDom(fakeDocument);
-    const { startApp } = await import(pathToFileURL(path.join(WWWROOT, "modules/boot.js")).href);
+  await withFakeDom({ window: { localStorage: null } }, async (fakeDocument) => {
     const alpha = makeAccount("alpha@example.com", {
       roster: { alias: "Alpha", paused: false, ciRoles: [] },
     });
@@ -582,15 +519,13 @@ test("open inspector updates after dashboard refresh, preserves focused drawer e
         return Promise.resolve();
       },
     });
-    startApp({
+    const startShell = await loadStartShell();
+    const { viewRoot, inspectorHost, primaryNav } = startShell(fakeDocument, {
       api,
-      initialDashboard: makeSampleDashboard([alpha, beta]),
-      initialSides: [],
-      initialRemoteControl: null,
+      dashboard: makeSampleDashboard([alpha, beta]),
     });
 
-    const openBtn = viewRoot.findAll((n) => n.className === "account-open-btn")[0];
-    openBtn.dispatch("click");
+    openFirstAccount(viewRoot);
     assert.equal(inspectorHost.hidden, false);
     assert.match(inspectorHost.collectText(), /Pause rotation/);
 
@@ -631,8 +566,5 @@ test("open inspector updates after dashboard refresh, preserves focused drawer e
     hooks.onDashboard(makeSampleDashboard([beta]), [], null);
     assert.equal(inspectorHost.hidden, true);
     assert.equal(flyout.open, true);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
+  });
 });
