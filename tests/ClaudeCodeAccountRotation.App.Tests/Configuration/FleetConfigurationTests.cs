@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
@@ -14,22 +16,13 @@ public sealed class FleetConfigurationTests : IDisposable
     private static readonly string[] _windowsOnly = ["windows"];
     private static readonly string[] _wslOnly = ["wsl"];
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-    private readonly string _home;
-
-    public FleetConfigurationTests()
-    {
-        _home = Path.Combine(_root, "home");
-        Directory.CreateDirectory(_home);
-    }
+    private readonly ConfigurationWorkspace _workspace = new();
 
     [Fact]
     public async Task FleetMachineAndRemotePeersLoadRoundTripAndValidateCleanly()
     {
         using var peerKeys = PeerKeyMaterial.Generate();
         string pinned = peerKeys.PublicBundle.ToPinnedString();
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string json = JsonSerializer.Serialize(new
         {
             machine = new
@@ -64,11 +57,9 @@ public sealed class FleetConfigurationTests : IDisposable
                 },
             },
         });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsSuccess.ShouldBeTrue(validated.IsFailure ? validated.Error : "");
         loaded.Value.Machine!.Id.Value.ShouldBe("desktop-01");
@@ -86,8 +77,6 @@ public sealed class FleetConfigurationTests : IDisposable
     [InlineData("standalone", MachineRole.Standalone)]
     public async Task LegacyPrimaryAndEdgeRolesMapCleanlyToPeer(string wireRole, MachineRole expected)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string json = JsonSerializer.Serialize(new
         {
             machine = new
@@ -97,9 +86,7 @@ public sealed class FleetConfigurationTests : IDisposable
                 role = wireRole,
             },
         });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
         loaded.Value.Machine!.Role.ShouldBe(expected);
@@ -108,8 +95,6 @@ public sealed class FleetConfigurationTests : IDisposable
     [Fact]
     public async Task LegacyTravelReserveBlockIsSafelyIgnoredWithNotice()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string json = JsonSerializer.Serialize(new
         {
             machine = new
@@ -120,19 +105,14 @@ public sealed class FleetConfigurationTests : IDisposable
                 travelReserve = new { maxSlots = 2 },
             },
         });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
 
         List<string> notices = [];
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
-            path,
-            Defaults(),
-            TestContext.Current.CancellationToken,
-            notices.Add);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json, notices.Add);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
         loaded.Value.Machine!.Role.ShouldBe(MachineRole.Peer);
         notices.ShouldHaveSingleItem().ShouldContain("travelReserve");
-        ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null).IsSuccess.ShouldBeTrue();
+        _workspace.Validate(loaded.Value).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
@@ -150,10 +130,10 @@ public sealed class FleetConfigurationTests : IDisposable
             MachineId.Parse("desktop-01").Value,
             "Desktop",
             new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://100.64.0.10:48215/"), pinned),
-            new RemotePeerPolicy(PeerScope.FullOperator, [Core.Switching.SideName.Windows, Core.Switching.SideName.Wsl], TimeSpan.FromSeconds(20)),
+            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], TimeSpan.FromSeconds(20)),
             Paused: true);
 
-        System.Text.Json.Nodes.JsonObject root = new()
+        JsonObject root = new()
         {
             ["machine"] = FleetConfigurationParser.ToJson(machine),
             ["remotePeers"] = FleetConfigurationParser.ToJson([peer]),
@@ -176,9 +156,9 @@ public sealed class FleetConfigurationTests : IDisposable
     public void NonBooleanPauseFlagsFailClosedInParser()
     {
         using var peerKeys = PeerKeyMaterial.Generate();
-        System.Text.Json.Nodes.JsonObject badMachine = new()
+        JsonObject badMachine = new()
         {
-            ["machine"] = new System.Text.Json.Nodes.JsonObject
+            ["machine"] = new JsonObject
             {
                 ["id"] = "laptop-01",
                 ["role"] = "peer",
@@ -187,14 +167,14 @@ public sealed class FleetConfigurationTests : IDisposable
         };
         FleetConfigurationParser.ParseMachine(badMachine).IsFailure.ShouldBeTrue();
 
-        System.Text.Json.Nodes.JsonObject badPeer = new()
+        JsonObject badPeer = new()
         {
-            ["remotePeers"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+            ["remotePeers"] = new JsonArray(new JsonObject
             {
                 ["machine"] = "desktop-01",
                 ["baseUrl"] = "https://100.64.0.10:48215/",
                 ["pinnedPublicKey"] = peerKeys.PublicBundle.ToPinnedString(),
-                ["sides"] = new System.Text.Json.Nodes.JsonArray("windows"),
+                ["sides"] = new JsonArray("windows"),
                 ["paused"] = "yes",
             }),
         };
@@ -219,31 +199,10 @@ public sealed class FleetConfigurationTests : IDisposable
     {
         using var peerKeys = PeerKeyMaterial.Generate();
         string pinned = keyMode == "valid" ? peerKeys.PublicBundle.ToPinnedString() : keyMode;
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string json = JsonSerializer.Serialize(new
-        {
-            machine = new { id = "desktop-01", label = "Desktop", role = "primary" },
-            remotePeers = new[]
-            {
-                new
-                {
-                    machine = peerId,
-                    label = "Peer",
-                    transport = "directMesh",
-                    baseUrl = endpointAddress,
-                    pinnedPublicKey = pinned,
-                    scope = "singleSlotLeased",
-                    sides = new[] { side },
-                    commitBudgetSeconds,
-                },
-            },
-        });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        string json = PeerJson(peerId, endpointAddress, pinned, side, commitBudgetSeconds);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsFailure.ShouldBeTrue();
     }
@@ -256,29 +215,8 @@ public sealed class FleetConfigurationTests : IDisposable
     public async Task InvalidCommitBudgetSecondsReturnsCleanResultFailureWithoutOverflow(double commitBudgetSeconds)
     {
         using var peerKeys = PeerKeyMaterial.Generate();
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string json = JsonSerializer.Serialize(new
-        {
-            machine = new { id = "desktop-01", label = "Desktop", role = "primary" },
-            remotePeers = new[]
-            {
-                new
-                {
-                    machine = "laptop-01",
-                    label = "Peer",
-                    transport = "directMesh",
-                    baseUrl = "https://laptop-01.tail.ts.net:48211/",
-                    pinnedPublicKey = peerKeys.PublicBundle.ToPinnedString(),
-                    scope = "singleSlotLeased",
-                    sides = _windowsOnly,
-                    commitBudgetSeconds,
-                },
-            },
-        });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        string json = PeerJson("laptop-01", "https://laptop-01.tail.ts.net:48211/", peerKeys.PublicBundle.ToPinnedString(), "windows", commitBudgetSeconds);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
 
         loaded.IsFailure.ShouldBeTrue();
         loaded.Error.ShouldContain("commitBudgetSeconds");
@@ -289,8 +227,6 @@ public sealed class FleetConfigurationTests : IDisposable
     {
         using var peerKeys = PeerKeyMaterial.Generate();
         string pinned = peerKeys.PublicBundle.ToPinnedString();
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string json = JsonSerializer.Serialize(new
         {
             remotePeers = new[]
@@ -313,11 +249,9 @@ public sealed class FleetConfigurationTests : IDisposable
                 },
             },
         });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsFailure.ShouldBeTrue();
     }
@@ -333,23 +267,9 @@ public sealed class FleetConfigurationTests : IDisposable
     [InlineData("https://100.64.0.10:48212")]
     public async Task InvalidMeshListenAddressFailsClosedInValidation(string meshListenAddress)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string json = JsonSerializer.Serialize(new
-        {
-            machine = new
-            {
-                id = "desktop-01",
-                label = "Desktop",
-                role = "primary",
-                meshListenAddress,
-            },
-        });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(MeshListenJson(meshListenAddress));
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsFailure.ShouldBeTrue();
     }
@@ -360,33 +280,39 @@ public sealed class FleetConfigurationTests : IDisposable
     [InlineData("desktop-01.tail.ts.net:48212")]
     public async Task ValidMeshListenAddressShapesValidateCleanly(string meshListenAddress)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string json = JsonSerializer.Serialize(new
-        {
-            machine = new
-            {
-                id = "desktop-01",
-                label = "Desktop",
-                role = "primary",
-                meshListenAddress,
-            },
-        });
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(MeshListenJson(meshListenAddress));
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsSuccess.ShouldBeTrue(validated.IsFailure ? validated.Error : "");
         loaded.Value.Machine!.MeshListenAddress.ShouldBe(meshListenAddress);
     }
 
-    public void Dispose()
-    {
-        WindowsJunction.DeleteTree(_root);
-    }
+    public void Dispose() => _workspace.Dispose();
 
-    private ClaudeCodeAccountRotationConfiguration Defaults() =>
-        ConfigurationDefaults.ForUser(_home, Path.Combine(_home, "AppData", "Local"), claudeConfigDirectory: null);
+    private static string PeerJson(string machine, string baseUrl, string pinnedPublicKey, string side, double commitBudgetSeconds) =>
+        JsonSerializer.Serialize(new
+        {
+            machine = new { id = "desktop-01", label = "Desktop", role = "primary" },
+            remotePeers = new[]
+            {
+                new
+                {
+                    machine,
+                    label = "Peer",
+                    transport = "directMesh",
+                    baseUrl,
+                    pinnedPublicKey,
+                    scope = "singleSlotLeased",
+                    sides = new[] { side },
+                    commitBudgetSeconds,
+                },
+            },
+        });
+
+    private static string MeshListenJson(string meshListenAddress) =>
+        JsonSerializer.Serialize(new
+        {
+            machine = new { id = "desktop-01", label = "Desktop", role = "primary", meshListenAddress },
+        });
 }

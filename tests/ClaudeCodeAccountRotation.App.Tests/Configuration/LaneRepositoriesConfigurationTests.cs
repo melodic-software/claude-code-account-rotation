@@ -27,44 +27,26 @@ public sealed class LaneRepositoriesConfigurationTests : IDisposable
         }
         """;
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-    private readonly string _home;
+    private readonly ConfigurationWorkspace _workspace = new();
 
-    public LaneRepositoriesConfigurationTests()
-    {
-        _home = Path.Combine(_root, "home");
-        Directory.CreateDirectory(_home);
-    }
-
-    public void Dispose() => Directory.Delete(_root, recursive: true);
-
-    private ClaudeCodeAccountRotationConfiguration Defaults() =>
-        ConfigurationDefaults.ForUser(_home, Path.Combine(_home, "AppData", "Local"), null);
-
-    private async Task<(Result<ClaudeCodeAccountRotationConfiguration, string> Loaded, string Path)> LoadAsync(string json)
-    {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-        return (await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken), path);
-    }
+    public void Dispose() => _workspace.Dispose();
 
     [Fact]
     public async Task A220FileWithoutTheKeyLoadsUnchangedWithNoLaneRepositories()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, string path) = await LoadAsync(Release220Template);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(Release220Template);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         (loaded.Value.LaneRepositories ?? []).ShouldBeEmpty();
         loaded.Value.RemoteControlTask.ShouldBe("claude-remote-control");
         loaded.Value.ListenPort.ShouldBe(48211);
-        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldBe(Release220Template);
+        (await File.ReadAllTextAsync(_workspace.ConfigPath, TestContext.Current.CancellationToken)).ShouldBe(Release220Template);
     }
 
     [Fact]
     public async Task EntriesAreTrimmedAndBlanksSkipped()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync("""{"laneRepositories": [" octo/lanes ", "", "octo/other"]}""");
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"laneRepositories": [" octo/lanes ", "", "octo/other"]}""");
 
         loaded.Value.LaneRepositories.ShouldBe(["octo/lanes", "octo/other"]);
     }
@@ -77,7 +59,7 @@ public sealed class LaneRepositoriesConfigurationTests : IDisposable
     [InlineData("[[\"octo/lanes\"]]")]
     public async Task AValueThatIsNotAnArrayOfStringsIsRefused(string value)
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync("{\"laneRepositories\": " + value + "}");
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("{\"laneRepositories\": " + value + "}");
 
         loaded.Error.ShouldContain("laneRepositories that is not an array of owner/name strings");
     }
@@ -85,7 +67,7 @@ public sealed class LaneRepositoriesConfigurationTests : IDisposable
     [Fact]
     public async Task ANullValueLoadsAsNoLaneRepositories()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync("""{"laneRepositories": null}""");
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"laneRepositories": null}""");
 
         (loaded.Value.LaneRepositories ?? []).ShouldBeEmpty();
     }
@@ -99,9 +81,9 @@ public sealed class LaneRepositoriesConfigurationTests : IDisposable
     [InlineData("octo/lanes?x=1")]
     public void AnEntryThatIsNotARepositoryIsRefused(string repository)
     {
-        ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { LaneRepositories = [repository] };
+        ClaudeCodeAccountRotationConfiguration configuration = _workspace.Defaults() with { LaneRepositories = [repository] };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "/", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         verdict.Error.ShouldContain("laneRepositories entries are written owner/name");
     }
@@ -112,9 +94,9 @@ public sealed class LaneRepositoriesConfigurationTests : IDisposable
     [InlineData("octo/a.b_c-d")]
     public void ARepositoryNameIsAccepted(string repository)
     {
-        ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { LaneRepositories = [repository] };
+        ClaudeCodeAccountRotationConfiguration configuration = _workspace.Defaults() with { LaneRepositories = [repository] };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "/", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         (verdict.IsFailure ? verdict.Error : string.Empty).ShouldNotContain("laneRepositories");
     }

@@ -15,7 +15,8 @@ namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
 public sealed class ConfigurationTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
+    private readonly ConfigurationWorkspace _workspace = new();
+    private readonly string _root;
     private readonly string _home;
 
     public static bool OnUnix => !OperatingSystem.IsWindows();
@@ -30,12 +31,12 @@ public sealed class ConfigurationTests : IDisposable
 
     public ConfigurationTests()
     {
-        _home = Path.Combine(_root, "home");
-        Directory.CreateDirectory(_home);
+        _root = _workspace.Root;
+        _home = _workspace.Home;
     }
 
     private ClaudeCodeAccountRotationConfiguration Defaults(string? claudeConfigDirectory = null) =>
-        ConfigurationDefaults.ForUser(_home, Path.Combine(_home, "AppData", "Local"), claudeConfigDirectory);
+        _workspace.Defaults(claudeConfigDirectory);
 
     [Fact]
     public void DefaultsDeriveEveryPathFromTheUserProfile()
@@ -57,11 +58,7 @@ public sealed class ConfigurationTests : IDisposable
     [InlineData("""{"remoteControlTask": ""}""", null)]
     public async Task TheRemoteControlTaskDefaultsWhenAbsentAndIsOffWhenNullOrEmpty(string json, string? expected)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.RemoteControlTask.ShouldBe(expected);
@@ -70,7 +67,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task AFirstRunWritesTheRemoteControlTaskAndReadsItBack()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
+        string path = _workspace.ConfigPath;
 
         Result<ClaudeCodeAccountRotationConfiguration, string> created = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
         Result<ClaudeCodeAccountRotationConfiguration, string> reread = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
@@ -95,14 +92,8 @@ public sealed class ConfigurationTests : IDisposable
     public async Task ALiveDirectoryInTheFileMovesTheStateFileUnderIt()
     {
         string live = Path.Combine(_root, "elsewhere");
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(
-            path,
-            new JsonObject { ["liveConfigDirectory"] = live }.ToJsonString(),
-            TestContext.Current.CancellationToken);
 
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(new JsonObject { ["liveConfigDirectory"] = live }.ToJsonString());
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.StateFilePath.ShouldBe(Path.Combine(live, ".claude.json"));
@@ -114,14 +105,8 @@ public sealed class ConfigurationTests : IDisposable
     {
         string live = Path.Combine(_root, "elsewhere");
         string state = Path.Combine(_root, "custom", ".claude.json");
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(
-            path,
-            new JsonObject { ["liveConfigDirectory"] = live, ["stateFilePath"] = state }.ToJsonString(),
-            TestContext.Current.CancellationToken);
 
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(new JsonObject { ["liveConfigDirectory"] = live, ["stateFilePath"] = state }.ToJsonString());
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.LiveConfigDirectory.ShouldBe(live);
@@ -131,7 +116,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task FirstRunWritesTheConfigurationWithResolvedDefaults()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
+        string path = _workspace.ConfigPath;
 
         Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
 
@@ -191,15 +176,10 @@ public sealed class ConfigurationTests : IDisposable
     public async Task APeerWhoseSideIsNotASinglePathSegmentIsDropped(string side)
     {
         ArgumentNullException.ThrowIfNull(side);
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(
-            path,
-            """{"peers": [{"side": "@SIDE@", "baseAddress": "http://127.0.0.1:48212", "storePathFromPeer": "/mnt/c/store"}]}"""
-                .Replace("@SIDE@", side.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.Ordinal),
-            TestContext.Current.CancellationToken);
 
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
+            """{"peers": [{"side": "@SIDE@", "baseAddress": "http://127.0.0.1:48212", "storePathFromPeer": "/mnt/c/store"}]}"""
+                .Replace("@SIDE@", side.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.Ordinal));
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.Peers.ShouldBeEmpty();
@@ -208,14 +188,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task APeerWhoseSideIsASinglePathSegmentIsKept()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(
-            path,
-            """{"peers": [{"side": "wsl", "baseAddress": "http://127.0.0.1:48212", "storePathFromPeer": "/mnt/c/store"}]}""",
-            TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"peers": [{"side": "wsl", "baseAddress": "http://127.0.0.1:48212", "storePathFromPeer": "/mnt/c/store"}]}""");
 
         loaded.Value.Peers.ShouldHaveSingleItem().Side.Value.ShouldBe("wsl");
     }
@@ -223,8 +196,6 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task APeerWithoutLaunchLoadsDistributionUserAndConfigPathAndLaunchWins()
     {
-        string path = Path.Combine(_root, "appdata", "peers.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         JsonArray peers =
         [
             new JsonObject
@@ -285,9 +256,8 @@ public sealed class ConfigurationTests : IDisposable
                 ["user"] = "only-user",
             },
         ];
-        await File.WriteAllTextAsync(path, new JsonObject { ["peers"] = peers }.ToJsonString(), TestContext.Current.CancellationToken);
 
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(new JsonObject { ["peers"] = peers }.ToJsonString());
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         IReadOnlyList<PeerConfiguration> loadedPeers = loaded.Value.Peers.ShouldNotBeNull();
@@ -370,11 +340,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task StoreSharedTurnsTheSharedStoreOnAndNothingElseDoes()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"store": {"shared": true}}""", TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"store": {"shared": true}}""");
 
         loaded.Value.SharedStore.ShouldBeTrue();
     }
@@ -382,11 +348,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task AFileWithNoStoreSectionKeepsTheStoreUnshared()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"listenPort": 5000}""", TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"listenPort": 5000}""");
 
         loaded.Value.SharedStore.ShouldBeFalse();
     }
@@ -394,11 +356,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task AStoreSectionThatIsNotABooleanKeepsTheDefault()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"store": {"shared": "yes please"}}""", TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"store": {"shared": "yes please"}}""");
 
         loaded.Value.SharedStore.ShouldBeFalse();
     }
@@ -406,11 +364,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task AnExistingFileOverridesDefaultsKeyByKey()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"listenPort": 5000, "refreshLockWaitSeconds": 3, "claudeExecutable": "tools/claude.exe"}""", TestContext.Current.CancellationToken);
-
-        ClaudeCodeAccountRotationConfiguration loaded = (await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken)).Value;
+        ClaudeCodeAccountRotationConfiguration loaded = (await _workspace.LoadAsync("""{"listenPort": 5000, "refreshLockWaitSeconds": 3, "claudeExecutable": "tools/claude.exe"}""")).Value;
 
         loaded.ListenPort.ShouldBe(5000);
         loaded.RefreshLockWaitBound.ShouldBe(TimeSpan.FromSeconds(3));
@@ -421,14 +375,10 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task AMalformedFileIsRefusedNamingThePath()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, "{ not json", TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("{ not json");
 
         loaded.IsFailure.ShouldBeTrue();
-        loaded.Error.ShouldContain(path);
+        loaded.Error.ShouldContain(_workspace.ConfigPath);
     }
 
     [Theory]
@@ -442,7 +392,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { RemoteControlTask = task };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain("remoteControlTask must be the name of a task in the Task Scheduler root folder");
@@ -456,7 +406,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { RemoteControlTask = task };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         (verdict.IsFailure ? verdict.Error : string.Empty).ShouldNotContain("remoteControlTask");
     }
@@ -491,7 +441,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { ProfilesRoot = Path.Combine(_home, ".claude", "profiles") };
 
-        ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(configuration).IsFailure.ShouldBeTrue();
     }
 
     [Fact]
@@ -499,7 +449,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { ProfilesRoot = _home };
 
-        ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null).IsFailure.ShouldBeTrue();
+        _workspace.Validate(configuration).IsFailure.ShouldBeTrue();
     }
 
     [Fact]
@@ -520,7 +470,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { ProfilesRoot = Path.Combine(_home, "Dropbox", "claude-profiles") };
 
-        ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null).Error.ShouldContain("Dropbox");
+        _workspace.Validate(configuration).Error.ShouldContain("Dropbox");
     }
 
     [Fact]
@@ -540,7 +490,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { AppDataDirectory = Path.Combine(_home, "OneDrive", "claude-code-account-rotation") };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain("OneDrive");
@@ -554,16 +504,9 @@ public sealed class ConfigurationTests : IDisposable
         Directory.CreateDirectory(real);
         Directory.CreateSymbolicLink(link, real);
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { ProfilesRoot = link },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        string refusal = RefusalWithoutPaths(Defaults() with { ProfilesRoot = link }, link, real);
 
-        verdict.IsFailure.ShouldBeTrue();
-        verdict.Error.ShouldContain("symbolic link");
-        verdict.Error.ShouldNotContain(link);
-        verdict.Error.ShouldNotContain(real);
+        refusal.ShouldContain("symbolic link");
     }
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Junctions are a Windows reparse point")]
@@ -572,21 +515,11 @@ public sealed class ConfigurationTests : IDisposable
         string real = Path.Combine(_root, "real-profiles");
         string junction = Path.Combine(_root, "junction-profiles");
         Directory.CreateDirectory(real);
-        if (!WindowsJunction.TryCreate(junction, real))
-        {
-            Assert.Skip("This process cannot create a directory junction.");
-        }
+        CreateJunctionOrSkip(junction, real);
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { ProfilesRoot = junction },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        string refusal = RefusalWithoutPaths(Defaults() with { ProfilesRoot = junction }, junction, real);
 
-        verdict.IsFailure.ShouldBeTrue();
-        verdict.Error.ShouldContain("junction");
-        verdict.Error.ShouldNotContain(junction);
-        verdict.Error.ShouldNotContain(real);
+        refusal.ShouldContain("junction");
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
@@ -597,17 +530,10 @@ public sealed class ConfigurationTests : IDisposable
         Directory.CreateDirectory(real);
         Directory.CreateSymbolicLink(link, real);
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { AppDataDirectory = link },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        string refusal = RefusalWithoutPaths(Defaults() with { AppDataDirectory = link }, link, real);
 
-        verdict.IsFailure.ShouldBeTrue();
-        verdict.Error.ShouldContain("app data directory");
-        verdict.Error.ShouldContain("symbolic link");
-        verdict.Error.ShouldNotContain(link);
-        verdict.Error.ShouldNotContain(real);
+        refusal.ShouldContain("app data directory");
+        refusal.ShouldContain("symbolic link");
     }
 
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Junctions are a Windows reparse point")]
@@ -616,22 +542,12 @@ public sealed class ConfigurationTests : IDisposable
         string real = Path.Combine(_root, "real-app");
         string junction = Path.Combine(_root, "junction-app");
         Directory.CreateDirectory(real);
-        if (!WindowsJunction.TryCreate(junction, real))
-        {
-            Assert.Skip("This process cannot create a directory junction.");
-        }
+        CreateJunctionOrSkip(junction, real);
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { AppDataDirectory = junction },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        string refusal = RefusalWithoutPaths(Defaults() with { AppDataDirectory = junction }, junction, real);
 
-        verdict.IsFailure.ShouldBeTrue();
-        verdict.Error.ShouldContain("app data directory");
-        verdict.Error.ShouldContain("junction");
-        verdict.Error.ShouldNotContain(junction);
-        verdict.Error.ShouldNotContain(real);
+        refusal.ShouldContain("app data directory");
+        refusal.ShouldContain("junction");
     }
 
     [Fact(SkipUnless = nameof(OnUnix), Skip = "Symbolic links are the Unix form of this refusal")]
@@ -642,11 +558,7 @@ public sealed class ConfigurationTests : IDisposable
         string via = Path.Combine(_root, "via-home");
         Directory.CreateSymbolicLink(via, _home);
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { ProfilesRoot = Path.Combine(via, "Dropbox", "claude-profiles") },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(Defaults() with { ProfilesRoot = Path.Combine(via, "Dropbox", "claude-profiles") });
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain("Dropbox");
@@ -684,11 +596,7 @@ public sealed class ConfigurationTests : IDisposable
         string link = Path.Combine(_root, "dangling-profiles");
         Directory.CreateSymbolicLink(link, Path.Combine(_root, "missing-profiles"));
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(
-            Defaults() with { ProfilesRoot = link },
-            _home,
-            static _ => "C:",
-            static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(Defaults() with { ProfilesRoot = link });
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain("missing");
@@ -705,7 +613,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         ClaudeCodeAccountRotationConfiguration configuration = Defaults() with { ProfilesRoot = Path.Combine(_home, folderName, "claude-profiles") };
 
-        Result<Unit, string> verdict = ConfigurationValidator.Validate(configuration, _home, static _ => "C:", static _ => null);
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain(folderName);
@@ -714,7 +622,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public void TheDefaultsThemselvesValidate()
     {
-        ConfigurationValidator.Validate(Defaults(), _home, static _ => "C:", static _ => null).IsSuccess.ShouldBeTrue();
+        _workspace.Validate(Defaults()).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
@@ -810,11 +718,20 @@ public sealed class ConfigurationTests : IDisposable
 
     private static async Task ReadLinesAsync(StreamReader reader, StringBuilder output, TaskCompletionSource<string> dashboard, CancellationToken cancellationToken)
     {
+        const string prefix = "Dashboard: ";
         try
         {
             while (await reader.ReadLineAsync(cancellationToken) is string line)
             {
-                Note(output, dashboard, line);
+                lock (output)
+                {
+                    output.AppendLine(line);
+                }
+
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    dashboard.TrySetResult(line[prefix.Length..]);
+                }
             }
         }
         catch (OperationCanceledException exception)
@@ -828,25 +745,6 @@ public sealed class ConfigurationTests : IDisposable
         lock (output)
         {
             return output.ToString();
-        }
-    }
-
-    private static void Note(StringBuilder output, TaskCompletionSource<string> dashboard, string? line)
-    {
-        if (line is null)
-        {
-            return;
-        }
-
-        lock (output)
-        {
-            output.AppendLine(line);
-        }
-
-        const string prefix = "Dashboard: ";
-        if (line.StartsWith(prefix, StringComparison.Ordinal))
-        {
-            dashboard.TrySetResult(line[prefix.Length..]);
         }
     }
 
@@ -894,12 +792,8 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task LegacyConfigOmittingTierPolicyKeysLoadsWithDefaultsAndValidates()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, "{}", TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("{}");
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.AdmittedSubscriptionTiers.ShouldBeNull();
@@ -910,15 +804,8 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public async Task CustomConsumerTierPolicyKeysLoadAndValidateCleanly()
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(
-            path,
-            """{"admittedSubscriptionTiers":["max","ultra","consumer_plus"],"admittedRateLimitTiers":["claude_max","claude_ultra"]}""",
-            TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"admittedSubscriptionTiers":["max","ultra","consumer_plus"],"admittedRateLimitTiers":["claude_max","claude_ultra"]}""");
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.AdmittedSubscriptionTiers.ShouldBe(["max", "ultra", "consumer_plus"]);
@@ -933,11 +820,7 @@ public sealed class ConfigurationTests : IDisposable
     [InlineData("""{"admittedRateLimitTiers":[true]}""")]
     public async Task MalformedTierPolicyArraysFailOnLoad(string json)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
 
         loaded.IsFailure.ShouldBeTrue();
     }
@@ -953,20 +836,31 @@ public sealed class ConfigurationTests : IDisposable
     [InlineData("""{"admittedRateLimitTiers":["claude_max",""]}""")]
     public async Task CommercialEmptyOrBlankTierPoliciesFailClosedInValidation(string json)
     {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(json);
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
 
-        Result<Unit, string> validated = ConfigurationValidator.Validate(loaded.Value, _home, static _ => "vol-1", static _ => null);
+        Result<Unit, string> validated = _workspace.Validate(loaded.Value);
 
         validated.IsFailure.ShouldBeTrue();
     }
 
-    public void Dispose()
+    public void Dispose() => _workspace.Dispose();
+
+    private static void CreateJunctionOrSkip(string junction, string target)
     {
-        WindowsJunction.DeleteTree(_root);
+        if (!WindowsJunction.TryCreate(junction, target))
+        {
+            Assert.Skip("This process cannot create a directory junction.");
+        }
+    }
+
+    private string RefusalWithoutPaths(ClaudeCodeAccountRotationConfiguration configuration, string link, string real)
+    {
+        Result<Unit, string> verdict = _workspace.Validate(configuration);
+
+        verdict.IsFailure.ShouldBeTrue();
+        verdict.Error.ShouldNotContain(link);
+        verdict.Error.ShouldNotContain(real);
+        return verdict.Error;
     }
 }

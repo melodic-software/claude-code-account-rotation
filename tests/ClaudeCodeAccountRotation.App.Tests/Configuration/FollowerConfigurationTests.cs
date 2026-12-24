@@ -51,6 +51,13 @@ public sealed class FollowerConfigurationTests : IDisposable
             ConfigurationValidator.VolumeOf,
             static _ => null);
 
+    private async Task<Result<ClaudeCodeAccountRotationConfiguration, string>> LoadAsync(string json)
+    {
+        string path = Path.Combine(_root, "config.json");
+        await File.WriteAllTextAsync(path, json, Token);
+        return await ConfigurationFile.LoadOrCreateAsync(path, ConfigurationDefaults.ForUser(_root, _root, Live), Token);
+    }
+
     [Fact]
     public void AFollowerWithAnExistingWritableMailboxIsAccepted() =>
         Validate(Follower()).IsSuccess.ShouldBeTrue();
@@ -119,11 +126,7 @@ public sealed class FollowerConfigurationTests : IDisposable
         verdict.Error.ShouldContain("mailbox");
     }
 
-    public static bool HasTwoVolumes =>
-        !OperatingSystem.IsWindows()
-        && Directory.Exists("/dev/shm")
-        && Directory.Exists("/tmp")
-        && ConfigurationValidator.VolumeOf("/dev/shm") != ConfigurationValidator.VolumeOf("/tmp");
+    public static bool HasTwoVolumes => ConfigurationTests.HasTwoVolumes;
 
     [Fact(SkipUnless = nameof(HasTwoVolumes), Skip = "Needs two mount points, which only the Unix legs have")]
     public void AFollowerWhoseAppDataIsOnAnotherVolumeThanItsLiveDirectoryIsRefused()
@@ -203,7 +206,6 @@ public sealed class FollowerConfigurationTests : IDisposable
     [Fact]
     public async Task TheRoleAndMailboxKeysRoundTripThroughTheConfigurationFile()
     {
-        string path = Path.Combine(_root, "config.json");
         JsonObject written = new()
         {
             ["role"] = "follower",
@@ -211,12 +213,7 @@ public sealed class FollowerConfigurationTests : IDisposable
             ["appDataDirectory"] = AppData,
             ["mailbox"] = Mailbox,
         };
-        await File.WriteAllTextAsync(path, written.ToJsonString(), Token);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
-            path,
-            ConfigurationDefaults.ForUser(_root, _root, Live),
-            Token);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await LoadAsync(written.ToJsonString());
 
         loaded.IsSuccess.ShouldBeTrue();
         loaded.Value.Role.ShouldBe(RotationRole.Follower);
@@ -229,13 +226,7 @@ public sealed class FollowerConfigurationTests : IDisposable
     [InlineData("1e300")]
     public async Task ARefreshLockWaitOutsideItsRangeIsRefusedNamingTheKey(string seconds)
     {
-        string path = Path.Combine(_root, "config.json");
-        await File.WriteAllTextAsync(path, "{\"refreshLockWaitSeconds\":" + seconds + "}", Token);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
-            path,
-            ConfigurationDefaults.ForUser(_root, _root, Live),
-            Token);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await LoadAsync("{\"refreshLockWaitSeconds\":" + seconds + "}");
 
         loaded.IsFailure.ShouldBeTrue();
         loaded.Error.ShouldContain("refreshLockWaitSeconds");
@@ -244,13 +235,7 @@ public sealed class FollowerConfigurationTests : IDisposable
     [Fact]
     public async Task AnAbsentOrUnrecognizedRoleLeavesTheProcessTheLeader()
     {
-        string path = Path.Combine(_root, "config.json");
-        await File.WriteAllTextAsync(path, new JsonObject { ["role"] = "peer" }.ToJsonString(), Token);
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(
-            path,
-            ConfigurationDefaults.ForUser(_root, _root, Live),
-            Token);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await LoadAsync(new JsonObject { ["role"] = "peer" }.ToJsonString());
 
         loaded.Value.Role.ShouldBe(RotationRole.Leader);
     }

@@ -41,12 +41,15 @@ public sealed class ScheduledTaskRemoteControlTests
     ];
 
     private static ScheduledTaskRemoteControl RemoteControl(Script script, Killer? killer = null, TimeSpan? stopBound = null, IReadOnlyList<ProcessEntry>? table = null) =>
+        RemoteControl(script, Result<IReadOnlyList<ProcessEntry>, string>.Success(table ?? Machine), killer, stopBound);
+
+    private static ScheduledTaskRemoteControl RemoteControl(Script script, Result<IReadOnlyList<ProcessEntry>, string> table, Killer? killer = null, TimeSpan? stopBound = null) =>
         new(
             "claude-remote-control",
             new ScheduledTaskTools(
                 script.RunAsync,
                 script.RunAsync,
-                _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table ?? Machine)),
+                _ => Task.FromResult(table),
                 (killer ?? new Killer()).KillAsync),
             TimeProvider.System,
             stopBound ?? TimeSpan.FromSeconds(5),
@@ -60,6 +63,12 @@ public sealed class ScheduledTaskRemoteControlTests
         .Answer("/Query", 0, Running).Answer("/Query", 0, Ready)
         .Answer("/Run", 0);
 
+    private static Script Stopped() => new Script()
+        .Answer("/XML", 0, TaskXml)
+        .Answer("/Query", 0, Ready)
+        .Answer("/End", 0)
+        .Answer("/Run", 0);
+
     [Fact]
     public async Task RunningIsReadFromTheStatusColumn()
     {
@@ -71,9 +80,9 @@ public sealed class ScheduledTaskRemoteControlTests
     public async Task StateIsReadAsANumberWhateverLanguageSchtasksSpeaks()
     {
         Script running = new Script()
-            .Answer("/Query", 0, "4\r\n")
+            .Answer("/Query", 0, Running)
             .Answer("/XML", 1, "FEHLER: Zugriff verweigert");
-        Script ready = new Script().Answer("/Query", 0, "3\r\n").Answer("/XML", 0, TaskXml);
+        Script ready = new Script().Answer("/Query", 0, Ready).Answer("/XML", 0, TaskXml);
 
         (await RemoteControl(running).IsRunningAsync(Token)).Value.ShouldBeTrue();
         (await RemoteControl(ready).IsRunningAsync(Token)).Value.ShouldBeFalse();
@@ -123,7 +132,7 @@ public sealed class ScheduledTaskRemoteControlTests
 
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("was not started");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run", "/End");
     }
 
     [Fact]
@@ -197,7 +206,7 @@ public sealed class ScheduledTaskRemoteControlTests
     [Fact]
     public async Task AServerWhoseTaskTreeExitedIsEndedBeforeTheTaskRunsAgain()
     {
-        Script script = new Script().Answer("/XML", 0, TaskXml).Answer("/Query", 0, Ready).Answer("/End", 0).Answer("/Run", 0);
+        Script script = Stopped();
         Killer killer = new() { Log = script };
 
         Result<Unit, string> restart = await RemoteControl(script, killer, table: Orphaned).RestartAsync(startIfStopped: true, Token);
@@ -213,13 +222,13 @@ public sealed class ScheduledTaskRemoteControlTests
     [Fact]
     public async Task AnOrphanedServerThatCannotBeEndedIsNeverJoinedByASecond()
     {
-        Script script = new Script().Answer("/XML", 0, TaskXml).Answer("/Query", 0, Ready).Answer("/End", 0).Answer("/Run", 0);
+        Script script = Stopped();
 
         Result<Unit, string> restart = await RemoteControl(script, new Killer { Refuse = 30 }, table: Orphaned).RestartAsync(startIfStopped: true, Token);
 
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("claude.exe (process 30): Access is denied.");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run");
     }
 
     [Fact]
@@ -237,7 +246,7 @@ public sealed class ScheduledTaskRemoteControlTests
     [Fact]
     public async Task ATerminalServerWithTheTasksArgumentsAndALiveParentIsLeftAlone()
     {
-        Script script = new Script().Answer("/XML", 0, TaskXml).Answer("/Query", 0, Ready).Answer("/End", 0).Answer("/Run", 0);
+        Script script = Stopped();
         Killer killer = new();
         IReadOnlyList<ProcessEntry> table =
         [
@@ -318,7 +327,7 @@ public sealed class ScheduledTaskRemoteControlTests
 
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("claude.exe (process 30): Access is denied.");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run");
     }
 
     [Fact]
@@ -341,7 +350,7 @@ public sealed class ScheduledTaskRemoteControlTests
 
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("could not be read");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run");
     }
 
     [Fact]
@@ -374,17 +383,12 @@ public sealed class ScheduledTaskRemoteControlTests
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("could not be identified");
         killer.Killed.ShouldBeEmpty();
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/End", StringComparison.Ordinal) || call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/End", "/Run");
     }
 
     [Fact]
     public async Task ATaskThatStoppedByItselfIsRunOnlyOnceNoServerOfItsOwnSurvives()
     {
-        static Script Stopped() => new Script()
-            .Answer("/XML", 0, TaskXml)
-            .Answer("/Query", 0, Ready)
-            .Answer("/End", 0)
-            .Answer("/Run", 0);
         Script empty = Stopped();
         Script survivor = Stopped();
         Killer killer = new();
@@ -396,29 +400,19 @@ public sealed class ScheduledTaskRemoteControlTests
 
         ran.IsSuccess.ShouldBeTrue(ran.IsFailure ? ran.Error : "");
         empty.Calls[^1].ShouldBe("/Run /TN claude-remote-control");
-        empty.Calls.ShouldNotContain(static call => call.StartsWith("/End", StringComparison.Ordinal));
+        empty.ShouldNotHaveRun("/End");
         killer.Killed.ShouldBeEmpty();
         blocked.IsFailure.ShouldBeTrue();
-        survivor.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
+        survivor.ShouldNotHaveRun("/Run", "/End");
     }
 
     [Fact]
     public async Task AProcessTableThatCannotBeReadEndsNothing()
     {
         Script script = Restartable();
-        ScheduledTaskRemoteControl remoteControl = new(
-            "claude-remote-control",
-            new ScheduledTaskTools(
-                script.RunAsync,
-                script.RunAsync,
-                _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Failure("powershell.exe exited with code 1")),
-                new Killer().KillAsync),
-            TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance);
+        var unreadable = Result<IReadOnlyList<ProcessEntry>, string>.Failure("powershell.exe exited with code 1");
 
-        Result<Unit, string> restart = await remoteControl.RestartAsync(startIfStopped: true, Token);
+        Result<Unit, string> restart = await RemoteControl(script, unreadable).RestartAsync(startIfStopped: true, Token);
 
         restart.IsFailure.ShouldBeTrue();
         script.Calls.ShouldBe(["/Query /TN claude-remote-control /XML"]);
@@ -433,7 +427,7 @@ public sealed class ScheduledTaskRemoteControlTests
 
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("still running");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run");
     }
 
     [Fact]
@@ -447,7 +441,7 @@ public sealed class ScheduledTaskRemoteControlTests
         restart.IsFailure.ShouldBeTrue();
         restart.Error.ShouldContain("Access is denied");
         killer.Killed.ShouldBeEmpty();
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
+        script.ShouldNotHaveRun("/Run");
     }
 
     [Fact]
@@ -517,6 +511,9 @@ public sealed class ScheduledTaskRemoteControlTests
             queue.Enqueue(answer);
             return this;
         }
+
+        public void ShouldNotHaveRun(params string[] verbs) =>
+            Calls.ShouldNotContain(call => verbs.Any(verb => call.StartsWith(verb, StringComparison.Ordinal)));
 
         public Task<Result<(int ExitCode, string Output), string>> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
         {

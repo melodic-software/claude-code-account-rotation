@@ -28,45 +28,27 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
         }
         """;
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-    private readonly string _home;
+    private readonly ConfigurationWorkspace _workspace = new();
 
-    public LaneCatalogConfigurationTests()
-    {
-        _home = Path.Combine(_root, "home");
-        Directory.CreateDirectory(_home);
-    }
-
-    public void Dispose() => Directory.Delete(_root, recursive: true);
-
-    private ClaudeCodeAccountRotationConfiguration Defaults() =>
-        ConfigurationDefaults.ForUser(_home, Path.Combine(_home, "AppData", "Local"), null);
-
-    private async Task<(Result<ClaudeCodeAccountRotationConfiguration, string> Loaded, string Path)> LoadAsync(string json)
-    {
-        string path = Path.Combine(_root, "appdata", "config.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json, TestContext.Current.CancellationToken);
-        return (await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken), path);
-    }
+    public void Dispose() => _workspace.Dispose();
 
     private Result<Unit, string> Validate(LaneCatalogSource source) =>
-        ConfigurationValidator.Validate(Defaults() with { LaneCatalog = source }, _home, static _ => "/", static _ => null);
+        _workspace.Validate(_workspace.Defaults() with { LaneCatalog = source });
 
     [Fact]
     public async Task A250FileWithoutTheKeyLoadsUnchangedWithNoCatalog()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, string path) = await LoadAsync(Release250Template);
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(Release250Template);
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : "");
         loaded.Value.LaneCatalog.ShouldBeNull();
-        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldBe(Release250Template);
+        (await File.ReadAllTextAsync(_workspace.ConfigPath, TestContext.Current.CancellationToken)).ShouldBe(Release250Template);
     }
 
     [Fact]
     public async Task TheCatalogNamesItsRepositoryPathAndRef()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync(
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
             """{"laneCatalog": {"repository": " melodic-software/claude-code-plugins ", "path": ".github/lane-funding.json", "ref": "feat/lane-funding-catalog"}}""");
 
         loaded.Value.LaneCatalog.ShouldBe(new LaneCatalogSource("melodic-software/claude-code-plugins", ".github/lane-funding.json", "feat/lane-funding-catalog"));
@@ -75,7 +57,7 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
     [Fact]
     public async Task ACatalogWithNoRefReadsTheDefaultBranch()
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync("""{"laneCatalog": {"repository": "octo/lanes", "path": "lane-funding.json"}}""");
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("""{"laneCatalog": {"repository": "octo/lanes", "path": "lane-funding.json"}}""");
 
         loaded.Value.LaneCatalog.ShouldBe(new LaneCatalogSource("octo/lanes", "lane-funding.json", null));
     }
@@ -89,7 +71,7 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
     [InlineData("{\"repository\": \"octo/lanes\", \"path\": \"lane-funding.json\", \"ref\": 7}")]
     public async Task AValueThatIsNotACatalogSourceIsRefused(string value)
     {
-        (Result<ClaudeCodeAccountRotationConfiguration, string> loaded, _) = await LoadAsync("{\"laneCatalog\": " + value + "}");
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync("{\"laneCatalog\": " + value + "}");
 
         loaded.Error.ShouldContain("laneCatalog that is not an object with repository and path strings");
     }

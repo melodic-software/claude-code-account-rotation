@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -65,8 +66,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
             ["role"] = "leader",
             ["peers"] = new JsonArray(),
         };
-        await File.WriteAllTextAsync(configPath, config.ToJsonString(), cancellationToken);
-        byte[] configBytes = await File.ReadAllBytesAsync(configPath, cancellationToken);
+        byte[] configBytes = await WriteAndReadBackAsync(configPath, config.ToJsonString(), cancellationToken);
 
         JsonObject roster = new()
         {
@@ -95,24 +95,17 @@ public sealed class ReleaseShapeReaderTests : IDisposable
             ["at"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
         };
         string ownerPath = Path.Combine(appData, "state", "live-owner.json");
-        await File.WriteAllTextAsync(ownerPath, owner.ToJsonString(), cancellationToken);
-        byte[] ownerBytes = await File.ReadAllBytesAsync(ownerPath, cancellationToken);
+        byte[] ownerBytes = await WriteAndReadBackAsync(ownerPath, owner.ToJsonString(), cancellationToken);
 
-        JsonObject staleAccount = new()
-        {
-            ["accountUuid"] = "uuid-" + LiveEmail,
-            ["emailAddress"] = LiveEmail,
-            ["profileFetchedAt"] = recordedAt.AddHours(1).ToUnixTimeMilliseconds(),
-        };
         await File.WriteAllTextAsync(
             stateFilePath,
-            new JsonObject { ["oauthAccount"] = staleAccount }.ToJsonString(),
+            new JsonObject { ["oauthAccount"] = AppFactory.AccountJson(LiveEmail, recordedAt.AddHours(1)) }.ToJsonString(),
             cancellationToken);
         string ownerFolder = Path.Combine(profilesRoot, ProfileFolderName.FromEmail(AccountEmail.Parse(OwnerEmail).Value));
         Directory.CreateDirectory(ownerFolder);
         await File.WriteAllTextAsync(
             Path.Combine(ownerFolder, "profile.json"),
-            new JsonObject { ["accountUuid"] = "uuid-" + OwnerEmail, ["emailAddress"] = OwnerEmail }.ToJsonString(),
+            AppFactory.AccountJson(OwnerEmail).ToJsonString(),
             cancellationToken);
 
         JsonObject journal = new()
@@ -131,8 +124,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         string journalPath = Path.Combine(appData, "state", "import-journal.json");
         string journalText = journal.ToJsonString();
         journalText.ShouldNotContain("RequestedFingerprint");
-        await File.WriteAllTextAsync(journalPath, journalText, cancellationToken);
-        byte[] journalBytes = await File.ReadAllBytesAsync(journalPath, cancellationToken);
+        byte[] journalBytes = await WriteAndReadBackAsync(journalPath, journalText, cancellationToken);
 
         Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await ConfigurationFile.LoadOrCreateAsync(configPath, defaults, cancellationToken);
 
@@ -165,7 +157,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         SwitchOptions options = new(liveDirectory, stateFilePath, profilesRoot, appData, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(200));
         ICredentialPairStore pairs = new FileSystemCredentialPairStore(liveDirectory, profilesRoot, TimeProvider.System);
         ProfileFolderStore folders = new(profilesRoot, NullLogger<ProfileFolderStore>.Instance);
-        NoLoginRunning logins = new();
+        NoLoginsRunning logins = new();
         ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         LiveDirectorySwitch repair = new(
             pairs,
@@ -221,8 +213,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
                 },
             },
         };
-        await File.WriteAllTextAsync(rosterPath, legacyRoster.ToJsonString(), cancellationToken);
-        byte[] rosterBytes = await File.ReadAllBytesAsync(rosterPath, cancellationToken);
+        byte[] rosterBytes = await WriteAndReadBackAsync(rosterPath, legacyRoster.ToJsonString(), cancellationToken);
 
         string cachePath = Path.Combine(stateDir, UsageSnapshotCache.FileName);
         JsonObject legacyCache = new()
@@ -244,8 +235,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
                 },
             },
         };
-        await File.WriteAllTextAsync(cachePath, legacyCache.ToJsonString(), cancellationToken);
-        byte[] cacheBytes = await File.ReadAllBytesAsync(cachePath, cancellationToken);
+        byte[] cacheBytes = await WriteAndReadBackAsync(cachePath, legacyCache.ToJsonString(), cancellationToken);
 
         string latchPath = Path.Combine(appData, UsageAlertNotifier.FileName);
         JsonArray legacyLatch =
@@ -258,8 +248,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
                 ["resetsAt"] = resetsAt.ToString("O", CultureInfo.InvariantCulture),
             },
         ];
-        await File.WriteAllTextAsync(latchPath, legacyLatch.ToJsonString(), cancellationToken);
-        byte[] latchBytes = await File.ReadAllBytesAsync(latchPath, cancellationToken);
+        byte[] latchBytes = await WriteAndReadBackAsync(latchPath, legacyLatch.ToJsonString(), cancellationToken);
 
         string historyPath = Path.Combine(appData, LaneHistoryFile.FileName);
         string validHistoryLine = new JsonObject
@@ -275,8 +264,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
             ["previous"] = null,
             ["via"] = "assign",
         }.ToJsonString();
-        await File.WriteAllTextAsync(historyPath, validHistoryLine + "\n{truncated-json\n", cancellationToken);
-        byte[] historyBytes = await File.ReadAllBytesAsync(historyPath, cancellationToken);
+        byte[] historyBytes = await WriteAndReadBackAsync(historyPath, validHistoryLine + "\n{truncated-json\n", cancellationToken);
 
         string holderPath = HolderRecordFile.PathIn(slotDir);
         JsonObject legacyHolder = new()
@@ -285,8 +273,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
             ["fingerprint"] = fingerprint.Sha256Hex,
             ["since"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
         };
-        await File.WriteAllTextAsync(holderPath, legacyHolder.ToJsonString(), cancellationToken);
-        byte[] holderBytes = await File.ReadAllBytesAsync(holderPath, cancellationToken);
+        byte[] holderBytes = await WriteAndReadBackAsync(holderPath, legacyHolder.ToJsonString(), cancellationToken);
 
         string switchJournalPath = Path.Combine(stateDir, "switch-journal.json");
         JsonObject legacySwitchJournal = new()
@@ -300,8 +287,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
             ["StepReached"] = "Parked",
             ["StartedAt"] = recordedAt.ToString("O", CultureInfo.InvariantCulture),
         };
-        await File.WriteAllTextAsync(switchJournalPath, legacySwitchJournal.ToJsonString(), cancellationToken);
-        byte[] switchJournalBytes = await File.ReadAllBytesAsync(switchJournalPath, cancellationToken);
+        byte[] switchJournalBytes = await WriteAndReadBackAsync(switchJournalPath, legacySwitchJournal.ToJsonString(), cancellationToken);
 
         using RosterFile rosterFile = new(appData);
         Roster roster = await rosterFile.ReadAsync(cancellationToken);
@@ -353,17 +339,10 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         (await File.ReadAllBytesAsync(switchJournalPath, cancellationToken)).ShouldBe(switchJournalBytes);
     }
 
-    private sealed class NoLoginRunning : ILoginSessionRunner
+    private static async Task<byte[]> WriteAndReadBackAsync(string path, string text, CancellationToken cancellationToken)
     {
-        public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-
-        public LoginSession? Status(LoginSessionId id) => throw new NotSupportedException();
-
-        public bool IsRunningAgainst(string folderPath) => false;
+        await File.WriteAllTextAsync(path, text, cancellationToken);
+        return await File.ReadAllBytesAsync(path, cancellationToken);
     }
 
     private sealed class CannedAuthStatus : IClaudeCliAuthStatus

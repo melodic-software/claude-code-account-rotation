@@ -18,6 +18,15 @@ public sealed class RosterFileTests : IDisposable
         }
     }
 
+    private async Task WriteRosterAsync(string json)
+    {
+        Directory.CreateDirectory(_appData);
+        await File.WriteAllTextAsync(Path.Combine(_appData, RosterFile.FileName), json, TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<RosterEntry> FindAAsync(RosterFile file) =>
+        (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com")).ShouldNotBeNull();
+
     [Fact]
     public async Task AnAbsentFileReadsAsAnEmptyRoster()
     {
@@ -41,7 +50,7 @@ public sealed class RosterFileTests : IDisposable
 
         await file.UpdateAsync(roster => roster.With(entry), TestContext.Current.CancellationToken);
 
-        RosterEntry? stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"));
+        RosterEntry stored = await FindAAsync(file);
         stored.ShouldBe(entry);
     }
 
@@ -53,23 +62,18 @@ public sealed class RosterFileTests : IDisposable
 
         await file.UpdateAsync(roster => roster.With(entry), TestContext.Current.CancellationToken);
 
-        RosterEntry? stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"));
-        stored!.CiTokenGeneratedOn.ShouldBeNull();
+        RosterEntry stored = await FindAAsync(file);
+        stored.CiTokenGeneratedOn.ShouldBeNull();
     }
 
     [Fact]
     public async Task ARosterFileWrittenBeforeTheCiTokenFieldExistedStillLoads()
     {
-        Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(
-            Path.Combine(_appData, RosterFile.FileName),
-            """{ "accounts": [ { "email": "a@example.com", "alias": "work", "paused": false } ] }""",
-            TestContext.Current.CancellationToken);
+        await WriteRosterAsync("""{ "accounts": [ { "email": "a@example.com", "alias": "work", "paused": false } ] }""");
         using RosterFile file = new(_appData);
 
-        RosterEntry? stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"));
+        RosterEntry stored = await FindAAsync(file);
 
-        stored.ShouldNotBeNull();
         stored.Alias.ShouldBe("work");
         stored.CiTokenGeneratedOn.ShouldBeNull();
     }
@@ -96,14 +100,10 @@ public sealed class RosterFileTests : IDisposable
     [Fact]
     public async Task AHandEditedSecretGitHubWouldRefuseReadsAsNoSecret()
     {
-        Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(
-            Path.Combine(_appData, RosterFile.FileName),
-            """{ "accounts": [ { "email": "a@example.com", "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "GITHUB_X", "repository": "octo/repo" } } ] }""",
-            TestContext.Current.CancellationToken);
+        await WriteRosterAsync("""{ "accounts": [ { "email": "a@example.com", "ciTokenGeneratedOn": "2026-10-06", "ciTokenSecret": { "name": "GITHUB_X", "repository": "octo/repo" } } ] }""");
         using RosterFile file = new(_appData);
 
-        RosterEntry stored = (await file.ReadAsync(TestContext.Current.CancellationToken)).Find(Email("a@example.com"))!;
+        RosterEntry stored = await FindAAsync(file);
 
         stored.CiTokenGeneratedOn.ShouldBe(new DateOnly(2026, 10, 6));
         stored.CiTokenSecret.ShouldBeNull();
@@ -112,8 +112,7 @@ public sealed class RosterFileTests : IDisposable
     [Fact]
     public async Task AnUnparsableFileReadsAsEmptyRatherThanThrowing()
     {
-        Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(Path.Combine(_appData, RosterFile.FileName), "{ not json", TestContext.Current.CancellationToken);
+        await WriteRosterAsync("{ not json");
         using RosterFile file = new(_appData);
 
         (await file.ReadAsync(TestContext.Current.CancellationToken)).Entries.ShouldBeEmpty();

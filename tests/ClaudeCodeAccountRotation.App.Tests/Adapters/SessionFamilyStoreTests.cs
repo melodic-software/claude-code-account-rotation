@@ -32,6 +32,13 @@ public sealed class SessionFamilyStoreTests : IDisposable
         }
     }
 
+    private async Task WriteTransitAsync(string claimedFileName, string content)
+    {
+        string transitDirectory = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
+        Directory.CreateDirectory(transitDirectory);
+        await File.WriteAllTextAsync(Path.Combine(transitDirectory, claimedFileName), content, TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task PruneLoginResidueNeverDeletesSessionsDirectory()
     {
@@ -42,7 +49,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         await CredentialFiles.WriteAsync(folder.FolderPath, "refresh-primary", TestContext.Current.CancellationToken);
 
         string s2Folder = SessionFamilyStore.SlotPathFor(folder.FolderPath, SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
         await CredentialFiles.WriteAsync(s2Folder, "refresh-s2", TestContext.Current.CancellationToken);
 
         string residueFile = Path.Combine(folder.FolderPath, "login-residue.tmp");
@@ -110,7 +116,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         FileSystemCredentialPairStore store = new(_liveDir, _profilesRoot, _clock);
         string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
         string s2Folder = SessionFamilyStore.SlotPathFor(accountFolder, SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
         await CredentialFiles.WriteAsync(s2Folder, "refresh-s2", TestContext.Current.CancellationToken);
 
         string claimed = await store.ClaimToMailboxAsync(s2Folder, SideName.Wsl, TestContext.Current.CancellationToken);
@@ -167,7 +172,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;
         SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
         string s2Folder = store.SlotPathFor(alice, s2);
-        Directory.CreateDirectory(s2Folder);
 
         RefreshTokenFingerprint supersededFp = CredentialFiles.Pair("refresh-alice-s2-superseded").Fingerprint;
         await SupersededFamilyFile.WriteAsync(
@@ -175,15 +179,9 @@ public sealed class SessionFamilyStoreTests : IDisposable
             new HolderRecord(SideName.Wsl, supersededFp, _clock.GetUtcNow(), SessionFamily: s2),
             TestContext.Current.CancellationToken);
 
-        string transitDir = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
-        Directory.CreateDirectory(transitDir);
-        string exportPath = Path.Combine(
-            transitDir,
-            FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2") + FileSystemCredentialPairStore.IncomingSuffix);
-        await File.WriteAllTextAsync(
-            exportPath,
-            CredentialFiles.Shape("refresh-alice-s2-in-transit-rotated").ToJsonString(),
-            TestContext.Current.CancellationToken);
+        await WriteTransitAsync(
+            FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2") + FileSystemCredentialPairStore.IncomingSuffix,
+            CredentialFiles.Shape("refresh-alice-s2-in-transit-rotated").ToJsonString());
 
         HashSet<RefreshTokenFingerprint> known = await store.CollectKnownFingerprintsAsync(
             alice, livePair: null, pairs: null, TestContext.Current.CancellationToken);
@@ -202,7 +200,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
         string s2Folder = store.SlotPathFor(alice, s2);
         string s3Folder = store.SlotPathFor(alice, s3);
-        Directory.CreateDirectory(s2Folder);
         Directory.CreateDirectory(s3Folder);
 
         await HolderRecordFile.WriteAsync(
@@ -218,10 +215,7 @@ public sealed class SessionFamilyStoreTests : IDisposable
         heldMove.IsFailure.ShouldBeTrue();
         store.DeleteIdleFamily(accountFolder, s2).IsFailure.ShouldBeTrue();
 
-        string transitDir = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
-        Directory.CreateDirectory(transitDir);
-        string transitPath = Path.Combine(transitDir, FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s3"));
-        await File.WriteAllTextAsync(transitPath, CredentialFiles.Shape("refresh-s3-transit").ToJsonString(), TestContext.Current.CancellationToken);
+        await WriteTransitAsync(FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s3"), CredentialFiles.Shape("refresh-s3-transit").ToJsonString());
 
         Result<string, string> transitMove = await store.MoveStagedCredentialToFamilyAsync(
             staging, accountFolder, s3, TestContext.Current.CancellationToken);
@@ -236,7 +230,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
         MachineId laptop = MachineId.Parse("laptop-01").Value;
         string accountFolder = Path.Combine(_profilesRoot, "alice@example.com");
         string slot = SessionFamilyStore.SlotPathFor(accountFolder, SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(slot);
         HolderRecord record = new(SideName.Wsl, CredentialFiles.Pair("refresh-s2").Fingerprint, _clock.GetUtcNow(), desktop);
 
         await HolderRecordFile.WriteAsync(slot, record, TestContext.Current.CancellationToken);
@@ -346,9 +339,7 @@ public sealed class SessionFamilyStoreTests : IDisposable
         string s2Folder = SessionFamilyStore.SlotPathFor(accountFolder, s2);
         string staging = Path.Combine(_root, "staging");
         await CredentialFiles.WriteAsync(staging, "refresh-staged", token);
-        string transitFolder = Path.Combine(_profilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, "wsl");
-        Directory.CreateDirectory(transitFolder);
-        await File.WriteAllTextAsync(Path.Combine(transitFolder, FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2")), "{}", token);
+        await WriteTransitAsync(FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s2"), "{}");
         await HolderRecordFile.WriteAsync(s2Folder, new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-held").Fingerprint, _clock.GetUtcNow()), token);
 
         (await store.MoveStagedCredentialToFamilyAsync(staging, accountFolder, s2, token)).Error.ShouldBe("Session family s2 is currently held by a target.");
