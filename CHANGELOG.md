@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.15.0] - 2026-12-23
+
+### Fixed
+
+- **Burn-first single-account Smart Fill and actionable Smart Rotate CI:**
+  - Updated `smartFillAssignments` to pack all CI roles (both keyed and token-only) onto the
+    single top burn-order eligible account instead of round-robin splitting roles across multiple
+    accounts, preventing parallel drain and eliminating redundant stacked billing-safety cards.
+  - Updated the `Burn queue` usage-alert `Smart rotate CI` action to pass `force: true` for the
+    alerted account so clicking it on an active alert (for example at 77%, past a 70% alert
+    threshold) rotates immediately instead of returning a no-op; added a clean confirmation flow on
+    `Assign roles` when no role is above the 95% auto-rotate threshold yet.
+  - Collapsed large (`> 2`) per-role `Move ...` alert buttons into a `Move individual roles`
+    disclosure below the primary `Smart rotate CI` action.
+- **Deduplicated Kill Switches & consistent typography/spacing across all four views:**
+  - Removed duplicate rendering of kill switches inside `Check roles`; the `Kill switches` header
+    button now toggles a single structured panel in place (zero scroll jump), separating writable
+    organization switches from collapsed read-only repository overrides.
+  - Unified typography scale (matching `.mono` and `--text-sm` x-height across `Fleet` key-value
+    grids and diagnostics), aligned `Paired machines` side rows with fixed-track controls,
+    eliminated double-bordered billing-safety cards, harmonized dark/light toast contrast, and
+    capped content width at `1440px` for consistent margins across all four views.
+
 ## [3.14.0] - 2026-12-23
 
 ### Changed
