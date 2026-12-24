@@ -92,7 +92,7 @@ internal static class PeerV2Endpoints
                 return pausedRefusal;
             }
 
-            (_, string json) = await AutomationEndpoints.BuildLocalStatusAsync(services, cancellationToken);
+            (_, string json) = await AutomationEndpoints.BuildLocalStatusAsync(services, sanitizeForPeer: true, cancellationToken);
             var parsed = JsonNode.Parse(json);
             return parsed is not JsonObject obj || PeerPayloadSanitizer.ContainsForbiddenSecretKey(obj)
                 ? Results.Json(new { error = "status payload failed sanitization check" }, statusCode: StatusCodes.Status500InternalServerError)

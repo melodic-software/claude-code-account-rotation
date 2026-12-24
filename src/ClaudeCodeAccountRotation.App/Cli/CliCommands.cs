@@ -128,12 +128,17 @@ internal static class CliCommands
             ? "/api/status"
             : "/api/status?machine=" + Uri.EscapeDataString(machine.Trim());
 
-    internal static string BuildDiagnosticsPath(string? machine, int? limit)
+    internal static string BuildDiagnosticsPath(string? machine, int? limit) =>
+        BuildDiagnosticsPathRaw(
+            machine,
+            limit is int lim && lim > 0 ? lim.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+
+    private static string BuildDiagnosticsPathRaw(string? machine, string? limit)
     {
         List<string> parts = [];
-        if (limit is int lim && lim > 0)
+        if (!string.IsNullOrWhiteSpace(limit))
         {
-            parts.Add("limit=" + lim.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            parts.Add("limit=" + Uri.EscapeDataString(limit));
         }
 
         if (!string.IsNullOrWhiteSpace(machine))
@@ -163,19 +168,7 @@ internal static class CliCommands
             index++;
         }
 
-        List<string> parts = [];
-        if (!string.IsNullOrWhiteSpace(limit))
-        {
-            parts.Add("limit=" + Uri.EscapeDataString(limit));
-        }
-
-        if (!string.IsNullOrWhiteSpace(machine))
-        {
-            parts.Add("machine=" + Uri.EscapeDataString(machine.Trim()));
-        }
-
-        string path = parts.Count == 0 ? "/api/diagnostics" : "/api/diagnostics?" + string.Join('&', parts);
-        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, path, null));
+        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildDiagnosticsPathRaw(machine, limit), null));
     }
 
     private static Result<CliRequest, string> BuildRefreshRequest(IReadOnlyList<string> args)

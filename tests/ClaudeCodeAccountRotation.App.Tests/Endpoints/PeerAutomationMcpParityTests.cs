@@ -4,10 +4,13 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Mcp;
 using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -45,8 +48,15 @@ public sealed class PeerAutomationMcpParityTests
         await using var mesh = InProcessPeerMesh.Create();
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-laptop-only", Token);
         await mesh.Laptop.WriteStateFileAsync("laptop-live@example.com", Token);
+        DateTimeOffset laptopNow = mesh.Laptop.Clock.GetUtcNow();
+        mesh.Laptop.Services.GetRequiredService<QuotaState>().RecordSnapshot(new UsageSnapshot(
+            AccountEmail.Parse("laptop-live@example.com").Value,
+            laptopNow.AddHours(-2),
+            QuotaSource.OnDemandRefresh,
+            [new UsageLimit("seven_day", LimitKind.WeeklyAll, null, 25.0, null, laptopNow.AddDays(3), null, IsActive: true)],
+            null));
         mesh.Laptop.Services.GetRequiredService<DiagnosticsRingBuffer>()
-            .RecordRefusal("PeerTest", "LaptopOnlyRefusal", "diagnostic recorded only on laptop");
+            .RecordRefusal("PeerTest", "LaptopOnlyRefusal", "failed at /srv/host-private-path/profiles");
 
         mesh.SentRequests.Any(static r => r.Operation.Contains("/api/peer/status", StringComparison.Ordinal)).ShouldBeFalse();
         mesh.SentRequests.Any(static r => r.Operation.Contains("/api/peer/diagnostics", StringComparison.Ordinal)).ShouldBeFalse();
@@ -73,6 +83,11 @@ public sealed class PeerAutomationMcpParityTests
             Token);
         httpStatus.StatusCode.ShouldBe(HttpStatusCode.OK);
         string etag = httpStatus.Headers.ETag!.ToString();
+        string statusBody = await httpStatus.Content.ReadAsStringAsync(Token);
+        statusBody.ShouldNotContain("/srv/host-private-path/profiles");
+
+        mesh.Laptop.Clock.Advance(TimeSpan.FromSeconds(45));
+        mesh.Desktop.Clock.Advance(TimeSpan.FromSeconds(45));
 
         JsonObject? cachedResp = await mcp.HandleLineAsync(
             new JsonObject
@@ -108,6 +123,7 @@ public sealed class PeerAutomationMcpParityTests
             .Any(static e => e is JsonObject o && o["refusal"]?.GetValue<string>() == "LaptopOnlyRefusal")
             .ShouldBeTrue();
         diagJson["logs"]!["logDirectory"].ShouldBeNull();
+        diagJson.ToJsonString().ShouldNotContain("/srv/host-private-path/profiles");
 
         mesh.SentRequests.Any(static r => r.To == InProcessPeerMesh.LaptopId && r.Operation == "GET /api/peer/status").ShouldBeTrue();
         mesh.SentRequests.Any(static r => r.To == InProcessPeerMesh.LaptopId && r.Operation == "GET /api/peer/diagnostics?limit=5").ShouldBeTrue();
@@ -211,5 +227,26 @@ public sealed class PeerAutomationMcpParityTests
             Token);
         badDiag.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
         (await badDiag.Content.ReadAsStringAsync(Token)).ShouldNotContain("secret-leak");
+
+        mesh.InterceptOperation = static (_, op) =>
+            op.StartsWith("GET /api/peer/status", StringComparison.Ordinal)
+                ? new PeerTransportResponse(
+                    StatusCodes.Status500InternalServerError,
+                    Encoding.UTF8.GetBytes("{\"refreshToken\":\"secret-error-leak\"}"))
+                : new PeerTransportResponse(
+                    StatusCodes.Status404NotFound,
+                    ReadOnlyMemory<byte>.Empty);
+
+        using HttpResponseMessage badErrorStatus = await desktopClient.GetAsync(
+            new Uri("/api/status?machine=laptop-01", UriKind.Relative),
+            Token);
+        badErrorStatus.StatusCode.ShouldBe(HttpStatusCode.BadGateway);
+        (await badErrorStatus.Content.ReadAsStringAsync(Token)).ShouldNotContain("secret-error-leak");
+
+        using HttpResponseMessage unsupportedDiag = await desktopClient.GetAsync(
+            new Uri("/api/diagnostics?machine=laptop-01", UriKind.Relative),
+            Token);
+        unsupportedDiag.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await unsupportedDiag.Content.ReadAsStringAsync(Token)).ShouldContain("DiagnosticsUnsupported");
     }
 }

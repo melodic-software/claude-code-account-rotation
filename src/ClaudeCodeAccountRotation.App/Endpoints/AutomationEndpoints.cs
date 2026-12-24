@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -18,13 +19,12 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
-using ClaudeCodeAccountRotation.App.Switching;
-using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Net.Http.Headers;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
@@ -80,10 +80,30 @@ internal static partial class AutomationEndpoints
 
         if (peer is not null)
         {
-            return await ProxyPeerStatusAsync(http, peer, services.PeerTransport, services.Clock, cancellationToken);
+            (string? safeJson, IResult? proxyError) = await FetchValidatedPeerJsonAsync(
+                peer,
+                "GET /api/peer/status",
+                "StatusUnsupported",
+                services.PeerTransport,
+                services.Clock,
+                cancellationToken);
+            if (proxyError is not null)
+            {
+                return proxyError;
+            }
+
+            string peerEtag = ComputeStablePeerStatusEtag(safeJson!);
+            http.Response.Headers.ETag = peerEtag;
+            http.Response.Headers.CacheControl = "no-store";
+            if (MatchesIfNoneMatch(http.Request, peerEtag))
+            {
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            }
+
+            return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
         }
 
-        (string etag, string json) = await BuildLocalStatusAsync(services, cancellationToken);
+        (string etag, string json) = await BuildLocalStatusAsync(services, sanitizeForPeer: false, cancellationToken);
 
         http.Response.Headers.ETag = etag;
         http.Response.Headers.CacheControl = "no-store";
@@ -97,6 +117,7 @@ internal static partial class AutomationEndpoints
 
     internal static async Task<(string Etag, string Json)> BuildLocalStatusAsync(
         StatusServices services,
+        bool sanitizeForPeer,
         CancellationToken cancellationToken)
     {
         DashboardAssembler assembler = services.Assembler;
@@ -275,18 +296,27 @@ internal static partial class AutomationEndpoints
             window = a.Window,
             bestSpare = a.BestSpare,
         }).ToList();
-        var errors = new
-        {
-            refresh = refreshErrors,
-            diagnosticsCount = diagnostics.TotalRecorded,
-            recent = recentDiagErrors.Select(static e => new
+        List<object> recentErrors = sanitizeForPeer
+            ? [.. recentDiagErrors.Select(static e => (object)new
+            {
+                timestamp = e.Timestamp,
+                level = e.Level,
+                category = e.Category,
+                refusal = e.Refusal,
+            })]
+            : [.. recentDiagErrors.Select(static e => (object)new
             {
                 timestamp = e.Timestamp,
                 level = e.Level,
                 category = e.Category,
                 refusal = e.Refusal,
                 message = e.Message,
-            }).ToList(),
+            })];
+        var errors = new
+        {
+            refresh = refreshErrors,
+            diagnosticsCount = diagnostics.TotalRecorded,
+            recent = recentErrors,
         };
         var refresh = new
         {
@@ -412,13 +442,17 @@ internal static partial class AutomationEndpoints
 
         if (peer is not null)
         {
-            int? bounded = limit is int requested && requested > 0
-                ? Math.Min(requested, services.Diagnostics.Capacity)
-                : null;
-            string operation = bounded is int lim
-                ? "GET /api/peer/diagnostics?limit=" + lim.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            string operation = limit is int requested && requested > 0
+                ? "GET /api/peer/diagnostics?limit=" + requested.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 : "GET /api/peer/diagnostics";
-            return await ProxyPeerJsonAsync(peer, operation, services.PeerTransport, services.Clock, cancellationToken);
+            (string? safeJson, IResult? proxyError) = await FetchValidatedPeerJsonAsync(
+                peer,
+                operation,
+                "DiagnosticsUnsupported",
+                services.PeerTransport,
+                services.Clock,
+                cancellationToken);
+            return proxyError ?? Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
         }
 
         object payload = await BuildLocalDiagnosticsAsync(limit, services, sanitizeForPeer: false, cancellationToken);
@@ -458,6 +492,17 @@ internal static partial class AutomationEndpoints
             };
         }
 
+        object entriesPayload = sanitizeForPeer
+            ? entries.Select(static e => new
+            {
+                timestamp = e.Timestamp,
+                level = e.Level,
+                category = e.Category,
+                refusal = e.Refusal,
+                statusCode = e.StatusCode,
+            }).ToList()
+            : entries;
+
         return new
         {
             machineId = runtimeConfig?.Machine.Id.Value ?? "local",
@@ -474,7 +519,7 @@ internal static partial class AutomationEndpoints
             logs = logsPayload,
             webhookConfigured = webhookEndpoint is not null,
             webhookSource,
-            entries,
+            entries = entriesPayload,
         };
     }
 
@@ -519,56 +564,10 @@ internal static partial class AutomationEndpoints
         return false;
     }
 
-    private static async Task<IResult> ProxyPeerStatusAsync(
-        HttpContext http,
-        RemotePeerConfiguration peer,
-        IPeerTransport peerTransport,
-        TimeProvider clock,
-        CancellationToken cancellationToken)
-    {
-        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
-            new PeerTransportRequest(
-                new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName),
-                "GET /api/peer/status",
-                ReadOnlyMemory<byte>.Empty,
-                clock.GetUtcNow()),
-            cancellationToken);
-        if (response.IsFailure)
-        {
-            return Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable");
-        }
-
-        string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
-        if (response.Value.StatusCode is < 200 or >= 300)
-        {
-            return Results.Content(
-                string.IsNullOrWhiteSpace(text) ? "{}" : text,
-                "application/json; charset=utf-8",
-                Encoding.UTF8,
-                response.Value.StatusCode);
-        }
-
-        if (!TryValidatePeerJson(text, out string? safeJson))
-        {
-            return Results.Json(
-                new { error = "peer status payload failed sanitization check" },
-                statusCode: StatusCodes.Status502BadGateway);
-        }
-
-        string etag = ComputeStrongEtag(safeJson!);
-        http.Response.Headers.ETag = etag;
-        http.Response.Headers.CacheControl = "no-store";
-        if (MatchesIfNoneMatch(http.Request, etag))
-        {
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-
-        return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
-    }
-
-    private static async Task<IResult> ProxyPeerJsonAsync(
+    private static async Task<(string? SafeJson, IResult? ErrorResult)> FetchValidatedPeerJsonAsync(
         RemotePeerConfiguration peer,
         string operation,
+        string unsupportedRefusal,
         IPeerTransport peerTransport,
         TimeProvider clock,
         CancellationToken cancellationToken)
@@ -582,32 +581,108 @@ internal static partial class AutomationEndpoints
             cancellationToken);
         if (response.IsFailure)
         {
-            return Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable");
+            return (null, Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable"));
         }
 
+        int statusCode = response.Value.StatusCode;
         string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
-        if (response.Value.StatusCode is < 200 or >= 300)
+        if (statusCode == StatusCodes.Status404NotFound)
         {
-            return Results.Content(
-                string.IsNullOrWhiteSpace(text) ? "{}" : text,
-                "application/json; charset=utf-8",
-                Encoding.UTF8,
-                response.Value.StatusCode);
+            return (null, Refused(unsupportedRefusal, "Update the remote peer to support this read endpoint."));
         }
 
-        if (!TryValidatePeerJson(text, out string? safeJson))
+        if (statusCode is < 200 or >= 300)
+        {
+            return (null, BuildSanitizedPeerErrorResult(statusCode, text));
+        }
+
+        if (!TryValidatePeerJson(text, out _))
+        {
+            return (null, Results.Json(
+                new { error = "peer payload failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway));
+        }
+
+        return (text, null);
+    }
+
+    private static IResult BuildSanitizedPeerErrorResult(int statusCode, string rawBody)
+    {
+        if (string.IsNullOrWhiteSpace(rawBody))
+        {
+            return Results.Json(new { error = "peer returned HTTP " + statusCode }, statusCode: statusCode);
+        }
+
+        if (!TryValidatePeerJson(rawBody, out JsonObject? parsed) || parsed is null)
         {
             return Results.Json(
-                new { error = "peer payload failed sanitization check" },
+                new { error = "peer error payload failed sanitization check" },
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
-        return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
+        JsonObject sanitized = [];
+        if (ReadString(parsed, "error") is string err)
+        {
+            sanitized["error"] = PeerPayloadSanitizer.SanitizeErrorMessage(err) ?? "peer error";
+        }
+
+        if (ReadString(parsed, "refusal") is string refusal)
+        {
+            sanitized["refusal"] = refusal;
+        }
+
+        if (ReadString(parsed, "message") is string message)
+        {
+            sanitized["message"] = PeerPayloadSanitizer.SanitizeErrorMessage(message) ?? "peer error";
+        }
+
+        if (parsed["paused"] is JsonValue pausedVal && pausedVal.TryGetValue(out bool paused))
+        {
+            sanitized["paused"] = paused;
+        }
+
+        if (parsed["syncPaused"] is JsonValue syncPausedVal && syncPausedVal.TryGetValue(out bool syncPaused))
+        {
+            sanitized["syncPaused"] = syncPaused;
+        }
+
+        if (sanitized.Count == 0)
+        {
+            sanitized["error"] = "peer returned HTTP " + statusCode;
+        }
+
+        return Results.Json(sanitized, statusCode: statusCode);
     }
 
-    private static bool TryValidatePeerJson(string text, out string? safeJson)
+    private static string ComputeStablePeerStatusEtag(string json)
     {
-        safeJson = null;
+        if (JsonNode.Parse(json) is not JsonObject parsed)
+        {
+            return ComputeStrongEtag(json);
+        }
+
+        if (parsed["peers"] is JsonArray peersArray)
+        {
+            foreach (JsonObject peerObj in peersArray.OfType<JsonObject>())
+            {
+                peerObj.Remove("syncLagSeconds");
+            }
+        }
+
+        if (parsed["stale"] is JsonArray staleArray)
+        {
+            foreach (JsonObject staleObj in staleArray.OfType<JsonObject>())
+            {
+                staleObj.Remove("stalenessSeconds");
+            }
+        }
+
+        return ComputeStrongEtag(parsed.ToJsonString());
+    }
+
+    private static bool TryValidatePeerJson(string text, out JsonObject? parsedObj)
+    {
+        parsedObj = null;
         if (string.IsNullOrWhiteSpace(text))
         {
             return false;
@@ -621,7 +696,7 @@ internal static partial class AutomationEndpoints
                 return false;
             }
 
-            safeJson = text;
+            parsedObj = obj;
             return true;
         }
         catch (JsonException)
