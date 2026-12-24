@@ -1,11 +1,8 @@
-enabled: true
-globs: [".github/**/*.yml", ".github/**/*.yaml"]
-project-discovery: []
-build-cmd: null
-test-cmd: null
-check-cmd: "rp=\"${STANDARDS_DIR:-$(git config --path --get ghq.root || printf '%s' \"$HOME/ghq\")/github.com/melodic-software/standards}/components/runner-policy\" && npm ci --prefix \"$rp\" --ignore-scripts --no-audit --no-fund && CI_REPOSITORY_VISIBILITY=public node \"$rp/runner-policy.mjs\" --root ."
-fix-cmd: null
-code-fix-cmd: null
-opt-in: "a melodic-software/standards checkout holding components/runner-policy/runner-policy.mjs"
-install-hint: "node at the version .node-version names: https://nodejs.org"
-gates: []
+gates:
+  - name: runner-policy
+    cmd: 'node "${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/components/runner-policy/runner-policy.mjs" --root .'
+    remediation: "Change the job or call that the finding names as the finding says. If the shared workflow or action really has the input, secret or output, add it to its contract in components/runner-policy/policy.json of melodic-software/standards first. Not a fix: pinning the call to a commit so that it is not checked."
+    requires:
+      - name: runner-policy runtime (ajv, yaml)
+        probe: 'npm ls --all --prefix "${STANDARDS_DIR:-$(git config --path --get ghq.root || printf ''%s'' "$HOME/ghq")/github.com/melodic-software/standards}/components/runner-policy"'
+        hint: "clone melodic-software/standards under the ghq root (ghq get melodic-software/standards) or set STANDARDS_DIR to a checkout, then run npm ci --ignore-scripts in its components/runner-policy folder"

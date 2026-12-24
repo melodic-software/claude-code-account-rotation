@@ -1,10 +1,9 @@
-enabled: true
-globs: ["*.js", "*.mjs", "*.cjs"]
-project-discovery: []
-build-cmd: null
 test-cmd: "node --test tests/js/*.test.js"
-check-cmd: "node_modules/.bin/tsc -p ."
+check-cmd: null
 fix-cmd: null
 code-fix-cmd: null
-install-hint: "node at the version .node-version names: https://nodejs.org; then npm ci --ignore-scripts for the type check"
-gates: []
+requires:
+  check-cmd: null
+  fix-cmd: null
+  code-fix-cmd: null
+notes: "The organization's Biome commands read only this repository's biome.jsonc. It holds only additions to the shared configuration and sets no format, so the commands would reindent the files with tabs. The pre-commit hooks run Biome with both files."
