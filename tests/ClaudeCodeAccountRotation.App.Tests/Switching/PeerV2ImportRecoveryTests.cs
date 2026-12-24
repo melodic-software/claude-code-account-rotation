@@ -175,6 +175,76 @@ public sealed class PeerV2ImportRecoveryTests
     }
 
     [Fact]
+    public async Task AFailureBeforeTheSwapKeepsTheLiveAccountAndReleasesTheLocks()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
+        string live = Path.Combine(root, "live");
+        string appData = Path.Combine(root, "appdata");
+        string journals = Path.Combine(appData, "state");
+        string statePath = Path.Combine(root, ".claude.json");
+        try
+        {
+            Directory.CreateDirectory(live);
+            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
+            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            using var desktopKeys = PeerKeyMaterial.Generate();
+            using var laptopKeys = PeerKeyMaterial.Generate();
+            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
+            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
+            using CredentialMutationGate gate = new();
+            SwitchOptions options = new(live, statePath, Path.Combine(root, "profiles"), appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
+            using PeerRegistry localPeers = new([]);
+            await using PeerV2ImportHandler handler = new(
+                laptopCrypto,
+                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
+                ConfigurationDefaults.ForUser(root, appData, live),
+                new FailsOncePendingClock(new PeerV2PendingPatchStore(appData), journals));
+            Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(
+                _desktopMachine,
+                SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b"),
+                Token);
+            imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
+
+            await Should.ThrowAsync<SystemException>(() => handler.CommitAsync(
+                _desktopMachine,
+                new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value },
+                Token));
+
+            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(live, FileSystemCredentialPairStore.FileName), Token))!
+                .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
+            (await gate.AcquireAsync(TimeSpan.Zero, Token)).Dispose();
+            Directory.Exists(Path.Combine(live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            await CredentialFiles.WriteAsync(live, "refresh-a-rotated-by-cli", Token);
+            await using PeerV2ImportHandler restarted = new(
+                laptopCrypto,
+                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
+                ConfigurationDefaults.ForUser(root, appData, live),
+                new TestClock(new DateTimeOffset(2026, 12, 20, 5, 0, 0, TimeSpan.Zero)));
+
+            (await restarted.RecoverPendingPatchAsync(Token)).IsSuccess.ShouldBeTrue();
+
+            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+            restarted.HasPendingWork.ShouldBeFalse();
+            File.Exists(Path.Combine(live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RemoteWindowsHolderIsClassifiedHeldElsewhereNeverDroppedAsStaleAndBlocksPlainLogin()
     {
         await using AppFactory factory = new(sharedStore: true);
@@ -832,6 +902,24 @@ public sealed class PeerV2ImportRecoveryTests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    private sealed class FailsOncePendingClock(PeerV2PendingPatchStore pending, string journals) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (!pending.Exists)
+            {
+                return new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            }
+
+            throw new IOException("the disk stopped answering");
         }
     }
 }

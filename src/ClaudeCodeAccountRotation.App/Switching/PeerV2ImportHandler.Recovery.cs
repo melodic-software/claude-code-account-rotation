@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
@@ -327,7 +328,7 @@ internal sealed partial class PeerV2ImportHandler
         TimeSpan remaining = active.CommitBudget - (_clock.GetUtcNow() - active.StartedAt);
         if (remaining <= TimeSpan.Zero)
         {
-            UnwindTimedOutImport(active);
+            UnwindActiveImport(active);
             return;
         }
 
@@ -336,7 +337,7 @@ internal sealed partial class PeerV2ImportHandler
         if (!TryInstallActive(restored))
         {
             freshTimer.Dispose();
-            UnwindTimedOutImport(active);
+            UnwindActiveImport(active);
             return;
         }
 
@@ -362,14 +363,21 @@ internal sealed partial class PeerV2ImportHandler
 
         if (expired is not null)
         {
-            UnwindTimedOutImport(expired);
+            UnwindActiveImport(expired);
         }
     }
 
-    private static void UnwindTimedOutImport(ActiveImport active)
+    private void UnwindActiveImport(ActiveImport active)
     {
         active.TimeoutTimer?.Dispose();
-        active.DeleteTransferFiles();
+        try
+        {
+            active.DeleteTransferFiles();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogTransferFilesKept(active.Email.Value, exception.Message);
+        }
 
         if (active.RefreshLock is IAsyncDisposable refreshLock)
         {
@@ -386,6 +394,9 @@ internal sealed partial class PeerV2ImportHandler
             _ = AbortChildQuietlyAsync(child, active.Email);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not delete the staged files of the unwound peer import for {Account}: {Reason}")]
+    private partial void LogTransferFilesKept(string account, string reason);
 
     private static async Task AbortChildQuietlyAsync(Peer child, AccountEmail email)
     {

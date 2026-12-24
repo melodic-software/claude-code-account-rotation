@@ -299,7 +299,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         ActiveImport? active;
         lock (_activeLock)
@@ -311,12 +311,11 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
         if (active is not null)
         {
-            active.TimeoutTimer?.Dispose();
-            StagedImportCredentialPairStore.DeleteIfPresent(active.StagingPath);
-            await active.ReleaseLocksAsync();
+            UnwindActiveImport(active);
         }
 
         _sync.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private string LiveCredentialPath => Path.Combine(Path.GetFullPath(_storage.Options.LiveConfigDirectory), FileSystemCredentialPairStore.FileName);
@@ -360,6 +359,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         bool swapped = false;
+        bool aborted = false;
         PeerV2PendingPatch? pending = null;
         try
         {
@@ -368,6 +368,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             if ((active.OutgoingFingerprint is null && liveExists)
                 || currentLive?.Fingerprint != active.OutgoingFingerprint)
             {
+                aborted = true;
                 await AbortClaimedAsync(active, CancellationToken.None);
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("live pair rotated during import; commit aborted");
             }
@@ -387,9 +388,10 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
 
             Directory.CreateDirectory(Path.GetDirectoryName(LiveCredentialPath)!);
+            DateTime swappedAt = _clock.GetUtcNow().UtcDateTime;
             File.Move(active.StagingPath, LiveCredentialPath, overwrite: true);
-            File.SetLastWriteTimeUtc(LiveCredentialPath, _clock.GetUtcNow().UtcDateTime);
             swapped = true;
+            File.SetLastWriteTimeUtc(LiveCredentialPath, swappedAt);
 
             pending = pending with { Swapped = true };
             await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
@@ -410,13 +412,14 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         }
         catch
         {
-            if (!swapped)
+            if (!swapped && !aborted)
             {
                 if (pending is not null)
                 {
                     await _pendingPatchStore.ClearAsync(CancellationToken.None);
                 }
 
+                aborted = true;
                 await AbortClaimedAsync(active, CancellationToken.None);
             }
 
@@ -424,7 +427,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         }
         finally
         {
-            if (swapped)
+            if (!aborted)
             {
                 active.TimeoutTimer?.Dispose();
                 await active.ReleaseLocksAsync();
