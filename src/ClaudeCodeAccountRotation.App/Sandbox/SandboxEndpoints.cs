@@ -70,7 +70,7 @@ internal static class SandboxEndpoints
             }
 
             runtime.ReloadScenario(parsed.Value, clearSideEffects: body["clearSideEffects"] is null || clearSideEffects);
-            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, cancellationToken);
+            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, runtime.Options.RealConfigPath, cancellationToken);
             await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
             return ScenarioOk(runtime, "reloaded");
         }
@@ -79,7 +79,7 @@ internal static class SandboxEndpoints
         {
             var defaults = SandboxScenario.CreateDefault(runtime.Clock.GetUtcNow());
             runtime.ReloadScenario(defaults, clearSideEffects: body?["clearSideEffects"] is null || clearSideEffects);
-            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, cancellationToken);
+            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, runtime.Options.RealConfigPath, cancellationToken);
             await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
             return ScenarioOk(runtime, "reset");
         }

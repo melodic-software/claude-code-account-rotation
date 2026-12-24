@@ -421,8 +421,37 @@ public sealed class LiveAlertsAndSseTests
 
             string frames = await ReadSseFramesAsync(response, expectedEvents: 2, cts.Token);
             frames.ShouldNotContain("seqTag\":\"first\"");
-            frames.ShouldContain($"id: {e2.Sequence}");
-            frames.ShouldContain($"id: {e3.Sequence}");
+            frames.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
+            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
+        }
+
+        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events", UriKind.Relative));
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", bus.FormatEventId(e1.Sequence));
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            string frames = await ReadSseFramesAsync(response, expectedEvents: 2, cts.Token);
+            frames.ShouldNotContain("seqTag\":\"first\"");
+            frames.ShouldContain($"id: {bus.Epoch}-{e2.Sequence}");
+            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
+        }
+
+        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(Token))
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/events", UriKind.Relative));
+            string staleEpoch = string.Equals(bus.Epoch, "deadbeef", StringComparison.OrdinalIgnoreCase) ? "cafebabe" : "deadbeef";
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", $"{staleEpoch}-{e1.Sequence}");
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+            string frames = await ReadSseFramesAsync(response, expectedEvents: 1, cts.Token);
+            frames.ShouldContain("event: resync_required");
+            frames.ShouldContain("epoch_mismatch");
+            frames.ShouldContain($"id: {bus.Epoch}-{e3.Sequence}");
         }
 
         for (int index = 0; index < 105; index++)
@@ -442,6 +471,61 @@ public sealed class LiveAlertsAndSseTests
             frames.ShouldContain("event: resync_required");
             frames.ShouldContain("event_buffer_overflow");
         }
+    }
+
+    [Fact]
+    public async Task AppEventBusConcurrentPublishPreservesStrictSequenceOrderAcrossHistoryResumeAndSubscribers()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 11, 0, 0, TimeSpan.Zero));
+        using var bus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null);
+        bus.Epoch.Length.ShouldBe(8);
+
+        using AppEventBus.EventSubscription subscription = bus.Subscribe();
+        const int writers = 6;
+        const int perWriter = 10;
+        const int totalEvents = writers * perWriter;
+
+        using var barrier = new Barrier(writers);
+        List<Task> tasks = [];
+        for (int w = 0; w < writers; w++)
+        {
+            int writerIndex = w;
+            tasks.Add(Task.Run(() =>
+            {
+                barrier.SignalAndWait(Token);
+                for (int i = 0; i < perWriter; i++)
+                {
+                    AppEvent published = bus.Publish("concurrent_test", new JsonObject { ["writer"] = writerIndex, ["i"] = i });
+                    AppEventBus.EventReplayResult resume = bus.Since(Math.Max(0, published.Sequence - 3), bus.Epoch);
+                    resume.ResyncRequired.ShouldBeFalse();
+                    for (int idx = 1; idx < resume.Events.Count; idx++)
+                    {
+                        resume.Events[idx].Sequence.ShouldBe(resume.Events[idx - 1].Sequence + 1);
+                    }
+                }
+            }, Token));
+        }
+
+        await Task.WhenAll(tasks);
+
+        IReadOnlyList<AppEvent> history = bus.Recent(100);
+        history.Count.ShouldBe(totalEvents);
+        history.Select(static e => e.Sequence).ShouldBe(Enumerable.Range(1, totalEvents).Select(static i => (long)i));
+
+        List<long> delivered = [];
+        while (subscription.Reader.TryRead(out AppEvent? evt))
+        {
+            delivered.Add(evt.Sequence);
+        }
+
+        delivered.Count.ShouldBe(totalEvents);
+        delivered.ShouldBe(Enumerable.Range(1, totalEvents).Select(static i => (long)i));
+
+        string mismatchedEpoch = string.Equals(bus.Epoch, "00000000", StringComparison.OrdinalIgnoreCase) ? "11111111" : "00000000";
+        AppEventBus.EventReplayResult mismatch = bus.Since(5, mismatchedEpoch);
+        mismatch.ResyncRequired.ShouldBeTrue();
+        mismatch.Reason.ShouldBe("epoch_mismatch");
+        mismatch.LatestSequence.ShouldBe(totalEvents);
     }
 
     [Fact]

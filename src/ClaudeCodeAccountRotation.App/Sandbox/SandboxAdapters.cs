@@ -2,6 +2,7 @@ using System.Globalization;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 
@@ -544,5 +545,48 @@ internal sealed class SandboxDesktopNotifier(SandboxRuntime runtime) : IDesktopN
                 ["body"] = body,
             });
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+    }
+}
+
+internal sealed class SandboxPeerTransport(SandboxRuntime runtime, IPeerCrypto crypto) : IPeerTransport
+{
+    public const string RefusalMessage = "sandbox mode blocks outbound peer transport egress";
+
+    public IPeerCrypto Crypto { get; } = crypto ?? throw new ArgumentNullException(nameof(crypto));
+
+    public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+    public Task<Result<PeerTransportResponse, string>> SendAsync(
+        PeerTransportRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        runtime.RecordSideEffect(
+            "peer.send.blocked",
+            request.Target.ToString(),
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["machine"] = request.Target.Machine.Value,
+                ["side"] = request.Target.Side.Value,
+                ["operation"] = request.Operation,
+                ["payloadBytes"] = request.Payload.Length.ToString(CultureInfo.InvariantCulture),
+            });
+        return Task.FromResult(Result<PeerTransportResponse, string>.Failure(RefusalMessage));
+    }
+
+    public Task<Result<Unit, string>> ProbeAsync(
+        TargetId target,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        runtime.RecordSideEffect(
+            "peer.probe.blocked",
+            target.ToString(),
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["machine"] = target.Machine.Value,
+                ["side"] = target.Side.Value,
+            });
+        return Task.FromResult(Result<Unit, string>.Failure(RefusalMessage));
     }
 }

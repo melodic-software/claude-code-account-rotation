@@ -16,13 +16,14 @@ internal static class SandboxPathGuard
         "appDataDirectory",
     ];
 
-    public static Result<string, string> Validate(string? sandboxDir) =>
+    public static Result<string, string> Validate(string? sandboxDir, string? realConfigPath = null) =>
         Validate(
             sandboxDir,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
+            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"),
+            realConfigPath);
 
     internal static Result<string, string> Validate(
         string? sandboxDir,
@@ -103,7 +104,15 @@ internal static class SandboxPathGuard
             protectedTargets.Add(("configured CLAUDE_CONFIG_DIR/.claude.json", Path.Combine(claudeConfigDirectory, ".claude.json")));
         }
 
-        AddConfiguredProtectedTargets(protectedTargets, localAppDataDirectory, roamingAppDataDirectory, realConfigPath);
+        Result<Unit, string> configuredTargets = AddConfiguredProtectedTargets(
+            protectedTargets,
+            localAppDataDirectory,
+            roamingAppDataDirectory,
+            realConfigPath);
+        if (configuredTargets.IsFailure)
+        {
+            return Result<string, string>.Failure(configuredTargets.Error);
+        }
 
         foreach ((string label, string rawProtected) in protectedTargets)
         {
@@ -123,7 +132,7 @@ internal static class SandboxPathGuard
         return Result<string, string>.Success(candidate);
     }
 
-    private static void AddConfiguredProtectedTargets(
+    private static Result<Unit, string> AddConfiguredProtectedTargets(
         List<(string Label, string Path)> protectedTargets,
         string localAppDataDirectory,
         string? roamingAppDataDirectory,
@@ -135,7 +144,9 @@ internal static class SandboxPathGuard
 
         if (!string.IsNullOrWhiteSpace(explicitConfigPath))
         {
-            _ = configPaths.Add(Path.GetFullPath(explicitConfigPath));
+            string fullExplicit = Path.GetFullPath(explicitConfigPath);
+            _ = configPaths.Add(fullExplicit);
+            protectedTargets.Add(("real config.json", fullExplicit));
         }
 
         if (!string.IsNullOrWhiteSpace(localAppDataDirectory))
@@ -167,7 +178,8 @@ internal static class SandboxPathGuard
                     });
                 if (parsed is not JsonObject obj)
                 {
-                    continue;
+                    return Result<Unit, string>.Failure(
+                        $"cannot inspect existing config.json at '{configPath}' for sandbox path safety: root JSON value must be an object");
                 }
 
                 foreach (string key in _protectedConfigKeys)
@@ -180,9 +192,12 @@ internal static class SandboxPathGuard
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {
-                _ = exception;
+                return Result<Unit, string>.Failure(
+                    $"cannot inspect existing config.json at '{configPath}' for sandbox path safety ({exception.GetType().Name}): {exception.Message}");
             }
         }
+
+        return Result<Unit, string>.Success(Unit.Value);
     }
 
     private static Result<string, string> ResolveCanonical(string path)

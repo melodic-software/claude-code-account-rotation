@@ -125,8 +125,7 @@ internal sealed class UiTelemetryStore
         Activity? current = Activity.Current;
         string? traceId = NormalizeHexId(ReadRawString(rawEvent, "traceId"), HexTraceIdLength)
             ?? (current is not null && current.TraceId != default ? current.TraceId.ToString() : null);
-        string? spanId = NormalizeHexId(ReadRawString(rawEvent, "spanId"), HexSpanIdLength)
-            ?? (current is not null && current.SpanId != default ? current.SpanId.ToString() : null);
+        string? spanId = NormalizeHexId(ReadRawString(rawEvent, "spanId"), HexSpanIdLength);
 
         string? action = ReadCleanString(rawEvent, "action");
         string? target = ReadCleanString(rawEvent, "target");
@@ -319,6 +318,14 @@ internal sealed class UiTelemetryStore
 
         string traceId = evt.TraceId ?? ActivityTraceId.CreateRandom().ToString();
         string spanId = evt.SpanId ?? ActivitySpanId.CreateRandom().ToString();
+        Activity? current = Activity.Current;
+        string? parentSpanId = current is not null
+            && current.TraceId != default
+            && current.SpanId != default
+            && string.Equals(current.TraceId.ToString(), traceId, StringComparison.Ordinal)
+            && !string.Equals(current.SpanId.ToString(), spanId, StringComparison.Ordinal)
+                ? current.SpanId.ToString()
+                : null;
         Dictionary<string, string> attrs = new(evt.Attributes, StringComparer.Ordinal)
         {
             ["ui.kind"] = evt.Kind,
@@ -333,7 +340,7 @@ internal sealed class UiTelemetryStore
         {
             TraceId = traceId,
             SpanId = spanId,
-            ParentSpanId = Activity.Current is { SpanId: var parent } && parent != default ? parent.ToString() : null,
+            ParentSpanId = parentSpanId,
             Name = evt.Kind,
             Kind = "client",
             StartTimeUtc = evt.Timestamp,
@@ -415,7 +422,7 @@ internal sealed class UiTelemetryStore
 
             string text = value is JsonValue scalar
                 ? scalar.ToString()
-                : value.ToJsonString();
+                : SanitizeJsonNode(value)!.ToJsonString();
             result[key] = ScrubAndTruncate(text);
         }
 
@@ -434,7 +441,49 @@ internal sealed class UiTelemetryStore
             return ScrubAndTruncate(text);
         }
 
-        return ScrubAndTruncate(node.ToJsonString());
+        return ScrubAndTruncate(SanitizeJsonNode(node)!.ToJsonString());
+    }
+
+    private static JsonNode? SanitizeJsonNode(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue)
+        {
+            return node.DeepClone();
+        }
+
+        if (node is JsonObject obj)
+        {
+            JsonObject sanitized = [];
+            foreach ((string key, JsonNode? value) in obj)
+            {
+                if (OtlpJsonExporter.IsSensitiveAttributeKey(key))
+                {
+                    continue;
+                }
+
+                sanitized[key] = SanitizeJsonNode(value);
+            }
+
+            return sanitized;
+        }
+
+        if (node is JsonArray arr)
+        {
+            JsonArray sanitized = [];
+            foreach (JsonNode? item in arr)
+            {
+                sanitized.Add(SanitizeJsonNode(item));
+            }
+
+            return sanitized;
+        }
+
+        return node.DeepClone();
     }
 
     private static UiToastSnapshot? ExtractToast(JsonNode? node, DateTimeOffset now)

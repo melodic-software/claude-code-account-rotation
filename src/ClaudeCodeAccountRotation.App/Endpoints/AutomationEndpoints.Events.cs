@@ -37,13 +37,10 @@ internal static partial class AutomationEndpoints
         CancellationToken effectiveToken = stopCts.Token;
 
         string? lastEventIdRaw = http.Request.Headers["Last-Event-ID"].FirstOrDefault();
-        long parsedLastId = 0;
-        bool hasLastEventId = !string.IsNullOrWhiteSpace(lastEventIdRaw)
-            && long.TryParse(lastEventIdRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedLastId)
-            && parsedLastId >= 0;
+        bool hasLastEventId = TryParseLastEventId(lastEventIdRaw, out string? parsedEpoch, out long parsedLastId);
 
         using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        if (await ReplayRecentAsync(http.Response, eventBus, clock, hasLastEventId, parsedLastId, replay, effectiveToken) is not long lastReplayedSequence)
+        if (await ReplayRecentAsync(http.Response, eventBus, clock, hasLastEventId, parsedEpoch, parsedLastId, replay, effectiveToken) is not long lastReplayedSequence)
         {
             return;
         }
@@ -59,7 +56,7 @@ internal static partial class AutomationEndpoints
                     break;
                 }
 
-                await WriteUnseenEventsAsync(http.Response, subscription, lastReplayedSequence, effectiveToken);
+                await WriteUnseenEventsAsync(http.Response, eventBus, subscription, lastReplayedSequence, effectiveToken);
             }
             catch (OperationCanceledException) when (!effectiveToken.IsCancellationRequested)
             {
@@ -81,6 +78,7 @@ internal static partial class AutomationEndpoints
 
     private static async Task WriteUnseenEventsAsync(
         HttpResponse response,
+        AppEventBus eventBus,
         AppEventBus.EventSubscription subscription,
         long lastReplayedSequence,
         CancellationToken cancellationToken)
@@ -89,7 +87,7 @@ internal static partial class AutomationEndpoints
         {
             if (evt.Sequence > lastReplayedSequence)
             {
-                await WriteSseEventAsync(response, evt, cancellationToken);
+                await WriteSseEventAsync(response, eventBus, evt, cancellationToken);
             }
         }
     }
@@ -99,6 +97,7 @@ internal static partial class AutomationEndpoints
         AppEventBus eventBus,
         TimeProvider clock,
         bool hasLastEventId,
+        string? parsedEpoch,
         long parsedLastId,
         int? replay,
         CancellationToken cancellationToken)
@@ -110,7 +109,7 @@ internal static partial class AutomationEndpoints
 
             if (hasLastEventId)
             {
-                AppEventBus.EventReplayResult replayResult = eventBus.Since(parsedLastId);
+                AppEventBus.EventReplayResult replayResult = eventBus.Since(parsedLastId, parsedEpoch);
                 if (replayResult.ResyncRequired)
                 {
                     AppEvent resync = new(
@@ -121,16 +120,18 @@ internal static partial class AutomationEndpoints
                         {
                             ["lastEventId"] = parsedLastId,
                             ["latestSequence"] = replayResult.LatestSequence,
-                            ["reason"] = parsedLastId > replayResult.LatestSequence ? "sequence_reset" : "event_buffer_overflow",
+                            ["epoch"] = eventBus.Epoch,
+                            ["reason"] = replayResult.Reason
+                                ?? (parsedLastId > replayResult.LatestSequence ? "sequence_reset" : "event_buffer_overflow"),
                         });
-                    await WriteSseEventAsync(response, resync, cancellationToken);
+                    await WriteSseEventAsync(response, eventBus, resync, cancellationToken);
                     return replayResult.LatestSequence;
                 }
 
                 lastReplayedSequence = parsedLastId;
                 foreach (AppEvent past in replayResult.Events)
                 {
-                    await WriteSseEventAsync(response, past, cancellationToken);
+                    await WriteSseEventAsync(response, eventBus, past, cancellationToken);
                     lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
                 }
 
@@ -140,7 +141,7 @@ internal static partial class AutomationEndpoints
             IEnumerable<AppEvent> recent = replay is int count and > 0 ? eventBus.Recent(Math.Min(count, 100)) : [];
             foreach (AppEvent past in recent)
             {
-                await WriteSseEventAsync(response, past, cancellationToken);
+                await WriteSseEventAsync(response, eventBus, past, cancellationToken);
                 lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
             }
         }
@@ -269,9 +270,46 @@ internal static partial class AutomationEndpoints
             response.Value.StatusCode);
     }
 
-    private static async Task WriteSseEventAsync(HttpResponse response, AppEvent evt, CancellationToken cancellationToken)
+    internal static bool TryParseLastEventId(string? raw, out string? epoch, out long sequence)
     {
-        string frame = $"id: {evt.Sequence.ToString(CultureInfo.InvariantCulture)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
+        epoch = null;
+        sequence = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        int dash = trimmed.IndexOf('-', StringComparison.Ordinal);
+        if (dash < 0)
+        {
+            return long.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out sequence);
+        }
+
+        if (dash == 0 || dash == trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        string epochPart = trimmed[..dash];
+        string sequencePart = trimmed[(dash + 1)..];
+        if (string.IsNullOrWhiteSpace(epochPart)
+            || !long.TryParse(sequencePart, NumberStyles.None, CultureInfo.InvariantCulture, out sequence))
+        {
+            return false;
+        }
+
+        epoch = epochPart;
+        return true;
+    }
+
+    private static async Task WriteSseEventAsync(
+        HttpResponse response,
+        AppEventBus eventBus,
+        AppEvent evt,
+        CancellationToken cancellationToken)
+    {
+        string frame = $"id: {eventBus.FormatEventId(evt.Sequence)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
         await response.WriteAsync(frame, cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }

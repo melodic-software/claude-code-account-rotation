@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -116,7 +117,8 @@ internal sealed partial class AppEventBus : IDisposable
         ILogger<AppEventBus> logger,
         Func<Uri?>? webhookUrlResolver = null,
         Func<HttpClient>? httpClientFactory = null,
-        Func<bool>? hashWebhookEmailsResolver = null)
+        Func<bool>? hashWebhookEmailsResolver = null,
+        string? epoch = null)
     {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
@@ -125,9 +127,17 @@ internal sealed partial class AppEventBus : IDisposable
         _webhookUrlResolver = webhookUrlResolver ?? ResolveWebhookFromEnvironment;
         _httpClientFactory = httpClientFactory ?? CreateDefaultClient;
         _hashWebhookEmailsResolver = hashWebhookEmailsResolver ?? (static () => true);
+        Epoch = !string.IsNullOrWhiteSpace(epoch)
+            ? epoch.Trim()
+            : Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         _ = Task.Run(() => RunHandlerDispatcherAsync(_shutdown.Token), CancellationToken.None);
         _ = Task.Run(() => RunWebhookDispatcherAsync(_shutdown.Token), CancellationToken.None);
     }
+
+    public string Epoch { get; }
+
+    public string FormatEventId(long sequence) =>
+        Epoch + "-" + sequence.ToString(CultureInfo.InvariantCulture);
 
     internal Uri? ResolvedWebhookEndpoint => _webhookUrlResolver();
 
@@ -136,22 +146,23 @@ internal sealed partial class AppEventBus : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentNullException.ThrowIfNull(payload);
 
-        long sequence = Interlocked.Increment(ref _nextSequence);
-        AppEvent evt = new(sequence, type, _clock.GetUtcNow(), payload.DeepClone().AsObject());
-
+        JsonObject clonedPayload = payload.DeepClone().AsObject();
+        AppEvent evt;
         lock (_historyLock)
         {
+            long sequence = ++_nextSequence;
+            evt = new AppEvent(sequence, type, _clock.GetUtcNow(), clonedPayload);
             _history[_historyHead] = evt;
             _historyHead = (_historyHead + 1) % _history.Length;
             if (_historyCount < _history.Length)
             {
                 _historyCount++;
             }
-        }
 
-        foreach (Channel<AppEvent> channel in _subscribers.Values)
-        {
-            _ = channel.Writer.TryWrite(evt);
+            foreach (Channel<AppEvent> channel in _subscribers.Values)
+            {
+                _ = channel.Writer.TryWrite(evt);
+            }
         }
 
         DispatchBackgroundHandlers(evt);
@@ -174,14 +185,19 @@ internal sealed partial class AppEventBus : IDisposable
         }
     }
 
-    public EventReplayResult Since(long lastSequence)
+    public EventReplayResult Since(long lastSequence, string? epoch = null)
     {
         lock (_historyLock)
         {
-            long latestSequence = Volatile.Read(ref _nextSequence);
+            long latestSequence = _nextSequence;
+            if (epoch is not null && !string.Equals(epoch, Epoch, StringComparison.OrdinalIgnoreCase))
+            {
+                return new EventReplayResult([], ResyncRequired: true, latestSequence, Reason: "epoch_mismatch");
+            }
+
             if (lastSequence > latestSequence)
             {
-                return new EventReplayResult([], ResyncRequired: true, latestSequence);
+                return new EventReplayResult([], ResyncRequired: true, latestSequence, Reason: "sequence_reset");
             }
 
             if (_historyCount == 0)
@@ -193,7 +209,7 @@ internal sealed partial class AppEventBus : IDisposable
             long oldestSequence = _history[oldestIndex].Sequence;
             if (lastSequence < oldestSequence - 1)
             {
-                return new EventReplayResult([], ResyncRequired: true, latestSequence);
+                return new EventReplayResult([], ResyncRequired: true, latestSequence, Reason: "event_buffer_overflow");
             }
 
             List<AppEvent> missed = [];
@@ -479,7 +495,11 @@ internal sealed partial class AppEventBus : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Outbound webhook for {EventType} failed ({ExceptionType})")]
     private partial void LogWebhookFailed(string eventType, string exceptionType);
 
-    internal sealed record EventReplayResult(IReadOnlyList<AppEvent> Events, bool ResyncRequired, long LatestSequence);
+    internal sealed record EventReplayResult(
+        IReadOnlyList<AppEvent> Events,
+        bool ResyncRequired,
+        long LatestSequence,
+        string? Reason = null);
 
     internal sealed class EventSubscription(AppEventBus bus, Guid id, ChannelReader<AppEvent> reader) : IDisposable
     {

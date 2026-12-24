@@ -23,12 +23,14 @@ internal sealed record SandboxOptions(
     string RootDirectory,
     SandboxProviderKind Provider,
     string? ScenarioPath,
-    int RequestedPort)
+    int RequestedPort,
+    string? RealConfigPath = null)
 {
-    public static Result<SandboxOptions, string> FromArguments(StartupArguments arguments)
+    public static Result<SandboxOptions, string> FromArguments(StartupArguments arguments, string? configuredConfigPath = null)
     {
         ArgumentNullException.ThrowIfNull(arguments);
-        Result<string, string> guarded = SandboxPathGuard.Validate(arguments.SandboxDirectory);
+        string? realConfigPath = arguments.ConfigPath ?? configuredConfigPath;
+        Result<string, string> guarded = SandboxPathGuard.Validate(arguments.SandboxDirectory, realConfigPath);
         if (guarded.IsFailure)
         {
             return Result<SandboxOptions, string>.Failure(guarded.Error);
@@ -42,20 +44,22 @@ internal sealed record SandboxOptions(
             guarded.Value,
             provider,
             arguments.ScenarioPath,
-            arguments.Port ?? 0));
+            arguments.Port ?? 0,
+            realConfigPath));
     }
 
     public static Result<ClaudeCodeAccountRotationConfiguration, string> TryBuildConfiguration(
         string sandboxDir,
         int port = 0,
-        SandboxScenario? scenario = null)
+        SandboxScenario? scenario = null,
+        string? realConfigPath = null)
     {
         if (port is < 0 or > 65535)
         {
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure("sandbox port must be between 0 and 65535");
         }
 
-        Result<string, string> guarded = SandboxPathGuard.Validate(sandboxDir);
+        Result<string, string> guarded = SandboxPathGuard.Validate(sandboxDir, realConfigPath);
         if (guarded.IsFailure)
         {
             return Result<ClaudeCodeAccountRotationConfiguration, string>.Failure(guarded.Error);
@@ -117,9 +121,10 @@ internal sealed record SandboxOptions(
     public static ClaudeCodeAccountRotationConfiguration BuildConfiguration(
         string sandboxDir,
         int port = 0,
-        SandboxScenario? scenario = null)
+        SandboxScenario? scenario = null,
+        string? realConfigPath = null)
     {
-        Result<ClaudeCodeAccountRotationConfiguration, string> built = TryBuildConfiguration(sandboxDir, port, scenario);
+        Result<ClaudeCodeAccountRotationConfiguration, string> built = TryBuildConfiguration(sandboxDir, port, scenario, realConfigPath);
         if (built.IsFailure)
         {
             throw new ArgumentException(built.Error, nameof(sandboxDir));

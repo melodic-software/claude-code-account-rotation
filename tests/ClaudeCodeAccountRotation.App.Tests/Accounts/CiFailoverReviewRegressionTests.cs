@@ -654,6 +654,139 @@ public sealed class CiFailoverReviewRegressionTests
         factory.Secrets.Sets.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task AutoFailoverReassignedBackWithinSameWindowTriggersSecondRotation()
+    {
+        await using var factory = new AppFactory();
+        var reader = new ScriptedGhApiReader();
+        var store = new InMemorySecretStore();
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+        };
+
+        reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+
+        using HttpClient client = factory.CreateMutatingClient();
+        await AddAndStoreTokenAsync(client, "curr@example.com", _tokenA);
+        await AddAndStoreTokenAsync(client, "spare@example.com", _tokenB);
+
+        AccountEmail curr = AccountEmail.Parse("curr@example.com").Value;
+        AccountEmail spare = AccountEmail.Parse("spare@example.com").Value;
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        DateTimeOffset resetAt = now.AddDays(2);
+        var today = new DateOnly(2026, 9, 1);
+
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            r => r
+                .With(r.Find(curr)!.ClaimingToken(reviews, today, now))
+                .With(r.Find(spare)!),
+            Token);
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, resetAt)], null));
+
+        FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        _ = await runtimeConfig.UpdateCiAutomationAsync(
+            runtimeConfig.CiAutomation with { OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
+            Token);
+
+        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+
+        SmartRotateResult? first = await failover.EvaluateAccountAsync(
+            curr,
+            new UsageSnapshot(curr, now, QuotaSource.OnDemandRefresh, [Weekly(98.0, resetAt)], null),
+            Token);
+        first.ShouldNotBeNull();
+        first.RotatedCount.ShouldBe(1);
+        first.TargetAccount.ShouldBe(spare.Value);
+        factory.Secrets.Sets.Count.ShouldBe(1);
+
+        await rosterFile.UpdateAsync(
+            r => r.With(r.Find(curr)!.ClaimingToken(reviews, today, now.AddSeconds(1))),
+            Token);
+
+        SmartRotateResult? second = await failover.EvaluateAccountAsync(
+            curr,
+            new UsageSnapshot(curr, now.AddSeconds(2), QuotaSource.OnDemandRefresh, [Weekly(98.0, resetAt)], null),
+            Token);
+        second.ShouldNotBeNull();
+        second.RotatedCount.ShouldBe(1);
+        second.TargetAccount.ShouldBe(spare.Value);
+        factory.Secrets.Sets.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AutoFailoverClearsLatchesWhenAccountGainsOrLosesHalfOfExistingRole()
+    {
+        await using var factory = new AppFactory();
+        var reader = new ScriptedGhApiReader();
+        var store = new InMemorySecretStore();
+        factory.Overrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+        };
+
+        reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+        reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_API_KEY", new JsonObject { ["visibility"] = "all" });
+        reader.Respond("orgs/octo/actions/variables/METERED_API_KEYS_ENABLED", new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["value"] = "true" });
+
+        using HttpClient client = factory.CreateMutatingClient();
+        await AddAndStoreTokenAsync(client, "curr@example.com", _tokenA);
+        await AddAndStoreTokenAsync(client, "spare@example.com", _tokenB);
+
+        AccountEmail curr = AccountEmail.Parse("curr@example.com").Value;
+        AccountEmail spare = AccountEmail.Parse("spare@example.com").Value;
+        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        DateTimeOffset resetAt = now.AddDays(2);
+        var today = new DateOnly(2026, 9, 1);
+
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            r => r
+                .With(r.Find(curr)!.ClaimingToken(evals, today, now))
+                .With(r.Find(spare)! with { ConsoleApiKeySetOn = today, CostSettingsConfirmedOn = today }),
+            Token);
+        await store.WriteAsync(SecretKind.ConsoleApiKey, spare, "sk-ant-api03-spare-key", Token);
+
+        ExtraUsageState extraOff = new(IsEnabled: false, DisabledReason: null, SpendLimitReached: false);
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, resetAt)], extraOff));
+
+        FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        _ = await runtimeConfig.UpdateCiAutomationAsync(
+            runtimeConfig.CiAutomation with { ApiKeyAutoRotationEnabled = true, OAuthCiAutoRotationEnabled = false, RequeueLimitFailedRuns = false },
+            Token);
+
+        AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
+        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+
+        SmartRotateResult? initial = await failover.EvaluateAccountAsync(
+            curr,
+            new UsageSnapshot(curr, now, QuotaSource.OnDemandRefresh, [Weekly(98.0, resetAt)], extraOff),
+            Token);
+        initial.ShouldBeNull();
+        eventBus.Recent(50).Count(static e => e.Type == AppEventTypes.CiThresholdHit).ShouldBe(1);
+
+        await rosterFile.UpdateAsync(
+            r => r.With(r.Find(curr)!.ClaimingKey(evals, today, now.AddSeconds(1))),
+            Token);
+
+        SmartRotateResult? afterGainKey = await failover.EvaluateAccountAsync(
+            curr,
+            new UsageSnapshot(curr, now.AddSeconds(2), QuotaSource.OnDemandRefresh, [Weekly(98.0, resetAt)], extraOff),
+            Token);
+        afterGainKey.ShouldNotBeNull();
+        afterGainKey.RotatedCount.ShouldBe(1);
+        factory.Secrets.Sets.ShouldHaveSingleItem().Secret.Name.ShouldBe("EVALS_CLAUDE_API_KEY");
+        eventBus.Recent(50).Count(static e => e.Type == AppEventTypes.CiThresholdHit).ShouldBe(2);
+    }
+
     private static async Task AddAndStoreTokenAsync(HttpClient client, string email, string token)
     {
         using HttpResponseMessage add = await client.PostAsJsonAsync(

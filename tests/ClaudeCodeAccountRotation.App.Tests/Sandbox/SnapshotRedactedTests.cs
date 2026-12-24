@@ -366,6 +366,107 @@ public sealed class SnapshotRedactedTests : IDisposable
         redacted.Accounts[1].SecondaryHolders.ShouldBeNull();
     }
 
+    [Fact]
+    public void SnapshotRedactedDerivesPrimaryOrgFromLaneCatalogEvenWhenItSortsSecond()
+    {
+        JsonObject dashboard = new()
+        {
+            ["capturedAt"] = "2026-09-07T12:00:00Z",
+            ["localSide"] = "windows",
+            ["laneCatalog"] = new JsonObject
+            {
+                ["configured"] = true,
+                ["organization"] = "zeta-catalog-org",
+                ["roles"] = new JsonArray(new JsonObject
+                {
+                    ["id"] = "intake",
+                    ["prefix"] = "INTAKE",
+                    ["organization"] = "zeta-catalog-org",
+                    ["keyed"] = false,
+                    ["category"] = "intake",
+                }),
+            },
+            ["accounts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["email"] = "a@realcorp.com",
+                    ["isLive"] = true,
+                    ["hasCredentials"] = true,
+                    ["roster"] = new JsonObject
+                    {
+                        ["email"] = "a@realcorp.com",
+                        ["ciRoles"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["prefix"] = "REVIEWS",
+                                ["organization"] = "alpha-other-org",
+                            },
+                            new JsonObject
+                            {
+                                ["prefix"] = "INTAKE",
+                                ["organization"] = "zeta-catalog-org",
+                            }),
+                    },
+                }),
+        };
+
+        JsonObject status = new()
+        {
+            ["machineId"] = "local-machine-01",
+            ["localSide"] = "windows",
+            ["activeSides"] = new JsonArray(),
+        };
+
+        SandboxScenario redacted = CliSnapshotCommand.RedactToScenario(dashboard, status);
+
+        redacted.Organization.ShouldBe("sandbox-org-02");
+        redacted.LaneCatalog["org"]!.GetValue<string>().ShouldBe("sandbox-org-02");
+        redacted.LaneRepositories.ShouldAllBe(static r => r.StartsWith("sandbox-org-02/", StringComparison.Ordinal));
+        redacted.OrgKillSwitches.ShouldAllBe(static sw => sw.Organization == "sandbox-org-02");
+        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "REVIEWS").Organization.ShouldBe("sandbox-org");
+        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "INTAKE").Organization.ShouldBe("sandbox-org-02");
+    }
+
+    [Fact]
+    public void SnapshotRedactedSkipsRemotePeerActiveSidesInSecondaryHolders()
+    {
+        JsonObject dashboard = new()
+        {
+            ["capturedAt"] = "2026-09-07T12:00:00Z",
+            ["machineId"] = "local-machine-01",
+            ["localSide"] = "windows",
+            ["accounts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["email"] = "a@realcorp.com",
+                    ["isLive"] = true,
+                    ["hasCredentials"] = true,
+                },
+                new JsonObject
+                {
+                    ["email"] = "b@realcorp.com",
+                    ["isLive"] = false,
+                    ["hasCredentials"] = true,
+                }),
+        };
+
+        JsonObject status = new()
+        {
+            ["machineId"] = "local-machine-01",
+            ["localSide"] = "windows",
+            ["activeSides"] = new JsonArray(
+                new JsonObject { ["machineId"] = "local-machine-01", ["side"] = "windows", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["machineId"] = "local-machine-01", ["side"] = "wsl", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["machineId"] = "remote-peer-02", ["side"] = "local", ["account"] = "a@realcorp.com" },
+                new JsonObject { ["machineId"] = "remote-peer-02", ["side"] = "wsl", ["account"] = "b@realcorp.com" }),
+        };
+
+        SandboxScenario redacted = CliSnapshotCommand.RedactToScenario(dashboard, status);
+
+        redacted.Accounts[0].SecondaryHolders.ShouldBe(["wsl"]);
+        redacted.Accounts[1].SecondaryHolders.ShouldBeNull();
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

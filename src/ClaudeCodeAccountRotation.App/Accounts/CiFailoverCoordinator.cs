@@ -155,7 +155,40 @@ internal sealed partial class CiFailoverCoordinator(
             && result.SkippedRoles.Count == 0
             && result.Refusal is null
             && !result.RateLimited;
-        _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded, now);
+        if (succeeded)
+        {
+            Roster postRotationRoster = await rosterFile.ReadAsync(cancellationToken);
+            RosterEntry? postEntry = postRotationRoster.Find(account);
+            bool stillHoldsRotatedHalves = postEntry is not null && autoEligibleRoles.Any(role =>
+            {
+                CiRoleAssignment? assignment = postEntry.CiRoles.FirstOrDefault(a => a.Role.Equals(role));
+                if (assignment is null)
+                {
+                    return false;
+                }
+
+                bool holdsEligibleToken = allowToken && assignment.HasToken;
+                bool holdsEligibleKey = allowKey
+                    && laneCatalog.IsKeyedNow(assignment.Role)
+                    && assignment.Role.KeySecret is not null
+                    && assignment.HasKey;
+                return holdsEligibleToken || holdsEligibleKey;
+            });
+
+            if (stillHoldsRotatedHalves)
+            {
+                _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded: true, now);
+            }
+            else
+            {
+                _latches.ClearAccount(account.Value);
+            }
+        }
+        else
+        {
+            _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded: false, now);
+        }
+
         return result;
     }
 
@@ -676,31 +709,53 @@ internal sealed partial class CiFailoverCoordinator(
                 return;
             }
 
-            List<string> rotatedAway = [];
-            foreach (RosterEntry prior in before.Entries.Where(static entry => entry.BacksCiRole))
-            {
-                RosterEntry? current = after.Find(prior.Email);
-                bool lostRole = current is null
-                    || !current.BacksCiRole
-                    || prior.CiRoles.Any(oldRole => !current.CiRoles.Any(newRole => newRole.Role.Equals(oldRole.Role)));
-                if (lostRole)
-                {
-                    rotatedAway.Add(prior.Email.Value);
-                }
-            }
+            HashSet<AccountEmail> emails =
+            [
+                .. before.Entries.Select(static entry => entry.Email),
+                .. after.Entries.Select(static entry => entry.Email),
+            ];
+            List<string> affected =
+            [
+                .. emails
+                    .Where(email => RoleHalvesChanged(before.Find(email), after.Find(email)))
+                    .Select(static email => email.Value),
+            ];
 
-            if (rotatedAway.Count == 0)
+            if (affected.Count == 0)
             {
                 return;
             }
 
             lock (_lock)
             {
-                foreach (string account in rotatedAway)
+                foreach (string account in affected)
                 {
                     ClearAccountLocked(account);
                 }
             }
+        }
+
+        private static bool RoleHalvesChanged(RosterEntry? prior, RosterEntry? current)
+        {
+            IReadOnlyList<CiRoleAssignment> beforeRoles = prior?.CiRoles ?? [];
+            IReadOnlyList<CiRoleAssignment> afterRoles = current?.CiRoles ?? [];
+            if (beforeRoles.Count != afterRoles.Count)
+            {
+                return true;
+            }
+
+            foreach (CiRoleAssignment beforeRole in beforeRoles)
+            {
+                CiRoleAssignment? match = afterRoles.FirstOrDefault(r => r.Role.Equals(beforeRole.Role));
+                if (match is null
+                    || match.HasToken != beforeRole.HasToken
+                    || match.HasKey != beforeRole.HasKey)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void ClearAccountLocked(string account)

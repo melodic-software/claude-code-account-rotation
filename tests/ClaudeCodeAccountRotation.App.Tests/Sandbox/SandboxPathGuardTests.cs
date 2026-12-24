@@ -1,7 +1,9 @@
 using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using Microsoft.AspNetCore.Builder;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Sandbox;
 
@@ -98,6 +100,65 @@ public sealed class SandboxPathGuardTests : IDisposable
         SandboxPathGuard.Validate(Path.GetDirectoryName(customState)!, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
         SandboxPathGuard.Validate(customAppData, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
         SandboxPathGuard.Validate(Path.Combine(_root, "unrelated-sandbox"), _home, _localAppData, _roamingAppData, null).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void FailsClosedWhenRealConfigJsonIsMalformedOrNonObject()
+    {
+        string defaultAppData = Path.Combine(_localAppData, ConfigurationDefaults.ProductToken);
+        Directory.CreateDirectory(defaultAppData);
+        string configFile = Path.Combine(defaultAppData, "config.json");
+        string candidate = Path.Combine(_root, "isolated-sandbox");
+
+        File.WriteAllText(configFile, "{ not valid json");
+        Result<string, string> malformed = SandboxPathGuard.Validate(candidate, _home, _localAppData, _roamingAppData, null);
+        malformed.IsFailure.ShouldBeTrue();
+        malformed.Error.ShouldContain("config.json");
+
+        File.WriteAllText(configFile, "[]");
+        Result<string, string> nonObject = SandboxPathGuard.Validate(candidate, _home, _localAppData, _roamingAppData, null);
+        nonObject.IsFailure.ShouldBeTrue();
+        nonObject.Error.ShouldContain("config.json");
+    }
+
+    [Fact]
+    public async Task AppCompositionPassesExplicitConfigFlagAndConfigSettingIntoSandboxPathGuard()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string customProfiles = Path.Combine(_root, "real-custom-profiles");
+        string customConfigPath = Path.Combine(_root, "custom-config", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(customConfigPath)!);
+        await File.WriteAllTextAsync(
+            customConfigPath,
+            $$"""{"profilesRoot":"{{customProfiles.Replace("\\", "\\\\", StringComparison.Ordinal)}}"}""",
+            ct);
+
+        Result<StartupArguments, string> cliArgs = StartupArguments.Parse(
+            ["--sandbox", customProfiles, "--config", customConfigPath, "--port", "0"]);
+        cliArgs.IsSuccess.ShouldBeTrue();
+
+        WebApplicationBuilder cliBuilder = WebApplication.CreateBuilder();
+        Result<bool, string> cliComposed = await AppComposition.ComposeAsync(
+            cliBuilder,
+            cliArgs.Value,
+            ["--sandbox", customProfiles, "--config", customConfigPath, "--port", "0"],
+            ct);
+        cliComposed.IsFailure.ShouldBeTrue();
+        cliComposed.Error.ShouldContain("profilesRoot");
+
+        Result<StartupArguments, string> envArgs = StartupArguments.Parse(
+            ["--sandbox", customProfiles, "--port", "0"]);
+        envArgs.IsSuccess.ShouldBeTrue();
+
+        WebApplicationBuilder settingBuilder = WebApplication.CreateBuilder();
+        settingBuilder.Configuration["ClaudeCodeAccountRotation:ConfigPath"] = customConfigPath;
+        Result<bool, string> settingComposed = await AppComposition.ComposeAsync(
+            settingBuilder,
+            envArgs.Value,
+            ["--sandbox", customProfiles, "--port", "0"],
+            ct);
+        settingComposed.IsFailure.ShouldBeTrue();
+        settingComposed.Error.ShouldContain("profilesRoot");
     }
 
     [Fact]

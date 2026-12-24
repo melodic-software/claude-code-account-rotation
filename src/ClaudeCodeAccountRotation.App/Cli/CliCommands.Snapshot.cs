@@ -140,7 +140,12 @@ internal static partial class CliSnapshotCommand
         Dictionary<string, string> orgMap = BuildOrganizationMap(dashboard);
         Dictionary<string, string> rolePrefixMap = BuildRolePrefixMap(dashboard);
         Dictionary<string, string> customProfileMap = new(StringComparer.OrdinalIgnoreCase);
-        string primaryOrg = orgMap.Values.FirstOrDefault() ?? SandboxScenario.DefaultOrganization;
+        string? rawCatalogOrg = dashboard["laneCatalog"] is JsonObject rawCatalogObj
+            ? JsonText.NonBlank(rawCatalogObj, "organization")
+            : null;
+        string primaryOrg = rawCatalogOrg is not null && orgMap.TryGetValue(rawCatalogOrg, out string? mappedCatalogOrg)
+            ? mappedCatalogOrg
+            : orgMap.Values.FirstOrDefault() ?? SandboxScenario.DefaultOrganization;
 
         string localMachineId = "machine-01";
         string localMachineLabel = "machine-01";
@@ -403,8 +408,17 @@ internal static partial class CliSnapshotCommand
             return result;
         }
 
+        string? localMachineId = JsonText.NonBlank(status, "machineId");
         foreach (JsonObject sideObj in sides.OfType<JsonObject>())
         {
+            string? entryMachineId = JsonText.NonBlank(sideObj, "machineId");
+            if (localMachineId is not null
+                && entryMachineId is not null
+                && !string.Equals(entryMachineId, localMachineId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             string? account = JsonText.NonBlank(sideObj, "account");
             string? side = JsonText.NonBlank(sideObj, "side");
             if (account is null || side is null || string.Equals(side, localSide, StringComparison.OrdinalIgnoreCase))

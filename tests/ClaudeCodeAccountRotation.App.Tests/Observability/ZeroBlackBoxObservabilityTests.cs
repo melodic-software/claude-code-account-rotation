@@ -653,6 +653,157 @@ public sealed class ZeroBlackBoxObservabilityTests
     }
 
     [Fact]
+    public void UiTelemetryStoreGeneratesUniqueChildSpanIdsAndParentsOnlyMatchingTrace()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.Zero));
+        var spanRing = new LocalSpanRingBuffer(SmallRingCapacity);
+        using var telemetry = new AppTelemetry(spanRingBuffer: spanRing);
+        var uiStore = new UiTelemetryStore(clock, spanRing: spanRing);
+
+        string parentTraceId;
+        string parentSpanId;
+        string foreignTraceId = ActivityTraceId.CreateRandom().ToString();
+
+        using (Activity? parent = telemetry.StartActivity("http.ui.telemetry.batch"))
+        {
+            parent.ShouldNotBeNull();
+            parentTraceId = parent.TraceId.ToString();
+            parentSpanId = parent.SpanId.ToString();
+
+            UiTelemetryEvent first = uiStore.RecordEvent(new JsonObject
+            {
+                ["kind"] = "ui.click",
+                ["action"] = "first_btn",
+            });
+            UiTelemetryEvent second = uiStore.RecordEvent(new JsonObject
+            {
+                ["kind"] = "ui.click",
+                ["action"] = "second_btn",
+                ["traceId"] = parentTraceId,
+            });
+            UiTelemetryEvent foreign = uiStore.RecordEvent(new JsonObject
+            {
+                ["kind"] = "ui.click",
+                ["action"] = "foreign_btn",
+                ["traceId"] = foreignTraceId,
+            });
+
+            first.SpanId.ShouldBeNull();
+            second.SpanId.ShouldBeNull();
+            foreign.SpanId.ShouldBeNull();
+        }
+
+        IReadOnlyList<LocalSpanRecord> matchingSpans =
+        [
+            .. spanRing.Snapshot(limit: 10, traceId: parentTraceId).Where(static s => s.Name == "ui.click"),
+        ];
+        matchingSpans.Count.ShouldBe(2);
+        matchingSpans[0].SpanId.Length.ShouldBe(ExpectedSpanIdLength);
+        matchingSpans[1].SpanId.Length.ShouldBe(ExpectedSpanIdLength);
+        matchingSpans[0].SpanId.ShouldNotBe(matchingSpans[1].SpanId);
+        matchingSpans[0].ParentSpanId.ShouldBe(parentSpanId);
+        matchingSpans[1].ParentSpanId.ShouldBe(parentSpanId);
+        matchingSpans[0].SpanId.ShouldNotBe(matchingSpans[0].ParentSpanId);
+        matchingSpans[1].SpanId.ShouldNotBe(matchingSpans[1].ParentSpanId);
+
+        LocalSpanRecord foreignSpan = spanRing.Snapshot(limit: 10, traceId: foreignTraceId).ShouldHaveSingleItem();
+        foreignSpan.SpanId.Length.ShouldBe(ExpectedSpanIdLength);
+        foreignSpan.SpanId.ShouldNotBe(parentSpanId);
+        foreignSpan.ParentSpanId.ShouldBeNull();
+    }
+
+    [Fact]
+    public void UiTelemetryStoreRecursivelyScrubsSensitiveNestedKeysInAttributesAndAlerts()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 10, 5, 0, TimeSpan.Zero));
+        var spanRing = new LocalSpanRingBuffer(SmallRingCapacity);
+        var uiStore = new UiTelemetryStore(clock, spanRing: spanRing);
+
+        UiTelemetryEvent recorded = uiStore.RecordEvent(new JsonObject
+        {
+            ["kind"] = "ui.click",
+            ["action"] = "submit",
+            ["data"] = new JsonObject
+            {
+                ["form"] = new JsonObject
+                {
+                    ["password"] = "x",
+                    ["user"] = "alice",
+                    ["nested"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["api_key"] = "nested-secret-val",
+                            ["label"] = "keep-me",
+                        }),
+                },
+            },
+        });
+
+        recorded.Attributes.ShouldContainKey("form");
+        string formAttr = recorded.Attributes["form"];
+        formAttr.ShouldNotContain("password", Case.Insensitive);
+        formAttr.ShouldNotContain("\"x\"");
+        formAttr.ShouldNotContain("api_key", Case.Insensitive);
+        formAttr.ShouldNotContain("nested-secret-val");
+        formAttr.ShouldContain("alice");
+        formAttr.ShouldContain("keep-me");
+
+        LocalSpanRecord span = spanRing.Snapshot(limit: 5).ShouldHaveSingleItem();
+        span.Attributes["form"].ShouldNotContain("password", Case.Insensitive);
+        span.Attributes["form"].ShouldNotContain("nested-secret-val");
+
+        _ = uiStore.RecordEvent(new JsonObject
+        {
+            ["kind"] = "ui.state",
+            ["renderedAlerts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["message"] = "quota warning",
+                    ["authorization"] = "top-level-auth-val",
+                    ["details"] = new JsonObject
+                    {
+                        ["secret"] = "deep-secret-val",
+                        ["severity"] = "high",
+                    },
+                }),
+        });
+
+        UiStateSnapshot snapshot = uiStore.GetSnapshot();
+        string alertText = snapshot.RenderedAlerts.ShouldHaveSingleItem();
+        alertText.ShouldNotContain("authorization", Case.Insensitive);
+        alertText.ShouldNotContain("top-level-auth-val");
+        alertText.ShouldNotContain("secret", Case.Insensitive);
+        alertText.ShouldNotContain("deep-secret-val");
+        alertText.ShouldContain("quota warning");
+        alertText.ShouldContain("high");
+    }
+
+    [Fact]
+    public async Task OtlpJsonExporterLogsFirstNonSuccessStatusAtWarningAndSubsequentAtDebug()
+    {
+        var logger = new RecordingLogger<OtlpJsonExporter>();
+        using var handler = new StatusStubHttpHandler(HttpStatusCode.UnsupportedMediaType);
+        using var exporter = new OtlpJsonExporter(
+            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
+            logger,
+            environment: static _ => null,
+            clientFactory: () => new HttpClient(handler, disposeHandler: false));
+
+        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "first batch", DateTimeOffset.UtcNow);
+        await exporter.FlushOnceAsync(Token);
+
+        logger.Warnings.Count.ShouldBe(1);
+        logger.Warnings.Single().ShouldContain("415");
+        logger.Lines.Count.ShouldBe(1);
+
+        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "second batch", DateTimeOffset.UtcNow);
+        await exporter.FlushOnceAsync(Token);
+
+        logger.Warnings.Count.ShouldBe(1);
+        logger.Lines.Count.ShouldBe(2);
+    }
+
+    [Fact]
     public void DevOtelDashboardScriptExistsWithLoopbackAspireDefaults()
     {
         string repoRoot = LocateRepositoryRoot();
@@ -697,5 +848,11 @@ public sealed class ZeroBlackBoxObservabilityTests
             onPost(request.RequestUri!, body);
             return new HttpResponseMessage(HttpStatusCode.OK);
         }
+    }
+
+    private sealed class StatusStubHttpHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(statusCode));
     }
 }

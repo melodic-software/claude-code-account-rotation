@@ -96,7 +96,9 @@ internal static partial class AppComposition
         bool needsSandboxMarker = false;
         if (sandboxRuntime is not null)
         {
-            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(sandboxRuntime.Options.RootDirectory);
+            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
+                sandboxRuntime.Options.RootDirectory,
+                sandboxRuntime.Options.RealConfigPath);
             if (rootCheck.IsFailure)
             {
                 return Result<bool, string>.Failure(rootCheck.Error);
@@ -126,7 +128,11 @@ internal static partial class AppComposition
 
         if (sandboxRuntime is not null)
         {
-            await SandboxComposition.SeedSandboxFilesAsync(configuration, sandboxRuntime.Scenario, cancellationToken);
+            await SandboxComposition.SeedSandboxFilesAsync(
+                configuration,
+                sandboxRuntime.Scenario,
+                sandboxRuntime.Options.RealConfigPath,
+                cancellationToken);
         }
 
         AddSharedServices(builder.Services, configuration, instance.Value);
@@ -149,7 +155,8 @@ internal static partial class AppComposition
     {
         if (arguments.IsSandbox)
         {
-            return await LoadSandboxConfigurationAsync(arguments, cancellationToken);
+            string? explicitConfigPath = arguments.ConfigPath ?? builder.Configuration[ConfigPathSettingKey];
+            return await LoadSandboxConfigurationAsync(arguments, explicitConfigPath, cancellationToken);
         }
 
         ClaudeCodeAccountRotationConfiguration defaults = ConfigurationDefaults.ForCurrentUser();
@@ -195,9 +202,10 @@ internal static partial class AppComposition
 
     private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>> LoadSandboxConfigurationAsync(
         StartupArguments arguments,
+        string? explicitConfigPath,
         CancellationToken cancellationToken)
     {
-        Result<SandboxOptions, string> sbOpts = SandboxOptions.FromArguments(arguments);
+        Result<SandboxOptions, string> sbOpts = SandboxOptions.FromArguments(arguments, explicitConfigPath);
         if (sbOpts.IsFailure)
         {
             return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(sbOpts.Error);
@@ -214,7 +222,8 @@ internal static partial class AppComposition
         Result<ClaudeCodeAccountRotationConfiguration, string> sbConfig = SandboxOptions.TryBuildConfiguration(
             sbOpts.Value.RootDirectory,
             sbOpts.Value.RequestedPort,
-            sbScenario.Value);
+            sbScenario.Value,
+            sbOpts.Value.RealConfigPath);
         if (sbConfig.IsFailure)
         {
             return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(sbConfig.Error);

@@ -7,6 +7,9 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -143,11 +146,29 @@ public sealed class SandboxEndpointsAndIntegrationTests
             AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
             OtlpJsonExporter otlp = app.Services.GetRequiredService<OtlpJsonExporter>();
             RollingJsonLogProvider logProvider = app.Services.GetRequiredService<RollingJsonLogProvider>();
+            IPeerTransport peerTransport = app.Services.GetRequiredService<IPeerTransport>();
+            SandboxRuntime composedRuntime = app.Services.GetRequiredService<SandboxRuntime>();
 
             eventBus.ResolvedWebhookEndpoint.ShouldBeNull();
             otlp.Endpoint.ShouldBeNull();
             otlp.EndpointSource.ShouldBeNull();
             otlp.IsEnabled.ShouldBeFalse();
+            peerTransport.ShouldBeOfType<SandboxPeerTransport>();
+
+            TargetId remoteTarget = new(MachineId.Parse("remote-peer-01").Value, new SideName("local"));
+            Result<PeerTransportResponse, string> sendResult = await peerTransport.SendAsync(
+                new PeerTransportRequest(remoteTarget, "POST /api/peer/refresh", "{\"wait\":true}"u8.ToArray(), DateTimeOffset.UtcNow),
+                ct);
+            sendResult.IsFailure.ShouldBeTrue();
+            sendResult.Error.ShouldContain("sandbox");
+
+            Result<Unit, string> probeResult = await peerTransport.ProbeAsync(remoteTarget, ct);
+            probeResult.IsFailure.ShouldBeTrue();
+            probeResult.Error.ShouldContain("sandbox");
+
+            IReadOnlyList<SandboxSideEffect> peerEffects = composedRuntime.GetSideEffects();
+            peerEffects.ShouldContain(static e => e.Kind == "peer.send.blocked" && e.Target == "remote-peer-01/local");
+            peerEffects.ShouldContain(static e => e.Kind == "peer.probe.blocked" && e.Target == "remote-peer-01/local");
 
             LogRetentionStats logStats = logProvider.GetRetentionStats();
             logStats.OtlpEndpoint.ShouldBeNull();

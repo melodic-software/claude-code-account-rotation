@@ -75,6 +75,9 @@ internal static class SandboxComposition
         services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader>(static provider => new SandboxBrowserProfileReader(provider.GetRequiredService<SandboxRuntime>())));
         services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(static provider => new SandboxRemoteControlTask(provider.GetRequiredService<SandboxRuntime>())));
         services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(static provider => new SandboxDesktopNotifier(provider.GetRequiredService<SandboxRuntime>())));
+        services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(static provider => new SandboxPeerTransport(
+            provider.GetRequiredService<SandboxRuntime>(),
+            provider.GetRequiredService<IPeerCrypto>())));
 
         services.Replace(ServiceDescriptor.Singleton(static provider => new SandboxLoginSessionRunner(provider.GetRequiredService<SandboxRuntime>())));
         services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<SandboxLoginSessionRunner>()));
@@ -84,9 +87,9 @@ internal static class SandboxComposition
         services.AddHostedService<SandboxBootstrapHostedService>();
     }
 
-    public static Result<Unit, string> ValidateSandboxRootForSeeding(string sandboxRoot)
+    public static Result<Unit, string> ValidateSandboxRootForSeeding(string sandboxRoot, string? realConfigPath = null)
     {
-        Result<string, string> guarded = SandboxPathGuard.Validate(sandboxRoot);
+        Result<string, string> guarded = SandboxPathGuard.Validate(sandboxRoot, realConfigPath);
         if (guarded.IsFailure)
         {
             return Result<Unit, string>.Failure(guarded.Error);
@@ -132,24 +135,31 @@ internal static class SandboxComposition
             ?? throw new InvalidOperationException("Cannot determine sandbox root directory from appDataDirectory: " + config.AppDataDirectory);
     }
 
+    public static Task SeedSandboxFilesAsync(
+        ClaudeCodeAccountRotationConfiguration config,
+        SandboxScenario scenario,
+        CancellationToken cancellationToken = default) =>
+        SeedSandboxFilesAsync(config, scenario, realConfigPath: null, cancellationToken);
+
     public static async Task SeedSandboxFilesAsync(
         ClaudeCodeAccountRotationConfiguration config,
         SandboxScenario scenario,
+        string? realConfigPath,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(scenario);
 
         string sandboxRoot = ResolveSandboxRoot(config);
-        Result<Unit, string> rootCheck = ValidateSandboxRootForSeeding(sandboxRoot);
+        Result<Unit, string> rootCheck = ValidateSandboxRootForSeeding(sandboxRoot, realConfigPath);
         if (rootCheck.IsFailure)
         {
             throw new InvalidOperationException("Refusing to seed sandbox root: " + rootCheck.Error);
         }
 
-        EnsureGuardedPath(config.AppDataDirectory, "appDataDirectory");
-        EnsureGuardedPath(config.LiveConfigDirectory, "liveConfigDirectory");
-        EnsureGuardedPath(config.ProfilesRoot, "profilesRoot");
+        EnsureGuardedPath(config.AppDataDirectory, "appDataDirectory", realConfigPath);
+        EnsureGuardedPath(config.LiveConfigDirectory, "liveConfigDirectory", realConfigPath);
+        EnsureGuardedPath(config.ProfilesRoot, "profilesRoot", realConfigPath);
 
         WriteSandboxMarker(sandboxRoot);
         Directory.CreateDirectory(config.AppDataDirectory);
@@ -343,9 +353,9 @@ internal static class SandboxComposition
             new ExtraUsageState(false, "not_enabled", false));
     }
 
-    private static void EnsureGuardedPath(string path, string label)
+    private static void EnsureGuardedPath(string path, string label, string? realConfigPath = null)
     {
-        Result<string, string> check = SandboxPathGuard.Validate(path);
+        Result<string, string> check = SandboxPathGuard.Validate(path, realConfigPath);
         if (check.IsFailure)
         {
             throw new InvalidOperationException("Refusing to seed sandbox " + label + ": " + check.Error);

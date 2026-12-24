@@ -63,6 +63,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     private readonly Dictionary<SeriesKey, GaugeSeries> _gauges = [];
     private ActivityListener? _activityListener;
     private MeterListener? _meterListener;
+    private int _loggedFirstNonSuccessStatus;
 
     public OtlpJsonExporter(
         ObservabilityOptions? options,
@@ -590,7 +591,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             using HttpResponseMessage response = await client.SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
             {
-                LogExportStatus((int)response.StatusCode, target.AbsolutePath);
+                if (Interlocked.Exchange(ref _loggedFirstNonSuccessStatus, 1) == 0)
+                {
+                    LogFirstExportStatusWarning((int)response.StatusCode, target.AbsolutePath);
+                }
+                else
+                {
+                    LogExportStatus((int)response.StatusCode, target.AbsolutePath);
+                }
             }
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
@@ -752,6 +760,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         {
             Timeout = _exportTimeout,
         };
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "OTLP/HTTP JSON export to {Path} returned HTTP {StatusCode} (subsequent non-success statuses will log at Debug)")]
+    private partial void LogFirstExportStatusWarning(int statusCode, string path);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "OTLP export to {Path} returned HTTP {StatusCode}")]
     private partial void LogExportStatus(int statusCode, string path);
