@@ -1,109 +1,10 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
+import assert from "node:assert/strict";
+import test from "node:test";
 
-const WWWROOT = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
+import app from "../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js";
+import { loadMod, withFakeDom } from "./fleet-test-harness.js";
 
-const {
-  multiActiveBadge,
-  canOfferSessionLoginForSide,
-} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
-
-function createFakeElement(tag) {
-  const node = {
-    tagName: tag.toUpperCase(),
-    className: "",
-    id: "",
-    textContent: "",
-    title: "",
-    type: "",
-    disabled: false,
-    hidden: false,
-    dataset: {},
-    style: {},
-    attributes: {},
-    children: [],
-    listeners: {},
-    parentNode: null,
-    appendChild(child) {
-      child.parentNode = this;
-      this.children.push(child);
-      return child;
-    },
-    replaceChildren(...nodes) {
-      this.children = [];
-      for (const item of nodes) {
-        this.appendChild(item);
-      }
-    },
-    setAttribute(name, value) {
-      this.attributes[name] = String(value);
-      if (name === "class") {
-        this.className = String(value);
-      }
-    },
-    getAttribute(name) {
-      return this.attributes[name] ?? null;
-    },
-    addEventListener(type, handler) {
-      if (!this.listeners[type]) {
-        this.listeners[type] = [];
-      }
-      this.listeners[type].push(handler);
-    },
-    click() {
-      for (const handler of this.listeners.click || []) {
-        handler({ stopPropagation() {}, preventDefault() {}, target: this });
-      }
-    },
-    focus() {},
-    closest() {
-      return null;
-    },
-  };
-  return node;
-}
-
-function findAll(root, predicate, acc = []) {
-  if (!root || typeof root !== "object") {
-    return acc;
-  }
-  if (predicate(root)) {
-    acc.push(root);
-  }
-  for (const child of root.children || []) {
-    findAll(child, predicate, acc);
-  }
-  return acc;
-}
-
-function textOf(node) {
-  if (!node) {
-    return "";
-  }
-  if (node.nodeType === 3) {
-    return node.textContent || "";
-  }
-  const own = node.textContent || "";
-  const nested = (node.children || []).map(textOf).join(" ");
-  return `${own} ${nested}`.trim();
-}
-
-function withFakeDom(fn) {
-  const previousDocument = globalThis.document;
-  globalThis.document = {
-    createElement: createFakeElement,
-    createElementNS: (_ns, tag) => createFakeElement(tag),
-    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), children: [] }),
-    body: createFakeElement("body"),
-  };
-  return Promise.resolve()
-    .then(fn)
-    .finally(() => {
-      globalThis.document = previousDocument;
-    });
-}
+const { multiActiveBadge, canOfferSessionLoginForSide } = app;
 
 function makeAccount(overrides = {}) {
   return {
@@ -167,7 +68,9 @@ test("multiActiveBadge and canOfferSessionLoginForSide compute shared-burn copy 
   assert.equal(canOfferSessionLoginForSide(makeAccount({ sessionFamilyCount: 8 }), true), false);
   assert.equal(
     canOfferSessionLoginForSide(
-      makeAccount({ sessionFamilies: [{ id: "default", state: "transit", heldBy: "WSL" }] }),
+      makeAccount({
+        sessionFamilies: [{ id: "default", state: "transit", heldBy: "WSL" }],
+      }),
       true,
     ),
     false,
@@ -176,9 +79,7 @@ test("multiActiveBadge and canOfferSessionLoginForSide compute shared-burn copy 
 
 test("ledger-grid lights up both Win and WSL toggles for multi-active accounts and triggers session login when no parked family remains", async () => {
   await withFakeDom(async () => {
-    const { renderLedgerGrid } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/ledger-grid.js")).href
-    );
+    const { renderLedgerGrid } = await loadMod("ledger-grid.js");
     const calls = [];
     const api = {
       isBusy: () => false,
@@ -247,14 +148,14 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
       onInspect: () => {},
     });
 
-    const rows = findAll(grid, (node) => node.className.includes("ledger-row"));
+    const rows = grid.findAll((node) => node.className.includes("ledger-row"));
     assert.equal(rows.length, 3);
 
-    const dualSegs = findAll(rows[0], (node) => node.className.includes("seg-opt"));
+    const dualSegs = rows[0].findAll((node) => node.className.includes("seg-opt"));
     assert.equal(dualSegs.length, 2);
     assert.ok(dualSegs[0].className.includes("active"));
     assert.ok(dualSegs[1].className.includes("active"));
-    const holderBadges = findAll(rows[0], (node) => node.className.includes("badge live"));
+    const holderBadges = rows[0].findAll((node) => node.className.includes("badge live"));
     assert.equal(holderBadges.length, 2);
     assert.equal(holderBadges[0].textContent, "D:Win");
     assert.equal(holderBadges[1].textContent, "D:WSL");
@@ -267,12 +168,12 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
       "Shared quota burn across Desktop \u00b7 Win and Desktop \u00b7 WSL",
     );
 
-    const singleWslBtn = findAll(rows[1], (node) => node.className.includes("seg-opt"))[1];
+    const singleWslBtn = rows[1].findAll((node) => node.className.includes("seg-opt"))[1];
     assert.equal(singleWslBtn.disabled, false);
     assert.ok(singleWslBtn.className.includes("needs-session"));
     singleWslBtn.click();
 
-    const readyWslBtn = findAll(rows[2], (node) => node.className.includes("seg-opt"))[1];
+    const readyWslBtn = rows[2].findAll((node) => node.className.includes("seg-opt"))[1];
     assert.equal(readyWslBtn.disabled, false);
     readyWslBtn.click();
 
@@ -285,19 +186,19 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
 
 test("drawer-sessions lists session families, adds sessions, and removes idle extra parked families", async () => {
   await withFakeDom(async () => {
-    const { buildSessionsSection } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/drawer-sessions.js")).href
-    );
-    const { buildLoginCodePanel } = await import(
-      pathToFileURL(path.join(WWWROOT, "modules/drawer-secrets.js")).href
-    );
+    const { buildSessionsSection } = await loadMod("drawer-sessions.js");
+    const { buildLoginCodePanel } = await loadMod("drawer-secrets.js");
 
     const calls = [];
     const api = {
       isBusy: () => false,
       startSessionLogin: (email, cb) => {
         calls.push(["startSessionLogin", email]);
-        cb({ id: "sess-1", sessionFamily: "s3", signInUrl: "https://example.com/oauth/authorize" });
+        cb({
+          id: "sess-1",
+          sessionFamily: "s3",
+          signInUrl: "https://example.com/oauth/authorize",
+        });
       },
       removeSessionFamily: (email, id) => calls.push(["removeSessionFamily", email, id]),
     };
@@ -318,19 +219,17 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
       opened.push([email, session.sessionFamily]),
     );
 
-    const rows = findAll(section, (node) => node.className === "session-family-row");
+    const rows = section.findAll((node) => node.className === "session-family-row");
     assert.equal(rows.length, 3);
 
-    const removeButtons = findAll(
-      section,
-      (node) => node.tagName === "BUTTON" && textOf(node).includes("Remove"),
+    const removeButtons = section.findAll(
+      (node) => node.tagName === "BUTTON" && node.collectText().includes("Remove"),
     );
     assert.equal(removeButtons.length, 1);
     removeButtons[0].click();
 
-    const addButtons = findAll(
-      section,
-      (node) => node.tagName === "BUTTON" && textOf(node).includes("Add token family"),
+    const addButtons = section.findAll(
+      (node) => node.tagName === "BUTTON" && node.collectText().includes("Add token family"),
     );
     assert.equal(addButtons.length, 1);
     addButtons[0].click();
@@ -343,11 +242,15 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
 
     const panel = buildLoginCodePanel(
       "alice@example.com",
-      { id: "sess-1", sessionFamily: "s3", signInUrl: "https://example.com/oauth/authorize" },
+      {
+        id: "sess-1",
+        sessionFamily: "s3",
+        signInUrl: "https://example.com/oauth/authorize",
+      },
       api,
       () => {},
     );
-    const heading = findAll(panel, (node) => node.className === "subpanel-title")[0];
+    const heading = panel.findAll((node) => node.className === "subpanel-title")[0];
     assert.equal(heading.textContent, "Adding token family s3 for alice@example.com");
   });
 });

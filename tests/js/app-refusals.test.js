@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WWWROOT = path.resolve(HERE, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
+import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 function jsonRes(body, status = 200) {
   return {
@@ -15,54 +13,6 @@ function jsonRes(body, status = 200) {
   };
 }
 
-function makeFakeElement(tag) {
-  const attrs = Object.create(null);
-  const listeners = new Map();
-  const node = {
-    tagName: tag.toUpperCase(),
-    className: "",
-    id: "",
-    textContent: "",
-    type: "",
-    title: "",
-    disabled: false,
-    dataset: Object.create(null),
-    style: {},
-    children: [],
-    setAttribute(name, value) {
-      attrs[name] = String(value);
-    },
-    getAttribute(name) {
-      return name in attrs ? attrs[name] : null;
-    },
-    appendChild(child) {
-      node.children.push(child);
-      return child;
-    },
-    addEventListener(type, fn) {
-      listeners.set(type, [...(listeners.get(type) || []), fn]);
-    },
-    dispatch(type, event = {}) {
-      for (const fn of listeners.get(type) || []) {
-        fn({ target: node, ...event });
-      }
-    },
-    findAll(pred, out = []) {
-      if (pred(node)) {
-        out.push(node);
-      }
-      for (const child of node.children) {
-        child.findAll(pred, out);
-      }
-      return out;
-    },
-    collectText() {
-      return [node.textContent, ...node.children.map((c) => c.collectText())].join("");
-    },
-  };
-  return node;
-}
-
 const BOOT_RESPONSES = {
   "/api/dashboard": { accounts: [{ email: "a@example.com", roster: { alias: "A" } }] },
   "/api/sides": [{ side: "wsl", online: true }],
@@ -70,6 +20,21 @@ const BOOT_RESPONSES = {
   "/api/remote-control": { running: false },
   "/api/refresh": {},
 };
+
+const APP_SOURCE = fs
+  .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
+  .replace('import("/modules/boot.js")', "Promise.resolve({ startApp(rt) { __capture(rt); } })");
+const runApp = new Function(
+  "document",
+  "window",
+  "fetch",
+  "setInterval",
+  "clearInterval",
+  "setTimeout",
+  "clearTimeout",
+  "__capture",
+  APP_SOURCE,
+);
 
 function makeAppHarness(fetchHandler, confirmAnswers = []) {
   const state = {
@@ -102,7 +67,6 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
     querySelector(sel) {
       return sel === 'meta[name="ccar-instance-token"]' ? { getAttribute: () => "tok-123" } : null;
     },
-    createElement: makeFakeElement,
     addEventListener: (_type, fn) => state.documentListeners.add(fn),
     removeEventListener: (_type, fn) => state.documentListeners.delete(fn),
   };
@@ -113,20 +77,6 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
     addEventListener() {},
     removeEventListener() {},
   };
-  const appSource = fs
-    .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-    .replace('import("/modules/boot.js")', "Promise.resolve({ startApp(rt) { __capture(rt); } })");
-  const runApp = new Function(
-    "document",
-    "window",
-    "fetch",
-    "setInterval",
-    "clearInterval",
-    "setTimeout",
-    "clearTimeout",
-    "__capture",
-    appSource,
-  );
   let booted = false;
   const fakeFetch = async (url, opts) => {
     if (!booted && Object.hasOwn(BOOT_RESPONSES, url)) {
@@ -186,13 +136,13 @@ function defaultBootstrapFetch(url) {
   return null;
 }
 
+function afterBoot(handler) {
+  return async (url) => defaultBootstrapFetch(url) ?? handler(url);
+}
+
 test("switchTo and switchSide handle needsAdditionalSession confirm and cancel paths", async () => {
   const confirmed = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url.endsWith("/switch")) {
         return jsonRes({ needsAdditionalSession: true, message: "No idle session" }, 409);
       }
@@ -200,7 +150,7 @@ test("switchTo and switchSide handle needsAdditionalSession confirm and cancel p
         return jsonRes({ id: "sess-add" });
       }
       throw new Error(`unexpected ${url}`);
-    },
+    }),
     [true, true],
   );
   const api = await confirmed.ready();
@@ -211,16 +161,12 @@ test("switchTo and switchSide handle needsAdditionalSession confirm and cancel p
   assert.equal(api.isBusy(), false);
 
   const cancelled = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url.endsWith("/switch")) {
         return jsonRes({ needsAdditionalSession: true, message: "No idle session" }, 409);
       }
       throw new Error(`unexpected ${url}`);
-    },
+    }),
     [false, false],
   );
   const api2 = await cancelled.ready();
@@ -235,11 +181,7 @@ test("switchTo and switchSide handle needsAdditionalSession confirm and cancel p
 
 test("releaseSide handles ForeignFamily quarantine confirm, retry failure, and cancel", async () => {
   const okCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url === "/api/sides/wsl/release") {
         return jsonRes({ refusal: "ForeignFamily", message: "Superseded family" }, 409);
       }
@@ -247,7 +189,7 @@ test("releaseSide handles ForeignFamily quarantine confirm, retry failure, and c
         return jsonRes({ side: "wsl", quarantinedAt: "2026-01-01" });
       }
       throw new Error(`unexpected ${url}`);
-    },
+    }),
     [true, true],
   );
   await (await okCase.ready()).releaseSide("wsl", "a@example.com");
@@ -259,29 +201,19 @@ test("releaseSide handles ForeignFamily quarantine confirm, retry failure, and c
   ]);
 
   const failCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url === "/api/sides/wsl/release") {
         return jsonRes({ refusal: "ForeignFamily", message: "Superseded family" }, 409);
       }
       return jsonRes({ message: "Quarantine failed" }, 500);
-    },
+    }),
     [true, true],
   );
   await (await failCase.ready()).releaseSide("wsl", "a@example.com");
   assert.deepEqual(failCase.state.toasts, [{ text: "Refused: Quarantine failed", kind: "error" }]);
 
   const cancelCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
-      return jsonRes({ refusal: "ForeignFamily", message: "Superseded family" }, 409);
-    },
+    afterBoot(() => jsonRes({ refusal: "ForeignFamily", message: "Superseded family" }, 409)),
     [true, false],
   );
   await (await cancelCase.ready()).releaseSide("wsl", "a@example.com");
@@ -331,16 +263,12 @@ test("startLogin handles HeldByOtherSide supersede confirm, retry failure, and c
 
 test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal, and null body", async () => {
   const logoutCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url === "/api/accounts/a%40example.com") {
         return jsonRes({ refusal: "LogoutFailed", message: "CLI logout failed" }, 409);
       }
       return jsonRes({ warning: "Token may remain active" });
-    },
+    }),
     [true, true],
   );
   await (await logoutCase.ready()).removeAccount("a@example.com");
@@ -349,16 +277,12 @@ test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal,
   ]);
 
   const keptCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
+    afterBoot((url) => {
       if (url === "/api/accounts/a%40example.com") {
         return jsonRes({ refusal: "StoredKeyKept", message: "Key kept" }, 409);
       }
       return jsonRes({ warning: "Key left in store" });
-    },
+    }),
     [true, true],
   );
   await (await keptCase.ready()).removeAccount("a@example.com");
@@ -367,13 +291,7 @@ test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal,
   ]);
 
   const edgeCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
-      return jsonRes({ refusal: "toString", message: "Proto refusal" }, 409);
-    },
+    afterBoot(() => jsonRes({ refusal: "toString", message: "Proto refusal" }, 409)),
     [true],
   );
   await (await edgeCase.ready()).removeAccount("a@example.com");
@@ -381,13 +299,7 @@ test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal,
   assert.deepEqual(edgeCase.state.toasts, [{ text: "Refused: Proto refusal", kind: "error" }]);
 
   const nullBodyCase = makeAppHarness(
-    async (url) => {
-      const base = defaultBootstrapFetch(url);
-      if (base) {
-        return base;
-      }
-      return { ok: false, status: 500, text: async () => "null" };
-    },
+    afterBoot(() => ({ ok: false, status: 500, text: async () => "null" })),
     [true],
   );
   await (await nullBodyCase.ready()).removeAccount("a@example.com");
@@ -455,18 +367,7 @@ test("stopService returns a settled promise and refresh formats non-Error throws
 });
 
 test("fleet strip renders local and secondary lanes with distinct keys and weekly pace meters", async () => {
-  const prevDoc = globalThis.document;
-  globalThis.document = {
-    createElement: makeFakeElement,
-    createElementNS: (_ns, tag) => makeFakeElement(tag),
-    createTextNode: (text) => ({
-      textContent: String(text),
-      children: [],
-      collectText: () => String(text),
-      findAll: () => [],
-    }),
-  };
-  const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/fleet-strip.js")).href);
+  const mod = await loadMod("fleet-strip.js");
   const makeAcc = (email, limits, isLive = false) => ({
     email,
     isLive,
@@ -491,7 +392,7 @@ test("fleet strip renders local and secondary lanes with distinct keys and weekl
       capturedAt: "2026-06-01T12:00:00Z",
     },
   ];
-  try {
+  await withFakeDom(async () => {
     const strip = mod.renderFleetStrip({
       dashboard: {
         capturedAt: "2026-06-01T12:05:00Z",
@@ -516,25 +417,13 @@ test("fleet strip renders local and secondary lanes with distinct keys and weekl
     assert.match(chips[0].collectText(), /Workstation · Win/);
     assert.match(chips[1].collectText(), /Workstation · WSL/);
     assert.equal(strip.findAll((n) => n.getAttribute("role") === "meter").length, 2);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("fleet view shortens 40-char build SHAs while preserving the full version in title", async () => {
-  const prevDoc = globalThis.document;
-  globalThis.document = {
-    createElement: makeFakeElement,
-    createElementNS: (_ns, tag) => makeFakeElement(tag),
-    createTextNode: (value) => ({
-      textContent: String(value),
-      collectText: () => String(value),
-      findAll: () => [],
-    }),
-  };
   const fullVersion = "3.8.1+0123456789abcdef0123456789abcdef01234567";
-  try {
-    const mod = await import(pathToFileURL(path.join(WWWROOT, "modules/views/fleet-view.js")).href);
+  await withFakeDom(async () => {
+    const mod = await loadMod("views/fleet-view.js");
     const root = mod.createFleetView().render({
       dashboard: {
         capturedAt: "2026-06-01T12:05:00Z",
@@ -557,7 +446,5 @@ test("fleet view shortens 40-char build SHAs while preserving the full version i
     for (const node of monoNodes) {
       assert.equal(node.textContent, "3.8.1+0123456");
     }
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });

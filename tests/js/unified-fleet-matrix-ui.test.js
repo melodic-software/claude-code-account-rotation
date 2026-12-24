@@ -65,6 +65,22 @@ function makeAccount(email, overrides = {}) {
   };
 }
 
+function makeHolder(machineId, machineLabel, side, isLocal) {
+  return { machineId, machineLabel, side, isLocal, online: true };
+}
+
+function makeTarget(side, state, canSwitch, canRelease, reason = null) {
+  return {
+    machineId: "laptop-01",
+    machineLabel: "Laptop",
+    side,
+    state,
+    canSwitch,
+    canRelease,
+    reason,
+  };
+}
+
 function makeFleetDashboard(accounts, overrides = {}) {
   return {
     capturedAt: new Date(NOW).toISOString(),
@@ -163,15 +179,7 @@ test("store.js defaults pageSize to all and isBurnNow suppresses active accounts
   assert.equal(isBurnNow(localLive, NOW, []), false);
 
   const remoteHeld = makeAccount("remote@example.com", {
-    holders: [
-      {
-        machineId: "laptop-01",
-        machineLabel: "Laptop",
-        side: "windows",
-        isLocal: false,
-        online: true,
-      },
-    ],
+    holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
   });
   assert.equal(isBurnNow(remoteHeld, NOW, []), false);
 
@@ -193,32 +201,12 @@ test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live r
       isMultiActive: true,
       activeHolders: ["Win", "WSL"],
       holders: [
-        {
-          machineId: "desktop-01",
-          machineLabel: "Desktop",
-          side: "windows",
-          isLocal: true,
-          online: true,
-        },
-        {
-          machineId: "desktop-01",
-          machineLabel: "Desktop",
-          side: "wsl",
-          isLocal: true,
-          online: true,
-        },
+        makeHolder("desktop-01", "Desktop", "windows", true),
+        makeHolder("desktop-01", "Desktop", "wsl", true),
       ],
     });
     const gamma = makeAccount("gamma@example.com", {
-      holders: [
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "windows",
-          isLocal: false,
-          online: true,
-        },
-      ],
+      holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
       peerLoggedInMachines: ["Laptop"],
     });
     const spare = makeAccount("spare@example.com", {
@@ -311,34 +299,10 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
     const dupEmail = makeAccount("same@example.com", {
       roster: { email: "same@example.com", alias: "same@example.com", paused: false, ciRoles: [] },
       isLive: true,
-      holders: [
-        {
-          machineId: "desktop-01",
-          machineLabel: "Desktop",
-          side: "windows",
-          isLocal: true,
-          online: true,
-        },
-      ],
+      holders: [makeHolder("desktop-01", "Desktop", "windows", true)],
       remoteTargets: [
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "windows",
-          state: "handoff",
-          canSwitch: true,
-          canRelease: false,
-          reason: "Hands off a parked token family",
-        },
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "wsl",
-          state: "active",
-          canSwitch: false,
-          canRelease: true,
-          reason: null,
-        },
+        makeTarget("windows", "handoff", true, false, "Hands off a parked token family"),
+        makeTarget("wsl", "active", false, true),
       ],
     });
     const needsSess = makeAccount("busy@example.com", {
@@ -348,24 +312,8 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
       parkedSessionCount: 0,
       activeHolders: ["Win"],
       remoteTargets: [
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "windows",
-          state: "needs-session",
-          canSwitch: false,
-          canRelease: false,
-          reason: "No free parked token family",
-        },
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "wsl",
-          state: "disabled",
-          canSwitch: false,
-          canRelease: false,
-          reason: "Laptop is read-only",
-        },
+        makeTarget("windows", "needs-session", false, false, "No free parked token family"),
+        makeTarget("wsl", "disabled", false, false, "Laptop is read-only"),
       ],
     });
 
@@ -465,33 +413,11 @@ test("inspector drawer uses uniqueName heading, avoids conflicting login buttons
       hasCredentials: false,
       canSwitchHere: false,
       offeredTo: [],
-      holders: [
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "windows",
-          isLocal: false,
-          online: true,
-        },
-      ],
+      holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
       roster: { email: "alex@alpha.example", alias: "Alex", paused: false, ciRoles: [] },
       remoteTargets: [
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "windows",
-          state: "active",
-          canSwitch: false,
-          canRelease: false,
-        },
-        {
-          machineId: "laptop-01",
-          machineLabel: "Laptop",
-          side: "wsl",
-          state: "local",
-          canSwitch: true,
-          canRelease: false,
-        },
+        makeTarget("windows", "active", false, false),
+        makeTarget("wsl", "local", true, false),
       ],
     });
     const dup2 = makeAccount("alex@beta.example", {
@@ -534,15 +460,7 @@ test("assign-logic respects all fleet live holders and defaults Fill every row t
   const { liveHoldersMap, smartFillAssignments, seedValue } = await loadMod("assign-logic.js");
   const localLive = makeAccount("local@example.com", { isLive: true });
   const remoteLive = makeAccount("remote@example.com", {
-    holders: [
-      {
-        machineId: "laptop-01",
-        machineLabel: "Laptop",
-        side: "windows",
-        isLocal: false,
-        online: true,
-      },
-    ],
+    holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
   });
   const spare = makeAccount("spare@example.com", {
     usage: {
@@ -585,20 +503,8 @@ test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and 
       parkedSessionCount: 0,
       activeHolders: ["Win", "WSL"],
       holders: [
-        {
-          machineId: "desktop-01",
-          machineLabel: "Desktop",
-          side: "windows",
-          isLocal: true,
-          online: true,
-        },
-        {
-          machineId: "desktop-01",
-          machineLabel: "Desktop",
-          side: "wsl",
-          isLocal: true,
-          online: true,
-        },
+        makeHolder("desktop-01", "Desktop", "windows", true),
+        makeHolder("desktop-01", "Desktop", "wsl", true),
       ],
     });
     const bestSpare = makeAccount("best@example.com", {
@@ -718,26 +624,9 @@ test("review regressions: remote-held login suppression, active peer-pull handof
   const { liveHoldersMap } = await loadMod("assign-logic.js");
   const { renderFleetStrip } = await loadMod("fleet-strip.js");
   const { renderLedgerGrid } = await loadMod("ledger-grid.js");
-  const makeTarget = (side, state, canSwitch, canRelease) => ({
-    machineId: "laptop",
-    machineLabel: "Laptop",
-    side,
-    state,
-    canSwitch,
-    canRelease,
-    reason: null,
-  });
-  const makeHolder = (machineId, machineLabel, side, isLocal) => ({
-    machineId,
-    machineLabel,
-    side,
-    isLocal,
-    online: true,
-  });
-
   const remoteHeld = makeAccount("remote-only@example.com", {
     hasCredentials: false,
-    holders: [makeHolder("laptop", "Laptop", "windows", false)],
+    holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
     activeHolders: ["Laptop \u00b7 Win"],
     parkedSessionCount: 0,
     canSwitchHere: false,
@@ -759,7 +648,7 @@ test("review regressions: remote-held login suppression, active peer-pull handof
     offeredTo: ["wsl"],
     holders: [
       makeHolder("desktop", "Desktop", "windows", true),
-      makeHolder("laptop", "Laptop", "wsl", false),
+      makeHolder("laptop-01", "Laptop", "wsl", false),
     ],
     activeHolders: ["Windows", "Laptop \u00b7 WSL"],
     remoteTargets: [
@@ -780,7 +669,7 @@ test("review regressions: remote-held login suppression, active peer-pull handof
   const dashboard = makeFleetDashboard([remoteHeld, liveWithPeerPull], {
     remotePeers: [
       {
-        machineId: "laptop",
+        machineId: "laptop-01",
         label: "Laptop",
         online: true,
         paused: false,
@@ -801,7 +690,7 @@ test("review regressions: remote-held login suppression, active peer-pull handof
       onInspect: () => {},
     });
     const laptopWslChip = strip.findAll(
-      (n) => n.dataset.machine === "laptop" && n.dataset.side === "wsl",
+      (n) => n.dataset.machine === "laptop-01" && n.dataset.side === "wsl",
     )[0];
     assert.ok(laptopWslChip);
     assert.equal(laptopWslChip.findAll((n) => n.className.includes("lane-release-btn")).length, 0);
