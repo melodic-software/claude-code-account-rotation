@@ -71,7 +71,13 @@ internal static partial class AppComposition
         services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<RollingJsonLogProvider>());
         services.AddSingleton(sp => new DiagnosticsRingBuffer(obs, sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton<ILoggerProvider>(sp => new DiagnosticsRingLoggerProvider(sp.GetRequiredService<DiagnosticsRingBuffer>()));
-        services.AddSingleton(_ => new AppTelemetry(obs));
+        services.AddSingleton(_ => new LocalSpanRingBuffer());
+        services.AddSingleton(_ => new OperatorActionRing());
+        services.AddSingleton(sp => new AppTelemetry(obs, sp.GetRequiredService<LocalSpanRingBuffer>()));
+        services.AddSingleton(sp => new UiTelemetryStore(
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetRequiredService<OperatorActionRing>(),
+            sp.GetRequiredService<LocalSpanRingBuffer>()));
         services.AddHealthChecks().AddCheck<DiagnosticsHealthCheck>("diagnostics");
     }
 
@@ -89,10 +95,17 @@ internal static partial class AppComposition
                 return AppEventBus.ResolveWebhookWithSource(runtime.CiAutomation, Environment.GetEnvironmentVariable).Endpoint;
             },
             hashWebhookEmailsResolver: () => configuration.EffectiveObservability.HashAccountEmailsInMetrics));
-        services.AddHostedService(provider => new OtlpJsonExporter(
-            configuration.EffectiveObservability,
-            provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
-            clock: provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(provider =>
+        {
+            OtlpJsonExporter exporter = new(
+                configuration.EffectiveObservability,
+                provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
+                clock: provider.GetRequiredService<TimeProvider>());
+            provider.GetRequiredService<RollingJsonLogProvider>().AttachOtlpExporter(exporter);
+            provider.GetRequiredService<UiTelemetryStore>().AttachOtlpExporter(exporter);
+            return exporter;
+        });
+        services.AddHostedService(static provider => provider.GetRequiredService<OtlpJsonExporter>());
         services.AddSingleton(provider => new CiLaneAttributionStore(
             configuration.AppDataDirectory,
             provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));

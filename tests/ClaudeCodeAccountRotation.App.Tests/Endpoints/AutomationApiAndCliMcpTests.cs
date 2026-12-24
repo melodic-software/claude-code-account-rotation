@@ -246,20 +246,32 @@ public sealed class AutomationApiAndCliMcpTests
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_burn_plan\",\"arguments\":{}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_diagnostics\",\"arguments\":{\"limit\":5}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"smart_rotate_ci\",\"arguments\":{\"dryRun\":true}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"unknown/method\"}");
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_actions\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"get_traces\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_logs\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_events\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_ui_snapshot\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"unknown/method\"}");
 
         using var reader = new StringReader(inputScript);
         using var writer = new StringWriter();
         await mcp.RunAsync(reader, writer, TestContext.Current.CancellationToken);
 
         string[] responses = writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        responses.Length.ShouldBe(7);
+        responses.Length.ShouldBe(12);
 
         JsonNode initResp = JsonNode.Parse(responses[0])!;
         initResp["result"]!["protocolVersion"]!.GetValue<string>().ShouldBe(McpStdioServer.ProtocolVersion);
 
         JsonNode listResp = JsonNode.Parse(responses[1])!;
-        listResp["result"]!["tools"]!.AsArray().Count.ShouldBe(5);
+        JsonArray tools = listResp["result"]!["tools"]!.AsArray();
+        tools.Count.ShouldBe(10);
+        foreach (string obsTool in new[] { "get_recent_actions", "get_traces", "get_recent_logs", "get_recent_events", "get_ui_snapshot" })
+        {
+            JsonObject toolDef = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == obsTool);
+            toolDef["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeTrue();
+            toolDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeFalse();
+        }
 
         JsonNode statusResp = JsonNode.Parse(responses[2])!;
         statusResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
@@ -274,7 +286,27 @@ public sealed class AutomationApiAndCliMcpTests
         JsonNode rotateResp = JsonNode.Parse(responses[5])!;
         rotateResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
 
-        JsonNode unknownResp = JsonNode.Parse(responses[6])!;
+        JsonNode actionsResp = JsonNode.Parse(responses[6])!;
+        actionsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.Parse(actionsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"].ShouldNotBeNull();
+
+        JsonNode tracesResp = JsonNode.Parse(responses[7])!;
+        tracesResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.Parse(tracesResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["spans"].ShouldNotBeNull();
+
+        JsonNode logsResp = JsonNode.Parse(responses[8])!;
+        logsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.Parse(logsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["entries"].ShouldNotBeNull();
+
+        JsonNode eventsResp = JsonNode.Parse(responses[9])!;
+        eventsResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.Parse(eventsResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!["events"].ShouldNotBeNull();
+
+        JsonNode uiResp = JsonNode.Parse(responses[10])!;
+        uiResp["result"]!["isError"]!.GetValue<bool>().ShouldBeFalse();
+        JsonNode.Parse(uiResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!.AsObject().ShouldNotBeNull();
+
+        JsonNode unknownResp = JsonNode.Parse(responses[11])!;
         unknownResp["error"]!["code"]!.GetValue<int>().ShouldBe(-32601);
     }
 

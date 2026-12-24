@@ -1,0 +1,172 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.Core;
+
+namespace ClaudeCodeAccountRotation.App.Sandbox;
+
+internal static class SandboxPathGuard
+{
+    public static Result<string, string> Validate(string? sandboxDir) =>
+        Validate(
+            sandboxDir,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
+
+    internal static Result<string, string> Validate(
+        string? sandboxDir,
+        string homeDirectory,
+        string localAppDataDirectory,
+        string? roamingAppDataDirectory,
+        string? claudeConfigDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(sandboxDir))
+        {
+            return Result<string, string>.Failure("sandbox directory must be a non-empty path");
+        }
+
+        if (string.IsNullOrWhiteSpace(homeDirectory))
+        {
+            return Result<string, string>.Failure("sandbox path guard cannot resolve the user home directory");
+        }
+
+        if (DirectoryLinks.ItselfALink(sandboxDir))
+        {
+            return Result<string, string>.Failure("sandbox directory must not be a symbolic link or junction: " + sandboxDir);
+        }
+
+        Result<string, string> resolvedSandbox = ResolveCanonical(sandboxDir);
+        if (resolvedSandbox.IsFailure)
+        {
+            return Result<string, string>.Failure("sandbox directory " + resolvedSandbox.Error + ": " + sandboxDir);
+        }
+
+        string candidate = resolvedSandbox.Value;
+        if (File.Exists(candidate))
+        {
+            return Result<string, string>.Failure("sandbox directory names an existing file, not a directory: " + candidate);
+        }
+
+        if (IsFilesystemRoot(candidate))
+        {
+            return Result<string, string>.Failure("sandbox directory must not be a filesystem root: " + candidate);
+        }
+
+        Result<string, string> resolvedHome = ResolveForGuard(homeDirectory);
+        if (resolvedHome.IsFailure)
+        {
+            return Result<string, string>.Failure("sandbox path guard could not resolve home directory: " + resolvedHome.Error);
+        }
+
+        string home = resolvedHome.Value;
+        if (Same(candidate, home) || Contains(candidate, home))
+        {
+            return Result<string, string>.Failure("sandbox directory must not equal or contain the user home root: " + home);
+        }
+
+        List<(string Label, string Path)> protectedTargets =
+        [
+            ("real ~/.claude directory", Path.Combine(home, ".claude")),
+            ("real ~/.claude.json state file", Path.Combine(home, ".claude.json")),
+            ("real ~/.claude-profiles directory", Path.Combine(home, ".claude-profiles")),
+        ];
+
+        if (!string.IsNullOrWhiteSpace(localAppDataDirectory))
+        {
+            protectedTargets.Add((
+                "real default AppData/" + ConfigurationDefaults.ProductToken + " directory",
+                Path.Combine(localAppDataDirectory, ConfigurationDefaults.ProductToken)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(roamingAppDataDirectory))
+        {
+            protectedTargets.Add((
+                "real roaming AppData/" + ConfigurationDefaults.ProductToken + " directory",
+                Path.Combine(roamingAppDataDirectory, ConfigurationDefaults.ProductToken)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(claudeConfigDirectory))
+        {
+            protectedTargets.Add(("configured CLAUDE_CONFIG_DIR", claudeConfigDirectory));
+            protectedTargets.Add(("configured CLAUDE_CONFIG_DIR/.claude.json", Path.Combine(claudeConfigDirectory, ".claude.json")));
+        }
+
+        foreach ((string label, string rawProtected) in protectedTargets)
+        {
+            string lexical = Normalize(rawProtected);
+            if (Overlaps(candidate, lexical))
+            {
+                return Result<string, string>.Failure("sandbox directory " + candidate + " overlaps the " + label + " (" + lexical + ")");
+            }
+
+            Result<string, string> canonicalProtected = ResolveForGuard(rawProtected);
+            if (canonicalProtected.IsSuccess && Overlaps(candidate, canonicalProtected.Value))
+            {
+                return Result<string, string>.Failure("sandbox directory " + candidate + " overlaps the " + label + " (" + canonicalProtected.Value + ")");
+            }
+        }
+
+        return Result<string, string>.Success(candidate);
+    }
+
+    private static Result<string, string> ResolveCanonical(string path)
+    {
+        Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(path);
+        if (canonical.IsFailure)
+        {
+            return Result<string, string>.Failure(canonical.Error);
+        }
+
+        return canonical.Value.TargetMissing
+            ? Result<string, string>.Failure("contains a symbolic link whose target is missing")
+            : Result<string, string>.Success(Normalize(canonical.Value.Path));
+    }
+
+    private static Result<string, string> ResolveForGuard(string path)
+    {
+        Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(path);
+        return canonical.IsSuccess
+            ? Result<string, string>.Success(Normalize(canonical.Value.Path))
+            : Result<string, string>.Success(Normalize(path));
+    }
+
+    private static bool IsFilesystemRoot(string normalizedPath)
+    {
+        string? root = Path.GetPathRoot(normalizedPath);
+        if (string.IsNullOrEmpty(root))
+        {
+            return true;
+        }
+
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(root);
+        if (normalizedRoot.Length == 0)
+        {
+            return string.Equals(normalizedPath, root, Comparison);
+        }
+
+        return string.Equals(normalizedPath, normalizedRoot, Comparison) || Path.GetDirectoryName(normalizedPath) is null;
+    }
+
+    private static string Normalize(string path)
+    {
+        string full = Path.GetFullPath(path);
+        string? root = Path.GetPathRoot(full);
+        if (string.Equals(full, root, Comparison))
+        {
+            return full;
+        }
+
+        return Path.TrimEndingDirectorySeparator(full);
+    }
+
+    private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static bool Same(string first, string second) => string.Equals(first, second, Comparison);
+
+    private static bool Contains(string parent, string child) =>
+        child.StartsWith(parent + Path.DirectorySeparatorChar, Comparison);
+
+    private static bool Overlaps(string candidate, string protectedPath) =>
+        Same(candidate, protectedPath) || Contains(protectedPath, candidate) || Contains(candidate, protectedPath);
+}

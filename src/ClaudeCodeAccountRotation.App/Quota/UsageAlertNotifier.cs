@@ -35,29 +35,38 @@ internal sealed partial class UsageAlertNotifier
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        IEnumerable<FleetHolder>? activeHolders = null)
+        IEnumerable<FleetHolder>? activeHolders = null,
+        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
+        BurnPolicy? burnPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(roster);
         _latch ??= new AlertLatch(await ReadAsync(cancellationToken));
-        IReadOnlyList<UsageAlert> fresh = _latch.Admit(alerts, now);
+        HashSet<AccountEmail> activeCiAccounts =
+        [
+            .. roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email),
+        ];
+        IReadOnlyList<UsageAlert> fresh = _latch.Admit(alerts, now, activeCiAccounts, out bool changed);
+        if (changed)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                await AtomicJsonFile.WriteAsync(_path, ToJson(_latch.Snapshot()), cancellationToken);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                LogLatchNotWritten(exception.GetType().Name);
+            }
+        }
+
         if (fresh.Count == 0)
         {
             return;
         }
 
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            await AtomicJsonFile.WriteAsync(_path, ToJson(_latch.Snapshot()), cancellationToken);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            LogLatchNotWritten(exception.GetType().Name);
-        }
-
         foreach (UsageAlert alert in fresh)
         {
-            (string title, string body) = Text(alert, roster, limits, now, activeHolders);
+            (string title, string body) = Text(alert, roster, limits, now, activeHolders, conflictPolicy, burnPolicy);
             Result<Unit, string> shown = await _desktop.ShowAsync(title, body, cancellationToken);
             if (shown.IsFailure)
             {
@@ -71,7 +80,9 @@ internal sealed partial class UsageAlertNotifier
         Roster roster,
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
         DateTimeOffset now,
-        IEnumerable<FleetHolder>? activeHolders = null)
+        IEnumerable<FleetHolder>? activeHolders = null,
+        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
+        BurnPolicy? burnPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(alert);
         ArgumentNullException.ThrowIfNull(roster);
@@ -81,10 +92,12 @@ internal sealed partial class UsageAlertNotifier
         IReadOnlyList<string> roles = [.. (entry?.CiRoles ?? []).Select(static assignment => assignment.Role.Name)];
         body.Append(roles.Count == 1 ? "Backs CI role " : "Backs CI roles ").Append(string.Join(", ", roles)).Append(". ");
         body.Append("Past the ").Append(Percent(alert.Threshold)).Append(alert.Level == AlertLevel.Critical ? " critical threshold. " : " warning. ");
-        if (UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders) is AccountEmail spare)
+        AccountEmail? spare = UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, conflictPolicy, burnPolicy, requireStoredCiToken: true)
+            ?? UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, conflictPolicy, burnPolicy, requireStoredCiToken: false);
+        if (spare is AccountEmail bestSpare)
         {
-            double used = UsageAlerts.Open(limits(spare), now).Max(static limit => limit.Percent);
-            body.Append("Best spare: ").Append(Name(roster.Find(spare), spare)).Append(" (").Append(Percent((decimal)used)).Append(" used).");
+            double used = UsageAlerts.Open(limits(bestSpare), now).Max(static limit => limit.Percent);
+            body.Append("Best spare: ").Append(Name(roster.Find(bestSpare), bestSpare)).Append(" (").Append(Percent((decimal)used)).Append(" used).");
         }
         else
         {

@@ -11,7 +11,7 @@ internal static class CliCommands
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
 
     public static bool IsSubcommand(string arg) => arg is
-        "status" or "refresh" or "plan" or "rotate-ci" or "diagnostics" or "mcp";
+        "status" or "refresh" or "plan" or "rotate-ci" or "diagnostics" or "mcp" or CliSnapshotCommand.SubcommandName;
 
     public static async Task<int> ExecuteAsync(
         string command,
@@ -27,6 +27,11 @@ internal static class CliCommands
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(stdout);
         ArgumentNullException.ThrowIfNull(stderr);
+
+        if (string.Equals(command, CliSnapshotCommand.SubcommandName, StringComparison.Ordinal))
+        {
+            return await CliSnapshotCommand.RunSnapshotRedactedAsync(args, client, running, stdout, stderr, cancellationToken);
+        }
 
         if (running is not var (url, token))
         {

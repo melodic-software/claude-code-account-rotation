@@ -15,10 +15,18 @@ namespace ClaudeCodeAccountRotation.App.Observability;
 internal sealed partial class OtlpJsonExporter : BackgroundService
 {
     public const string EnvironmentVariableName = "CCAR_OTLP_ENDPOINT";
+    public const string StandardEnvironmentVariableName = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
     private const int MaxBufferedSpans = 256;
     private const int MaxBufferedMetrics = 512;
+    private const int MaxBufferedLogs = 512;
     private const int AggregationTemporalityCumulative = 2;
+    private const int SeverityTrace = 1;
+    private const int SeverityDebug = 5;
+    private const int SeverityInfo = 9;
+    private const int SeverityWarn = 13;
+    private const int SeverityError = 17;
+    private const int SeverityFatal = 21;
 
     private static readonly TimeSpan _flushInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan _exportTimeout = TimeSpan.FromSeconds(5);
@@ -48,6 +56,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     private readonly TimeProvider _clock;
     private readonly SocketsHttpHandler _defaultHandler = new() { AllowAutoRedirect = false };
     private readonly ConcurrentQueue<JsonObject> _spans = new();
+    private readonly ConcurrentQueue<JsonObject> _logs = new();
     private readonly Lock _metricLock = new();
     private readonly Dictionary<SeriesKey, SumSeries> _sums = [];
     private readonly Dictionary<SeriesKey, HistogramSeries> _histograms = [];
@@ -95,6 +104,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             && ObservabilityOptions.TryParseOtlpEndpoint(envRaw, out Uri? fromEnv))
         {
             return (fromEnv, "env:" + EnvironmentVariableName);
+        }
+
+        string? standardEnvRaw = environment(StandardEnvironmentVariableName);
+        if (!string.IsNullOrWhiteSpace(standardEnvRaw)
+            && ObservabilityOptions.TryParseOtlpEndpoint(standardEnvRaw, out Uri? fromStandardEnv)
+            && fromStandardEnv is { IsLoopback: true })
+        {
+            return (fromStandardEnv, "env:" + StandardEnvironmentVariableName);
         }
 
         return (null, null);
@@ -219,7 +236,8 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         List<JsonObject> spans = Drain(_spans, MaxBufferedSpans);
         List<JsonObject> metrics = CollectDirtyMetrics();
-        if (spans.Count == 0 && metrics.Count == 0)
+        List<JsonObject> logs = Drain(_logs, MaxBufferedLogs);
+        if (spans.Count == 0 && metrics.Count == 0 && logs.Count == 0)
         {
             return;
         }
@@ -233,6 +251,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         if (metrics.Count > 0)
         {
             await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/metrics"), WrapMetricsPayload(metrics), cancellationToken);
+        }
+
+        if (logs.Count > 0)
+        {
+            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/logs"), WrapLogsPayload(logs), cancellationToken);
         }
     }
 
@@ -258,6 +281,65 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
     }
 
+    public void EnqueueLog(
+        LogLevel level,
+        string category,
+        string message,
+        DateTimeOffset timestamp,
+        string? traceId = null,
+        string? spanId = null,
+        IEnumerable<KeyValuePair<string, object?>>? attributes = null)
+    {
+        if (_baseEndpoint is null || level == LogLevel.None)
+        {
+            return;
+        }
+
+        while (_logs.Count >= MaxBufferedLogs)
+        {
+            _logs.TryDequeue(out _);
+        }
+
+        Activity? current = Activity.Current;
+        string? effectiveTraceId = ResolveActiveTraceId(traceId, current);
+        string? effectiveSpanId = ResolveActiveSpanId(spanId, current);
+
+        List<KeyValuePair<string, object?>> combinedAttributes =
+        [
+            new("log.category", string.IsNullOrWhiteSpace(category) ? "app" : category),
+        ];
+        if (attributes is not null)
+        {
+            combinedAttributes.AddRange(attributes);
+        }
+
+        (int severityNumber, string severityText) = MapSeverity(level);
+        long timeUnixNano = ToUnixTimeNanoseconds(timestamp);
+        JsonObject logRecord = new()
+        {
+            ["timeUnixNano"] = timeUnixNano.ToString(CultureInfo.InvariantCulture),
+            ["observedTimeUnixNano"] = ToUnixTimeNanoseconds(DateTimeOffset.UtcNow).ToString(CultureInfo.InvariantCulture),
+            ["severityNumber"] = severityNumber,
+            ["severityText"] = severityText,
+            ["body"] = new JsonObject
+            {
+                ["stringValue"] = RollingJsonLogProvider.RedactSecrets(message ?? string.Empty),
+            },
+            ["attributes"] = ScrubAttributes(combinedAttributes),
+        };
+        if (!string.IsNullOrEmpty(effectiveTraceId))
+        {
+            logRecord["traceId"] = effectiveTraceId;
+        }
+
+        if (!string.IsNullOrEmpty(effectiveSpanId))
+        {
+            logRecord["spanId"] = effectiveSpanId;
+        }
+
+        _logs.Enqueue(logRecord);
+    }
+
     private void EnqueueSpan(Activity activity)
     {
         while (_spans.Count >= MaxBufferedSpans)
@@ -267,15 +349,37 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         long startUnixNano = ToUnixTimeNanoseconds(activity.StartTimeUtc);
         long endUnixNano = ToUnixTimeNanoseconds(activity.StartTimeUtc + activity.Duration);
+        JsonObject status = new()
+        {
+            ["code"] = (int)activity.Status,
+        };
+        if (!string.IsNullOrWhiteSpace(activity.StatusDescription))
+        {
+            status["message"] = RollingJsonLogProvider.RedactSecrets(activity.StatusDescription);
+        }
+
+        JsonArray events = [];
+        foreach (ActivityEvent activityEvent in activity.Events)
+        {
+            events.Add(new JsonObject
+            {
+                ["timeUnixNano"] = ToUnixTimeNanoseconds(activityEvent.Timestamp).ToString(CultureInfo.InvariantCulture),
+                ["name"] = RollingJsonLogProvider.RedactSecrets(activityEvent.Name),
+                ["attributes"] = ScrubAttributes(activityEvent.Tags),
+            });
+        }
+
         JsonObject span = new()
         {
             ["traceId"] = activity.TraceId.ToString(),
             ["spanId"] = activity.SpanId.ToString(),
-            ["name"] = activity.DisplayName,
+            ["name"] = RollingJsonLogProvider.RedactSecrets(activity.DisplayName),
             ["kind"] = (int)activity.Kind + 1,
             ["startTimeUnixNano"] = startUnixNano.ToString(CultureInfo.InvariantCulture),
             ["endTimeUnixNano"] = endUnixNano.ToString(CultureInfo.InvariantCulture),
             ["attributes"] = ScrubAttributes(activity.TagObjects),
+            ["events"] = events,
+            ["status"] = status,
         };
         if (activity.ParentSpanId != default)
         {
@@ -532,6 +636,54 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }),
     };
 
+    private static JsonObject WrapLogsPayload(List<JsonObject> logs) => new()
+    {
+        ["resourceLogs"] = new JsonArray(new JsonObject
+        {
+            ["resource"] = ResourceObject(),
+            ["scopeLogs"] = new JsonArray(new JsonObject
+            {
+                ["scope"] = ScopeObject(),
+                ["logRecords"] = new JsonArray([.. logs]),
+            }),
+        }),
+    };
+
+    private static (int Number, string Text) MapSeverity(LogLevel level) => level switch
+    {
+        LogLevel.Trace => (SeverityTrace, "TRACE"),
+        LogLevel.Debug => (SeverityDebug, "DEBUG"),
+        LogLevel.Information => (SeverityInfo, "INFO"),
+        LogLevel.Warning => (SeverityWarn, "WARN"),
+        LogLevel.Error => (SeverityError, "ERROR"),
+        LogLevel.Critical => (SeverityFatal, "FATAL"),
+        _ => (SeverityInfo, "INFO"),
+    };
+
+    private static string? ResolveActiveTraceId(string? supplied, Activity? current)
+    {
+        if (!string.IsNullOrWhiteSpace(supplied))
+        {
+            return supplied.Trim();
+        }
+
+        return current is not null && current.TraceId != default
+            ? current.TraceId.ToString()
+            : null;
+    }
+
+    private static string? ResolveActiveSpanId(string? supplied, Activity? current)
+    {
+        if (!string.IsNullOrWhiteSpace(supplied))
+        {
+            return supplied.Trim();
+        }
+
+        return current is not null && current.SpanId != default
+            ? current.SpanId.ToString()
+            : null;
+    }
+
     private static JsonObject ResourceObject() => new()
     {
         ["attributes"] = new JsonArray(
@@ -571,7 +723,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         long l => new JsonObject { ["intValue"] = l.ToString(CultureInfo.InvariantCulture) },
         double d => new JsonObject { ["doubleValue"] = d },
         float f => new JsonObject { ["doubleValue"] = (double)f },
-        _ => new JsonObject { ["stringValue"] = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty },
+        _ => new JsonObject
+        {
+            ["stringValue"] = RollingJsonLogProvider.RedactSecrets(
+                Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty),
+        },
     };
 
     private static long ToUnixTimeNanoseconds(DateTimeOffset timestamp) =>

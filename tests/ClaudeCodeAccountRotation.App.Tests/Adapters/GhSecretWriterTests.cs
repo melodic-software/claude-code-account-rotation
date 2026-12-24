@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 
@@ -90,10 +91,18 @@ public sealed class GhSecretWriterTests : IDisposable
     [Fact]
     public async Task NoWriterAndNoArgumentGetsARepositoryRoleSecretWritten()
     {
+        var sandboxScenario = SandboxScenario.CreateDefault();
+        string sandboxRoot = Path.Combine(_root, "sandbox");
+        ClaudeCodeAccountRotation.Core.Configuration.ClaudeCodeAccountRotationConfiguration sandboxConfig = SandboxOptions.BuildConfiguration(sandboxRoot, 0, sandboxScenario);
+        var sandboxRuntime = new SandboxRuntime(
+            new SandboxOptions(sandboxRoot, SandboxProviderKind.Fake, null, 0),
+            sandboxConfig,
+            sandboxScenario);
         Dictionary<Type, ICiSecretWriter> writers = new()
         {
             [typeof(GhSecretWriter)] = new GhSecretWriter(Path.Combine(_root, "no-such-gh"), TimeSpan.FromSeconds(30), _gate),
             [typeof(UnavailableCiSecretWriter)] = new UnavailableCiSecretWriter("the GitHub CLI (gh) was not found on PATH"),
+            [typeof(SandboxCiSecretWriter)] = new SandboxCiSecretWriter(sandboxRuntime),
         };
         Type[] found = [.. typeof(ICiSecretWriter).Assembly.GetTypes().Where(static type => typeof(ICiSecretWriter).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)];
         found.ShouldBe(writers.Keys, ignoreOrder: true);

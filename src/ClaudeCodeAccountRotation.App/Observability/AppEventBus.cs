@@ -35,6 +35,17 @@ internal static class AppEventTypes
     public const string StopFailure = "stop_failure";
     public const string AccountSwitched = "account_switched";
 
+    public const string RosterChanged = "roster_changed";
+    public const string QuotaUpdated = "quota_updated";
+    public const string RefreshState = "refresh_state";
+    public const string AlertsChanged = "alerts_changed";
+    public const string PeerSynced = "peer_synced";
+    public const string PeerOnline = "peer_online";
+    public const string SideChanged = "side_changed";
+    public const string SettingsChanged = "settings_changed";
+    public const string CredentialsChanged = "credentials_changed";
+    public const string ResyncRequired = "resync_required";
+
     private static readonly HashSet<string> _webhookAllowed = new(StringComparer.Ordinal)
     {
         BurnNow,
@@ -56,6 +67,7 @@ internal sealed partial class AppEventBus : IDisposable
 
     private const int HistoryCapacity = 100;
     private const int SubscriberChannelCapacity = 64;
+    private const int DispatchChannelCapacity = 1024;
     private static readonly TimeSpan _webhookTimeout = TimeSpan.FromSeconds(5);
 
     private static readonly string[] _emailPayloadKeys =
@@ -68,9 +80,24 @@ internal sealed partial class AppEventBus : IDisposable
     ];
 
     private readonly Lock _historyLock = new();
+    private readonly Lock _handlersLock = new();
     private readonly AppEvent[] _history = new AppEvent[HistoryCapacity];
     private readonly ConcurrentDictionary<Guid, Channel<AppEvent>> _subscribers = new();
-    private readonly ConcurrentBag<Func<AppEvent, CancellationToken, Task>> _handlers = [];
+    private readonly List<Func<AppEvent, CancellationToken, Task>> _handlers = [];
+    private readonly Channel<AppEvent> _handlerChannel = Channel.CreateBounded<AppEvent>(
+        new BoundedChannelOptions(DispatchChannelCapacity)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
+    private readonly Channel<(Uri Target, AppEvent Event)> _webhookChannel = Channel.CreateBounded<(Uri Target, AppEvent Event)>(
+        new BoundedChannelOptions(DispatchChannelCapacity)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
     private readonly TimeProvider _clock;
     private readonly ILogger<AppEventBus> _logger;
     private readonly Func<Uri?> _webhookUrlResolver;
@@ -81,6 +108,7 @@ internal sealed partial class AppEventBus : IDisposable
     private long _nextSequence;
     private int _historyHead;
     private int _historyCount;
+    private int _disposed;
 
     public AppEventBus(
         TimeProvider clock,
@@ -96,6 +124,8 @@ internal sealed partial class AppEventBus : IDisposable
         _webhookUrlResolver = webhookUrlResolver ?? ResolveWebhookFromEnvironment;
         _httpClientFactory = httpClientFactory ?? CreateDefaultClient;
         _hashWebhookEmailsResolver = hashWebhookEmailsResolver ?? (static () => true);
+        _ = Task.Run(() => RunHandlerDispatcherAsync(_shutdown.Token), CancellationToken.None);
+        _ = Task.Run(() => RunWebhookDispatcherAsync(_shutdown.Token), CancellationToken.None);
     }
 
     public AppEvent Publish(string type, JsonObject payload)
@@ -141,6 +171,42 @@ internal sealed partial class AppEventBus : IDisposable
         }
     }
 
+    public EventReplayResult Since(long lastSequence)
+    {
+        lock (_historyLock)
+        {
+            long latestSequence = Volatile.Read(ref _nextSequence);
+            if (lastSequence > latestSequence)
+            {
+                return new EventReplayResult([], ResyncRequired: true, latestSequence);
+            }
+
+            if (_historyCount == 0)
+            {
+                return new EventReplayResult([], ResyncRequired: false, latestSequence);
+            }
+
+            int oldestIndex = (_historyHead - _historyCount + _history.Length) % _history.Length;
+            long oldestSequence = _history[oldestIndex].Sequence;
+            if (lastSequence < oldestSequence - 1)
+            {
+                return new EventReplayResult([], ResyncRequired: true, latestSequence);
+            }
+
+            List<AppEvent> missed = [];
+            for (int offset = 0; offset < _historyCount; offset++)
+            {
+                AppEvent candidate = _history[(oldestIndex + offset) % _history.Length];
+                if (candidate.Sequence > lastSequence)
+                {
+                    missed.Add(candidate);
+                }
+            }
+
+            return new EventReplayResult(missed, ResyncRequired: false, latestSequence);
+        }
+    }
+
     public EventSubscription Subscribe()
     {
         var id = Guid.NewGuid();
@@ -158,7 +224,10 @@ internal sealed partial class AppEventBus : IDisposable
     public void RegisterHandler(Func<AppEvent, CancellationToken, Task> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        _handlers.Add(handler);
+        lock (_handlersLock)
+        {
+            _handlers.Add(handler);
+        }
     }
 
     internal static Uri? ParseWebhookUrl(string? raw) =>
@@ -249,6 +318,13 @@ internal sealed partial class AppEventBus : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _ = _handlerChannel.Writer.TryComplete();
+        _ = _webhookChannel.Writer.TryComplete();
         _shutdown.Cancel();
         foreach (Channel<AppEvent> channel in _subscribers.Values)
         {
@@ -270,41 +346,76 @@ internal sealed partial class AppEventBus : IDisposable
 
     private void DispatchBackgroundHandlers(AppEvent evt)
     {
-        Uri? webhookUri = AppEventTypes.IsWebhookAllowed(evt.Type) ? _webhookUrlResolver() : null;
-        if (_handlers.IsEmpty && webhookUri is null)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
-        CancellationToken token = _shutdown.Token;
-        if (token.IsCancellationRequested)
+        bool hasHandlers;
+        lock (_handlersLock)
         {
-            return;
+            hasHandlers = _handlers.Count > 0;
         }
 
-        _ = Task.Run(async () =>
+        if (hasHandlers)
         {
-            foreach (Func<AppEvent, CancellationToken, Task> handler in _handlers)
-            {
-                try
-                {
-                    await handler(evt, token);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    LogHandlerFailed(evt.Type, exception.GetType().Name);
-                }
-            }
+            _ = _handlerChannel.Writer.TryWrite(evt);
+        }
 
-            if (webhookUri is not null)
+        if (AppEventTypes.IsWebhookAllowed(evt.Type) && _webhookUrlResolver() is Uri webhookUri)
+        {
+            _ = _webhookChannel.Writer.TryWrite((webhookUri, evt));
+        }
+    }
+
+    private async Task RunHandlerDispatcherAsync(CancellationToken token)
+    {
+        try
+        {
+            await foreach (AppEvent evt in _handlerChannel.Reader.ReadAllAsync(token))
             {
-                await DispatchWebhookAsync(webhookUri, evt, token);
+                Func<AppEvent, CancellationToken, Task>[] snapshot;
+                lock (_handlersLock)
+                {
+                    snapshot = [.. _handlers];
+                }
+
+                foreach (Func<AppEvent, CancellationToken, Task> handler in snapshot)
+                {
+                    try
+                    {
+                        await handler(evt, token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        LogHandlerFailed(evt.Type, exception.GetType().Name);
+                    }
+                }
             }
-        }, CancellationToken.None);
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+    }
+
+    private async Task RunWebhookDispatcherAsync(CancellationToken token)
+    {
+        try
+        {
+            await foreach ((Uri target, AppEvent evt) in _webhookChannel.Reader.ReadAllAsync(token))
+            {
+                await DispatchWebhookAsync(target, evt, token);
+            }
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            _ = exception;
+        }
     }
 
     internal async Task DispatchWebhookAsync(Uri target, AppEvent evt, CancellationToken cancellationToken)
@@ -327,7 +438,7 @@ internal sealed partial class AppEventBus : IDisposable
                 LogWebhookStatus(evt.Type, (int)response.StatusCode);
             }
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException or ObjectDisposedException)
         {
             LogWebhookFailed(evt.Type, exception.GetType().Name);
         }
@@ -350,6 +461,8 @@ internal sealed partial class AppEventBus : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Outbound webhook for {EventType} failed ({ExceptionType})")]
     private partial void LogWebhookFailed(string eventType, string exceptionType);
+
+    internal sealed record EventReplayResult(IReadOnlyList<AppEvent> Events, bool ResyncRequired, long LatestSequence);
 
     internal sealed class EventSubscription(AppEventBus bus, Guid id, ChannelReader<AppEvent> reader) : IDisposable
     {

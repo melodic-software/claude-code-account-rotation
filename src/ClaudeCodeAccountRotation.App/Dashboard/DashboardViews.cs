@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -29,7 +30,8 @@ internal sealed record DashboardView(
     bool SyncPaused = false,
     IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null,
     string? LocalSide = null,
-    IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null);
+    IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null,
+    IReadOnlyList<SideEndpoints.SideLineView>? Sides = null);
 
 internal sealed record RemotePeerSideView(
     string Side,
@@ -172,7 +174,8 @@ internal sealed record AccountCardView(
     IReadOnlyList<string>? PeerLoggedInMachines = null,
     IReadOnlyList<string>? PeerStoredSecrets = null,
     string? PeerPullAvailableFrom = null,
-    IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null);
+    IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null,
+    IReadOnlyList<string>? BrowserProfileSharedWith = null);
 
 internal sealed record RosterEntryView(
     string Email,
@@ -192,7 +195,8 @@ internal sealed record RosterEntryView(
     int? ApiCreditResetDay = null,
     DateTimeOffset? ApiCreditExhaustedAt = null,
     bool ApiCreditExhausted = false,
-    DateTimeOffset? ApiCreditResetsAt = null);
+    DateTimeOffset? ApiCreditResetsAt = null,
+    bool AcknowledgeSharedBrowserProfile = false);
 
 internal sealed record CiTokenSecretView(string Name, string? Repository, string? Organization);
 

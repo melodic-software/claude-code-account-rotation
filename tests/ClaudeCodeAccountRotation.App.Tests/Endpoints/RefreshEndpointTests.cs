@@ -381,7 +381,7 @@ public sealed class RefreshEndpointTests
         await rosterFile.UpdateAsync(
             static roster => roster
                 .With(new RosterEntry(new AccountEmail(LiveEmail)))
-                .With(new RosterEntry(new AccountEmail(spareEmail))),
+                .With(new RosterEntry(new AccountEmail(spareEmail)) { CiTokenStoredOn = new DateOnly(2026, 9, 1) }),
             TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
         Script(factory, Usage(weekly: 10));
@@ -556,14 +556,13 @@ public sealed class RefreshEndpointTests
     }
 
     [Fact]
-    public async Task ACardRefreshLeavesTheAlertsTheLastFullPassComputed()
+    public async Task ACardRefreshUpdatesDashboardAlertsLive()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
         Script(factory, Usage(weekly: 75));
         Script(factory, Usage(weekly: 95));
         using HttpClient client = factory.CreateMutatingClient();
-        DateTimeOffset passAt = factory.Clock.GetUtcNow();
 
         await RunPassAsync(factory, client, AllUri);
         factory.Clock.Advance(TimeSpan.FromMinutes(2));
@@ -571,12 +570,12 @@ public sealed class RefreshEndpointTests
 
         factory.Outbound.Requests.Count.ShouldBe(2);
         JsonNode dashboard = await DashboardAsync(client);
-        dashboard["alerts"]!.AsArray().Single()!["level"]!.GetValue<string>().ShouldBe("warning");
-        dashboard["alertsComputedAt"]!.GetValue<DateTimeOffset>().ShouldBe(passAt);
+        dashboard["alerts"]!.AsArray().Single()!["level"]!.GetValue<string>().ShouldBe("critical");
+        dashboard["alertsComputedAt"]!.GetValue<DateTimeOffset>().ShouldBe(factory.Clock.GetUtcNow());
     }
 
     [Fact]
-    public async Task TheDashboardComputesNoAlertsOfItsOwn()
+    public async Task TheDashboardEvaluatesAlertsLiveAndClearsThemWhenCiRolesMove()
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
         await BackACiRoleAsync(factory);
@@ -584,13 +583,19 @@ public sealed class RefreshEndpointTests
         using HttpClient client = factory.CreateMutatingClient();
 
         await RunPassAsync(factory, client, OneUri(ParkedEmail));
-        for (int poll = 0; poll < 3; poll++)
-        {
-            factory.Clock.Advance(TimeSpan.FromHours(1));
-            JsonNode dashboard = await DashboardAsync(client);
-            dashboard["alerts"]!.AsArray().ShouldBeEmpty();
-            dashboard["alertsComputedAt"].ShouldBeNull();
-        }
+
+        JsonNode beforeMove = await DashboardAsync(client);
+        beforeMove["alerts"]!.AsArray().Single()!["level"]!.GetValue<string>().ShouldBe("critical");
+        beforeMove["alertsComputedAt"]!.GetValue<DateTimeOffset>().ShouldBe(factory.Clock.GetUtcNow());
+
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            static roster => roster.With(roster.Find(new AccountEmail(ParkedEmail))!.WithCiRoles([])),
+            TestContext.Current.CancellationToken);
+
+        JsonNode afterMove = await DashboardAsync(client);
+        afterMove["alerts"]!.AsArray().ShouldBeEmpty();
+        afterMove["alertsComputedAt"]!.GetValue<DateTimeOffset>().ShouldBe(factory.Clock.GetUtcNow());
     }
 
     private static async Task RunPassAsync(AppFactory factory, HttpClient client, Uri route)

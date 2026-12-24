@@ -17,7 +17,8 @@ public sealed record RosterEntry(
     string? BrowserProfileDirectory = null,
     bool Paused = false,
     string? Notes = null,
-    DateOnly? CiTokenGeneratedOn = null)
+    DateOnly? CiTokenGeneratedOn = null,
+    bool AcknowledgeSharedBrowserProfile = false)
 {
     public ImmutableArray<CiRoleAssignment> CiRoles { get; init; } = [];
 
@@ -80,6 +81,7 @@ public sealed record RosterEntry(
             && Paused == other.Paused
             && Notes == other.Notes
             && CiTokenGeneratedOn == other.CiTokenGeneratedOn
+            && AcknowledgeSharedBrowserProfile == other.AcknowledgeSharedBrowserProfile
             && ConsoleApiKeySetOn == other.ConsoleApiKeySetOn
             && AdminKeySetOn == other.AdminKeySetOn
             && CiTokenStoredOn == other.CiTokenStoredOn
@@ -89,5 +91,7 @@ public sealed record RosterEntry(
             && CiRoles.SequenceEqual(other.CiRoles));
 
     public override int GetHashCode() =>
-        HashCode.Combine(Email, Alias, Browser, BrowserProfileDirectory, Paused, Notes, CiTokenGeneratedOn, ConsoleApiKeySetOn);
+        HashCode.Combine(
+            HashCode.Combine(Email, Alias, Browser, BrowserProfileDirectory, Paused, Notes, CiTokenGeneratedOn, ConsoleApiKeySetOn),
+            AcknowledgeSharedBrowserProfile);
 }

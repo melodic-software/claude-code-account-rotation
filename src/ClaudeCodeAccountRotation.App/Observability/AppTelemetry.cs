@@ -18,16 +18,29 @@ internal sealed class AppTelemetry : IDisposable
     public const string SourceName = "ClaudeCodeAccountRotation";
 
     private readonly bool _hashAccountEmails;
+    private readonly LocalSpanRingBuffer _spanRingBuffer;
+    private readonly ActivityListener _localActivityListener;
     private readonly Lock _gaugeLock = new();
     private bool _gaugesRegistered;
 
-    public AppTelemetry(ObservabilityOptions? options = null)
+    public AppTelemetry(ObservabilityOptions? options = null, LocalSpanRingBuffer? spanRingBuffer = null)
     {
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
         _hashAccountEmails = effective.HashAccountEmailsInMetrics;
+        _spanRingBuffer = spanRingBuffer ?? new LocalSpanRingBuffer();
 
         ActivitySource = new ActivitySource(SourceName, AppComposition.Version);
         Meter = new Meter(SourceName, AppComposition.Version);
+        _localActivityListener = new ActivityListener
+        {
+            ShouldListenTo = static source =>
+                string.Equals(source.Name, SourceName, StringComparison.Ordinal)
+                || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => _spanRingBuffer.Record(activity),
+        };
+        ActivitySource.AddActivityListener(_localActivityListener);
 
         SwitchDurationMs = Meter.CreateHistogram<double>(
             "switch_duration_ms",
@@ -56,6 +69,8 @@ internal sealed class AppTelemetry : IDisposable
     public ActivitySource ActivitySource { get; }
 
     public Meter Meter { get; }
+
+    public LocalSpanRingBuffer SpanRingBuffer => _spanRingBuffer;
 
     public Histogram<double> SwitchDurationMs { get; }
 
@@ -310,6 +325,7 @@ internal sealed class AppTelemetry : IDisposable
 
     public void Dispose()
     {
+        _localActivityListener.Dispose();
         ActivitySource.Dispose();
         Meter.Dispose();
     }

@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.17.0] - 2026-12-24
+
+### Added
+
+- **Live usage alerts and reactive SSE event stream:**
+  - Evaluated usage alerts live from current merged quota state and configured `BurnPolicy` /
+    `ConflictPolicy` across `/api/dashboard` and `/api/status`, including stored-CI-token-aware
+    `bestSpare` recommendations and `acknowledgeSharedBrowserProfile` roster suppression.
+  - Added reactive SSE event publishing for `roster_changed`, `quota_updated`, `ci_rotated`,
+    `alerts_changed`, and `resync_required`, with `Last-Event-ID` replay support and sequence-gap
+    detection on `GET /api/events`.
+- **Zero-black-box OpenTelemetry, operator action ring, UI telemetry, and MCP observability tools:**
+  - Added `RequestTelemetryMiddleware` to extract and echo W3C `traceparent` and `X-Trace-Id`
+    headers, log mutations/failures/slow reads, and capture operator actions into
+    `OperatorActionRing` while raising default `Microsoft.AspNetCore` logging to `Warning`.
+  - Added in-process `LocalSpanRingBuffer`, `UiTelemetryStore`, OTLP JSON export fan-out for logs
+    and UI telemetry, and `eng/dev-otel-dashboard.sh` for local Aspire dashboard inspection.
+  - Added read/ingest observability routes (`GET /api/actions`, `GET /api/traces`,
+    `GET /api/logs/recent`, `GET /api/events/recent`, `GET /api/ui/state`, `POST /api/telemetry/ui`),
+    structured start/completion logging in `CiFailoverCoordinator.SmartRotateAsync`, and 5 read-only
+    MCP tools (`get_recent_actions`, `get_traces`, `get_recent_logs`, `get_recent_events`,
+    `get_ui_snapshot`).
+- **Non-destructive `--sandbox` mode and `snapshot-redacted` CLI subcommand:**
+  - Added `--sandbox <dir> [--provider fake|replay] [--scenario <file>]` with fail-closed
+    `SandboxPathGuard` isolation, deterministic fake adapters (`ISecretStore`, `ICiSecretWriter`,
+    `IGhVariableWriter`, `IGhApiReader`, `IGhActionsRerunClient`, `IClaudeCli*`,
+    `IUsageEndpointClient`, `IBrowser*`, `IDesktopNotifier`), ephemeral port `0` binding, and
+    sandbox-only control routes (`GET /api/__sandbox/side-effects`, `POST /api/__sandbox/scenario`).
+  - Added the read-only `snapshot-redacted` CLI subcommand to export an anonymized sandbox scenario
+    JSON snapshot from a running leader instance.
+
 ## [3.16.0] - 2026-12-24
 
 ### Added

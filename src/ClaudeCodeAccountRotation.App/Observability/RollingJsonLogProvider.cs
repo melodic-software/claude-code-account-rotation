@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -25,6 +27,9 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
     private const UnixFileMode OwnerFileMode =
         UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
+    private const int DefaultRecentLimit = 100;
+    private const int MaxRecentLimit = 500;
+
     private readonly Lock _writeLock = new();
     private readonly string _logDirectory;
     private readonly string _filePrefix;
@@ -33,6 +38,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
     private readonly string? _otlpEndpoint;
     private readonly string? _otlpEndpointSource;
     private readonly TimeProvider _clock;
+    private OtlpJsonExporter? _otlpExporter;
     private bool _dirModeTightened;
     private bool _disposed;
 
@@ -41,7 +47,8 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         ObservabilityOptions? options = null,
         TimeProvider? clock = null,
         string filePrefix = "leader",
-        Func<string, string?>? environment = null)
+        Func<string, string?>? environment = null,
+        OtlpJsonExporter? otlpExporter = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
@@ -55,9 +62,51 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         _otlpEndpoint = resolvedEndpoint?.ToString();
         _otlpEndpointSource = resolvedSource;
         _clock = clock ?? TimeProvider.System;
+        _otlpExporter = otlpExporter;
     }
 
     public string LogDirectory => _logDirectory;
+
+    public void AttachOtlpExporter(OtlpJsonExporter exporter)
+    {
+        ArgumentNullException.ThrowIfNull(exporter);
+        Volatile.Write(ref _otlpExporter, exporter);
+    }
+
+    public IReadOnlyList<JsonObject> ReadRecentEntries(
+        int limit = DefaultRecentLimit,
+        string? level = null,
+        string? traceId = null,
+        string? category = null)
+    {
+        int boundedLimit = Math.Clamp(limit, 1, MaxRecentLimit);
+        string? normalizedLevel = NormalizeFilterLevel(level);
+        string? normalizedTraceId = string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim();
+        string? normalizedCategory = string.IsNullOrWhiteSpace(category) ? null : category.Trim();
+
+        lock (_writeLock)
+        {
+            FileInfo[] files = EnumerateLogFiles();
+            if (files.Length == 0)
+            {
+                return [];
+            }
+
+            Array.Sort(files, CompareNewestFirst);
+            List<JsonObject> matches = new(boundedLimit);
+            foreach (FileInfo file in files)
+            {
+                if (matches.Count >= boundedLimit)
+                {
+                    break;
+                }
+
+                CollectMatchingLines(file.FullName, boundedLimit, normalizedLevel, normalizedTraceId, normalizedCategory, matches);
+            }
+
+            return matches;
+        }
+    }
 
     public ILogger CreateLogger(string categoryName) =>
         new RollingJsonLogger(this, categoryName);
@@ -86,13 +135,28 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         }
 
         DateTimeOffset now = _clock.GetUtcNow();
+        Activity? current = Activity.Current;
+        string? traceId = current is not null && current.TraceId != default ? current.TraceId.ToString() : null;
+        string? spanId = current is not null && current.SpanId != default ? current.SpanId.ToString() : null;
+        string redactedMessage = RedactSecrets(message);
+
         JsonObject record = new()
         {
             ["ts"] = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
             ["level"] = LevelName(level),
             ["category"] = category,
-            ["message"] = RedactSecrets(message),
+            ["message"] = redactedMessage,
         };
+        if (traceId is not null)
+        {
+            record["traceId"] = traceId;
+        }
+
+        if (spanId is not null)
+        {
+            record["spanId"] = spanId;
+        }
+
         if (eventId.Id != 0)
         {
             record["eventId"] = eventId.Id;
@@ -127,7 +191,154 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
                 _ = writeException;
             }
         }
+
+        ForwardToOtlp(new OtlpLogForwarding(level, category, eventId, redactedMessage, exception, now), traceId, spanId);
     }
+
+    private void ForwardToOtlp(OtlpLogForwarding entry, string? traceId, string? spanId)
+    {
+        OtlpJsonExporter? exporter = Volatile.Read(ref _otlpExporter);
+        if (exporter is null || !exporter.IsEnabled || IsOtlpExporterCategory(entry.Category))
+        {
+            return;
+        }
+
+        List<KeyValuePair<string, object?>>? attributes = null;
+        if (entry.EventId.Id != 0 || entry.Exception is not null)
+        {
+            attributes = [];
+            if (entry.EventId.Id != 0)
+            {
+                attributes.Add(new("log.event_id", entry.EventId.Id));
+            }
+
+            if (entry.Exception is not null)
+            {
+                attributes.Add(new("exception.type", entry.Exception.GetType().FullName));
+                attributes.Add(new("exception.message", RedactSecrets(entry.Exception.Message)));
+            }
+        }
+
+        exporter.EnqueueLog(entry.Level, entry.Category, entry.Message, entry.Timestamp, traceId, spanId, attributes);
+    }
+
+    private static bool IsOtlpExporterCategory(string category) =>
+        string.Equals(category, nameof(OtlpJsonExporter), StringComparison.OrdinalIgnoreCase)
+        || category.EndsWith("." + nameof(OtlpJsonExporter), StringComparison.OrdinalIgnoreCase);
+
+    private static string? NormalizeFilterLevel(string? level)
+    {
+        if (string.IsNullOrWhiteSpace(level))
+        {
+            return null;
+        }
+
+        string lowered = level.Trim().ToLowerInvariant();
+        return lowered switch
+        {
+            "warn" => "warning",
+            "information" => "info",
+            "fatal" => "critical",
+            _ => lowered,
+        };
+    }
+
+    private static int CompareNewestFirst(FileInfo left, FileInfo right)
+    {
+        int byTime = right.LastWriteTimeUtc.CompareTo(left.LastWriteTimeUtc);
+        return byTime != 0 ? byTime : StringComparer.Ordinal.Compare(left.Name, right.Name);
+    }
+
+    private static void CollectMatchingLines(
+        string path,
+        int limit,
+        string? level,
+        string? traceId,
+        string? category,
+        List<JsonObject> matches)
+    {
+        List<string> lines;
+        try
+        {
+            lines = ReadAllLinesShared(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        for (int index = lines.Count - 1; index >= 0 && matches.Count < limit; index--)
+        {
+            JsonObject? parsed = TryParseEntry(lines[index]);
+            if (parsed is not null && MatchesFilters(parsed, level, traceId, category))
+            {
+                matches.Add(parsed);
+            }
+        }
+    }
+
+    private static List<string> ReadAllLinesShared(string path)
+    {
+        List<string> lines = [];
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (reader.ReadLine() is string line)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                lines.Add(line);
+            }
+        }
+
+        return lines;
+    }
+
+    private static JsonObject? TryParseEntry(string line)
+    {
+        try
+        {
+            return JsonNode.Parse(line) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool MatchesFilters(JsonObject entry, string? level, string? traceId, string? category)
+    {
+        if (level is not null && !string.Equals(ReadStringProperty(entry, "level"), level, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (traceId is not null && !string.Equals(ReadStringProperty(entry, "traceId"), traceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (category is not null)
+        {
+            string? entryCategory = ReadStringProperty(entry, "category");
+            if (entryCategory is null || !entryCategory.Contains(category, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string? ReadStringProperty(JsonObject entry, string key) =>
+        entry[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private readonly record struct OtlpLogForwarding(
+        LogLevel Level,
+        string Category,
+        EventId EventId,
+        string Message,
+        Exception? Exception,
+        DateTimeOffset Timestamp);
 
     internal static string RedactSecrets(string text)
     {

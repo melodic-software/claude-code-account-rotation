@@ -24,6 +24,7 @@ internal static partial class AutomationEndpoints
         HttpContext http,
         int? replay,
         AppEventBus eventBus,
+        TimeProvider clock,
         IHostApplicationLifetime lifetime,
         CancellationToken cancellationToken)
     {
@@ -35,8 +36,14 @@ internal static partial class AutomationEndpoints
         using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.ApplicationStopping);
         CancellationToken effectiveToken = stopCts.Token;
 
+        string? lastEventIdRaw = http.Request.Headers["Last-Event-ID"].FirstOrDefault();
+        long parsedLastId = 0;
+        bool hasLastEventId = !string.IsNullOrWhiteSpace(lastEventIdRaw)
+            && long.TryParse(lastEventIdRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedLastId)
+            && parsedLastId >= 0;
+
         using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        if (await ReplayRecentAsync(http.Response, eventBus, replay, effectiveToken) is not long lastReplayedSequence)
+        if (await ReplayRecentAsync(http.Response, eventBus, clock, hasLastEventId, parsedLastId, replay, effectiveToken) is not long lastReplayedSequence)
         {
             return;
         }
@@ -90,6 +97,9 @@ internal static partial class AutomationEndpoints
     private static async Task<long?> ReplayRecentAsync(
         HttpResponse response,
         AppEventBus eventBus,
+        TimeProvider clock,
+        bool hasLastEventId,
+        long parsedLastId,
         int? replay,
         CancellationToken cancellationToken)
     {
@@ -97,6 +107,35 @@ internal static partial class AutomationEndpoints
         try
         {
             await WriteSseCommentAsync(response, "connected", cancellationToken);
+
+            if (hasLastEventId)
+            {
+                AppEventBus.EventReplayResult replayResult = eventBus.Since(parsedLastId);
+                if (replayResult.ResyncRequired)
+                {
+                    AppEvent resync = new(
+                        replayResult.LatestSequence,
+                        AppEventTypes.ResyncRequired,
+                        clock.GetUtcNow(),
+                        new JsonObject
+                        {
+                            ["lastEventId"] = parsedLastId,
+                            ["latestSequence"] = replayResult.LatestSequence,
+                            ["reason"] = parsedLastId > replayResult.LatestSequence ? "sequence_reset" : "event_buffer_overflow",
+                        });
+                    await WriteSseEventAsync(response, resync, cancellationToken);
+                    return replayResult.LatestSequence;
+                }
+
+                lastReplayedSequence = parsedLastId;
+                foreach (AppEvent past in replayResult.Events)
+                {
+                    await WriteSseEventAsync(response, past, cancellationToken);
+                    lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
+                }
+
+                return lastReplayedSequence;
+            }
 
             IEnumerable<AppEvent> recent = replay is int count and > 0 ? eventBus.Recent(Math.Min(count, 100)) : [];
             foreach (AppEvent past in recent)

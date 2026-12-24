@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -14,7 +15,12 @@ internal sealed record DiagnosticEntry(
     string Message,
     string? Refusal = null,
     int? StatusCode = null,
-    string? Detail = null);
+    string? Detail = null)
+{
+    public string? TraceId { get; init; }
+
+    public string? SpanId { get; init; }
+}
 
 internal sealed class DiagnosticsRingBuffer
 {
@@ -52,10 +58,15 @@ internal sealed class DiagnosticsRingBuffer
     public void Record(DiagnosticEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        Activity? current = Activity.Current;
+        string? traceId = entry.TraceId ?? (current is not null && current.TraceId != default ? current.TraceId.ToString() : null);
+        string? spanId = entry.SpanId ?? (current is not null && current.SpanId != default ? current.SpanId.ToString() : null);
         DiagnosticEntry scrubbed = entry with
         {
             Message = RollingJsonLogProvider.RedactSecrets(entry.Message),
             Detail = entry.Detail is null ? null : RollingJsonLogProvider.RedactSecrets(entry.Detail),
+            TraceId = traceId,
+            SpanId = spanId,
         };
         lock (_mutex)
         {

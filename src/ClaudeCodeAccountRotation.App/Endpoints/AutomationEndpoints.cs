@@ -43,6 +43,7 @@ internal static partial class AutomationEndpoints
         mutations.MapPost("/machines/{machine}/refresh", HandleMachineRefreshAsync);
 
         MapSettingsRoutes(routes, mutations);
+        ObservabilityEndpoints.Map(routes.MapGroup("/api"));
     }
 
     internal sealed record StatusServices(

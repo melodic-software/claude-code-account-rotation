@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Cli;
@@ -141,6 +142,33 @@ internal sealed class McpStdioServer(
                     null)),
             "get_burn_plan" => Result<CliCommands.CliRequest, string>.Success(
                 new CliCommands.CliRequest(HttpMethod.Get, "/api/recommendations", null)),
+            "get_recent_actions" => Result<CliCommands.CliRequest, string>.Success(
+                new CliCommands.CliRequest(
+                    HttpMethod.Get,
+                    BuildQueryPath("/api/actions", ("limit", FormatPositiveInt(ReadInt(args, "limit"))), ("traceId", ReadString(args, "traceId"))),
+                    null)),
+            "get_traces" => Result<CliCommands.CliRequest, string>.Success(
+                new CliCommands.CliRequest(
+                    HttpMethod.Get,
+                    BuildQueryPath("/api/traces", ("limit", FormatPositiveInt(ReadInt(args, "limit"))), ("traceId", ReadString(args, "traceId"))),
+                    null)),
+            "get_recent_logs" => Result<CliCommands.CliRequest, string>.Success(
+                new CliCommands.CliRequest(
+                    HttpMethod.Get,
+                    BuildQueryPath(
+                        "/api/logs/recent",
+                        ("limit", FormatPositiveInt(ReadInt(args, "limit"))),
+                        ("level", ReadString(args, "level")),
+                        ("traceId", ReadString(args, "traceId")),
+                        ("category", ReadString(args, "category"))),
+                    null)),
+            "get_recent_events" => Result<CliCommands.CliRequest, string>.Success(
+                new CliCommands.CliRequest(
+                    HttpMethod.Get,
+                    BuildQueryPath("/api/events/recent", ("limit", FormatPositiveInt(ReadInt(args, "limit")))),
+                    null)),
+            "get_ui_snapshot" => Result<CliCommands.CliRequest, string>.Success(
+                new CliCommands.CliRequest(HttpMethod.Get, "/api/ui/state", null)),
             "refresh_account" => BuildRefreshToolRequest(args),
             "smart_rotate_ci" => BuildSmartRotateToolRequest(args),
             _ => Result<CliCommands.CliRequest, string>.Failure("Unknown tool: " + toolName),
@@ -286,7 +314,92 @@ internal sealed class McpStdioServer(
                 ["destructiveHint"] = true,
                 ["readOnlyHint"] = false,
             }),
+        ToolDef(
+            "get_recent_actions",
+            "Returns the recent operator action ring buffer (mutations and failures across UI, CLI, MCP, peer, and automation) with optional traceId correlation.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum action entries to return." },
+                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
+                },
+            },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "get_traces",
+            "Returns recent in-process OpenTelemetry spans recorded by the local span ring buffer, optionally filtered by traceId.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum span records to return." },
+                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
+                },
+            },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "get_recent_logs",
+            "Returns recent structured JSONL log entries from the rolling log store with optional level, traceId, and category filters.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum log entries to return." },
+                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional log level filter (e.g. Warning, Error, Information)." },
+                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
+                    ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Optional logger category substring filter." },
+                },
+            },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "get_recent_events",
+            "Returns recent events from the in-memory SSE event bus ring buffer.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum SSE events to return." },
+                },
+            },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "get_ui_snapshot",
+            "Returns the latest browser UI telemetry snapshot (active view, open overlays, recent UI errors, and recent user actions).",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject(),
+            },
+            annotations: ReadOnlyAnnotations()),
     ];
+
+    private static JsonObject ReadOnlyAnnotations() => new()
+    {
+        ["readOnlyHint"] = true,
+        ["destructiveHint"] = false,
+    };
+
+    private static string? FormatPositiveInt(int? value) =>
+        value is int parsed && parsed > 0 ? parsed.ToString(CultureInfo.InvariantCulture) : null;
+
+    private static string BuildQueryPath(string basePath, params (string Key, string? Value)[] parameters)
+    {
+        List<string> parts = [];
+        foreach ((string key, string? value) in parameters)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                parts.Add(key + "=" + Uri.EscapeDataString(value.Trim()));
+            }
+        }
+
+        return parts.Count == 0 ? basePath : basePath + "?" + string.Join('&', parts);
+    }
 
     private static JsonObject ToolDef(string name, string description, JsonObject inputSchema, JsonObject? annotations = null)
     {

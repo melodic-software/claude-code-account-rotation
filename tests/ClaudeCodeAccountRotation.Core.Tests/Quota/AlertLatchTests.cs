@@ -71,4 +71,34 @@ public sealed class AlertLatchTests
         restored.Admit([Alert(AlertLevel.Warning)], _now.AddMinutes(15)).ShouldBeEmpty();
         restored.Admit([Alert(AlertLevel.Critical)], _now.AddMinutes(15)).Count.ShouldBe(1);
     }
+
+    [Fact]
+    public void AdmitPrunesAccountsNoLongerBackingCiRolesAndSignalsChangedEvenWhenFreshIsEmpty()
+    {
+        AlertLatch latch = new();
+        latch.Admit([Alert(AlertLevel.Warning)], _now, new HashSet<AccountEmail> { _ci }, out bool initialChanged).Count.ShouldBe(1);
+        initialChanged.ShouldBeTrue();
+
+        IReadOnlyList<UsageAlert> pruned = latch.Admit([], _now.AddMinutes(5), new HashSet<AccountEmail>(), out bool prunedChanged);
+
+        pruned.ShouldBeEmpty();
+        prunedChanged.ShouldBeTrue();
+        latch.Snapshot().ShouldBeEmpty();
+
+        latch.Admit([Alert(AlertLevel.Warning)], _now.AddMinutes(10), new HashSet<AccountEmail> { _ci }, out bool reAlertChanged).Count.ShouldBe(1);
+        reAlertChanged.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void AdmitPrunesExpiredResetEntriesAndSignalsChangedEvenWhenFreshIsEmpty()
+    {
+        AlertLatch latch = new();
+        latch.Admit([Alert(AlertLevel.Warning)], _now, new HashSet<AccountEmail> { _ci }, out _);
+
+        IReadOnlyList<UsageAlert> afterReset = latch.Admit([], _reset.AddMinutes(1), new HashSet<AccountEmail> { _ci }, out bool changed);
+
+        afterReset.ShouldBeEmpty();
+        changed.ShouldBeTrue();
+        latch.Snapshot().ShouldBeEmpty();
+    }
 }

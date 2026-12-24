@@ -182,4 +182,26 @@ public sealed class UsageAlertsTests
     [Fact]
     public void NoSpareWhenNoOtherAccountQualifies() =>
         UsageAlerts.BestSpare(Roster(), _ci, static _ => [], _now).ShouldBeNull();
+
+    [Fact]
+    public void BestSpareCanRequireStoredCiToken()
+    {
+        AccountEmail noToken = new("notoken@example.com");
+        AccountEmail withToken = new("withtoken@example.com");
+        Roster roster = new(
+        [
+            new RosterEntry(_ci),
+            new RosterEntry(noToken),
+            new RosterEntry(withToken) { CiTokenStoredOn = new DateOnly(2026, 10, 1) },
+        ]);
+        Dictionary<AccountEmail, IReadOnlyList<UsageLimit>> limits = new()
+        {
+            [_ci] = [Weekly(95)],
+            [noToken] = [Weekly(5)],
+            [withToken] = [Weekly(35)],
+        };
+
+        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now, requireStoredCiToken: false).ShouldBe(noToken);
+        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now, requireStoredCiToken: true).ShouldBe(withToken);
+    }
 }

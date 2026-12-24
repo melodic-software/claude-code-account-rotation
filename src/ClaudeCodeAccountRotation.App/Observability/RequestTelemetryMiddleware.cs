@@ -1,0 +1,386 @@
+using System.Diagnostics;
+using System.Globalization;
+using ClaudeCodeAccountRotation.App.Security;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
+
+namespace ClaudeCodeAccountRotation.App.Observability;
+
+internal sealed partial class RequestTelemetryMiddleware(
+    RequestDelegate next,
+    ILogger<RequestTelemetryMiddleware> logger,
+    AppTelemetry telemetry,
+    OperatorActionRing actionRing,
+    TimeProvider? clock = null)
+{
+    public const string TraceIdHeaderName = "X-Trace-Id";
+    public const string TraceParentHeaderName = "traceparent";
+    public const string ActionHeaderName = "X-CCAR-Action";
+    public const string ActorHeaderName = "X-CCAR-Actor";
+    public const double SlowReadThresholdMs = 500.0;
+    private const int DurationRoundingDigits = 2;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        string method = context.Request.Method;
+        string path = RollingJsonLogProvider.RedactSecrets(context.Request.Path.Value ?? "/");
+        string? actionKey = ReadOptionalHeader(context.Request, ActionHeaderName);
+
+        using Activity? activity = StartRequestActivity(context, method, path, actionKey);
+        string traceId = ResolveTraceId(activity);
+        string spanId = ResolveSpanId(activity);
+        string traceParent = FormatTraceParent(activity, traceId, spanId);
+
+        if (!string.IsNullOrEmpty(traceId))
+        {
+            context.Response.Headers[TraceIdHeaderName] = traceId;
+        }
+
+        if (!string.IsNullOrEmpty(traceParent))
+        {
+            context.Response.Headers[TraceParentHeaderName] = traceParent;
+        }
+
+        bool useMonotonicClock = ReferenceEquals(_clock, TimeProvider.System);
+        long startStamp = useMonotonicClock ? Stopwatch.GetTimestamp() : 0L;
+        DateTimeOffset startedAt = _clock.GetUtcNow();
+        Exception? unhandled = null;
+
+        try
+        {
+            await next(context);
+        }
+        catch (Exception ex)
+        {
+            unhandled = ex;
+            activity?.SetStatus(ActivityStatusCode.Error, RollingJsonLogProvider.RedactSecrets(ex.Message));
+            throw;
+        }
+        finally
+        {
+            double elapsedMs = useMonotonicClock
+                ? Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds
+                : Math.Max(0.0, (_clock.GetUtcNow() - startedAt).TotalMilliseconds);
+            double roundedMs = Math.Round(elapsedMs, DurationRoundingDigits);
+            int statusCode = unhandled is not null
+                ? StatusCodes.Status500InternalServerError
+                : context.Response.StatusCode;
+
+            CompleteActivity(activity, statusCode, unhandled);
+            RequestOutcome outcome = new(
+                method,
+                path,
+                statusCode,
+                roundedMs,
+                traceId,
+                spanId,
+                actionKey);
+            RecordStructuredTelemetry(context.Request, outcome, unhandled, startedAt);
+        }
+    }
+
+    private Activity? StartRequestActivity(HttpContext context, string method, string path, string? actionKey)
+    {
+        string spanName = method + " " + path;
+        Activity? activity = ShouldParentToExistingActivity(context)
+            ? telemetry.StartActivity(spanName, ActivityKind.Server)
+            : telemetry.StartActivityFromRequest(context, spanName, ActivityKind.Server);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        activity.SetTag("http.request.method", method);
+        activity.SetTag("url.path", path);
+        if (!string.IsNullOrWhiteSpace(actionKey))
+        {
+            activity.SetTag("ccar.action", actionKey);
+        }
+
+        return activity;
+    }
+
+    private static bool ShouldParentToExistingActivity(HttpContext context)
+    {
+        Activity? current = Activity.Current;
+        if (current is null || current.TraceId == default)
+        {
+            return false;
+        }
+
+        if (!context.Request.Headers.TryGetValue(TraceParentHeaderName, out StringValues incoming) || incoming.Count == 0)
+        {
+            return true;
+        }
+
+        return ActivityContext.TryParse(incoming.ToString(), context.Request.Headers["tracestate"].ToString(), out ActivityContext parsed)
+            && current.TraceId == parsed.TraceId;
+    }
+
+    private static void CompleteActivity(Activity? activity, int statusCode, Exception? unhandled)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("http.response.status_code", statusCode);
+        if (unhandled is not null)
+        {
+            return;
+        }
+
+        if (statusCode >= StatusCodes.Status500InternalServerError)
+        {
+            activity.SetStatus(ActivityStatusCode.Error, "HTTP " + statusCode.ToString(CultureInfo.InvariantCulture));
+        }
+        else if (statusCode < StatusCodes.Status400BadRequest)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+    }
+
+    private void RecordStructuredTelemetry(
+        HttpRequest request,
+        RequestOutcome record,
+        Exception? unhandled,
+        DateTimeOffset startedAt)
+    {
+        bool isMutating = IsMutatingMethod(record.Method);
+        bool isFailed = record.StatusCode >= StatusCodes.Status400BadRequest || unhandled is not null;
+        bool isSlowRead = !isMutating && !isFailed && record.ElapsedMs > SlowReadThresholdMs;
+
+        if (isMutating || isFailed || isSlowRead)
+        {
+            EmitRequestLog(record, isFailed, isSlowRead);
+        }
+
+        if (!isMutating && !isFailed)
+        {
+            return;
+        }
+
+        if (!isFailed && string.Equals(record.Path, "/api/telemetry/ui", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string actor = InferActor(request, record.Path);
+        string action = string.IsNullOrWhiteSpace(record.ActionKey)
+            ? record.Method + " " + record.Path
+            : record.ActionKey;
+        string outcome = ResolveOutcome(record.StatusCode, unhandled);
+        string summary = BuildSummary(record.Method, record.Path, record.StatusCode, record.ElapsedMs, unhandled);
+
+        _ = actionRing.Record(new OperatorActionEntry
+        {
+            Timestamp = startedAt,
+            TraceId = string.IsNullOrEmpty(record.TraceId) ? null : record.TraceId,
+            Actor = actor,
+            Action = action,
+            Method = record.Method,
+            Path = record.Path,
+            StatusCode = record.StatusCode,
+            DurationMs = record.ElapsedMs,
+            Outcome = outcome,
+            Summary = summary,
+        });
+    }
+
+    private void EmitRequestLog(RequestOutcome record, bool isFailed, bool isSlowRead)
+    {
+        string actionText = record.ActionKey ?? "-";
+        if (record.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            LogServerErrorRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            return;
+        }
+
+        if (isFailed)
+        {
+            LogClientErrorRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            return;
+        }
+
+        if (isSlowRead)
+        {
+            LogSlowReadRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            return;
+        }
+
+        LogMutatingRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+    }
+
+    private readonly record struct RequestOutcome(
+        string Method,
+        string Path,
+        int StatusCode,
+        double ElapsedMs,
+        string TraceId,
+        string SpanId,
+        string? ActionKey);
+
+    private static bool IsMutatingMethod(string method) =>
+        HttpMethods.IsPost(method)
+        || HttpMethods.IsPut(method)
+        || HttpMethods.IsPatch(method)
+        || HttpMethods.IsDelete(method);
+
+    private static string InferActor(HttpRequest request, string path)
+    {
+        string? explicitActor = ReadOptionalHeader(request, ActorHeaderName);
+        if (!string.IsNullOrWhiteSpace(explicitActor))
+        {
+            return OperatorActionRing.NormalizeActor(explicitActor);
+        }
+
+        if (path.StartsWith("/api/peer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "peer";
+        }
+
+        string userAgent = request.Headers.UserAgent.ToString();
+        if (userAgent.Contains("mcp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "mcp";
+        }
+
+        if (userAgent.Contains("ccar-cli", StringComparison.OrdinalIgnoreCase)
+            || userAgent.Contains("cli", StringComparison.OrdinalIgnoreCase))
+        {
+            return "cli";
+        }
+
+        if (request.Headers.ContainsKey("Origin")
+            || request.Headers.ContainsKey("Referer")
+            || request.Headers.ContainsKey(SameOriginMutationFilter.HeaderName))
+        {
+            return "ui";
+        }
+
+        return "auto";
+    }
+
+    private static string ResolveOutcome(int statusCode, Exception? unhandled)
+    {
+        if (unhandled is not null || statusCode >= StatusCodes.Status500InternalServerError)
+        {
+            return "error";
+        }
+
+        return statusCode >= StatusCodes.Status400BadRequest ? "refused" : "ok";
+    }
+
+    private static string BuildSummary(
+        string method,
+        string path,
+        int statusCode,
+        double elapsedMs,
+        Exception? unhandled)
+    {
+        string baseText = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{method} {path} -> {statusCode} ({elapsedMs:0.##}ms)");
+        return unhandled is null ? baseText : baseText + " [" + unhandled.GetType().Name + "]";
+    }
+
+    private static string? ReadOptionalHeader(HttpRequest request, string headerName)
+    {
+        if (!request.Headers.TryGetValue(headerName, out StringValues values) || values.Count == 0)
+        {
+            return null;
+        }
+
+        string raw = values.ToString().Trim();
+        return string.IsNullOrEmpty(raw) ? null : RollingJsonLogProvider.RedactSecrets(raw);
+    }
+
+    private static string ResolveTraceId(Activity? activity)
+    {
+        Activity? effective = activity ?? Activity.Current;
+        return effective is not null && effective.TraceId != default
+            ? effective.TraceId.ToString()
+            : string.Empty;
+    }
+
+    private static string ResolveSpanId(Activity? activity)
+    {
+        Activity? effective = activity ?? Activity.Current;
+        return effective is not null && effective.SpanId != default
+            ? effective.SpanId.ToString()
+            : string.Empty;
+    }
+
+    private static string FormatTraceParent(Activity? activity, string traceId, string spanId)
+    {
+        Activity? effective = activity ?? Activity.Current;
+        if (effective is not null
+            && !string.IsNullOrEmpty(effective.Id)
+            && effective.Id.StartsWith("00-", StringComparison.Ordinal))
+        {
+            return effective.Id;
+        }
+
+        if (string.IsNullOrEmpty(traceId) || string.IsNullOrEmpty(spanId))
+        {
+            return string.Empty;
+        }
+
+        string flags = effective is { Recorded: true } ? "01" : "00";
+        return "00-" + traceId + "-" + spanId + "-" + flags;
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "HTTP mutation method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
+    private partial void LogMutatingRequest(
+        string method,
+        string path,
+        int status,
+        double elapsedMs,
+        string traceId,
+        string spanId,
+        string actionKey);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "HTTP slow read method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
+    private partial void LogSlowReadRequest(
+        string method,
+        string path,
+        int status,
+        double elapsedMs,
+        string traceId,
+        string spanId,
+        string actionKey);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "HTTP client error method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
+    private partial void LogClientErrorRequest(
+        string method,
+        string path,
+        int status,
+        double elapsedMs,
+        string traceId,
+        string spanId,
+        string actionKey);
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "HTTP server error method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
+    private partial void LogServerErrorRequest(
+        string method,
+        string path,
+        int status,
+        double elapsedMs,
+        string traceId,
+        string spanId,
+        string actionKey);
+}

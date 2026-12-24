@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -32,6 +34,8 @@ internal static partial class RosterEndpoints
 
         routes.MapGet("/api/lane-history", static async (
             string? since,
+            int? limit,
+            string? cursor,
             RosterFile rosterFile,
             CancellationToken cancellationToken) =>
         {
@@ -46,8 +50,13 @@ internal static partial class RosterEndpoints
                 from = parsedSince;
             }
 
-            IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
-            return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
+            if (limit is null && cursor is null)
+            {
+                IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
+                return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
+            }
+
+            return await ReadPagedLaneHistoryAsync(from, limit, cursor, rosterFile, cancellationToken);
         });
 
         mutations.MapPatch("/accounts/{email}", static (
@@ -100,6 +109,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = directory.Error });
         }
 
+        Result<bool?, string> acknowledgeSharedBrowserProfile = ParseOptionalBool(body, "acknowledgeSharedBrowserProfile");
+        if (acknowledgeSharedBrowserProfile.IsFailure)
+        {
+            return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
+        }
+
         (SubscriptionTierVerdict verdict, string? reason) = await JudgeAsync(email, services, cancellationToken);
         if (verdict == SubscriptionTierVerdict.Refused)
         {
@@ -113,7 +128,8 @@ internal static partial class RosterEndpoints
             browser.Value,
             directory.Value,
             Paused: false,
-            Text(body, "notes"));
+            Text(body, "notes"),
+            AcknowledgeSharedBrowserProfile: acknowledgeSharedBrowserProfile.Value ?? false);
         bool added = false;
         await services.RosterFile.UpdateAsync(
             roster =>
@@ -420,6 +436,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = apiCreditExhausted.Error });
         }
 
+        Result<bool?, string> acknowledgeSharedBrowserProfile = ParseOptionalBool(body, "acknowledgeSharedBrowserProfile");
+        if (acknowledgeSharedBrowserProfile.IsFailure)
+        {
+            return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
+        }
+
         RosterEdit edit = new(
             body,
             browser.Value,
@@ -429,7 +451,8 @@ internal static partial class RosterEndpoints
             ciRoles.Value,
             removeCiRoles.Value,
             apiCreditResetDay.Value,
-            apiCreditExhausted.Value);
+            apiCreditExhausted.Value,
+            acknowledgeSharedBrowserProfile.Value);
         IResult? refusal = null;
         RosterEntry? updated = null;
         DateTimeOffset now = services.Clock.GetUtcNow();
@@ -473,7 +496,8 @@ internal static partial class RosterEndpoints
         IReadOnlyList<CiRoleAssignment>? CiRoles,
         IReadOnlyList<CiRole> RemovedCiRoles,
         int? ApiCreditResetDay,
-        bool? ApiCreditExhausted)
+        bool? ApiCreditExhausted,
+        bool? AcknowledgeSharedBrowserProfile)
     {
         public bool Names(string property) => Body.ContainsKey(property);
 
@@ -521,6 +545,9 @@ internal static partial class RosterEndpoints
             Alias = edit.Names("alias") ? Text(edit.Body, "alias") : existing.Alias,
             Browser = edit.Names("browser") ? edit.Browser : existing.Browser,
             BrowserProfileDirectory = edit.Names("browserProfileDirectory") ? edit.BrowserProfileDirectory : existing.BrowserProfileDirectory,
+            AcknowledgeSharedBrowserProfile = edit.Names("acknowledgeSharedBrowserProfile")
+                ? edit.AcknowledgeSharedBrowserProfile ?? false
+                : existing.AcknowledgeSharedBrowserProfile,
             Paused = Flag(edit.Body, "paused") ?? existing.Paused,
             Notes = edit.Names("notes") ? Text(edit.Body, "notes") : existing.Notes,
             CiTokenGeneratedOn = date,
@@ -869,6 +896,120 @@ internal static partial class RosterEndpoints
 
     private static bool? Flag(JsonObject body, string key) =>
         body[key] is JsonValue value && value.TryGetValue(out bool flag) ? flag : null;
+
+    private const int DefaultLaneHistoryPageLimit = 50;
+    private const int MinLaneHistoryPageLimit = 1;
+    private const int MaxLaneHistoryPageLimit = 200;
+
+    private static async Task<IResult> ReadPagedLaneHistoryAsync(
+        DateTimeOffset? since,
+        int? limit,
+        string? cursor,
+        RosterFile rosterFile,
+        CancellationToken cancellationToken)
+    {
+        if (limit is int requested && (requested < MinLaneHistoryPageLimit || requested > MaxLaneHistoryPageLimit))
+        {
+            return Results.BadRequest(new { error = "limit must be between 1 and 200" });
+        }
+
+        int pageLimit = limit ?? DefaultLaneHistoryPageLimit;
+        DateTimeOffset? effectiveSince = since;
+        string? effectiveAfterKey = null;
+
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            if (!TryDecodeLaneHistoryCursor(cursor, out DateTimeOffset cursorAt, out string? cursorAfterKey))
+            {
+                return Results.BadRequest(new { error = "cursor is invalid" });
+            }
+
+            if (effectiveSince is null || cursorAt >= effectiveSince.Value)
+            {
+                effectiveSince = cursorAt;
+                effectiveAfterKey = cursorAfterKey;
+            }
+        }
+
+        LaneHistoryBatch batch = await rosterFile.History.ReadSinceAsync(
+            effectiveSince,
+            maxBytes: int.MaxValue / 2,
+            cancellationToken,
+            afterKey: effectiveAfterKey);
+
+        bool hasMore = batch.HasMore || batch.Entries.Count > pageLimit;
+        List<LaneHistoryEntry> page = [.. batch.Entries.Take(pageLimit)];
+        string? nextCursor = null;
+        if (hasMore && page.Count > 0)
+        {
+            LaneHistoryEntry last = page[^1];
+            LaneHistoryBatch pageBatch = new(page, last.At, HasMore: true, EstimatedBytes: 0, NextAfterKey: last.DeduplicationKey());
+            nextCursor = EncodeLaneHistoryCursor(pageBatch);
+        }
+
+        return Results.Ok(new JsonObject
+        {
+            ["entries"] = new JsonArray([.. page.Select(static entry => (JsonNode)entry.ToJson())]),
+            ["nextCursor"] = nextCursor,
+            ["hasMore"] = hasMore,
+        });
+    }
+
+    private static string? EncodeLaneHistoryCursor(LaneHistoryBatch batch)
+    {
+        if (batch.NextCursor is not DateTimeOffset nextAt)
+        {
+            return null;
+        }
+
+        JsonObject payload = new()
+        {
+            ["at"] = nextAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            ["afterKey"] = batch.NextAfterKey,
+        };
+        byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    private static bool TryDecodeLaneHistoryCursor(string token, out DateTimeOffset at, out string? afterKey)
+    {
+        at = default;
+        afterKey = null;
+        try
+        {
+            string padded = token.Trim().Replace('-', '+').Replace('_', '/');
+            int remainder = padded.Length % 4;
+            if (remainder == 1)
+            {
+                return false;
+            }
+
+            if (remainder > 0)
+            {
+                padded = padded.PadRight(padded.Length + (4 - remainder), '=');
+            }
+
+            byte[] bytes = Convert.FromBase64String(padded);
+            if (JsonNode.Parse(bytes) is not JsonObject obj
+                || obj["at"] is not JsonValue atVal
+                || !atVal.TryGetValue(out string? atText)
+                || !DateTimeOffset.TryParse(atText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out at))
+            {
+                return false;
+            }
+
+            if (obj["afterKey"] is JsonValue keyVal && keyVal.TryGetValue(out string? keyText) && !string.IsNullOrWhiteSpace(keyText))
+            {
+                afterKey = keyText;
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is FormatException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "logout for {Account} completed")]
     private static partial void LogLogoutCompleted(ILogger logger, string account);
