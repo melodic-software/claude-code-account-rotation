@@ -1,18 +1,18 @@
-enabled: true
-globs: ["*.cs", "*.csproj", "*.slnx", "*.props", "*.targets"]
-anchor: "ClaudeCodeAccountRotation.slnx at the repository root"
-project-discovery: []
-build-cmd: "dotnet restore ClaudeCodeAccountRotation.slnx --locked-mode && dotnet build ClaudeCodeAccountRotation.slnx -c Release --no-restore"
 test-cmd: "CCAR_REQUIRE_REAL_CLI_TESTS=1 dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build"
-check-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx --verify-no-changes"
-fix-cmd: "dotnet format whitespace ClaudeCodeAccountRotation.slnx"
-code-fix-cmd: null
-opt-in: ".editorconfig at the repository root"
-install-hint: "the .NET SDK global.json names (11.0.101, rollForward latestPatch): https://dot.net; real-CLI tests also need node and claude on PATH"
-tool-pin:
-  dotnet-sdk: "11.0.101"
+requires:
+  test-cmd:
+    - name: Node.js
+      probe: "command -v node"
+      hint: "install the version that .node-version names (https://nodejs.org)"
+    - name: the Claude Code CLI
+      probe: "command -v claude"
+      hint: "https://code.claude.com/docs/en/setup"
 gates:
   - name: linux-publish-smoke
-    cmd: "if [ \"$(uname -s)\" = Linux ]; then bash eng/smoke-linux-publish.sh; else echo 'linux-publish-smoke: skipped, Linux only as in CI'; fi"
+    cmd: "if [ \"$(uname -s)\" = Linux ]; then bash eng/smoke-linux-publish.sh; else echo 'linux-publish-smoke: skipped, it runs only on Linux'; fi"
     run-from: repo-root
-    remediation: "the linux-x64 publish no longer serves the follower dashboard; run bash eng/smoke-linux-publish.sh and read its output"
+    remediation: "The linux-x64 publish does not build or does not serve the follower dashboard. Correct the project setting or follower code that the script's last lines name. Not a fix: removing this gate or a check in eng/smoke-linux-publish.sh."
+    requires:
+      - name: Node.js
+        probe: "command -v node"
+        hint: "install the version that .node-version names (https://nodejs.org)"
