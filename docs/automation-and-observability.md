@@ -67,8 +67,9 @@ guard):
   rendered alerts, recent toasts, JS errors, and user actions).
 - `POST /api/telemetry/ui` — accepts a single allowlisted UI telemetry event or batch of up to 50
   events (same-origin guard required, 16 KiB payload cap).
-- `GET /api/events` — Server-Sent Events stream of `burn_now`, `ci_threshold_hit`, `ci_exhausted`,
-  `refresh_failed`, `peer_offline`, `ci_rotated`, `account_switched`, and `stop_failure` events.
+- `GET /api/events` — Server-Sent Events stream of every app event: the webhook event types listed
+  under `ciAutomation` below, internal events such as `quota_updated`, and `resync_required` when
+  missed events cannot be replayed.
 - `POST /api/events/stop-failure` — records a local Claude Code `StopFailure` hook notification and
   publishes an event (16 KiB payload cap).
 - `POST /api/refresh?wait=true`, `POST /api/accounts/{email}/refresh?wait=true`,
@@ -101,8 +102,7 @@ guard):
   `oauthCiAutoRotationEnabled: false`, `allowMcpSmartRotate: false`, `rotateThresholdPercent: 95`,
   `requeueLimitFailedRuns: true`, `avoidLocalLiveHolders: true`, `staleThresholdMinutes: 30`,
   `burnNowWindowHours: 36`, `webhookUrl: null`). `requeueLimitFailedRuns` applies after any
-  successful CI rotation (manual or automatic), while `apiKeyAutoRotationEnabled`,
-  `oauthCiAutoRotationEnabled`, and `allowMcpSmartRotate` all default to `false` (opt-in). MCP
+  successful CI rotation (manual or automatic). MCP
   `smart_rotate_ci` calls default `dryRun` to `true`, allowlist only schema-declared fields, and
   refuse non-dry-run writes unless `ciAutomation.allowMcpSmartRotate` is explicitly enabled.
   Editable live in the dashboard's **Theme & policy studio** drawer (which omits `webhookUrl` and
@@ -115,7 +115,7 @@ guard):
   `GET /api/diagnostics` (`webhookConfigured` / `webhookSource`) and the Fleet diagnostics panel
   without exposing the URL itself. Outbound webhooks emit only documented event types (`burn_now`,
   `ci_threshold_hit`, `ci_exhausted`, `refresh_failed`, `peer_offline`, `ci_rotated`,
-  `account_switched`, `stop_failure` — internal `quota_updated` events never leave the machine),
+  `account_switched`, `stop_failure` — internal events such as `quota_updated` are never sent),
   sending `{ id, type, timestamp, payload }` with account email fields (`account`, `targetAccount`,
   `nextCiPick`, `previousAccount`, `email`) and email addresses inside all string values
   recursively SHA-256 hashed (`sha256:<16-hex>`) by default unless
