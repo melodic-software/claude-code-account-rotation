@@ -368,7 +368,7 @@ internal static partial class AutomationEndpoints
 
     private static object BurnNowView(string email, IReadOnlyList<UsageLimit> limits, DateTimeOffset now)
     {
-        UsageLimit? weekly = limits.FirstOrDefault(l => l.Kind == LimitKind.WeeklyAll && !l.HasResetBy(now));
+        UsageLimit? weekly = OpenUsageLimits.Weekly(limits, now);
         return new
         {
             email,

@@ -31,15 +31,7 @@ internal sealed class AppTelemetry : IDisposable
 
         ActivitySource = new ActivitySource(SourceName, AppComposition.Version);
         Meter = new Meter(SourceName, AppComposition.Version);
-        _localActivityListener = new ActivityListener
-        {
-            ShouldListenTo = static source =>
-                string.Equals(source.Name, SourceName, StringComparison.Ordinal)
-                || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => _spanRingBuffer.Record(activity),
-        };
+        _localActivityListener = CreateListener(_spanRingBuffer.Record);
         ActivitySource.AddActivityListener(_localActivityListener);
 
         SwitchDurationMs = Meter.CreateHistogram<double>(
@@ -235,12 +227,22 @@ internal sealed class AppTelemetry : IDisposable
             description: "7-day attributed weekly quota delta percentage per CI role.");
     }
 
+    internal static ActivityListener CreateListener(Action<Activity> onStopped) => new()
+    {
+        ShouldListenTo = static source =>
+            string.Equals(source.Name, SourceName, StringComparison.Ordinal)
+            || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
+        Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+        SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
+        ActivityStopped = onStopped,
+    };
+
     private IEnumerable<Measurement<double>> ObserveWeeklyUsage(QuotaState quota, TimeProvider clock)
     {
         DateTimeOffset now = clock.GetUtcNow();
         foreach (UsageSnapshot snapshot in quota.AllLatest())
         {
-            UsageLimit? weekly = snapshot.Limits.FirstOrDefault(limit => limit.Kind == LimitKind.WeeklyAll && !limit.HasResetBy(now));
+            UsageLimit? weekly = OpenUsageLimits.Weekly(snapshot.Limits, now);
             if (weekly is not null)
             {
                 yield return new Measurement<double>(
