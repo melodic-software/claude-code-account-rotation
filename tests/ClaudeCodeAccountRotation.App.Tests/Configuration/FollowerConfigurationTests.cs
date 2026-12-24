@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
