@@ -1,12 +1,9 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -15,7 +12,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -73,7 +69,7 @@ internal sealed partial class QuotaRefresh
     private readonly AppTelemetry? _telemetry;
     private readonly AppEventBus? _eventBus;
     private readonly CiLaneAttributionStore? _attribution;
-    private readonly FleetHolderReader? _holderReader;
+    private readonly FleetHolderReader _holderReader;
 
     public QuotaRefresh(
         ICredentialPairStore pairs,
@@ -120,7 +116,6 @@ internal sealed partial class QuotaRefresh
         _logger = logger;
         _telemetry = calls.Telemetry;
         _eventBus = records.EventBus;
-
 
         if (_eventBus is not null)
         {
@@ -270,7 +265,7 @@ internal sealed partial class QuotaRefresh
 
         if (_notifier is not null)
         {
-            IReadOnlyList<FleetHolder> activeHolders = _holderReader is null ? [] : await _holderReader.ReadActiveHoldersAsync(stopping);
+            IReadOnlyList<FleetHolder> activeHolders = await _holderReader.ReadActiveHoldersAsync(stopping);
             var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
             await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, spareRules);
         }

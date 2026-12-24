@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -43,11 +45,16 @@ internal sealed class RefreshHarness : IDisposable
         Budget = new RefreshBudget(Clock);
         Cache = new UsageSnapshotCache(options);
         _peers = side is null ? null : new PeerRegistry([new Peer(side, null, ProfilesRoot)]);
+        FleetHolderReader holders = new(
+            ConfigurationDefaults.ForUser(Root, AppData, null),
+            stateFile,
+            NullLogger<FleetHolderReader>.Instance,
+            localPeers: _peers);
         Engine = new QuotaRefresh(
             Store,
             files,
             new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage),
-            new RefreshRecords(_roster, State, Cache, Budget),
+            new RefreshRecords(_roster, State, Cache, Budget, holders),
             new RefreshGate(Gate, Logins, Executor, Wait: GateWait),
             new RefreshPeers(_peers),
             RefreshLog);

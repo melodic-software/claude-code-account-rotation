@@ -6,7 +6,6 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -262,7 +261,7 @@ internal sealed partial class CiFailoverCoordinator(
             {
                 ActiveHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken),
                 Excluded = new HashSet<AccountEmail> { entry.Email },
-                ConflictPolicy = policy.AvoidLocalLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
+                ConflictPolicy = CiSpareRules.From(policy).Conflict,
             },
             cancellationToken);
         _ = signals.EventBus.Publish(eventType, new JsonObject
@@ -299,7 +298,7 @@ internal sealed partial class CiFailoverCoordinator(
             new CiAccountSearch(roster, now)
             {
                 ActiveHolders = activeHolders,
-                ConflictPolicy = avoidLive ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
+                ConflictPolicy = CiSpareRules.From(policy with { AvoidLocalLiveHolders = avoidLive }).Conflict,
             },
             keying.Value);
 

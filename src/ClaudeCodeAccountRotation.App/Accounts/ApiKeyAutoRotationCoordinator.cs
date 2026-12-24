@@ -3,11 +3,9 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -255,9 +253,9 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         IReadOnlyList<FleetHolder> activeHolders = holderReader is not null
             ? await holderReader.ReadActiveHoldersAsync(cancellationToken)
             : [];
-        ConflictPolicy conflictPolicy = (settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation).AvoidLocalLiveHolders
-            ? ConflictPolicy.AvoidLiveHolders
-            : ConflictPolicy.AllowOverlap;
+        ConflictPolicy conflictPolicy = CiSpareRules
+            .From(settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation)
+            .Conflict;
 
         Dictionary<AccountEmail, string> storedKeys = [];
         foreach (RosterEntry entry in roster.Entries)

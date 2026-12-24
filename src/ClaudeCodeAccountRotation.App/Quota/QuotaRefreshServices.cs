@@ -1,4 +1,3 @@
-using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
@@ -22,9 +21,9 @@ internal sealed record RefreshRecords(
     QuotaState State,
     UsageSnapshotCache Cache,
     RefreshBudget Budget,
+    FleetHolderReader HolderReader,
     CiLaneAttributionStore? Attribution = null,
     UsageAlertNotifier? Notifier = null,
-    FleetHolderReader? HolderReader = null,
     AppEventBus? EventBus = null);
 
 internal sealed record RefreshGate(
