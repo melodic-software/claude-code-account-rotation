@@ -32,9 +32,16 @@ public sealed class ImportCrashInjectionTests
         RefreshTokenFingerprint fa = await roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
         string configPath = WriteFollowerConfig(roots);
-        int port = FollowerProcess.FreePort();
 
-        bool killed = await RunUntilTheCrashAsync(roots, configPath, port, injection, fb);
+        JsonObject request = new()
+        {
+            ["email"] = IncomingEmail,
+            ["claimedPath"] = roots.ClaimedPath(IncomingEmail),
+            ["fingerprint"] = fb.Sha256Hex,
+            ["account"] = FollowerRoots.AccountJson(IncomingEmail),
+            ["exportPath"] = roots.ExportPath(OutgoingEmail),
+        };
+        bool killed = await FollowerProcess.CrashDuringImportAsync(configPath, injection, request, Token);
         killed.ShouldBeTrue("the injected step never killed the process");
 
         await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
@@ -72,40 +79,6 @@ public sealed class ImportCrashInjectionTests
         "Exported" or "Exported:before-journal" => false,
         _ => true,
     };
-
-    private static async Task<bool> RunUntilTheCrashAsync(
-        FollowerRoots roots,
-        string configPath,
-        int port,
-        string injection,
-        RefreshTokenFingerprint incoming)
-    {
-        await using FollowerProcess follower = await FollowerProcess.StartAsync(configPath, port, injection, Token);
-        using HttpClient client = follower.Client();
-        JsonObject request = new()
-        {
-            ["email"] = IncomingEmail,
-            ["claimedPath"] = roots.ClaimedPath(IncomingEmail),
-            ["fingerprint"] = incoming.Sha256Hex,
-            ["account"] = FollowerRoots.AccountJson(IncomingEmail),
-            ["exportPath"] = roots.ExportPath(OutgoingEmail),
-        };
-
-        using HttpResponseMessage? imported = await FollowerProcess.PostOrDieAsync(client, "/api/import", request, Token);
-        if (follower.HasExited || imported is null)
-        {
-            return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), Token) && follower.ExitCode != 0;
-        }
-
-        imported.IsSuccessStatusCode.ShouldBeTrue(await imported.Content.ReadAsStringAsync(Token));
-        using HttpResponseMessage? committed = await FollowerProcess.PostOrDieAsync(
-            client,
-            "/api/import/commit",
-            new JsonObject { ["email"] = IncomingEmail },
-            Token);
-        _ = committed;
-        return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), Token) && follower.ExitCode != 0;
-    }
 
     internal static string WriteFollowerConfig(FollowerRoots roots)
     {

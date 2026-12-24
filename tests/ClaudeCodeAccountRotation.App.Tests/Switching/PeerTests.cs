@@ -165,33 +165,21 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperKeepsThePreviousFollowerLogAndRefusesASymlink()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
-            string install = Path.Combine(root, "install");
-            string appData = Path.Combine(root, "appdata");
-            Directory.CreateDirectory(install);
-            Directory.CreateDirectory(appData);
-            string wrapper = Path.Combine(install, "claude-code-account-rotation-follower-log");
-            File.Copy(WrapperSource(), wrapper);
-            string binary = Path.Combine(install, "claude-code-account-rotation-linux-x64");
-            string argvPath = Path.Combine(root, "argv");
-            string witnessPath = Path.Combine(root, "witness");
-            string configPath = Path.Combine(root, "follower.json");
             const string Token = "should-not-be-logged";
             const string OneTimeCode = "one-time-code";
             JsonObject config = new()
             {
-                ["appDataDirectory"] = appData,
+                ["appDataDirectory"] = prepared.AppData,
                 ["refreshToken"] = Token,
                 ["oneTimeCode"] = OneTimeCode,
             };
-            await File.WriteAllTextAsync(configPath, config.ToJsonString(), TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(binary, "first line", argvPath, witnessPath, TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(prepared.ConfigPath, config.ToJsonString(), TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(prepared.Binary, "first line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun first = await RunWrapperAsync(wrapper, configPath, TestContext.Current.CancellationToken);
-            string logPath = Path.Combine(appData, "follower.log");
+            WrapperRun first = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
+            string logPath = Path.Combine(prepared.AppData, "follower.log");
             string firstLog = await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken);
 
             first.ExitCode.ShouldBe(0);
@@ -200,11 +188,11 @@ public sealed class PeerTests
             firstLog.ShouldNotContain(OneTimeCode);
             first.Output.ShouldNotContain(Token);
             first.Output.ShouldNotContain(OneTimeCode);
-            (await File.ReadAllTextAsync(argvPath, TestContext.Current.CancellationToken))
-                .ShouldBe("--port\n48212\n--config\n" + configPath + "\n");
+            (await File.ReadAllTextAsync(prepared.ArgvPath, TestContext.Current.CancellationToken))
+                .ShouldBe("--port\n48212\n--config\n" + prepared.ConfigPath + "\n");
 
-            await WriteSiblingBinaryAsync(binary, "second line", argvPath, witnessPath, TestContext.Current.CancellationToken);
-            WrapperRun second = await RunWrapperAsync(wrapper, configPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(prepared.Binary, "second line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
             string secondLog = await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken);
 
             second.ExitCode.ShouldBe(0);
@@ -213,101 +201,68 @@ public sealed class PeerTests
                 .ShouldBe("first line\n");
 
             File.Delete(logPath);
-            string secret = Path.Combine(root, "secret");
+            string secret = Path.Combine(prepared.Root, "secret");
             await File.WriteAllTextAsync(secret, "untouched\n", TestContext.Current.CancellationToken);
             File.CreateSymbolicLink(logPath, secret);
-            int runsBefore = WitnessRuns(witnessPath);
-            await WriteSiblingBinaryAsync(binary, "third line", argvPath, witnessPath, TestContext.Current.CancellationToken);
-            WrapperRun refused = await RunWrapperAsync(wrapper, configPath, TestContext.Current.CancellationToken);
+            int runsBefore = WitnessRuns(prepared.WitnessPath);
+            await WriteSiblingBinaryAsync(prepared.Binary, "third line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            WrapperRun refused = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
 
             refused.ExitCode.ShouldNotBe(0);
             refused.Output.ShouldBe("follower-log: refusing to follow a symlink at follower.log\n");
             (await File.ReadAllTextAsync(secret, TestContext.Current.CancellationToken)).ShouldBe("untouched\n");
             new FileInfo(logPath).LinkTarget.ShouldNotBeNull();
-            WitnessRuns(witnessPath).ShouldBe(runsBefore);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
+            WitnessRuns(prepared.WitnessPath).ShouldBe(runsBefore);
         }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperRunsTheNamedFollowerRatherThanASibling()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
-            string install = Path.Combine(root, "install");
-            string appData = Path.Combine(root, "appdata");
-            Directory.CreateDirectory(install);
-            Directory.CreateDirectory(appData);
-            string wrapper = Path.Combine(install, "claude-code-account-rotation-follower-log");
-            File.Copy(WrapperSource(), wrapper);
-            string decoy = Path.Combine(install, "claude-code-account-rotation-linux-x64");
-            string named = Path.Combine(install, "custom follower");
-            string argvPath = Path.Combine(root, "argv");
-            string witnessPath = Path.Combine(root, "witness");
-            string configPath = Path.Combine(root, "follower.json");
-            await File.WriteAllTextAsync(
-                configPath,
-                "{\"appDataDirectory\":\"" + appData + "\"}",
-                TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(decoy, "wrong binary", argvPath, witnessPath, TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(named, "named binary", argvPath, witnessPath, TestContext.Current.CancellationToken);
+            string named = Path.Combine(prepared.Install, "custom follower");
+            await WriteSiblingBinaryAsync(prepared.Binary, "wrong binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(named, "named binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun run = await RunWrapperAsync(wrapper, configPath, TestContext.Current.CancellationToken, named);
+            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, named);
 
             run.ExitCode.ShouldBe(0);
-            (await File.ReadAllTextAsync(Path.Combine(appData, "follower.log"), TestContext.Current.CancellationToken))
+            (await File.ReadAllTextAsync(Path.Combine(prepared.AppData, "follower.log"), TestContext.Current.CancellationToken))
                 .ShouldBe("named binary\n");
-            (await File.ReadAllTextAsync(argvPath, TestContext.Current.CancellationToken))
-                .ShouldBe("--port\n48212\n--config\n" + configPath + "\n");
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
+            (await File.ReadAllTextAsync(prepared.ArgvPath, TestContext.Current.CancellationToken))
+                .ShouldBe("--port\n48212\n--config\n" + prepared.ConfigPath + "\n");
         }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOmittedOrNullAppDataDirectoryUsesThePlatformDefault()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
-            string install = Path.Combine(root, "install");
-            string xdg = Path.Combine(root, "xdg");
-            string home = Path.Combine(root, "home");
-            Directory.CreateDirectory(install);
+            string xdg = Path.Combine(prepared.Root, "xdg");
+            string home = Path.Combine(prepared.Root, "home");
             Directory.CreateDirectory(xdg);
             Directory.CreateDirectory(home);
-            string wrapper = Path.Combine(install, "claude-code-account-rotation-follower-log");
-            File.Copy(WrapperSource(), wrapper);
-            string binary = Path.Combine(install, "claude-code-account-rotation");
-            string argvPath = Path.Combine(root, "argv");
-            string witnessPath = Path.Combine(root, "witness");
-            await WriteSiblingBinaryAsync(binary, "started", argvPath, witnessPath, TestContext.Current.CancellationToken);
+            string binary = Path.Combine(prepared.Install, "claude-code-account-rotation");
+            await WriteSiblingBinaryAsync(binary, "started", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             string logPath = Path.Combine(xdg, "claude-code-account-rotation", "follower.log");
 
             string?[] documents = ["{\"role\":\"follower\"}", "{\"appDataDirectory\":null}", "{\"appDataDirectory\":\"  \"}", null];
             foreach (string? document in documents)
             {
-                string configPath = Path.Combine(root, "follower.json");
                 if (document is null)
                 {
-                    File.Delete(configPath);
+                    File.Delete(prepared.ConfigPath);
                 }
                 else
                 {
-                    await File.WriteAllTextAsync(configPath, document, TestContext.Current.CancellationToken);
+                    await File.WriteAllTextAsync(prepared.ConfigPath, document, TestContext.Current.CancellationToken);
                 }
 
                 WrapperRun run = await RunWrapperAsync(
-                    wrapper,
-                    configPath,
+                    prepared.Wrapper,
+                    prepared.ConfigPath,
                     TestContext.Current.CancellationToken,
                     home: home,
                     xdgDataHome: xdg);
@@ -317,51 +272,33 @@ public sealed class PeerTests
                 Directory.Exists(Path.Combine(home, ".local")).ShouldBeFalse();
             }
         }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnEscapedAppDataDirectoryIsDecoded()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
-            string install = Path.Combine(root, "install");
-            Directory.CreateDirectory(install);
-            string appData = Path.Combine(root, "app&data");
-            string wrapper = Path.Combine(install, "claude-code-account-rotation-follower-log");
-            File.Copy(WrapperSource(), wrapper);
-            string binary = Path.Combine(install, "claude-code-account-rotation");
-            string argvPath = Path.Combine(root, "argv");
-            string witnessPath = Path.Combine(root, "witness");
-            string configPath = Path.Combine(root, "follower.json");
+            string appData = Path.Combine(prepared.Root, "app&data");
+            string binary = Path.Combine(prepared.Install, "claude-code-account-rotation");
             await File.WriteAllTextAsync(
-                configPath,
+                prepared.ConfigPath,
                 "{\"appDataDirectory\":\"" + appData.Replace("&", "\\u0026", StringComparison.Ordinal) + "\"}",
                 TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(binary, "decoded", argvPath, witnessPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(binary, "decoded", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun run = await RunWrapperAsync(wrapper, configPath, TestContext.Current.CancellationToken);
+            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
 
             run.ExitCode.ShouldBe(0);
             (await File.ReadAllTextAsync(Path.Combine(appData, "follower.log"), TestContext.Current.CancellationToken))
                 .ShouldBe("decoded\n");
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
         }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASecondStartLeavesTheFirstLogsBytesInThePreviousFile()
     {
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
             string logPath = Path.Combine(prepared.AppData, "follower.log");
             await WriteSiblingBinaryAsync(prepared.Binary, "first line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
@@ -379,17 +316,12 @@ public sealed class PeerTests
             (await File.ReadAllTextAsync(logPath + ".1", TestContext.Current.CancellationToken)).ShouldBe("first line\n");
             File.Exists(logPath + ".2").ShouldBeFalse();
         }
-        finally
-        {
-            Directory.Delete(prepared.Root, recursive: true);
-        }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ShiftingDropsTheOldestOnceThePreviousChainIsFull()
     {
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
             string logPath = Path.Combine(prepared.AppData, "follower.log");
             await File.WriteAllTextAsync(logPath, "gen0\n", TestContext.Current.CancellationToken);
@@ -425,18 +357,13 @@ public sealed class PeerTests
             (await File.ReadAllTextAsync(logPath + ".2", TestContext.Current.CancellationToken)).ShouldBe("one\n");
             File.Exists(logPath + ".3").ShouldBeFalse();
         }
-        finally
-        {
-            Directory.Delete(prepared.Root, recursive: true);
-        }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOversizedPreviousFileIsRemovedWhileTheLogJustRotatedRemains()
     {
         const int OneMebibyte = 1048576;
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
             string logPath = Path.Combine(prepared.AppData, "follower.log");
             byte[] justEnded = new byte[OneMebibyte + 1];
@@ -501,17 +428,12 @@ public sealed class PeerTests
             File.Exists(logPath + ".2").ShouldBeFalse();
             File.Exists(logPath + ".3").ShouldBeFalse();
         }
-        finally
-        {
-            Directory.Delete(prepared.Root, recursive: true);
-        }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASymlinkAtFollowerLogOrAPreviousGenerationIsRefused()
     {
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
             await File.WriteAllTextAsync(prepared.WitnessPath, string.Empty, TestContext.Current.CancellationToken);
             await WriteSiblingBinaryAsync(prepared.Binary, "should-not-run", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
@@ -544,16 +466,12 @@ public sealed class PeerTests
                 }
             }
         }
-        finally
-        {
-            Directory.Delete(prepared.Root, recursive: true);
-        }
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ALiveFollowerKeepsItsLogAndADeadLockIsTaken()
     {
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
+        using PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
         Process? holding = null;
         try
         {
@@ -606,8 +524,6 @@ public sealed class PeerTests
 
                 holding.Dispose();
             }
-
-            Directory.Delete(prepared.Root, recursive: true);
         }
     }
 
@@ -615,8 +531,7 @@ public sealed class PeerTests
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AMkdirThatReportsSuccessOnAHeldLockDoesNotTakeIt()
     {
-        PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken);
-        try
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
             string lockDirectory = Path.Combine(prepared.AppData, "follower.lock");
             string lockPid = Path.Combine(lockDirectory, "pid");
@@ -637,22 +552,23 @@ public sealed class PeerTests
             (await File.ReadAllTextAsync(lockPid, TestContext.Current.CancellationToken)).Trim().ShouldBe(holder);
             File.Exists(prepared.WitnessPath).ShouldBeFalse();
         }
-        finally
-        {
-            Directory.Delete(prepared.Root, recursive: true);
-        }
     }
 
     private static readonly string[] _logNames = ["follower.log", "follower.log.1", "follower.log.2", "follower.log.3"];
 
-    private readonly record struct PreparedWrapper(
+    private sealed record PreparedWrapper(
         string Root,
         string AppData,
         string Wrapper,
         string Binary,
         string ArgvPath,
         string WitnessPath,
-        string ConfigPath);
+        string ConfigPath) : IDisposable
+    {
+        public string Install => Path.GetDirectoryName(Wrapper)!;
+
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
 
     private static async Task<PreparedWrapper> PrepareWrapperAsync(CancellationToken cancellationToken)
     {
@@ -686,15 +602,19 @@ public sealed class PeerTests
     private static int WitnessRuns(string witnessPath) =>
         File.ReadAllText(witnessPath).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
 
-    private static async Task WriteHoldingBinaryAsync(string path, string witnessPath, CancellationToken cancellationToken)
+    private static Task WriteHoldingBinaryAsync(string path, string witnessPath, CancellationToken cancellationToken) =>
+        WriteScriptAsync(
+            path,
+            [
+                "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
+                "printf '%s\\n' held",
+                "exec sleep 300",
+            ],
+            cancellationToken);
+
+    private static async Task WriteScriptAsync(string path, string[] commands, CancellationToken cancellationToken)
     {
-        string script = string.Join(
-            '\n',
-            "#!/bin/sh",
-            "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
-            "printf '%s\\n' held",
-            "exec sleep 300",
-            "");
+        string script = string.Join('\n', ["#!/bin/sh", .. commands, ""]);
         await File.WriteAllTextAsync(path, script, cancellationToken);
         if (OperatingSystem.IsLinux())
         {
@@ -702,7 +622,7 @@ public sealed class PeerTests
         }
     }
 
-    private static Process StartWrapper(string wrapper, string configPath)
+    private static ProcessStartInfo WrapperStartInfo(string wrapper, string configPath, string? follower = null)
     {
         ProcessStartInfo start = new("/bin/sh")
         {
@@ -712,11 +632,22 @@ public sealed class PeerTests
             WorkingDirectory = Path.GetDirectoryName(wrapper)!,
         };
         start.ArgumentList.Add(wrapper);
+        if (follower is not null)
+        {
+            start.ArgumentList.Add("--follower");
+            start.ArgumentList.Add(follower);
+        }
+
         start.ArgumentList.Add("--port");
         start.ArgumentList.Add("48212");
         start.ArgumentList.Add("--config");
         start.ArgumentList.Add(configPath);
-        Process process = Process.Start(start) ?? throw new InvalidOperationException("/bin/sh did not start");
+        return start;
+    }
+
+    private static Process StartWrapper(string wrapper, string configPath)
+    {
+        Process process = Process.Start(WrapperStartInfo(wrapper, configPath)) ?? throw new InvalidOperationException("/bin/sh did not start");
         _ = process.StandardOutput.ReadToEndAsync();
         _ = process.StandardError.ReadToEndAsync();
         return process;
@@ -743,21 +674,15 @@ public sealed class PeerTests
         throw new TimeoutException("the follower log did not contain the expected line");
     }
 
-    private static async Task WriteSiblingBinaryAsync(string path, string line, string argvPath, string witnessPath, CancellationToken cancellationToken)
-    {
-        string script = string.Join(
-            '\n',
-            "#!/bin/sh",
-            "printf '%s\\n' \"$@\" > " + QuoteForSh(argvPath),
-            "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
-            "printf '%s\\n' " + QuoteForSh(line),
-            "");
-        await File.WriteAllTextAsync(path, script, cancellationToken);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-    }
+    private static Task WriteSiblingBinaryAsync(string path, string line, string argvPath, string witnessPath, CancellationToken cancellationToken) =>
+        WriteScriptAsync(
+            path,
+            [
+                "printf '%s\\n' \"$@\" > " + QuoteForSh(argvPath),
+                "printf '%s\\n' ran >> " + QuoteForSh(witnessPath),
+                "printf '%s\\n' " + QuoteForSh(line),
+            ],
+            cancellationToken);
 
     private static async Task<WrapperRun> RunWrapperAsync(
         string wrapper,
@@ -768,13 +693,7 @@ public sealed class PeerTests
         string? xdgDataHome = null,
         string? pathPrefix = null)
     {
-        ProcessStartInfo start = new("/bin/sh")
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = Path.GetDirectoryName(wrapper)!,
-        };
+        ProcessStartInfo start = WrapperStartInfo(wrapper, configPath, follower);
         if (pathPrefix is not null)
         {
             start.Environment["PATH"] = pathPrefix + ":" + Environment.GetEnvironmentVariable("PATH");
@@ -789,18 +708,6 @@ public sealed class PeerTests
         {
             start.Environment["XDG_DATA_HOME"] = xdgDataHome;
         }
-
-        start.ArgumentList.Add(wrapper);
-        if (follower is not null)
-        {
-            start.ArgumentList.Add("--follower");
-            start.ArgumentList.Add(follower);
-        }
-
-        start.ArgumentList.Add("--port");
-        start.ArgumentList.Add("48212");
-        start.ArgumentList.Add("--config");
-        start.ArgumentList.Add(configPath);
 
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("/bin/sh did not start");
         Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);

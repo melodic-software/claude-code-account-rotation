@@ -103,7 +103,7 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return lines[1].Trim();
     }
 
-    public static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
+    private static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
     {
         using StringContent content = new(body.ToJsonString(), Encoding.UTF8, "application/json");
         try
@@ -120,7 +120,22 @@ internal sealed class FollowerProcess : IAsyncDisposable
         }
     }
 
-    public async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
+    public static async Task<bool> CrashDuringImportAsync(string configPath, string injection, JsonObject request, CancellationToken cancellationToken)
+    {
+        await using FollowerProcess follower = await StartAsync(configPath, FreePort(), injection, cancellationToken);
+        using HttpClient client = follower.Client();
+        using HttpResponseMessage? imported = await PostOrDieAsync(client, "/api/import", request, cancellationToken);
+        if (!follower.HasExited && imported is not null)
+        {
+            imported.IsSuccessStatusCode.ShouldBeTrue(await imported.Content.ReadAsStringAsync(cancellationToken));
+            JsonObject commit = new() { ["email"] = request["email"]!.DeepClone() };
+            (await PostOrDieAsync(client, "/api/import/commit", commit, cancellationToken))?.Dispose();
+        }
+
+        return await follower.WaitForExitAsync(TimeSpan.FromSeconds(20), cancellationToken) && follower.ExitCode != 0;
+    }
+
+    private async Task<bool> WaitForExitAsync(TimeSpan bound, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(bound);
