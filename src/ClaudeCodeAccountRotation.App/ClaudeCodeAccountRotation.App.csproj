@@ -10,6 +10,11 @@
     <!-- The LibraryImport source generator requires AllowUnsafeBlocks (SYSLIB1062).
          https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- IDE0005 reports on build only when the documentation file is generated:
+         https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/style-rules/ide0005 -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PublishDocumentationFile>false</PublishDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);IDE0005</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
