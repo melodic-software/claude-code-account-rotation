@@ -67,7 +67,7 @@ public sealed class DetachedLeaderTests : IDisposable
     [Fact]
     public async Task AChildThatExitsFailsWithItsExitCode()
     {
-        _child.Code = 1;
+        _child.ExitCode = 1;
         Result<(string Url, string Token), string> result = await StartAsync(static (_, _, _) => Task.FromResult(false));
 
         result.IsFailure.ShouldBeTrue();
@@ -77,7 +77,7 @@ public sealed class DetachedLeaderTests : IDisposable
     [Fact]
     public async Task AChildThatLostTheLockToAnotherLaunchOpensTheLeaderThatWon()
     {
-        _child.Code = 1;
+        _child.ExitCode = 1;
         WriteInstanceFile("http://127.0.0.1:50123");
 
         Result<(string Url, string Token), string> result = await StartAsync(static (_, token, _) => Task.FromResult(token == Token));
@@ -94,7 +94,7 @@ public sealed class DetachedLeaderTests : IDisposable
         Result<(string Url, string Token), string> result = await StartAsync((_, _, _) =>
         {
             probes++;
-            _child.Code = 3;
+            _child.ExitCode = 3;
             return Task.FromResult(false);
         });
 
@@ -168,15 +168,13 @@ public sealed class DetachedLeaderTests : IDisposable
 
     private sealed class FakeChild : ILeaderChild
     {
-        public int? Code { get; set; }
+        public int? ExitCode { get; set; }
 
         public bool Stops { get; set; } = true;
 
         public bool StopRequested { get; private set; }
 
         public bool Disposed { get; private set; }
-
-        public int? ExitCode => Code;
 
         public int Id => 4242;
 

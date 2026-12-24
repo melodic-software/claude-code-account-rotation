@@ -22,7 +22,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
@@ -264,8 +263,6 @@ public sealed class CrossOsFleetDecouplingTests
     {
         await using FollowerAppFactory winWslFollower = new();
         SideEndpointTests.PeerLink wslLink = new();
-        AppFactory winStyleHost = new(sharedStore: true, profilesRoot: winWslFollower.Roots.Store, peerStorePath: winWslFollower.Roots.Store);
-        using HttpClient toWsl = winWslFollower.CreateDefaultClient(wslLink);
 
         SideName simulatedMacSide = new("macos");
         await using FollowerAppFactory macSideFollower = new();
@@ -280,12 +277,10 @@ public sealed class CrossOsFleetDecouplingTests
         using HttpClient toMacSide = macSideFollower.CreateDefaultClient(macLink);
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
-                new PeerRegistry([new Peer(new HttpPeerRotationInstance(SideName.Wsl, toWsl), null, winWslFollower.Roots.Store)]))),
             laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
                 new PeerRegistry([new Peer(new HttpPeerRotationInstance(simulatedMacSide, toMacSide), null, macSideFollower.Roots.Store)]))),
             laptopFactory: macStyleHost,
-            desktopFactory: winStyleHost);
+            desktopFactory: SideEndpointTests.LeaderOver(winWslFollower, wslLink));
 
         RemotePeerRegistry desktopPeers = mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>();
         RemotePeerRegistry laptopPeers = mesh.Laptop.Services.GetRequiredService<RemotePeerRegistry>();
@@ -315,11 +310,8 @@ public sealed class CrossOsFleetDecouplingTests
         await mesh.Laptop.WriteStateFileAsync(macNativeEmail, Token);
         await mesh.Laptop.ParkedProfileAsync(BetaEmail, "refresh-mac-beta", Token);
         await macSideFollower.Roots.WriteLiveAsync(AlphaEmail, "refresh-mac-side-alpha", Token);
-        string macAlphaSlot = Path.Combine(macSideFollower.Roots.Store, AlphaEmail);
-        Directory.CreateDirectory(macAlphaSlot);
-        await File.WriteAllTextAsync(Path.Combine(macAlphaSlot, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(AlphaEmail).ToJsonString(), Token);
-        await HolderRecordFile.WriteAsync(
-            macAlphaSlot,
+        _ = await mesh.Laptop.HeldProfileAsync(
+            AlphaEmail,
             new HolderRecord(simulatedMacSide, CredentialFiles.Pair("refresh-mac-side-alpha").Fingerprint, mesh.Laptop.Clock.GetUtcNow()),
             Token);
 
@@ -338,11 +330,8 @@ public sealed class CrossOsFleetDecouplingTests
         await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-desk-beta", Token);
         await mesh.Desktop.ParkedProfileAsync("gamma@example.com", "refresh-desk-gamma", Token);
         await winWslFollower.Roots.WriteLiveAsync(AlphaEmail, "refresh-wsl-alpha", Token);
-        string wslAlphaSlot = Path.Combine(winWslFollower.Roots.Store, AlphaEmail);
-        Directory.CreateDirectory(wslAlphaSlot);
-        await File.WriteAllTextAsync(Path.Combine(wslAlphaSlot, ProfileFolderStore.ProfileFileName), AppFactory.AccountJson(AlphaEmail).ToJsonString(), Token);
-        await HolderRecordFile.WriteAsync(
-            wslAlphaSlot,
+        _ = await mesh.Desktop.HeldProfileAsync(
+            AlphaEmail,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-wsl-alpha").Fingerprint, mesh.Desktop.Clock.GetUtcNow()),
             Token);
         mesh.Desktop.Cli.Email = BetaEmail;
@@ -432,17 +421,8 @@ public sealed class CrossOsFleetDecouplingTests
 
         MachineId macId = MachineId.Parse("mac-01").Value;
         MachineId linuxId = MachineId.Parse("linux-01").Value;
-        RemotePeerConfiguration offlineMac = new(
-            macId,
-            "MacBook",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://100.64.0.31:48215/"), macKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [new SideName("macos")], RemotePeerPolicy.DefaultCommitBudget));
-        RemotePeerConfiguration pausedLinux = new(
-            linuxId,
-            "Build Box",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://100.64.0.32:48215/"), linuxKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [new SideName("linux")], RemotePeerPolicy.DefaultCommitBudget),
-            Paused: true);
+        RemotePeerConfiguration offlineMac = MakePeer(macId, "MacBook", "https://100.64.0.31:48215/", macKeys, "macos");
+        RemotePeerConfiguration pausedLinux = MakePeer(linuxId, "Build Box", "https://100.64.0.32:48215/", linuxKeys, "linux") with { Paused = true };
 
         factory.Overrides = services =>
         {
@@ -526,7 +506,7 @@ public sealed class CrossOsFleetDecouplingTests
     public async Task RecordOfflineTelemetryPreservesCachedSidesMarkedOfflineAndPopulatesPolicySidesWhenUncached()
     {
         await using var mesh = InProcessPeerMesh.Create();
-        await StopPeerSyncWorkerAsync(mesh.Desktop);
+        await InProcessPeerMesh.StopPeerWorkersAsync(mesh.Desktop);
 
         PeerSyncService syncService = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
         PeerTelemetryCache cache = mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>();
@@ -627,7 +607,7 @@ public sealed class CrossOsFleetDecouplingTests
             services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry(peers)));
             services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(transport));
         };
-        await StopPeerSyncWorkerAsync(factory);
+        await InProcessPeerMesh.StopPeerWorkersAsync(factory);
 
         PeerSyncService syncService = factory.Services.GetRequiredService<PeerSyncService>();
         IReadOnlyList<PeerSyncOutcome> outcomes = await syncService.SyncAllActivePeersAsync(Token);
@@ -771,11 +751,7 @@ public sealed class CrossOsFleetDecouplingTests
         await using AppFactory factory = new(sharedStore: true);
         factory.ConfigureMachine(localId, "Host", MachineRole.Peer);
 
-        RemotePeerConfiguration legacyPeer = new(
-            studioId,
-            "Studio",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://studio.local:48212/"), peerKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [new SideName("local")], RemotePeerPolicy.DefaultCommitBudget));
+        RemotePeerConfiguration legacyPeer = MakePeer(studioId, "Studio", "https://studio.local:48212/", peerKeys, "local");
 
         factory.Overrides = services =>
         {
@@ -817,22 +793,11 @@ public sealed class CrossOsFleetDecouplingTests
         updated.Policy.IsInboundSideAuthorized(SideName.Wsl).ShouldBeFalse();
     }
 
-    private static RemotePeerConfiguration MakePeer(MachineId id, string label, string url, PeerKeyMaterial keys) => new(
+    private static RemotePeerConfiguration MakePeer(MachineId id, string label, string url, PeerKeyMaterial keys, string side = "linux") => new(
         id,
         label,
         new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri(url), keys.PublicBundle.ToPinnedString()),
-        new RemotePeerPolicy(PeerScope.FullOperator, [new SideName("linux")], RemotePeerPolicy.DefaultCommitBudget));
-
-    private static async Task StopPeerSyncWorkerAsync(AppFactory factory)
-    {
-        foreach (IHostedService service in factory.Services.GetServices<IHostedService>())
-        {
-            if (service is PeerSyncWorker worker)
-            {
-                await worker.StopAsync(CancellationToken.None);
-            }
-        }
-    }
+        new RemotePeerPolicy(PeerScope.FullOperator, [new SideName(side)], RemotePeerPolicy.DefaultCommitBudget));
 
     private sealed class FakeParallelTransport(
         Func<PeerTransportRequest, CancellationToken, Task<Result<PeerTransportResponse, string>>> send) : IPeerTransport

@@ -88,17 +88,21 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
             desktopKeys.PublicBundle.ToPinnedString(),
             laptopPairing ?? new MeshPairing());
 
+        Action<IServiceCollection>? desktopFactoryOverrides = desktop.Overrides;
         desktop.Overrides = services =>
         {
+            desktopFactoryOverrides?.Invoke(services);
             services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(provider =>
-                mesh.CreateTransport(DesktopId, () => laptop, provider, syncTimeoutOverride)));
+                mesh.CreateTransport(DesktopId, laptop, provider, syncTimeoutOverride)));
             desktopOverrides?.Invoke(services);
         };
 
+        Action<IServiceCollection>? laptopFactoryOverrides = laptop.Overrides;
         laptop.Overrides = services =>
         {
+            laptopFactoryOverrides?.Invoke(services);
             services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(provider =>
-                mesh.CreateTransport(LaptopId, () => desktop, provider, syncTimeoutOverride)));
+                mesh.CreateTransport(LaptopId, desktop, provider, syncTimeoutOverride)));
             laptopOverrides?.Invoke(services);
         };
 
@@ -137,7 +141,7 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
         _laptopKeys.Dispose();
     }
 
-    private static async Task StopPeerWorkersAsync(AppFactory factory)
+    internal static async Task StopPeerWorkersAsync(AppFactory factory)
     {
         foreach (IHostedService service in factory.Services.GetServices<IHostedService>())
         {
@@ -150,13 +154,13 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     private MeshControllingTransport CreateTransport(
         MachineId sender,
-        Func<AppFactory> remoteHostAccessor,
+        AppFactory remoteHost,
         IServiceProvider provider,
         TimeSpan? syncTimeoutOverride)
     {
         var inner = new DirectMeshHttpsTransport(
             provider.GetRequiredService<IPeerCrypto>(),
-            _ => GetOrCreatePeerClient(remoteHostAccessor),
+            _ => GetOrCreatePeerClient(remoteHost),
             provider.GetRequiredService<RemotePeerRegistry>(),
             provider.GetRequiredService<TimeProvider>())
         {
@@ -167,9 +171,8 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
     }
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "HttpClient takes ownership of DelayingHandler via disposeHandler: true and InProcessPeerMesh disposes all cached HttpClients in DisposeAsync.")]
-    private HttpClient GetOrCreatePeerClient(Func<AppFactory> remoteHostAccessor)
+    private HttpClient GetOrCreatePeerClient(AppFactory target)
     {
-        AppFactory target = remoteHostAccessor();
         lock (_clientsLock)
         {
             if (_peerClients.TryGetValue(target, out HttpClient? existing))

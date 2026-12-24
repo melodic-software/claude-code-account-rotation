@@ -43,13 +43,7 @@ public sealed class SmartHybridCiDelegationTests
 
         AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
         string fakeToken = SetupTokenScript.FakeToken('D', 60);
-        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, fakeToken, Token);
-        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
-            Token);
-
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
-            .Synced.ShouldBeTrue();
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, fakeToken);
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
         HttpResponseMessage response = await laptopClient.PostAsJsonAsync(
@@ -95,14 +89,7 @@ public sealed class SmartHybridCiDelegationTests
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
             });
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('B', 60), Token);
-        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
-            Token);
-
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
-            .Synced.ShouldBeTrue();
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('B', 60));
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
         HttpResponseMessage accepted = await laptopClient.PostAsJsonAsync(
@@ -167,14 +154,7 @@ public sealed class SmartHybridCiDelegationTests
                 services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh not installed")));
             });
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('R', 60), Token);
-        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
-            Token);
-
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
-            .Synced.ShouldBeTrue();
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('R', 60));
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
         HttpResponseMessage checkResp = await laptopClient.PostAsJsonAsync(
@@ -213,13 +193,7 @@ public sealed class SmartHybridCiDelegationTests
             desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore)),
             laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore)));
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('O', 60), Token);
-        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
-            Token);
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
-            .Synced.ShouldBeTrue();
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('O', 60));
 
         mesh.Disconnected = true;
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
@@ -250,14 +224,7 @@ public sealed class SmartHybridCiDelegationTests
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(laptopGh));
             });
 
-        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
-        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, SetupTokenScript.FakeToken('Z', 60), Token);
-        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
-            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
-            Token);
-
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
-            .Synced.ShouldBeTrue();
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('Z', 60));
 
         mesh.SentRequests.Clear();
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
@@ -314,6 +281,17 @@ public sealed class SmartHybridCiDelegationTests
             new UnavailableGhVariableWriter("gh missing on laptop"),
             Token);
         delegatedKill.ShouldBeNull();
+    }
+
+    private static async Task SeedDesktopCiTokenAsync(InProcessPeerMesh mesh, InMemorySecretStore desktopStore, string token)
+    {
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        await desktopStore.WriteAsync(SecretKind.CiToken, alpha, token, Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
+            Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
     }
 
     private sealed class StubGhApiReader : IGhApiReader
