@@ -89,3 +89,26 @@ updates:
       nuget-major:
         patterns:
           - "*"
+
+  - package-ecosystem: npm
+    directory: /
+    labels: ["dependencies"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+    cooldown:
+      default-days: 7
+      semver-major-days: 7
+      exclude:
+        - typescript
+        - "@types/*"
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types: [minor, patch]
+      npm-major:
+        patterns:
+          - "*"

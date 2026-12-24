@@ -1,0 +1,20 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": {
+    // outside-limit: NuGet restore writes packages.lock.json, with no final newline for Biome to add:
+    // https://learn.microsoft.com/nuget/consume-packages/package-references-in-project-files#locking-dependencies
+    "includes": ["**", "!**/packages.lock.json"]
+  },
+  "overrides": [
+    {
+      "includes": ["src/ClaudeCodeAccountRotation.App/wwwroot/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": { "level": "error", "options": { "allow": [] } }
+          }
+        }
+      }
+    }
+  ]
+}

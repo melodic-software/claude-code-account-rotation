@@ -369,7 +369,10 @@
         ? hooks.formatUniqueName(account, accounts)
         : account?.roster?.alias || email);
     return runAction(`switch:local:${email}`, async () => {
-      const rcRes = await send("/api/remote-control", "GET").catch(() => ({ ok: false }));
+      const rcRes = await send("/api/remote-control", "GET").catch(() => ({
+        ok: false,
+        body: null,
+      }));
       const question = remoteControlQuestion(rcRes.ok ? rcRes.body : null, name);
       if (
         question &&
@@ -555,7 +558,7 @@
         }
       },
       `release:${side}`,
-    ).then(() => (released ? startLogin(email, onSession) : null));
+    ).then(async () => (released ? startLogin(email, onSession) : null));
   }
 
   async function retryRemoveOnRefusal(email, body) {
@@ -897,21 +900,31 @@
       return { error: `HTTP ${dashRes.status || "error"}` };
     }
     const readSafe = (p) =>
-      fetchJson(p).catch((e) => ({ ok: false, status: 0, error: errorMessage(e) }));
+      fetchJson(p).then(
+        (res) => ({ ...res, error: "" }),
+        (e) => ({
+          ok: false,
+          unauthorized: false,
+          status: 0,
+          data: null,
+          error: errorMessage(e),
+        }),
+      );
     const [sidesRes, profilesRes, rcRes] = await Promise.all([
       readSafe("/api/sides"),
       readSafe("/api/browser-profiles"),
       readSafe("/api/remote-control"),
     ]);
     const partialFailures = [
-      ["sides", sidesRes, false],
-      ["browser profiles", profilesRes, false],
-      ["remote control", rcRes, true],
+      { name: "sides", res: sidesRes, allow404: false },
+      { name: "browser profiles", res: profilesRes, allow404: false },
+      { name: "remote control", res: rcRes, allow404: true },
     ]
       .filter(
-        ([, r, allow404]) => !r.ok && !r.unauthorized && (!allow404 || r.status !== HTTP_NOT_FOUND),
+        ({ res, allow404 }) =>
+          !res.ok && !res.unauthorized && (!allow404 || res.status !== HTTP_NOT_FOUND),
       )
-      .map(([name, r]) => `${name} (${r.error || `HTTP ${r.status || "error"}`})`);
+      .map(({ name, res }) => `${name} (${res.error || `HTTP ${res.status || "error"}`})`);
     return {
       dashboard: dashRes.data,
       sides: sidesRes.ok && Array.isArray(sidesRes.data) ? sidesRes.data : [],
