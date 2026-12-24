@@ -19,6 +19,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private readonly Lock _pendingMutex = new();
     private readonly List<Task> _pending = [];
     private readonly Dictionary<SideName, CancellationTokenSource> _waits = [];
+    private readonly Dictionary<SideName, OwnStop> _ownStops = [];
 
     private readonly CancellationToken _stopping;
     private volatile bool _stopped;
@@ -58,7 +59,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
             }
 
             IPeerProcessHost host = peer.Host;
-            host.Exited += (_, exited) => OnSideExited(peer, host, exited.ExitCode);
+            host.Exited += (_, exited) => OnSideExited(peer, host, exited);
             Track(peer, "startup");
         }
 
@@ -138,35 +139,79 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
                     return Result<string, string>.Success("already running " + _version);
                 }
 
-                string running = read.Value.Version ?? "(none)";
-                LogStale(peer.Side.Value, running, _version);
-                Result<string, string> stop = await peer.Instance.ShutdownAsync(cancellationToken);
-                if (stop.IsFailure)
-                {
-                    return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and was left running: " + stop.Error);
-                }
-
-                if (stop.Value != "stopped" && !stop.Value.StartsWith("not running", StringComparison.Ordinal))
-                {
-                    return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and " + stop.Value);
-                }
-
-                if (!await WaitUntilGoneAsync(peer, host, cancellationToken))
-                {
-                    return Result<string, string>.Failure(
-                        "the " + peer.Side.Value + " side was asked to stop and still answers after "
-                        + _stopBudget.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " s");
-                }
+                return await RestartAsync(peer, host, read.Value.Version ?? "(none)", cancellationToken);
             }
 
-            Result<Unit, string> started = await host.StartAsync(cancellationToken);
-            return started.IsSuccess
-                ? Result<string, string>.Success("started")
-                : Result<string, string>.Failure(started.Error);
+            return await StartSideAsync(host, cancellationToken);
         }
         finally
         {
             gate.Release();
+        }
+    }
+
+    private async Task<Result<string, string>> RestartAsync(Peer peer, IPeerProcessHost host, string running, CancellationToken cancellationToken)
+    {
+        LogStale(peer.Side.Value, running, _version);
+        OwnStop own = new(host.Generation);
+        lock (_pendingMutex)
+        {
+            _ownStops[peer.Side] = own;
+        }
+
+        bool gone = false;
+        bool restarted = false;
+        try
+        {
+            Result<string, string> stop = await peer.Instance.ShutdownAsync(cancellationToken);
+            if (stop.IsFailure)
+            {
+                return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and was left running: " + stop.Error);
+            }
+
+            if (stop.Value != "stopped" && !stop.Value.StartsWith("not running", StringComparison.Ordinal))
+            {
+                return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and " + stop.Value);
+            }
+
+            gone = await WaitUntilGoneAsync(peer, host, cancellationToken);
+            if (!gone)
+            {
+                return Result<string, string>.Failure(
+                    "the " + peer.Side.Value + " side was asked to stop and still answers after "
+                    + _stopBudget.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " s");
+            }
+
+            Result<string, string> started = await StartSideAsync(host, cancellationToken);
+            restarted = started.IsSuccess;
+            return started;
+        }
+        finally
+        {
+            if (!restarted)
+            {
+                AbandonOwnStop(peer, host, own, gone);
+            }
+        }
+    }
+
+    private static async Task<Result<string, string>> StartSideAsync(IPeerProcessHost host, CancellationToken cancellationToken)
+    {
+        Result<Unit, string> started = await host.StartAsync(cancellationToken);
+        return started.IsSuccess
+            ? Result<string, string>.Success("started")
+            : Result<string, string>.Failure(started.Error);
+    }
+
+    private void AbandonOwnStop(Peer peer, IPeerProcessHost host, OwnStop own, bool gone)
+    {
+        lock (_pendingMutex)
+        {
+            _ownStops.Remove(peer.Side);
+            if ((gone || own.Exited) && BeginWait(peer, host))
+            {
+                LogWaitingAfterFailedRestart(peer.Side.Value, _distributionPoll.TotalSeconds);
+            }
         }
     }
 
@@ -188,14 +233,14 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    private void OnSideExited(Peer peer, IPeerProcessHost host, int exitCode)
+    private void OnSideExited(Peer peer, IPeerProcessHost host, PeerExitedEventArgs exited)
     {
         if (Stopping)
         {
             return;
         }
 
-        if (exitCode == FollowerUpgrade.ExitCode)
+        if (exited.ExitCode == FollowerUpgrade.ExitCode)
         {
             LogUpgradeExit(peer.Side.Value);
             Track(peer, "upgrade");
@@ -204,18 +249,32 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
 
         lock (_pendingMutex)
         {
-            if (Stopping || _waits.ContainsKey(peer.Side))
+            if (_ownStops.TryGetValue(peer.Side, out OwnStop? own) && own.Generation == exited.Generation)
             {
+                own.Exited = true;
                 return;
             }
 
-            var wait = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
-            CancellationToken token = wait.Token;
-            _waits.Add(peer.Side, wait);
-            LogWaitingForDistribution(peer.Side.Value, exitCode, _distributionPoll.TotalSeconds);
-            _pending.RemoveAll(static task => task.IsCompleted);
-            _pending.Add(Task.Run(() => WaitForDistributionAsync(peer, host, token), token));
+            if (BeginWait(peer, host))
+            {
+                LogWaitingForDistribution(peer.Side.Value, exited.ExitCode, _distributionPoll.TotalSeconds);
+            }
         }
+    }
+
+    private bool BeginWait(Peer peer, IPeerProcessHost host)
+    {
+        if (Stopping || _waits.ContainsKey(peer.Side))
+        {
+            return false;
+        }
+
+        var wait = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+        CancellationToken token = wait.Token;
+        _waits.Add(peer.Side, wait);
+        _pending.RemoveAll(static task => task.IsCompleted);
+        _pending.Add(Task.Run(() => WaitForDistributionAsync(peer, host, token), token));
+        return true;
     }
 
     private async Task WaitForDistributionAsync(Peer peer, IPeerProcessHost host, CancellationToken token)
@@ -319,6 +378,13 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
+    private sealed class OwnStop(int generation)
+    {
+        public int Generation { get; } = generation;
+
+        public bool Exited { get; set; }
+    }
+
     private bool Stopping => _stopped || _stopping.IsCancellationRequested;
 
     public void Dispose()
@@ -343,6 +409,9 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side exited with code {ExitCode}; waiting for its distribution to run, checking every {Seconds} s")]
     private partial void LogWaitingForDistribution(string side, int exitCode, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side was stopped and not started again; waiting for its distribution to run, checking every {Seconds} s")]
+    private partial void LogWaitingAfterFailedRestart(string side, double seconds);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the {Side} side's distribution is running again; starting it")]
     private partial void LogDistributionRunning(string side);

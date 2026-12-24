@@ -8,6 +8,8 @@ public interface IPeerProcessHost
 
     bool IsRunning { get; }
 
+    int Generation { get; }
+
     Task<Result<Unit, string>> StartAsync(CancellationToken cancellationToken);
 
     Task<bool> IsDistributionRunningAsync(CancellationToken cancellationToken);

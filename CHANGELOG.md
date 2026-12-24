@@ -15,6 +15,12 @@ All notable changes to this project are documented in this file. The format foll
 - **Stop-failure event:** Removed `POST /api/events/stop-failure`, the `stop_failure` event and webhook
   type, and the `stop_failures_total` counter. Only the removed hooks sent it.
 
+### Fixed
+
+- **WSL side restart loop:** A start request while the old WSL build was still installed made the leader
+  restart the follower every 30 seconds. The leader now starts no wait for an exit that its own stop
+  caused, and still brings the side up later if it stopped the follower and could not start it again.
+
 ## [3.19.0] - 2026-12-24
 
 ### Added

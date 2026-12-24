@@ -140,6 +140,26 @@ public sealed class PeerTests
         }
     }
 
+    [Fact]
+    public async Task AnExitCarriesTheGenerationOfTheChildThatExited()
+    {
+        using WslDistributionPeerHost host = Host(ShortLivedChild);
+        host.Generation.ShouldBe(0);
+        for (int generation = 1; generation <= 2; generation++)
+        {
+            TaskCompletionSource<PeerExitedEventArgs> exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnExited(object? sender, PeerExitedEventArgs exited) => exit.TrySetResult(exited);
+            host.Exited += OnExited;
+
+            (await host.StartAsync(TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
+            PeerExitedEventArgs seen = await exit.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            host.Exited -= OnExited;
+
+            seen.Generation.ShouldBe(generation);
+            host.Generation.ShouldBe(generation);
+        }
+    }
+
     private static WslDistributionPeerHost Host(Func<ProcessStartInfo> child) => new(
         SideName.Wsl,
         new PeerLaunch("Some-Distribution", "someone", "/opt/rotation/claude-code-account-rotation", 48212),
