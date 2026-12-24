@@ -37,10 +37,10 @@ internal static partial class AutomationEndpoints
         CancellationToken effectiveToken = stopCts.Token;
 
         string? lastEventIdRaw = http.Request.Headers["Last-Event-ID"].FirstOrDefault();
-        bool hasLastEventId = TryParseLastEventId(lastEventIdRaw, out string? parsedEpoch, out long parsedLastId);
+        LastEvent? lastEvent = TryParseLastEventId(lastEventIdRaw, out string? epoch, out long sequence) ? new LastEvent(epoch, sequence) : null;
 
         using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        if (await ReplayRecentAsync(http.Response, eventBus, clock, subscription.StartSequence, hasLastEventId, parsedEpoch, parsedLastId, replay, effectiveToken) is not long lastSentSequence)
+        if (await ReplayRecentAsync(http.Response, eventBus, clock, subscription.StartSequence, lastEvent, replay, effectiveToken) is not long lastSentSequence)
         {
             return;
         }
@@ -142,14 +142,14 @@ internal static partial class AutomationEndpoints
         return updated;
     }
 
+    private sealed record LastEvent(string? Epoch, long Sequence);
+
     private static async Task<long?> ReplayRecentAsync(
         HttpResponse response,
         AppEventBus eventBus,
         TimeProvider clock,
         long startSequence,
-        bool hasLastEventId,
-        string? parsedEpoch,
-        long parsedLastId,
+        LastEvent? lastEvent,
         int? replay,
         CancellationToken cancellationToken)
     {
@@ -157,16 +157,16 @@ internal static partial class AutomationEndpoints
         {
             await WriteSseCommentAsync(response, "connected", cancellationToken);
 
-            if (hasLastEventId)
+            if (lastEvent is not null)
             {
-                AppEventBus.EventReplayResult replayResult = eventBus.Since(parsedLastId, parsedEpoch);
+                AppEventBus.EventReplayResult replayResult = eventBus.Since(lastEvent.Sequence, lastEvent.Epoch);
                 if (replayResult.ResyncRequired)
                 {
-                    await WriteResyncRequiredAsync(response, eventBus, clock, parsedLastId, replayResult, cancellationToken);
+                    await WriteResyncRequiredAsync(response, eventBus, clock, lastEvent.Sequence, replayResult, cancellationToken);
                     return replayResult.LatestSequence;
                 }
 
-                long lastReplayed = parsedLastId;
+                long lastReplayed = lastEvent.Sequence;
                 foreach (AppEvent past in replayResult.Events)
                 {
                     await WriteSseEventAsync(response, eventBus, past, cancellationToken);

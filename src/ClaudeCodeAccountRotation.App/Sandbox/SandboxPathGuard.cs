@@ -43,28 +43,13 @@ internal static class SandboxPathGuard
             return Result<string, string>.Failure("sandbox path guard cannot resolve the user home directory");
         }
 
-        if (DirectoryLinks.ItselfALink(sandboxDir))
+        Result<string, string> resolvedCandidate = ResolveCandidate(sandboxDir);
+        if (resolvedCandidate.IsFailure)
         {
-            return Result<string, string>.Failure("sandbox directory must not be a symbolic link or junction: " + sandboxDir);
+            return resolvedCandidate;
         }
 
-        Result<string, string> resolvedSandbox = ResolveCanonical(sandboxDir);
-        if (resolvedSandbox.IsFailure)
-        {
-            return Result<string, string>.Failure("sandbox directory " + resolvedSandbox.Error + ": " + sandboxDir);
-        }
-
-        string candidate = resolvedSandbox.Value;
-        if (File.Exists(candidate))
-        {
-            return Result<string, string>.Failure("sandbox directory names an existing file, not a directory: " + candidate);
-        }
-
-        if (IsFilesystemRoot(candidate))
-        {
-            return Result<string, string>.Failure("sandbox directory must not be a filesystem root: " + candidate);
-        }
-
+        string candidate = resolvedCandidate.Value;
         Result<string, string> resolvedHome = ResolveForGuard(homeDirectory);
         if (resolvedHome.IsFailure)
         {
@@ -132,6 +117,30 @@ internal static class SandboxPathGuard
         return Result<string, string>.Success(candidate);
     }
 
+    private static Result<string, string> ResolveCandidate(string sandboxDir)
+    {
+        if (DirectoryLinks.ItselfALink(sandboxDir))
+        {
+            return Result<string, string>.Failure("sandbox directory must not be a symbolic link or junction: " + sandboxDir);
+        }
+
+        Result<string, string> resolved = ResolveCanonical(sandboxDir);
+        if (resolved.IsFailure)
+        {
+            return Result<string, string>.Failure("sandbox directory " + resolved.Error + ": " + sandboxDir);
+        }
+
+        string candidate = resolved.Value;
+        if (File.Exists(candidate))
+        {
+            return Result<string, string>.Failure("sandbox directory names an existing file, not a directory: " + candidate);
+        }
+
+        return IsFilesystemRoot(candidate)
+            ? Result<string, string>.Failure("sandbox directory must not be a filesystem root: " + candidate)
+            : Result<string, string>.Success(candidate);
+    }
+
     private static Result<Unit, string> AddConfiguredProtectedTargets(
         List<(string Label, string Path)> protectedTargets,
         string localAppDataDirectory,
@@ -159,45 +168,50 @@ internal static class SandboxPathGuard
             _ = configPaths.Add(Path.GetFullPath(Path.Combine(roamingAppDataDirectory, ConfigurationDefaults.ProductToken, "config.json")));
         }
 
-        foreach (string configPath in configPaths)
+        foreach (string configPath in configPaths.Where(File.Exists))
         {
-            if (!File.Exists(configPath))
+            Result<Unit, string> added = AddTargetsFrom(configPath, protectedTargets);
+            if (added.IsFailure)
             {
-                continue;
-            }
-
-            try
-            {
-                byte[] bytes = File.ReadAllBytes(configPath);
-                var parsed = JsonNode.Parse(
-                    bytes,
-                    documentOptions: new JsonDocumentOptions
-                    {
-                        AllowTrailingCommas = true,
-                        CommentHandling = JsonCommentHandling.Skip,
-                    });
-                if (parsed is not JsonObject obj)
-                {
-                    return Result<Unit, string>.Failure(
-                        $"cannot inspect existing config.json at '{configPath}' for sandbox path safety: root JSON value must be an object");
-                }
-
-                foreach (string key in _protectedConfigKeys)
-                {
-                    if (obj[key] is JsonValue value && value.TryGetValue(out string? configuredPath) && !string.IsNullOrWhiteSpace(configuredPath))
-                    {
-                        protectedTargets.Add(("real config.json " + key, configuredPath.Trim()));
-                    }
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return Result<Unit, string>.Failure(
-                    $"cannot inspect existing config.json at '{configPath}' for sandbox path safety ({exception.GetType().Name}): {exception.Message}");
+                return added;
             }
         }
 
         return Result<Unit, string>.Success(Unit.Value);
+    }
+
+    private static Result<Unit, string> AddTargetsFrom(string configPath, List<(string Label, string Path)> protectedTargets)
+    {
+        try
+        {
+            var parsed = JsonNode.Parse(
+                File.ReadAllBytes(configPath),
+                documentOptions: new JsonDocumentOptions
+                {
+                    AllowTrailingCommas = true,
+                    CommentHandling = JsonCommentHandling.Skip,
+                });
+            if (parsed is not JsonObject config)
+            {
+                return Result<Unit, string>.Failure(
+                    $"cannot inspect existing config.json at '{configPath}' for sandbox path safety: root JSON value must be an object");
+            }
+
+            foreach (string key in _protectedConfigKeys)
+            {
+                if (JsonText.NonBlank(config, key) is string configuredPath)
+                {
+                    protectedTargets.Add(("real config.json " + key, configuredPath.Trim()));
+                }
+            }
+
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return Result<Unit, string>.Failure(
+                $"cannot inspect existing config.json at '{configPath}' for sandbox path safety ({exception.GetType().Name}): {exception.Message}");
+        }
     }
 
     private static Result<string, string> ResolveCanonical(string path)

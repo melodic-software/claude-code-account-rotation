@@ -198,55 +198,10 @@ internal static class SandboxComposition
 
             if (account.HasCredentials)
             {
-                JsonObject credJson = BuildCredentialJson(
-                    SandboxRuntime.InitialAccessToken(email.Value),
-                    SandboxRuntime.InitialRefreshToken(email.Value),
-                    scenario.GeneratedAt);
-                if (account.IsLive)
-                {
-                    await AtomicJsonFile.WriteAsync(
-                        Path.Combine(config.LiveConfigDirectory, FileSystemCredentialPairStore.FileName),
-                        credJson,
-                        cancellationToken);
-                    JsonObject stateJson = new()
-                    {
-                        ["numStartups"] = 3,
-                        ["hasCompletedOnboarding"] = true,
-                        ["oauthAccount"] = accountBlock.DeepClone(),
-                    };
-                    await AtomicJsonFile.WriteAsync(config.StateFilePath, stateJson, cancellationToken);
-                }
-                else
-                {
-                    await AtomicJsonFile.WriteAsync(
-                        Path.Combine(folder, FileSystemCredentialPairStore.FileName),
-                        credJson,
-                        cancellationToken);
-                }
+                await SeedCredentialsAsync(config, account.IsLive ? null : folder, email, accountBlock, scenario.GeneratedAt, cancellationToken);
             }
 
-            if (account.SecondaryHolders is { Count: > 0 } holders)
-            {
-                for (int idx = 0; idx < holders.Count; idx++)
-                {
-                    string sideName = holders[idx];
-                    if (string.IsNullOrWhiteSpace(sideName))
-                    {
-                        continue;
-                    }
-
-                    SessionFamilyId familyId = SessionFamilyId.Parse("s" + (idx + 2).ToString(CultureInfo.InvariantCulture)).Value;
-                    string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
-                    Directory.CreateDirectory(slotPath);
-                    var fp = RefreshTokenFingerprint.FromRefreshToken(
-                        SandboxRuntime.InitialRefreshToken(email.Value) + "-" + sideName);
-                    await HolderRecordFile.WriteAsync(
-                        slotPath,
-                        new HolderRecord(new SideName(sideName), fp, scenario.GeneratedAt),
-                        cancellationToken);
-                }
-            }
-
+            await SeedSecondaryHoldersAsync(folder, email, account.SecondaryHolders ?? [], scenario.GeneratedAt, cancellationToken);
             rosterAccounts.Add(BuildRosterAccountJson(account, email, today));
             usageCache[email.Value] = BuildUsageCacheEntryJson(account, scenario.GeneratedAt);
         }
@@ -262,6 +217,53 @@ internal static class SandboxComposition
             cancellationToken);
 
         await SeedLaneHistoryAsync(config.AppDataDirectory, scenario.LaneHistory, cancellationToken);
+    }
+
+    private static async Task SeedCredentialsAsync(
+        ClaudeCodeAccountRotationConfiguration config,
+        string? parkedFolder,
+        AccountEmail email,
+        JsonObject accountBlock,
+        DateTimeOffset generatedAt,
+        CancellationToken cancellationToken)
+    {
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(parkedFolder ?? config.LiveConfigDirectory, FileSystemCredentialPairStore.FileName),
+            BuildCredentialJson(
+                SandboxRuntime.InitialAccessToken(email.Value),
+                SandboxRuntime.InitialRefreshToken(email.Value),
+                generatedAt),
+            cancellationToken);
+        if (parkedFolder is null)
+        {
+            JsonObject stateJson = new()
+            {
+                ["numStartups"] = 3,
+                ["hasCompletedOnboarding"] = true,
+                ["oauthAccount"] = accountBlock.DeepClone(),
+            };
+            await AtomicJsonFile.WriteAsync(config.StateFilePath, stateJson, cancellationToken);
+        }
+    }
+
+    private static async Task SeedSecondaryHoldersAsync(
+        string accountFolder,
+        AccountEmail email,
+        IReadOnlyList<string> sides,
+        DateTimeOffset generatedAt,
+        CancellationToken cancellationToken)
+    {
+        foreach ((int index, string side) in sides.Index().Where(static holder => !string.IsNullOrWhiteSpace(holder.Item)))
+        {
+            SessionFamilyId familyId = SessionFamilyId.Parse("s" + (index + 2).ToString(CultureInfo.InvariantCulture)).Value;
+            string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+            Directory.CreateDirectory(slotPath);
+            var fingerprint = RefreshTokenFingerprint.FromRefreshToken(SandboxRuntime.InitialRefreshToken(email.Value) + "-" + side);
+            await HolderRecordFile.WriteAsync(
+                slotPath,
+                new HolderRecord(new SideName(side), fingerprint, generatedAt),
+                cancellationToken);
+        }
     }
 
     public static Task HydrateLiveStateAsync(

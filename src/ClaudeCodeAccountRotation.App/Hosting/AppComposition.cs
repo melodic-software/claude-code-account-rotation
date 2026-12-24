@@ -93,18 +93,10 @@ internal static partial class AppComposition
             return await ReadCiUsageAsync(arguments, configuration, cancellationToken);
         }
 
-        bool needsSandboxMarker = false;
-        if (sandboxRuntime is not null)
+        Result<bool, string> needsSandboxMarker = SandboxRootLacksMarker(sandboxRuntime);
+        if (needsSandboxMarker.IsFailure)
         {
-            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
-                sandboxRuntime.Options.RootDirectory,
-                sandboxRuntime.Options.RealConfigPath);
-            if (rootCheck.IsFailure)
-            {
-                return Result<bool, string>.Failure(rootCheck.Error);
-            }
-
-            needsSandboxMarker = !File.Exists(Path.Combine(sandboxRuntime.Options.RootDirectory, SandboxComposition.MarkerFileName));
+            return needsSandboxMarker;
         }
 
         int bindPort = arguments.Port == 0 || (arguments.IsSandbox && arguments.Port is null) ? 0 : configuration.ListenPort;
@@ -115,7 +107,7 @@ internal static partial class AppComposition
             return OpenRunningInstance(arguments, configuration) ? Result<bool, string>.Success(false) : Result<bool, string>.Failure(instance.Error);
         }
 
-        if (sandboxRuntime is not null && needsSandboxMarker)
+        if (sandboxRuntime is not null && needsSandboxMarker.Value)
         {
             SandboxComposition.WriteSandboxMarker(sandboxRuntime.Options.RootDirectory);
         }
@@ -146,6 +138,21 @@ internal static partial class AppComposition
         }
 
         return ComposeLeader(builder, configuration, configPath, bindPort, sandboxRuntime);
+    }
+
+    private static Result<bool, string> SandboxRootLacksMarker(SandboxRuntime? sandbox)
+    {
+        if (sandbox is null)
+        {
+            return Result<bool, string>.Success(false);
+        }
+
+        Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
+            sandbox.Options.RootDirectory,
+            sandbox.Options.RealConfigPath);
+        return rootCheck.IsFailure
+            ? Result<bool, string>.Failure(rootCheck.Error)
+            : Result<bool, string>.Success(!File.Exists(Path.Combine(sandbox.Options.RootDirectory, SandboxComposition.MarkerFileName)));
     }
 
     private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>> LoadConfigurationAsync(

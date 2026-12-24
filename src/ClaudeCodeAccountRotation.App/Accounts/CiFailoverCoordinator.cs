@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
@@ -109,14 +110,7 @@ internal sealed partial class CiFailoverCoordinator(
             await PublishLimitEventAsync(eventType, entry, worstOpen, policy, new CiAccountSearch(roster, now), cancellationToken);
         }
 
-        bool allowToken = policy.OAuthCiAutoRotationEnabled;
-        bool allowKey = policy.ApiKeyAutoRotationEnabled;
-        List<CiRole> autoEligibleRoles =
-        [
-            .. entry.CiRoles
-                .Where(assignment => (allowToken && assignment.HasToken) || (allowKey && IsRotatableKey(assignment)))
-                .Select(static assignment => assignment.Role),
-        ];
+        List<CiRole> autoEligibleRoles = AutoRotatableRoles(entry, policy);
         if (autoEligibleRoles.Count == 0)
         {
             return null;
@@ -138,8 +132,8 @@ internal sealed partial class CiFailoverCoordinator(
                     DryRun: false,
                     Force: true,
                     SourceAccount: account,
-                    AllowTokenWrites: allowToken,
-                    AllowKeyWrites: allowKey,
+                    AllowTokenWrites: policy.OAuthCiAutoRotationEnabled,
+                    AllowKeyWrites: policy.ApiKeyAutoRotationEnabled,
                     TargetRoles: autoEligibleRoles),
                 trigger: AutoFailoverTrigger,
                 cancellationToken: cancellationToken);
@@ -150,46 +144,39 @@ internal sealed partial class CiFailoverCoordinator(
             throw;
         }
 
-        bool succeeded = result.RotatedCount > 0
-            && result.Failed == 0
-            && result.SkippedRoles.Count == 0
-            && result.Refusal is null
-            && !result.RateLimited;
-        if (succeeded)
+        bool succeeded = RotatedEveryRole(result);
+        if (succeeded && !await StillHoldsRotatedHalvesAsync(account, autoEligibleRoles, policy, cancellationToken))
         {
-            Roster postRotationRoster = await ci.RosterFile.ReadAsync(cancellationToken);
-            RosterEntry? postEntry = postRotationRoster.Find(account);
-            bool stillHoldsRotatedHalves = postEntry is not null && autoEligibleRoles.Any(role =>
-            {
-                CiRoleAssignment? assignment = postEntry.CiRoles.FirstOrDefault(a => a.Role.Equals(role));
-                if (assignment is null)
-                {
-                    return false;
-                }
-
-                bool holdsEligibleToken = allowToken && assignment.HasToken;
-                bool holdsEligibleKey = allowKey
-                    && ci.LaneCatalog.IsKeyedNow(assignment.Role)
-                    && assignment.Role.KeySecret is not null
-                    && assignment.HasKey;
-                return holdsEligibleToken || holdsEligibleKey;
-            });
-
-            if (stillHoldsRotatedHalves)
-            {
-                _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded: true, now);
-            }
-            else
-            {
-                _latches.ClearAccount(account.Value);
-            }
+            _latches.ClearAccount(account.Value);
         }
         else
         {
-            _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded: false, now);
+            _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded, now);
         }
 
         return result;
+    }
+
+    private List<CiRole> AutoRotatableRoles(RosterEntry entry, CiAutomationOptions policy) =>
+    [
+        .. entry.CiRoles
+            .Where(assignment => (policy.OAuthCiAutoRotationEnabled && assignment.HasToken)
+                || (policy.ApiKeyAutoRotationEnabled && IsRotatableKey(assignment)))
+            .Select(static assignment => assignment.Role),
+    ];
+
+    private static bool RotatedEveryRole(SmartRotateResult result) =>
+        result is { RotatedCount: > 0, Failed: 0, SkippedRoles.Count: 0, Refusal: null, RateLimited: false };
+
+    private async Task<bool> StillHoldsRotatedHalvesAsync(
+        AccountEmail account,
+        List<CiRole> rotatedRoles,
+        CiAutomationOptions policy,
+        CancellationToken cancellationToken)
+    {
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        return roster.Find(account) is RosterEntry entry
+            && AutoRotatableRoles(entry, policy).Exists(rotatedRoles.Contains);
     }
 
     public async Task<SmartRotateResult> SmartRotateAsync(
@@ -216,15 +203,13 @@ internal sealed partial class CiFailoverCoordinator(
             string resolvedTarget = !string.IsNullOrWhiteSpace(result.TargetAccount)
                 ? signals.Telemetry.AccountTag(result.TargetAccount)
                 : "-";
+            SmartRotateTally tally = new(result.RotatedCount, result.SkippedRoles.Count, result.Failed, result.Refusal ?? "-");
             LogSmartRotateCompleted(
                 trigger,
                 request.DryRun,
                 request.Force,
                 resolvedTarget,
-                result.RotatedCount,
-                result.SkippedRoles.Count,
-                result.Failed,
-                result.Refusal ?? "-",
+                tally,
                 elapsedMs);
             return result;
         }
@@ -245,17 +230,21 @@ internal sealed partial class CiFailoverCoordinator(
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} rotatedCount={RotatedCount} skippedCount={SkippedCount} failed={Failed} refusal={Refusal} elapsedMs={ElapsedMs}")]
+        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} {Tally} elapsedMs={ElapsedMs}")]
     private partial void LogSmartRotateCompleted(
         string trigger,
         bool dryRun,
         bool force,
         string targetAccount,
-        int rotatedCount,
-        int skippedCount,
-        int failed,
-        string refusal,
+        SmartRotateTally tally,
         double elapsedMs);
+
+    private sealed record SmartRotateTally(int Rotated, int Skipped, int Failed, string Refusal)
+    {
+        public override string ToString() => string.Create(
+            CultureInfo.InvariantCulture,
+            $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal}");
+    }
 
     private bool IsRotatableKey(CiRoleAssignment assignment) =>
         assignment.HasKey && assignment.Role.KeySecret is not null && ci.LaneCatalog.IsKeyedNow(assignment.Role);
